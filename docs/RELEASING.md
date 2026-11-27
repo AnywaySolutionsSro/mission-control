@@ -3,10 +3,17 @@
 Mission Control ships from GitHub Releases at
 <https://github.com/AnywaySolutionsSro/mission-control/releases>. Each release is signed
 with a Developer ID certificate, notarised by Apple and stapled. The app updates itself
-with Sparkle 2, which installs an update only if it passes two checks:
+with Sparkle 2.
 
-- an EdDSA signature from your Sparkle key;
-- a code signature from the same Developer ID team.
+**The trust model.** The Sparkle EdDSA key is the trust anchor:
+
+- Installed apps accept only an appcast signed with that key (`SURequireSignedFeed`), and
+  only an update archive signed with it (`SUPublicEDKey`, checked before extraction).
+- Sparkle also checks that the update's code signature is valid, but **not** that it comes
+  from the same Developer ID team. Any validly signed app with a good EdDSA signature
+  would be installed.
+- So the private key lives only in the protected `release` environment and in your
+  Keychain, and everything below about the `release` environment protects it.
 
 This document covers:
 
@@ -38,7 +45,7 @@ The four `release.yml` jobs:
   - writes the appcast.
 
   It runs no project code.
-- **`publish`:** re-verifies the files, then publishes the GitHub Release.
+- **`publish`:** re-verifies the files, uploads them as a **draft** GitHub Release, and publishes it only when the repository variable `MC_AUTO_PUBLISH` is `true` and the tag still points at the commit that was built (see [The first signed release](#the-first-signed-release)).
 
 How they run:
 
@@ -63,17 +70,26 @@ Under **Settings → Code security**, enable **Private vulnerability reporting**
 
 ### 2. Code owners, review and the merge gate for `main`
 
-`.github/CODEOWNERS` assigns `.github/`, `scripts/`, the package manifests, `Resources/` and `SECURITY.md` to `@AnywaySolutionsSro/maintainers`. **Replace that placeholder with the real team or user before going public.**
+`.github/CODEOWNERS` assigns `.github/`, `scripts/`, the package manifests, `Resources/` and `SECURITY.md` to the maintainer, `@JakubZak1988`.
 
 These paths define the checks and the release pipeline. Without the code-owner rule below, a PR could change its own workflow and, for example, make `merge-gate` pass without running anything.
 
 Code owners only take effect when GitHub can resolve them:
 
-1. Give the team (or user) **write** access to the repository: **Settings → Collaborators and teams**. Owners without write access are ignored.
+1. Give the owner **write** access to the repository: **Settings → Collaborators and teams**. Owners without write access are ignored.
 2. After pushing CODEOWNERS, check it. The command must print `[]`:
    ```sh
    gh api repos/AnywaySolutionsSro/mission-control/codeowners/errors --jq '.errors'
    ```
+
+GitHub never counts a PR author's own approval. While the maintainer is the only code owner, a PR they open that touches these paths needs a second person with write access to approve it.
+
+**Switching to a team later:**
+
+1. Create the team in the organisation (for example `maintainers`), add its members, and give the team **write** access to the repository.
+2. In a PR, replace `@JakubZak1988` with `@AnywaySolutionsSro/maintainers` on every line of `.github/CODEOWNERS`. The current owner reviews that PR.
+3. After the merge, run the `codeowners/errors` check above again.
+4. Add the team as a required reviewer of the `release` environment (section 4).
 
 Create the label:
 
@@ -124,6 +140,9 @@ Creating a tag can't release anything by itself:
 - Only `release.yml` on `main`, dispatched by a writer or by the version workflow, can release.
 - The release refuses any commit that isn't on `main`.
 - You approve every release after reading the tag and commit in the summary.
+- `publish` re-checks, just before it publishes, that the tag still resolves to the commit that was built.
+
+**Stray tags.** Anyone with write access can still push a `v*` tag by hand, and the ruleset then stops anyone, you included, from deleting it. A stray tag never releases anything, but the version workflow takes the highest `v*` tag as its base, so a stray `v9.00.00` would make the next automatic release `v9.01.00`. Don't push `v*` tags except through [Manual: tag and dispatch](#manual-tag-and-dispatch). If one slips in, either release it deliberately through that path, or accept that the numbering continues from it.
 
 ### 4. The `release` environment
 
@@ -152,7 +171,8 @@ Create the environment under **Settings → Environments → New environment**, 
 
 | Name | What it is |
 |---|---|
-| `MC_SPARKLE_PUBLIC_KEY` | The Sparkle public key (base64, 44 characters). `build-app.sh` embeds it as `SUPublicEDKey`, and the signature is checked against it twice: once in `sign`, and again in `publish`. |
+| `MC_SPARKLE_PUBLIC_KEY` | The Sparkle public key (base64, 44 characters). `build-app.sh` embeds it as `SUPublicEDKey`, and the archive and appcast signatures are checked against it twice: once in `sign`, and again in `publish`. |
+| `MC_AUTO_PUBLISH` | Leave it unset until the first signed release has been checked by hand (see [The first signed release](#the-first-signed-release)). Then set it to `true` so `publish` publishes releases itself. Anything else leaves each release a draft. |
 
 Set each secret from a file or a prompt, never as a command-line argument, so it never lands in your shell history:
 
@@ -345,16 +365,51 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
       - notarises, staples and runs `spctl`;
       - zips and Sparkle-signs;
       - checks the signature against `SUPublicEDKey` with OpenSSL;
-      - writes `appcast.xml` and `SHA256SUMS`.
+      - writes `appcast.xml`, then signs it with Sparkle's `sign_update`, which appends a `<!-- sparkle-signatures: … -->` block. Installed apps refuse an unsigned appcast (`SURequireSignedFeed`).
+      - checks the appcast signature with `sign_update --verify`, and again with OpenSSL against `SUPublicEDKey`;
+      - writes `SHA256SUMS`.
    6. Deletes the keychain and key files.
 5. **`publish`** (write token, no secrets):
-   1. Re-verifies the files with `scripts/release.sh verify`: checksums, length, URL, and the Ed25519 signature against `MC_SPARKLE_PUBLIC_KEY`.
-   2. Creates a draft with three files, then publishes it:
+   1. Re-verifies the files with `scripts/release.sh verify`: checksums, length, URL, and the Ed25519 signatures of the archive and of the appcast against `MC_SPARKLE_PUBLIC_KEY`. The appcast's signature block must be the very last thing in the file, so nothing can be appended after signing.
+   2. Creates a draft with three files:
       - `MissionControl-1.00.00.zip`
       - `appcast.xml`
       - `SHA256SUMS`
+   3. Stops there, leaving the draft, unless the repository variable `MC_AUTO_PUBLISH` is `true`.
+   4. Otherwise checks that the tag still resolves to the commit that `resolve` approved and `build` built, and refuses to publish if it moved. Then it publishes the draft.
 
    The release is published without changing **latest**. Then the highest published version is marked latest. Two releases that finish in any order therefore end with the higher one as latest. If the list of releases can't be read, publish fails rather than guessing.
+
+### The first signed release
+
+The first release that goes through Developer ID signing, notarisation and Sparkle signing is checked on a real Mac before anyone can update to it. Leave `MC_AUTO_PUBLISH` unset, so the release workflow stops at a draft.
+
+1. Run the release as usual. When `publish` finishes, the release `vX.YY.ZZ` exists as a **draft**.
+2. Download the draft's files. Drafts are visible only to people with write access:
+   ```sh
+   mkdir -p ~/mc-draft && cd ~/mc-draft
+   gh release download vX.YY.ZZ --repo AnywaySolutionsSro/mission-control
+   shasum -a 256 -c SHA256SUMS
+   ```
+3. On a Mac, open it:
+   1. Double-click the zip and move **Mission Control** to `/Applications` (quit and replace any older copy).
+   2. Open it. macOS must open it after the usual "downloaded from the Internet" confirmation, without any "cannot be verified" warning. If you get one, stop: delete the draft and investigate.
+   3. Check the version under **Mission Control → About Mission Control**.
+   4. Choose **Mission Control → Check for Updates…**. Sparkle's window must open. With no published release yet, it reports that it couldn't load the update feed; that is expected.
+4. Check that the tag still points at the commit the workflow built. Compare with the `Commit` line of the `resolve` summary:
+   ```sh
+   gh api repos/AnywaySolutionsSro/mission-control/commits/refs/tags/vX.YY.ZZ --jq .sha
+   ```
+5. Publish the draft and mark it latest:
+   ```sh
+   gh release edit vX.YY.ZZ --repo AnywaySolutionsSro/mission-control --draft=false --latest
+   ```
+   Or use **Publish release** on the draft's page.
+6. From then on, let the workflow publish by itself:
+   ```sh
+   gh variable set MC_AUTO_PUBLISH --repo AnywaySolutionsSro/mission-control --body true
+   ```
+   To go back to checking each release by hand, delete the variable (`gh variable delete MC_AUTO_PUBLISH --repo AnywaySolutionsSro/mission-control`), and repeat steps 2–5 for each draft.
 6. Installed apps find the update through `https://github.com/AnywaySolutionsSro/mission-control/releases/latest/download/appcast.xml` within a day, or right away from **Check for Updates…**.
 
 Runs for different tags proceed in parallel; they converge on the right "latest" as described above. A second run for the same tag waits for the first and is never cancelled.
@@ -374,9 +429,10 @@ export MC_SPARKLE_PUBLIC_KEY="<public key>" APPLE_TEAM_ID=ABCDE12345 MC_NOTARY_P
 MC_SIGN_IDENTITY="-" scripts/build-app.sh
 scripts/release.sh pin-sparkle "build/Mission Control.app"
 MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/Mission Control.app"
-scripts/release.sh package                  # Sparkle-signs with the key in your login Keychain
+scripts/release.sh package                  # Sparkle-signs (archive and appcast) with the key in your login Keychain
 MC_SPARKLE_PUBLIC_KEY="<public key>" scripts/release.sh verify
-scripts/release.sh publish v1.00.00         # needs gh logged in with write access
+# Uploads a draft; publishes it only with MC_AUTO_PUBLISH=true and while the tag is still this commit.
+MC_EXPECTED_SHA="$(git rev-parse 'v1.00.00^{commit}')" scripts/release.sh publish v1.00.00   # needs gh with write access
 ```
 
 ### Dry run (no Apple, no GitHub)
@@ -394,7 +450,7 @@ It skips the Developer ID checks, notarisation and stapling. Everything else run
 - the inside-out re-sign;
 - the zip;
 - the Sparkle signature and its OpenSSL check against `SUPublicEDKey`;
-- the appcast;
+- the appcast, its Sparkle signature, and both checks of it (`sign_update --verify` and OpenSSL);
 - the checksums.
 
 Two guards keep dry-run output from shipping:
@@ -457,7 +513,9 @@ Every step can be re-run safely:
 - **Notarisation rejected:** `release.sh` prints the notary log. Usual causes:
   - code signed without the hardened runtime or the timestamp, or unsigned nested code. `sign-app.sh` signs everything inside out and checks each item.
   - a file in the bundle that isn't code but sits where code is expected.
-- **"the update signature does not match the app's SUPublicEDKey":** the `SPARKLE_PRIVATE_ED_KEY` secret and the `MC_SPARKLE_PUBLIC_KEY` variable are not a pair. Fix them before releasing: installed apps would refuse this update.
+- **"the update signature does not match the app's SUPublicEDKey":** the `SPARKLE_PRIVATE_ED_KEY` secret and the `MC_SPARKLE_PUBLIC_KEY` variable are not a pair. Fix them before releasing: installed apps would refuse this update. The same applies to the appcast's signature.
+- **"left vX.YY.ZZ as a draft":** `MC_AUTO_PUBLISH` is not `true`. That is the intended state until the first signed release was checked; see [The first signed release](#the-first-signed-release).
+- **"vX.YY.ZZ now resolves to …, not the built commit":** the tag was changed after the build. Don't publish that draft: delete it, find out who moved the tag, and release a new version.
 - **"… is not on main":** the tag points at a commit that never reached `main`. Delete that tag and tag a commit on `main`.
 - **"tag … does not exist":** push the tag before dispatching.
 - **Out-of-order releases:** when an older version is published after a newer one, the newer one stays latest. The appcast that installed apps read stays the newer one's. Re-running `publish` for any release re-applies "latest" to the highest.
@@ -469,7 +527,7 @@ Every step can be re-run safely:
 ### Key loss and leaks
 
 - **Sparkle private key leaked:**
-  1. Rotate it promptly. A leaked key alone can't forge an update, because each update also needs the Developer ID signature, but don't rely on one remaining check.
+  1. Treat it as an emergency. Sparkle accepts any update with a valid code signature from **any** Developer ID team, so the key is the only real barrier: whoever holds it and can serve installed apps an appcast can install their own build. Serving the appcast also needs control of this repository's releases (the feed URL is pinned), but don't rely on that.
   2. Generate a new key pair.
   3. Release a version signed with the **old** key whose `SUPublicEDKey` is the **new** public key. See Sparkle's key rotation guidance at <https://sparkle-project.org/documentation/>.
   4. Switch `SPARKLE_PRIVATE_ED_KEY` and `MC_SPARKLE_PUBLIC_KEY` to the new pair for every later release.
