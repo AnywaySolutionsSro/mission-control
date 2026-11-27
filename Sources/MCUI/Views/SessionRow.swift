@@ -15,6 +15,7 @@ struct SessionRow: View {
                         .font(Typography.monoSmall.weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
+                    AgentBadge(agent: row.agent)
                     Spacer(minLength: Metrics.sm)
                     AgeText(model: model, since: row.lastActivity)
                         .font(Typography.numeric)
@@ -70,7 +71,10 @@ struct SessionTile: View {
                 Text(verbatim: row.task.isEmpty ? row.name : row.task)
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
-                StatusChip(status: row.status)
+                HStack(spacing: Metrics.xs + 2) {
+                    StatusChip(status: row.status)
+                    AgentBadge(agent: row.agent)
+                }
             }
             .lineLimit(1)
             .padding(Metrics.md)

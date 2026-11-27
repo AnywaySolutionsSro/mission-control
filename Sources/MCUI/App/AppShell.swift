@@ -1,0 +1,243 @@
+import AppKit
+import Foundation
+import MCClient
+import MCHost
+import MCProtocol
+import Observation
+import ServiceManagement
+
+/// Everything the shell takes from the machine, so tests can provide their own.
+@MainActor
+public struct AppEnvironment {
+    public var store: RoleStore
+    public var options: Result<LaunchOptions, LaunchOptionsError>
+    public var executable: URL?
+    public var launcher: any ProcessLauncher
+    public var notificationCenter: (any UserNotificationCentering)?
+    public var loginService: (any LoginItemService)?
+    public var isAppActive: @MainActor () -> Bool
+    public var activateApp: @MainActor () -> Void
+    public var makeRuntime: @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
+
+    public init(
+        store: RoleStore,
+        options: Result<LaunchOptions, LaunchOptionsError>,
+        executable: URL?,
+        launcher: any ProcessLauncher,
+        notificationCenter: (any UserNotificationCentering)?,
+        loginService: (any LoginItemService)?,
+        isAppActive: @escaping @MainActor () -> Bool,
+        activateApp: @escaping @MainActor () -> Void,
+        makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
+    ) {
+        self.store = store
+        self.options = options
+        self.executable = executable
+        self.launcher = launcher
+        self.notificationCenter = notificationCenter
+        self.loginService = loginService
+        self.isAppActive = isAppActive
+        self.activateApp = activateApp
+        self.makeRuntime = makeRuntime
+    }
+
+    /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
+    /// only inside an app bundle (the notification center aborts an unbundled executable,
+    /// so `notifications` is called only then).
+    public static func live(
+        notifications: @escaping @MainActor () -> any UserNotificationCentering
+    ) -> AppEnvironment {
+        AppEnvironment(
+            store: RoleStore(defaults: .standard),
+            options: Result { () throws(LaunchOptionsError) in try LaunchOptions.current() },
+            executable: Bundle.main.executableURL,
+            launcher: SSHChannel.defaultLauncher,
+            notificationCenter: notificationCenter(
+                isBundled: Bundle.main.bundleURL.pathExtension == "app",
+                make: notifications
+            ),
+            loginService: SMAppService.mainApp,
+            isAppActive: { NSApplication.shared.isActive },
+            activateApp: { NSApplication.shared.activate() },
+            makeRuntime: HostRuntime.standard
+        )
+    }
+
+    static func notificationCenter(
+        isBundled: Bool,
+        make: @MainActor () -> any UserNotificationCentering
+    ) -> (any UserNotificationCentering)? {
+        isBundled ? make() : nil
+    }
+}
+
+extension HostRuntime {
+    /// A runtime with the real process runner and ntfy client.
+    public static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
+        HostRuntime(paths: paths, hookBinary: hookBinary, loginItem: loginItem)
+    }
+}
+
+/// The role picker's draft. The control socket path follows `user@host` until the user
+/// types their own.
+@MainActor
+@Observable
+public final class SetupForm {
+    public var role: AppRole
+    public var host: String {
+        didSet { followHost() }
+    }
+    public var socketPath: String
+    @ObservationIgnored private var suggestedPath: String?
+
+    public init(role: AppRole = .both, client: ClientConfig? = nil) {
+        self.role = role
+        host = client?.host.value ?? ""
+        socketPath = client?.socketPath ?? ""
+    }
+
+    private func followHost() {
+        guard socketPath.isEmpty || socketPath == suggestedPath,
+              let suggestion = ClientConfig.defaultSocketPath(forHost: host)
+        else { return }
+        suggestedPath = suggestion
+        socketPath = suggestion
+    }
+
+    public var clientConfig: ClientConfig? {
+        ClientConfig(host: host, socketPath: socketPath)
+    }
+
+    public var canContinue: Bool {
+        role != .client || clientConfig != nil
+    }
+
+    /// What to fix before continuing as a client, or nil (also while nothing is typed yet).
+    public var problem: String? {
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = socketPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard role == .client, !host.isEmpty else { return nil }
+        if HostAddress(host) == nil {
+            return "Enter host or user@host: letters, digits, “.”, “_” and “-”."
+        }
+        if path.isEmpty {
+            return "Enter the control socket’s absolute path on the Studio."
+        }
+        return ClientConfig.isValidSocketPath(path)
+            ? nil
+            : "The socket path must be absolute and plain: no quotes, “$”, “~” or backslashes."
+    }
+}
+
+/// The app's top level: the role picker on first launch, then one coordinator for the
+/// chosen role, for the life of the app (independent of windows).
+@MainActor
+@Observable
+public final class AppShell {
+    public static let windowID = "main"
+
+    public enum Phase: Equatable, Sendable {
+        case choosingRole
+        case running(AppRole)
+        case failed(String)
+    }
+
+    public let model: AppModel
+    public let setup: SetupForm
+    public private(set) var phase: Phase
+    @ObservationIgnored private let environment: AppEnvironment
+    @ObservationIgnored private(set) var coordinator: AppCoordinator?
+    @ObservationIgnored private(set) var notifications: NotificationRouter?
+    @ObservationIgnored private var running: Task<Void, Never>?
+    /// Set by a scene view that can open the main window.
+    @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
+
+    public init(environment: AppEnvironment, model: AppModel = AppModel()) {
+        self.environment = environment
+        self.model = model
+        let store = environment.store
+        let client = store.clientConfig
+        setup = SetupForm(role: store.role ?? .both, client: client)
+        phase = .choosingRole
+        guard case .success = environment.options else {
+            phase = .failed("\(LaunchOptions.hostRootVariable) must be an absolute path.")
+            return
+        }
+        if let role = store.role {
+            start(role, client: client)
+        }
+    }
+
+    public var terminalHost: HostAddress? {
+        guard case .running(.client) = phase else { return nil }
+        return environment.store.clientConfig?.host
+    }
+
+    /// Saves the picked role and starts it. Does nothing until the form is valid.
+    public func choose() {
+        guard phase == .choosingRole, setup.canContinue else { return }
+        let client = setup.role == .client ? setup.clientConfig : nil
+        environment.store.save(role: setup.role, clientConfig: client)
+        start(setup.role, client: client)
+    }
+
+    /// Stops the current role and shows the picker again.
+    public func changeRole() {
+        guard case .running = phase else { return }
+        environment.store.reset()
+        let stopping = coordinator
+        coordinator = nil
+        notifications = nil
+        running = nil
+        phase = .choosingRole
+        Task { await stopping?.stop() }
+    }
+
+    /// Brings the main window forward (menu bar, notifications).
+    public func openWindow() {
+        environment.activateApp()
+        windowOpener?()
+    }
+
+    /// Stops the role and waits for it to finish.
+    public func shutdown() async {
+        await coordinator?.stop()
+        await running?.value
+    }
+
+    private func start(_ role: AppRole, client: ClientConfig?) {
+        guard case .success(let options) = environment.options,
+              let endpoint = ConnectionFactory.endpoint(
+                role: role, client: client, localSocket: options.paths.controlSocket.path)
+        else { return }
+        let host = role.runsHost ? makeRuntime(options.paths) : nil
+        let router = NotificationRouter(
+            center: environment.notificationCenter,
+            model: model,
+            isAppActive: environment.isAppActive,
+            onOpen: { [weak self] in self?.openWindow() }
+        )
+        let launcher = environment.launcher
+        let coordinator = AppCoordinator(
+            role: role,
+            model: model,
+            makeConnection: { _ in ConnectionFactory.connection(to: endpoint, launcher: launcher) },
+            host: host,
+            notifications: router
+        )
+        self.coordinator = coordinator
+        notifications = router
+        phase = .running(role)
+        running = Task { await coordinator.start() }
+    }
+
+    private func makeRuntime(_ paths: HostPaths) -> HostRuntime {
+        let loginItem: LoginItem?
+        if let service = environment.loginService {
+            loginItem = LoginItem(service: service)
+        } else {
+            loginItem = nil
+        }
+        return environment.makeRuntime(paths, HostRuntime.locateHook(executable: environment.executable), loginItem)
+    }
+}

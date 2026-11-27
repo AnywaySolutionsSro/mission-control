@@ -47,6 +47,35 @@ struct Chip: View {
     }
 }
 
+/// Which agent runs a session, always shown next to it: a monochrome glyph and label in a
+/// quiet tone (never the signal colour).
+struct AgentBadge: View {
+    let agent: AgentKind
+
+    var body: some View {
+        let style = Self.style(for: agent)
+        HStack(spacing: 3) {
+            Image(systemName: style.symbol)
+                .font(.system(size: 8.5, weight: .bold))
+            Text(verbatim: style.label)
+                .font(Typography.small.weight(.medium))
+        }
+        .foregroundStyle(Palette.textSecondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Palette.neutralSoft, in: Capsule())
+        .fixedSize()
+        .help(style.label + " session")
+    }
+
+    static func style(for agent: AgentKind) -> (label: String, symbol: String) {
+        switch agent {
+        case .claude: ("Claude", "asterisk")
+        case .codex: ("Codex", "chevron.left.forwardslash.chevron.right")
+        }
+    }
+}
+
 /// A session's status: quiet, except amber for "waiting on you".
 struct StatusChip: View {
     let status: SessionStatus

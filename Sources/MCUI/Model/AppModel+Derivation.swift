@@ -58,11 +58,18 @@ extension AppModel {
 
     func rebuildProjects() {
         let waiting = Set(sessions.filter { $0.status == .waitingOnMe }.map(\.projectPath))
-        let source = projects.isEmpty
-            ? Array(Set(sessions.map(\.projectPath))).map { (CardText.projectName($0), $0) }
-            : projects.map { (CardText.plain($0.name, maxLength: Limits.name), $0.path) }
-        sidebarProjects = source
-            .map { SidebarProject(id: $0.1, name: $0.0, isWaiting: waiting.contains($0.1)) }
+        let rowsByProject = Dictionary(grouping: allSessionRows, by: \.projectPath)
+        let scanned = projects.map { (CardText.plain($0.name, maxLength: Limits.name), $0.path) }
+        // Sessions whose project the host did not list (or before it lists any) still appear.
+        let stray = Set(sessions.map(\.projectPath))
+            .subtracting(projects.map(\.path))
+            .map { (CardText.projectName($0), $0) }
+        sidebarProjects = (scanned + stray)
+            .map { name, path in
+                SidebarProject(
+                    id: path, name: name, isWaiting: waiting.contains(path), sessions: rowsByProject[path] ?? []
+                )
+            }
             .sorted { $0.name < $1.name }
         projectChoices = projects.map {
             ProjectChoiceModel(
