@@ -229,7 +229,7 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 - **Public repository:** `AnywaySolutionsSro/mission-control`. The user installs once on each Mac from a GitHub Release; everything after that arrives by update.
 - **Update mechanism:** Sparkle 2.
   - The app checks the appcast daily and asks "Update available — Install & restart". There is also a manual "Check for Updates…" menu item.
-  - Updates must carry a valid EdDSA signature from the user's Sparkle key, whose public key is embedded in Info.plist, AND a matching Developer ID code signature. Any update that fails either check is refused.
+  - Updates must carry a valid EdDSA signature from the user's Sparkle key; the public key is embedded in Info.plist (SUPublicEDKey + SUVerifyUpdateBeforeExtraction + SURequireSignedFeed). Sparkle also checks that the update's code signature is valid, but not that it comes from the same Developer ID team, so the EdDSA private key is the trust anchor. It lives only in the protected `release` environment and the maintainer's Keychain. The feed URL is pinned in code and cannot be overridden by user defaults.
 - **Signing:** Developer ID Application certificate, hardened runtime, notarised and stapled. Signing secrets live only in GitHub Actions secrets and the user's Keychain, never in the repository.
 - **CI:**
   - **Every push:** cheap checks only: build, shellcheck, actionlint, and fast tests without coverage.
