@@ -3,6 +3,7 @@ import Foundation
 import MCClient
 import MCHost
 import MCProtocol
+import MCUpdate
 import ServiceManagement
 import Testing
 @testable import MCUI
@@ -31,7 +32,20 @@ final class ShellRig {
     func environment(
         options: Result<LaunchOptions, LaunchOptionsError>? = nil,
         loginService: Bool = true,
+        makeUpdater: (@MainActor (@escaping @MainActor () -> String?) -> (any Updater)?)? = nil,
+        version: String? = nil,
         log: @escaping @MainActor (String) -> Void = { _ in }
+    ) -> AppEnvironment {
+        var environment = baseEnvironment(options: options, loginService: loginService, log: log)
+        if let makeUpdater { environment.makeUpdater = makeUpdater }
+        if let version { environment.versionLabel = version }
+        return environment
+    }
+
+    private func baseEnvironment(
+        options: Result<LaunchOptions, LaunchOptionsError>?,
+        loginService: Bool,
+        log: @escaping @MainActor (String) -> Void
     ) -> AppEnvironment {
         AppEnvironment(
             store: store,
@@ -196,6 +210,9 @@ struct AppShellTests {
         live.log("live environment test")
         #expect(live.appEvents === NotificationCenter.default)
         #expect(live.executable != nil)
+        // The test runner's Info.plist has no update keys, so updates stay off.
+        #expect(live.makeUpdater({ nil }) == nil)
+        #expect(live.versionLabel == "Mission Control (development build)")
         let root = try? HostRoot()
         let runtime = live.makeRuntime(root!.paths, nil, nil)
         #expect(runtime.paths == root!.paths)

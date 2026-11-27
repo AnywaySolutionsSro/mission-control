@@ -71,6 +71,10 @@ public struct AppCommands: Commands {
     }
 
     public var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…", action: actions.checkForUpdates)
+                .disabled(!actions.canCheckForUpdates)
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Session", action: actions.newSession)
                 .keyboardShortcut("n")
@@ -108,6 +112,14 @@ struct CommandActions {
 
     func changeRole() {
         shell.changeRole()
+    }
+
+    var canCheckForUpdates: Bool {
+        shell.updater?.canCheckForUpdates ?? false
+    }
+
+    func checkForUpdates() {
+        shell.updater?.checkForUpdates()
     }
 
     private func perform(_ intent: KeyIntent) {

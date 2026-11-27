@@ -11,6 +11,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.4"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", exact: "1.19.7"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
         .target(name: "MCProtocol"),
@@ -19,12 +20,14 @@ let package = Package(
         .target(name: "MCHost", dependencies: ["MCProtocol", "MCSocket", "MCCore"]),
         .target(name: "MCHookKit", dependencies: ["MCProtocol", "MCSocket"]),
         .target(name: "MCClient", dependencies: ["MCProtocol", "MCSocket"]),
+        .target(name: "MCUpdate", dependencies: [.product(name: "Sparkle", package: "Sparkle")]),
         .target(
             name: "MCUI",
             dependencies: [
                 "MCProtocol",
                 "MCClient",
                 "MCHost",
+                "MCUpdate",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]
         ),
@@ -37,10 +40,15 @@ let package = Package(
         .testTarget(name: "MCHookKitTests", dependencies: ["MCHookKit"]),
         .testTarget(name: "MCClientTests", dependencies: ["MCClient"]),
         .testTarget(
+            name: "MCUpdateTests",
+            dependencies: ["MCUpdate", .product(name: "Sparkle", package: "Sparkle")]
+        ),
+        .testTarget(
             name: "MCUITests",
             dependencies: [
                 "MCUI",
                 "MCHost",
+                "MCUpdate",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],
             exclude: ["__Snapshots__"]

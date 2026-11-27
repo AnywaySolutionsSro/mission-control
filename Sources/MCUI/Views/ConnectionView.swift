@@ -129,6 +129,9 @@ public struct RoleSetupView: View {
                 StudioFields(form: form)
             }
             HStack {
+                Text(verbatim: shell.versionLabel)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textTertiary)
                 Spacer()
                 Button(action: shell.choose) {
                     PillLabel(title: "Continue", symbol: nil, key: "↩")
