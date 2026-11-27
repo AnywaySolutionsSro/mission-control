@@ -4,29 +4,69 @@ import MCProtocol
 /// Sessions, decisions and the append-only event log, persisted in SQLite.
 public final class Store: @unchecked Sendable {
     private let queue = DispatchQueue(label: "mission-control.store")
-    let database: SQLiteDatabase
+    private let database: SQLiteDatabase
 
-    /// `path` may be ":memory:" for tests. A file store is created with mode 0600.
+    /// Test-only access to the raw connection, on the store's queue.
+    var rawDatabase: SQLiteDatabase { queue.sync { database } }
+
+    /// `path` may be ":memory:" for tests. A file store is a regular file owned by the
+    /// caller, created (or tightened) to mode 0600; symlinks and other types are refused.
     public init(path: String) throws {
+        var openPath = path
         if path != ":memory:" {
-            let manager = FileManager.default
-            if !manager.fileExists(atPath: path) {
-                guard manager.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                    throw StoreError.invalid("cannot create database file")
-                }
-            }
-            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+            // The final component is checked to be a regular file. SQLite's NOFOLLOW also
+            // rejects symlinked parent directories (such as /var), so open the resolved path.
+            openPath = try Self.prepareFile(path)
         }
-        database = try SQLiteDatabase(path: path)
-        try database.query("PRAGMA journal_mode = WAL") { $0.text(0) }
+        database = try SQLiteDatabase(path: openPath)
+        let mode = try database.query("PRAGMA journal_mode = WAL") { try $0.text(0) }[0]
+        try Self.verifyJournalMode(mode, path: path)
         try Migrations.apply(to: database)
+    }
+
+    static func verifyJournalMode(_ mode: String, path: String) throws {
+        guard path == ":memory:" || mode == "wal" else {
+            throw StoreError.invalid("journal mode is \(mode), expected wal")
+        }
+    }
+
+    private static func prepareFile(_ path: String) throws -> String {
+        var descriptor = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR, 0o600)
+        if descriptor < 0 && errno == EEXIST {
+            // Opening the existing path ourselves (no symlinks) and checking the
+            // descriptor leaves no window between the check and the chmod.
+            descriptor = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+        }
+        let fd = try posix(descriptor)
+        defer { close(fd) }
+        var info = stat()
+        _ = try posix(fstat(fd, &info))
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else {
+            throw StoreError.invalid("database path is not a regular file owned by this user")
+        }
+        _ = try posix(fchmod(fd, 0o600))
+        var resolved = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        _ = try posix(fcntl(fd, F_GETPATH, &resolved))
+        return resolved.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }
+
+    private static func posix(_ result: Int32) throws -> Int32 {
+        guard result >= 0 else {
+            throw StoreError.invalid("cannot prepare database file: \(String(cString: strerror(errno)))")
+        }
+        return result
     }
 
     // MARK: Events
 
     public func append(_ event: HostEvent) throws -> Int64 {
         try queue.sync {
-            let payload = try String(decoding: Self.encoder().encode(event), as: UTF8.self)
+            let payload: String
+            do {
+                payload = String(decoding: try Self.encoder().encode(event), as: UTF8.self)
+            } catch {
+                throw StoreError.invalid("event cannot be encoded")
+            }
             let kind: String
             if case .snapshot = event { kind = "snapshot" } else { kind = "event" }
             return try database.query(
@@ -43,7 +83,7 @@ public final class Store: @unchecked Sendable {
                 [.int(seq)]
             ) { row in
                 do {
-                    let event = try Self.decoder().decode(HostEvent.self, from: Data(row.text(1).utf8))
+                    let event = try Self.decoder().decode(HostEvent.self, from: Data(try row.text(1).utf8))
                     return (row.int(0), event)
                 } catch {
                     throw StoreError.corrupt("event \(row.int(0)) cannot be decoded")
@@ -108,10 +148,10 @@ public final class Store: @unchecked Sendable {
                 "SELECT id, name, project_path, status, last_activity, task FROM sessions ORDER BY rowid"
             ) { row in
                 SessionInfo(
-                    id: row.text(0), name: row.text(1), projectPath: row.text(2),
-                    status: try Self.parse(row.text(3)),
+                    id: try row.text(0), name: try row.text(1), projectPath: try row.text(2),
+                    status: try Self.parse(try row.text(3)),
                     lastActivity: Date(timeIntervalSince1970: row.real(4)),
-                    task: row.optionalText(5)
+                    task: try row.optionalText(5)
                 )
             }
         }
@@ -209,14 +249,14 @@ public final class Store: @unchecked Sendable {
             """,
             binds
         ) { row in
-            guard let id = UUID(uuidString: row.text(0)) else {
-                throw StoreError.corrupt("decision id \(row.text(0)) is not a UUID")
+            guard let id = UUID(uuidString: try row.text(0)) else {
+                throw StoreError.corrupt("decision id \(try row.text(0)) is not a UUID")
             }
             return DecisionRecord(
-                id: id, sessionId: row.text(1), requestId: row.text(2), toolName: row.text(3),
-                headline: row.text(4), detail: row.text(5), status: try Self.parse(row.text(6)),
+                id: id, sessionId: try row.text(1), requestId: try row.text(2), toolName: try row.text(3),
+                headline: try row.text(4), detail: try row.text(5), status: try Self.parse(try row.text(6)),
                 decidedBy: try row.optionalText(7).map(Self.decodeDecidedBy),
-                reason: row.optionalText(8),
+                reason: try row.optionalText(8),
                 createdAt: Date(timeIntervalSince1970: row.real(9)),
                 decidedAt: row.optionalReal(10).map { Date(timeIntervalSince1970: $0) }
             )

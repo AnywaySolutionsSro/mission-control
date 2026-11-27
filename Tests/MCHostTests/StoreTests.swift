@@ -62,6 +62,16 @@ private func expectStoreError(_ body: () throws -> Void) {
         #expect(try store.oldestSeq() == 1)
     }
 
+    @Test func unencodableEventIsAStoreError() throws {
+        let store = try memoryStore()
+        let bad = SessionInfo(
+            id: "a", name: "n", projectPath: "/p", status: .idle,
+            lastActivity: Date(timeIntervalSince1970: .nan), task: nil)
+        #expect(throws: StoreError.invalid("event cannot be encoded")) {
+            try store.append(.sessionUpdated(bad))
+        }
+    }
+
     @Test func oldestSeqIsNilWhenEmpty() throws {
         #expect(try memoryStore().oldestSeq() == nil)
     }
@@ -82,7 +92,7 @@ private func expectStoreError(_ body: () throws -> Void) {
 
     @Test func undecodableEventIsCorrupt() throws {
         let store = try memoryStore()
-        try store.database.execute(
+        try store.rawDatabase.execute(
             "INSERT INTO events (kind, payload, created_at) VALUES ('event', 'not json', 0)"
         )
         #expect(throws: StoreError.corrupt("event 1 cannot be decoded")) {
@@ -95,8 +105,8 @@ private func expectStoreError(_ body: () throws -> Void) {
     @Test func triggersRejectUpdateAndDelete() throws {
         let store = try memoryStore()
         _ = try store.append(.sessionRemoved(id: "a"))
-        expectStoreError { try store.database.execute("UPDATE events SET payload = 'x'") }
-        expectStoreError { try store.database.execute("DELETE FROM events") }
+        expectStoreError { try store.rawDatabase.execute("UPDATE events SET payload = 'x'") }
+        expectStoreError { try store.rawDatabase.execute("DELETE FROM events") }
         #expect(try store.events(after: 0).count == 1)
     }
 
@@ -106,7 +116,7 @@ private func expectStoreError(_ body: () throws -> Void) {
         try store.pruneEvents(keepLast: 2)
         #expect(try store.events(after: 0).map(\.0) == [5, 6])
         // The maintenance window closed again: plain deletes are rejected after a prune.
-        expectStoreError { try store.database.execute("DELETE FROM events") }
+        expectStoreError { try store.rawDatabase.execute("DELETE FROM events") }
         #expect(try store.oldestSeq() == 5)
     }
 
@@ -129,6 +139,14 @@ private func expectStoreError(_ body: () throws -> Void) {
         }
     }
 
+    @Test func seqKeepsIncreasingAfterAFullPrune() throws {
+        let store = try memoryStore()
+        for _ in 1...3 { _ = try store.append(.sessionRemoved(id: "a")) }
+        try store.pruneEvents(keepLast: 0)
+        #expect(try store.oldestSeq() == nil)
+        #expect(try store.append(.sessionRemoved(id: "a")) == 4)
+    }
+
     @Test func pruneLeavesDecisionsIntact() throws {
         let store = try memoryStore()
         let record = decision(requestId: "r1")
@@ -142,7 +160,7 @@ private func expectStoreError(_ body: () throws -> Void) {
     @Test func decisionsCannotBeDeleted() throws {
         let store = try memoryStore()
         try store.insert(decision())
-        expectStoreError { try store.database.execute("DELETE FROM decisions") }
+        expectStoreError { try store.rawDatabase.execute("DELETE FROM decisions") }
     }
 
     @Test func resolvedDecisionsCannotBeRewrittenEvenWithRawSQL() throws {
@@ -150,7 +168,7 @@ private func expectStoreError(_ body: () throws -> Void) {
         let record = decision()
         try store.insert(record)
         _ = try store.resolve(id: record.id, verdict: .allow, by: .user, reason: nil, at: Date())
-        expectStoreError { try store.database.execute("UPDATE decisions SET status = 'denied'") }
+        expectStoreError { try store.rawDatabase.execute("UPDATE decisions SET status = 'denied'") }
     }
 }
 
@@ -168,7 +186,7 @@ private func expectStoreError(_ body: () throws -> Void) {
 
     @Test func unknownStatusIsCorrupt() throws {
         let store = try memoryStore()
-        try store.database.execute(
+        try store.rawDatabase.execute(
             "INSERT INTO sessions (id, name, project_path, status, last_activity) VALUES ('a','n','p','bogus',0)"
         )
         #expect(throws: StoreError.corrupt("unknown value bogus")) { try store.sessions() }
@@ -215,6 +233,29 @@ private func expectStoreError(_ body: () throws -> Void) {
         #expect(try store.pendingDecisions().isEmpty)
     }
 
+    @Test func concurrentResolvesAgreeOnOneVerdict() throws {
+        let store = try memoryStore()
+        let record = decision()
+        try store.insert(record)
+        let lock = NSLock()
+        nonisolated(unsafe) var results: [DecisionRecord?] = []
+        nonisolated(unsafe) var failures = 0
+        DispatchQueue.concurrentPerform(iterations: 64) { index in
+            do {
+                let result = try store.resolve(
+                    id: record.id, verdict: index.isMultiple(of: 2) ? .allow : .deny,
+                    by: .user, reason: "r\(index)", at: Date())
+                lock.lock(); results.append(result); lock.unlock()
+            } catch {
+                lock.lock(); failures += 1; lock.unlock()
+            }
+        }
+        #expect(failures == 0)
+        #expect(results.count == 64)
+        #expect(Set(results.compactMap { $0 }).count == 1)
+        #expect(try store.decision(requestId: record.requestId) == results[0])
+    }
+
     @Test func resolveDenyAndUnknownId() throws {
         let store = try memoryStore()
         let record = decision()
@@ -251,10 +292,10 @@ private func expectStoreError(_ body: () throws -> Void) {
             INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail, status,
                 decided_by, created_at) VALUES (?, 's', ?, 't', 'h', 'd', ?, ?, 0)
             """
-        try store.database.execute(sql, [.text("not-a-uuid"), .text("r1"), .text("pending"), .null])
+        try store.rawDatabase.execute(sql, [.text("not-a-uuid"), .text("r1"), .text("pending"), .null])
         #expect(throws: StoreError.corrupt("decision id not-a-uuid is not a UUID")) { try store.pendingDecisions() }
         let fresh = try memoryStore()
-        try fresh.database.execute(sql, [.text(UUID().uuidString), .text("r1"), .text("pending"), .text("alien")])
+        try fresh.rawDatabase.execute(sql, [.text(UUID().uuidString), .text("r1"), .text("pending"), .text("alien")])
         #expect(throws: StoreError.corrupt("unknown decider alien")) { try fresh.pendingDecisions() }
     }
 }
@@ -294,14 +335,52 @@ private func expectStoreError(_ body: () throws -> Void) {
 
     @Test func missingDirectoryIsReported() {
         let path = NSTemporaryDirectory() + "no-such-\(UUID().uuidString)/db.sqlite"
-        #expect(throws: StoreError.invalid("cannot create database file")) { try Store(path: path) }
+        expectStoreError { _ = try Store(path: path) }
     }
 
-    @Test func unopenablePathIsASQLiteError() throws {
+    @Test func directoryIsRefusedAndItsModeUntouched() throws {
         let directory = NSTemporaryDirectory() + "mc-dir-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         defer { try? FileManager.default.removeItem(atPath: directory) }
         expectStoreError { _ = try Store(path: directory) }
+        #expect(try permissions(directory) == 0o755)
+    }
+
+    @Test func symlinkIsRefusedAndTargetUntouched() throws {
+        let target = tempPath()
+        let link = tempPath()
+        defer { removeDatabaseFiles(target); try? FileManager.default.removeItem(atPath: link) }
+        FileManager.default.createFile(atPath: target, contents: nil, attributes: [.posixPermissions: 0o644])
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
+        expectStoreError { _ = try Store(path: link) }
+        #expect(try permissions(target) == 0o644)
+    }
+
+    @Test func nonRegularFileIsRefusedAndItsModeUntouched() throws {
+        let fifo = tempPath()
+        defer { try? FileManager.default.removeItem(atPath: fifo) }
+        #expect(mkfifo(fifo, 0o644) == 0)
+        #expect(throws: StoreError.invalid("database path is not a regular file owned by this user")) {
+            try Store(path: fifo)
+        }
+        #expect(try permissions(fifo) == 0o644)
+    }
+
+    @Test func sqliteOpenFailureIsAStoreError() throws {
+        let directory = NSTemporaryDirectory()
+        expectStoreError { _ = try SQLiteDatabase(path: directory + "no-such-\(UUID().uuidString)/x.sqlite") }
+    }
+
+    @Test func walIsRequiredForFiles() throws {
+        let path = tempPath()
+        defer { removeDatabaseFiles(path) }
+        let store = try Store(path: path)
+        #expect(try store.rawDatabase.query("PRAGMA journal_mode") { try $0.text(0) } == ["wal"])
+        #expect(throws: StoreError.invalid("journal mode is delete, expected wal")) {
+            try Store.verifyJournalMode("delete", path: path)
+        }
+        try Store.verifyJournalMode("memory", path: ":memory:")
     }
 
     @Test func corruptFileIsAStoreError() throws {
@@ -316,7 +395,7 @@ private func expectStoreError(_ body: () throws -> Void) {
         defer { removeDatabaseFiles(path) }
         do {
             let store = try Store(path: path)
-            try store.database.execute("PRAGMA user_version = 99")
+            try store.rawDatabase.execute("PRAGMA user_version = 99")
         }
         #expect(throws: StoreError.invalid("database schema version 99 is newer than 1")) {
             try Store(path: path)
@@ -345,13 +424,34 @@ private func expectStoreError(_ body: () throws -> Void) {
     @Test func bindsAllValueKindsAndReadsThemBack() throws {
         let database = try SQLiteDatabase(path: ":memory:")
         let row = try database.query("SELECT ?, ?, ?, ?", [.int(7), .real(1.5), .text("hi"), .null]) { row in
-            (row.int(0), row.real(1), row.text(2), row.optionalInt(3), row.optionalReal(3), row.optionalText(3))
+            (row.int(0), row.real(1), try row.text(2), row.optionalInt(3), row.optionalReal(3), try row.optionalText(3))
         }
         #expect(row.count == 1)
         #expect(row[0].0 == 7 && row[0].1 == 1.5 && row[0].2 == "hi")
         #expect(row[0].3 == nil && row[0].4 == nil && row[0].5 == nil)
         let present = try database.query("SELECT 3, 2.5") { ($0.optionalInt(0), $0.optionalReal(1)) }
         #expect(present[0].0 == 3 && present[0].1 == 2.5)
+    }
+
+    @Test func busyTimeoutIsSet() throws {
+        let database = try SQLiteDatabase(path: ":memory:")
+        #expect(try database.query("PRAGMA busy_timeout") { $0.int(0) } == [2000])
+    }
+
+    @Test func nullTextIsCorruptNotACrash() throws {
+        let database = try SQLiteDatabase(path: ":memory:")
+        #expect(throws: StoreError.corrupt("unexpected NULL in column 0")) {
+            try database.query("SELECT NULL") { try $0.text(0) }
+        }
+    }
+
+    @Test func failedRollbackPoisonsTheConnection() throws {
+        let database = try SQLiteDatabase(path: ":memory:")
+        struct Boom: Error {}
+        #expect(throws: Boom.self) {
+            try database.transaction(rollbackSQL: "NOT SQL") { throw Boom() }
+        }
+        expectStoreError { try database.execute("SELECT 1") }
     }
 
     @Test func executeDiscardsAnyRows() throws {
