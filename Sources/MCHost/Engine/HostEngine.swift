@@ -235,7 +235,11 @@ public actor HostEngine {
         case .sendText(let sessionId, let text):
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
-            return await withSession(sessionId) { try await self.tmux.sendText(name: $0.name, text: text) }
+            return await withSession(sessionId) { session in
+                try await self.tmux.sendText(name: session.name, text: text)
+                // The agent has new input, so it is working again (a failure here is only logged).
+                _ = self.setStatus(of: session.id, to: .working)
+            }
         case .interrupt(let sessionId):
             return await withSession(sessionId) { try await self.tmux.interrupt(name: $0.name) }
         case .retire(let sessionId):

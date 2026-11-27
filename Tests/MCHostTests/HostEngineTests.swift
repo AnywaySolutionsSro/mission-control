@@ -633,6 +633,26 @@ import Testing
         }
     }
 
+    /// F9: text sent to a session sets it working again.
+    @Test(arguments: [SessionStatus.idle, .waitingOnMe, .errored])
+    func sendTextSetsTheSessionWorking(_ status: SessionStatus) async throws {
+        try await withHarness { h in
+            try h.addSession(status: status)
+            let recorder = await h.subscribe()
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "go on")).isEmpty)
+            #expect(try h.session()?.status == .working)
+            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .working } })
+        }
+    }
+
+    @Test func failedSendTextLeavesTheStatus() async throws {
+        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }) { h in
+            try h.addSession(status: .idle)
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "t")) == [.error("tmux failed")])
+            #expect(try h.session()?.status == .idle)
+        }
+    }
+
     @Test func sessionCommandsNeedAKnownSession() async throws {
         try await withHarness { h in
             for message in [ClientMessage.sendText(sessionId: "x", text: "t"), .interrupt(sessionId: "x"), .retire(sessionId: "x")] {
