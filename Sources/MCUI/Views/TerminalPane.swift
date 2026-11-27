@@ -1,0 +1,243 @@
+import AppKit
+import MCProtocol
+import SwiftTerm
+import SwiftUI
+
+/// What the live view needs from the machine: environment variables and a way to
+/// tell whether a file is executable. Injected so tests can describe any machine.
+public struct TerminalSystem: Sendable {
+    public let variables: [String: String]
+    public let isExecutable: @Sendable (String) -> Bool
+
+    public init(variables: [String: String], isExecutable: @escaping @Sendable (String) -> Bool) {
+        self.variables = variables
+        self.isExecutable = isExecutable
+    }
+
+    public static let current = TerminalSystem(
+        variables: ProcessInfo.processInfo.environment,
+        isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
+    )
+}
+
+public enum TerminalCommandError: Error, Equatable, Sendable {
+    case unsafeSessionName
+    case tmuxNotFound
+}
+
+/// The process a live view runs: an executable, its argument array and its environment.
+public struct TerminalCommand: Equatable, Sendable {
+    public static let tmuxServer = "mission-control"
+    static let maxNameLength = 64
+    /// Homebrew's prefixes, which an app launched from Finder does not have on PATH.
+    static let extraPath = "/opt/homebrew/bin:/usr/local/bin"
+    static let defaultPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+    static let tmuxCandidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
+    /// Passed through from the app's environment when set; nothing else leaks.
+    static let passedVariables = ["HOME", "SSH_AUTH_SOCK", "USER", "LOGNAME"]
+    private static let nameScalars = Set("abcdefghijklmnopqrstuvwxyz0123456789-".unicodeScalars)
+
+    public let executable: String
+    public let arguments: [String]
+    /// `KEY=value` entries for the child process.
+    public let environment: [String]
+
+    public init(executable: String, arguments: [String], environment: [String] = []) {
+        self.executable = executable
+        self.arguments = arguments
+        self.environment = environment
+    }
+
+    /// Attaches to tmux session `sessionName` exactly (the `=` prefix stops tmux
+    /// from prefix-matching another session), over ssh when `host` is set.
+    ///
+    /// The name must be 1…64 characters of `[a-z0-9-]` and pass
+    /// `ShellQuote.isSafeRemoteArgument`, since it ends up in a remote shell string.
+    public static func attach(
+        sessionName name: String,
+        host: HostAddress?,
+        system: TerminalSystem
+    ) -> Result<TerminalCommand, TerminalCommandError> {
+        guard isValidSessionName(name), ShellQuote.isSafeRemoteArgument(name) else {
+            return .failure(.unsafeSessionName)
+        }
+        let target = "=" + name
+        let environment = environment(from: system.variables)
+        if let host {
+            let remote = "PATH=\(extraPath):$PATH tmux -L \(tmuxServer) attach -t " + ShellQuote.quote(target)
+            return .success(TerminalCommand(
+                executable: "/usr/bin/ssh",
+                arguments: ["-t", "--", host.value, remote],
+                environment: environment
+            ))
+        }
+        guard let tmux = findTmux(system) else { return .failure(.tmuxNotFound) }
+        return .success(TerminalCommand(
+            executable: tmux,
+            arguments: ["-L", tmuxServer, "attach", "-t", target],
+            environment: environment
+        ))
+    }
+
+    static func isValidSessionName(_ name: String) -> Bool {
+        (1...maxNameLength).contains(name.unicodeScalars.count)
+            && name.unicodeScalars.allSatisfy(nameScalars.contains)
+    }
+
+    /// Homebrew's tmux first, then the first `tmux` on the app's PATH.
+    static func findTmux(_ system: TerminalSystem) -> String? {
+        let onPath = (system.variables["PATH"] ?? "")
+            .split(separator: ":")
+            .map { String($0) + "/tmux" }
+        return (tmuxCandidates + onPath).first(where: system.isExecutable)
+    }
+
+    static func environment(from variables: [String: String]) -> [String] {
+        let path = extraPath + ":" + (variables["PATH"] ?? defaultPath)
+        let fixed = ["PATH=" + path, "TERM=xterm-256color", "LANG=" + (variables["LANG"] ?? "en_US.UTF-8")]
+        return fixed + passedVariables.compactMap { key in variables[key].map { key + "=" + $0 } }
+    }
+}
+
+/// Starts a command in a terminal view. Tests inject one that records instead.
+public struct TerminalLauncher: Sendable {
+    public let start: @MainActor @Sendable (LocalProcessTerminalView, TerminalCommand) -> Void
+
+    public init(start: @escaping @MainActor @Sendable (LocalProcessTerminalView, TerminalCommand) -> Void) {
+        self.start = start
+    }
+
+    public static let live = TerminalLauncher { view, command in
+        view.startProcess(executable: command.executable, args: command.arguments, environment: command.environment)
+    }
+}
+
+/// How the terminal draws. SwiftTerm renders through Metal, which offscreen
+/// snapshots cannot capture, so snapshot tests use `.preview`: a themed stand-in.
+public enum TerminalSurface: Sendable {
+    case live, preview
+}
+
+/// Terminal colours from the palette, per appearance.
+struct TerminalTheme: Equatable {
+    let background: NSColor
+    let foreground: NSColor
+    let caret: NSColor
+
+    static func forScheme(_ scheme: ColorScheme) -> TerminalTheme {
+        scheme == .dark
+            ? TerminalTheme(
+                background: Palette.nsColor(0x08090B, alpha: 1),
+                foreground: Palette.nsColor(0xE6E8EC, alpha: 1),
+                caret: Palette.nsColor(0x9BA1AC, alpha: 1)
+            )
+            : TerminalTheme(
+                background: Palette.nsColor(0xFBFBFC, alpha: 1),
+                foreground: Palette.nsColor(0x111318, alpha: 1),
+                caret: Palette.nsColor(0x5A606B, alpha: 1)
+            )
+    }
+
+    @MainActor func apply(to view: LocalProcessTerminalView) {
+        view.nativeBackgroundColor = background
+        view.nativeForegroundColor = foreground
+        view.caretColor = caret
+        view.layer?.backgroundColor = background.cgColor
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var terminalLauncher: TerminalLauncher = .live
+    @Entry public var terminalSystem: TerminalSystem = .current
+    @Entry public var terminalSurface: TerminalSurface = .live
+}
+
+/// A real terminal attached to the session's tmux window, or an error state.
+struct TerminalPane: View {
+    @Environment(\.terminalLauncher) private var launcher
+    @Environment(\.terminalSystem) private var system
+    @Environment(\.terminalSurface) private var surface
+    @Environment(\.colorScheme) private var colorScheme
+    /// The raw session name: validated as-is, never a sanitized rewrite of it.
+    let sessionName: String
+    let host: HostAddress?
+
+    var body: some View {
+        let theme = TerminalTheme.forScheme(colorScheme)
+        switch TerminalCommand.attach(sessionName: sessionName, host: host, system: system) {
+        case .success(let command):
+            switch surface {
+            case .live:
+                TerminalHostView(command: command, launcher: launcher, theme: theme)
+            case .preview:
+                TerminalPreview(command: command, theme: theme)
+            }
+        case .failure(let error):
+            EmptyStateView(
+                symbol: "exclamationmark.triangle",
+                title: "Can’t open this session",
+                message: Self.message(for: error)
+            )
+        }
+    }
+
+    static func message(for error: TerminalCommandError) -> String {
+        switch error {
+        case .unsafeSessionName:
+            "Its name has characters that are not safe to pass to tmux, so the live view stays closed."
+        case .tmuxNotFound:
+            "tmux isn’t installed on this Mac. Install it with Homebrew (brew install tmux)."
+        }
+    }
+}
+
+/// Hosts SwiftTerm's `LocalProcessTerminalView`.
+struct TerminalHostView: NSViewRepresentable {
+    let command: TerminalCommand
+    let launcher: TerminalLauncher
+    let theme: TerminalTheme
+
+    func makeNSView(context: Context) -> LocalProcessTerminalView {
+        makeTerminal()
+    }
+
+    func makeTerminal() -> LocalProcessTerminalView {
+        let view = LocalProcessTerminalView(frame: .zero)
+        view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.wantsLayer = true
+        theme.apply(to: view)
+        launcher.start(view, command)
+        return view
+    }
+
+    func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {
+        theme.apply(to: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: LocalProcessTerminalView, coordinator: Void) {
+        nsView.terminate()
+    }
+}
+
+/// The snapshot stand-in: the themed terminal surface with the attach command.
+struct TerminalPreview: View {
+    let command: TerminalCommand
+    let theme: TerminalTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            Text(verbatim: "$ " + ([command.executable] + command.arguments).joined(separator: " "))
+                .foregroundStyle(Color(nsColor: theme.foreground).opacity(0.6))
+            HStack(spacing: 0) {
+                Text(verbatim: "$ ").foregroundStyle(Color(nsColor: theme.foreground))
+                Rectangle()
+                    .fill(Color(nsColor: theme.caret))
+                    .frame(width: 7, height: 14)
+            }
+        }
+        .font(Typography.monoSmall)
+        .padding(Metrics.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: theme.background))
+    }
+}
