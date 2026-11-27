@@ -188,6 +188,19 @@ import Testing
         #expect(box.bash("echo ~/.ssh/id_ed25519", cwd: box.project) == .allow(rule: "echo"))
     }
 
+    @Test func edgeCases() throws {
+        let box = try Box()
+        defer { box.remove() }
+        // The cwd itself inside a secret directory.
+        #expect(box.bash("ls", cwd: box.home.appendingPathComponent(".ssh")) == sensitive)
+        // A path that is not a string.
+        #expect(box.tool("Grep", ["pattern": .string("x"), "path": .number(1)]) == .undecided)
+        // A home that cannot be resolved protects nothing extra but breaks nothing.
+        let odd = RuleEngine(home: "relative/home")
+        let outcome = odd.evaluate(toolName: "Read", toolInput: .object(["file_path": .string("/usr/include/x.h")]), projectRoot: box.project)
+        #expect(outcome == allowedTool)
+    }
+
     @Test func theDefaultHomeIsTheUsers() {
         #expect(RuleEngine().home == FileManager.default.homeDirectoryForCurrentUser.path)
     }

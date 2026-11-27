@@ -52,9 +52,9 @@ public struct RuleEngine: Sendable {
             return .allow(rule: Self.readOnlyRule)
         case "Read", "Glob", "Grep", "LS":
             switch scope.place(tool: toolName, input: toolInput) {
-            case .allowed?: return .allow(rule: Self.readOnlyRule)
-            case .sensitive?: return .escalate(reason: ReadScope.sensitiveReason)
-            case .outside?, nil: return .undecided
+            case .allowed: return .allow(rule: Self.readOnlyRule)
+            case .sensitive: return .escalate(reason: ReadScope.sensitiveReason)
+            case .outside: return .undecided
             }
         case "Edit", "Write", "MultiEdit":
             return evaluateEdit(path: toolInput["file_path"]?.stringValue, projectRoot: projectRoot)

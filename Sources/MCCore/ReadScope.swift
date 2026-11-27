@@ -60,18 +60,16 @@ struct ReadScope {
 
     // MARK: - Tools
 
-    /// The place a read-only tool reads, or `nil` for a tool that reads nothing.
-    func place(tool: String, input: JSONValue) -> Place? {
+    /// The place a read-only tool (Read, Glob, or LS and Grep, which read `path`) reads.
+    func place(tool: String, input: JSONValue) -> Place {
         switch tool {
         case "Read":
             return input["file_path"]?.stringValue.map(place(of:)) ?? .outside
-        case "LS", "Grep":
-            return base(input["path"])
         case "Glob":
             guard let pattern = input["pattern"]?.stringValue else { return .outside }
             return Self.combine([base(input["path"]), globPlace(pattern)])
         default:
-            return nil
+            return base(input["path"])
         }
     }
 

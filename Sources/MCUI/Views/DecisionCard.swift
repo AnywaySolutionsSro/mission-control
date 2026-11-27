@@ -137,7 +137,7 @@ struct DecisionCard: View {
 struct CommandWell: View {
     let detail: RevealedText
     let showsPrompt: Bool
-    var hostTruncated = false
+    let hostTruncated: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {

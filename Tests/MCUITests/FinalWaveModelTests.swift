@@ -174,6 +174,22 @@ struct FinalWaveModelTests {
         #expect(model.decided.count == 3)
     }
 
+    @Test func mergedDecisionsAreNewestFirst() {
+        func at(_ record: DecisionRecord, _ decidedAt: Date?) -> DecisionRecord {
+            DecisionRecord(
+                id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: record.toolName,
+                headline: record.headline, detail: record.detail, status: .expired, decidedBy: nil, reason: nil,
+                createdAt: record.createdAt, decidedAt: decidedAt
+            )
+        }
+        let old = at(Fixtures.decided[0], Fixtures.ago(500))
+        let new = at(Fixtures.decided[1], Fixtures.ago(10))
+        // No decidedAt: ordered by when it was created (decision 13 is 400 s old).
+        let undated = at(Fixtures.decided[2], nil)
+        let model = makeModel(pending: [], resolved: [old, undated, new])
+        #expect(model.decided.map(\.id) == [new.id, undated.id, old.id])
+    }
+
     @Test func decidedForYouStaysBounded() {
         let many = (0..<(AppModel.decidedLimit + 10)).map { index in
             Fixtures.resolved(Fixtures.decision(100 + index, session: "s-7f3a", headline: "h", detail: "ls", age: Double(index)), .allowed)

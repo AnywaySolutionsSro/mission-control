@@ -170,8 +170,10 @@ final class SocketHandle: Sendable {
     }
 
     func checkOption(_ result: Int32, toleratesClosedPeer: Bool) throws(SocketError) {
-        guard result < 0, !(toleratesClosedPeer && Self.isClosedPeer(errno)) else { return }
-        try Posix.check(result, "setsockopt")
+        let code = errno
+        if result < 0, !(toleratesClosedPeer && Self.isClosedPeer(code)) {
+            throw .system(call: "setsockopt", code: code)
+        }
     }
 
     func setNonBlocking(_ enabled: Bool) throws(SocketError) {

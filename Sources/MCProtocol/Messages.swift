@@ -87,19 +87,13 @@ extension HostEvent {
         case value = "_0"
     }
 
-    private struct AnyKey: CodingKey {
-        let stringValue: String
-        var intValue: Int? { nil }
-        init(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { nil }
-    }
-
     public init(from decoder: any Decoder) throws {
-        let keys = try decoder.container(keyedBy: AnyKey.self).allKeys
-        guard keys.count == 1 else {
+        // Every key, known or not: a keyed container would hide the unknown ones.
+        let keys = try decoder.singleValueContainer().decode([String: JSONValue].self).keys
+        guard keys.count == 1, let key = keys.first else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "expected one event"))
         }
-        guard let kind = Case(rawValue: keys[0].stringValue) else {
+        guard let kind = Case(rawValue: key) else {
             self = .unknown
             return
         }
