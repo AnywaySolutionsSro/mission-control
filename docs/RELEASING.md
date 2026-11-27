@@ -1,10 +1,12 @@
 # Releasing Mission Control
 
-Mission Control is shipped from GitHub Releases at
+Mission Control ships from GitHub Releases at
 <https://github.com/AnywaySolutionsSro/mission-control/releases>. Each release is signed
 with a Developer ID certificate, notarised by Apple and stapled. The app updates itself
-with Sparkle 2, which accepts only updates that pass two checks: an EdDSA signature from
-your Sparkle key, and a code signature from the same Developer ID team.
+with Sparkle 2, which installs an update only if it passes two checks:
+
+- an EdDSA signature from your Sparkle key;
+- a code signature from the same Developer ID team.
 
 This document covers:
 
@@ -12,22 +14,37 @@ This document covers:
 2. [One-time setup](#one-time-setup)
 3. [Cutting a release](#cutting-a-release)
 4. [First install on each Mac](#first-install-on-each-mac)
-5. [Troubleshooting and key loss](#troubleshooting-and-key-loss)
+5. [Troubleshooting, recovery and key loss](#troubleshooting-recovery-and-key-loss)
 
 ## The workflows
 
-| Workflow | Runs on | What it does | Secrets |
+| Workflow | Trigger | What it does | Secrets |
 |---|---|---|---|
-| `.github/workflows/ci.yml` | every push and pull request | Lints with shellcheck and actionlint (job `lint`), then runs `swift build` and `swift test` without coverage (job `build-and-test`). | none |
-| `.github/workflows/merge-gate.yml` | a PR labelled `merge-gate`, then every push while the label is on | Runs `scripts/check.sh` (the 100% coverage gate), `scripts/build-app.sh` (ad hoc) and `scripts/e2e.sh`. The job to require is `merge-gate`. | none |
-| `.github/workflows/version-and-release.yml` | a PR merged into `main` | Picks the next version from the merged branch's name (see [Versions](#versions)), creates the annotated tag on the merge commit, and starts `release.yml` on that tag. | none |
-| `.github/workflows/release.yml` | a tag `vMAJOR.MINOR.PATCH` pushed by hand, or started by `version-and-release.yml` | Validates the tag, runs `scripts/check.sh`, then the Developer ID build, notarisation, stapling, zip, Sparkle signature and appcast, then publishes the GitHub Release. | `release` environment only |
+| `ci.yml` | every push and pull request | Job `lint`: shellcheck, the release self-test and actionlint. Job `build-and-test`: `swift build`, then `swift test` without coverage. | none |
+| `merge-gate.yml` | a PR labelled `merge-gate`, then every push while the label is on | Runs `scripts/check.sh` (the 100% coverage gate), `scripts/build-app.sh` (ad hoc) and `scripts/e2e.sh`. The job to require is `merge-gate`. | none |
+| `version-and-release.yml` | a push to `main` (a merge) | Looks up the merged PR, picks the next version from its branch name (see [Versions](#versions)), tags the merge commit, and dispatches `release.yml` on `main` with that tag. | none |
+| `release.yml` | `workflow_dispatch` on `main` only, with input `tag` | Runs four jobs, listed below. | `sign` job only, via the `release` environment |
+
+The four `release.yml` jobs:
+
+- **`resolve`:** validates the tag and requires its commit to be on `main`. It shows both in the summary before you approve.
+- **`build`:** runs the check and the ad hoc build, with no secrets.
+- **`sign`:**
+  - re-signs with the Developer ID using `scripts/sign-app.sh`;
+  - notarises;
+  - staples;
+  - zips;
+  - Sparkle-signs;
+  - writes the appcast.
+
+  It runs no project code.
+- **`publish`:** re-verifies the files, then publishes the GitHub Release.
 
 How they run:
 
 - **Runners.** All jobs run on GitHub-hosted runners. The macOS jobs use the `xcode-27` image with Xcode 27.2 selected by `.github/actions/xcode`, which fails unless the toolchain has Swift 6.2+ and the macOS 26+ SDK. Never add a self-hosted runner to this public repository.
-- **Merge gate.** A maintainer adds the `merge-gate` label when a PR is ready to merge. The gate runs again on every new push while the label is on. Removing the label turns the check red.
-  - Without the label, the `merge-gate` job fails with "Add the 'merge-gate' label". This is deliberate: GitHub counts a skipped job as passing for a required check, so the gate is never skipped.
+- **Release code is reviewed code.** The secrets are only used by `release.yml` as it exists on `main`, started by `workflow_dispatch` on `main`. The `release` environment accepts only `main`, and the version workflow runs on `push` to `main`. A tag, branch or pull request therefore can't bring its own copy of a release workflow.
+- **No project code next to the secrets.** All Swift, the tests and the package dependencies run in the `build` job, which has no secrets. The `sign` job gets the built bundle as an artifact and runs only two pure-shell scripts that call Apple tools: `sign-app.sh` and `release.sh`.
 
 ## One-time setup
 
@@ -40,9 +57,15 @@ Under **Settings → Actions → General**:
 - **Fork pull request workflows from outside collaborators:** "Require approval for all external contributors".
 - **Workflow permissions:** "Read repository contents and packages permissions". Leave "Allow GitHub Actions to create and approve pull requests" unticked.
 
+Under **Settings → General → Releases**, enable **Immutable releases**. After it is published, a release's assets and its tag can no longer be changed or moved, even by someone holding a stolen token. The publish step uploads everything to a draft first, so it works with immutable releases.
+
 Under **Settings → Code security**, enable **Private vulnerability reporting**. `SECURITY.md` points reporters to it.
 
-### 2. The `merge-gate` label and branch protection for `main`
+### 2. Code owners, review and the merge gate for `main`
+
+`.github/CODEOWNERS` assigns `.github/`, `scripts/`, the package manifests, `Resources/` and `SECURITY.md` to `@AnywaySolutionsSro/maintainers`. **Replace that placeholder with the real team or user before going public.**
+
+These paths define the checks and the release pipeline. Without the code-owner rule below, a PR could change its own workflow and, for example, make `merge-gate` pass without running anything.
 
 Create the label:
 
@@ -51,7 +74,7 @@ gh label create merge-gate --repo AnywaySolutionsSro/mission-control \
   --color B60205 --description "Ready to merge: run the full check (coverage, bundle, e2e)"
 ```
 
-Open **Settings → Rules → Rulesets → New branch ruleset** and create a ruleset with:
+Create a ruleset under **Settings → Rules → Rulesets → New branch ruleset**:
 
 - **Name:** `main`
 - **Enforcement:** Active
@@ -60,30 +83,49 @@ Open **Settings → Rules → Rulesets → New branch ruleset** and create a rul
 - **Rules:**
   - Restrict deletions.
   - Block force pushes.
-  - Require a pull request before merging.
-  - Require status checks to pass, with "Require branches to be up to date before merging" ticked. Add the checks `merge-gate`, `build-and-test` and `lint`. Each check only appears in the picker after it has run once, so open a PR first if it's missing.
+  - Require a pull request before merging, with:
+    - **Required approvals:** 1 or more;
+    - **Dismiss stale pull request approvals when new commits are pushed:** on;
+    - **Require review from Code Owners:** on;
+    - **Require approval of the most recent reviewable push:** on.
+  - Require status checks to pass, with "Require branches to be up to date before merging" ticked.
+    - Add the checks `merge-gate`, `build-and-test` and `lint`.
+    - A check appears in the picker only after it has run once, so open a PR first if one is missing.
 
-Only people with triage access or higher can add labels, so only maintainers can start the merge gate. When a PR is reviewed and ready, add the label. Merge when `merge-gate` is green.
+How a PR gets merged:
 
-### 3. Protect release tags
+1. Review the PR, including every change under `.github/` and `scripts/`. These run on the hosted runner with the PR's own definitions.
+2. When the PR is ready, a maintainer adds the `merge-gate` label. Only people with triage access or higher can add labels.
+3. The gate runs again on every push while the label is on. Removing the label turns it red.
+4. Merge when `merge-gate` is green and the review is approved.
 
-Create a **tag ruleset** under **Settings → Rules → Rulesets → New tag ruleset** with:
+Without the label, the `merge-gate` job fails with "Add the 'merge-gate' label". This is deliberate: GitHub counts a skipped job as passing for a required check, so the gate never skips.
+
+### 3. Release tags
+
+Create a ruleset under **Settings → Rules → Rulesets → New tag ruleset**:
 
 - **Target:** `v*`
-- **Rules:** restrict creations, updates and deletions.
-- **Bypass list:** you (or a maintainers team), plus the **GitHub Actions** app, for creations only.
+- **Rules:** restrict updates and restrict deletions.
+- **Bypass list:** empty.
 
-This stops anyone else from pushing a release tag. `version-and-release.yml` creates tags with the workflow token, so it needs the GitHub Actions bypass. Only workflows that run in this repository with `contents: write` can use that token: `pull_request` runs from forks get a read-only token.
+Tag creation is left open on purpose. `version-and-release.yml` creates tags with the workflow's `GITHUB_TOKEN`, and a ruleset can't restrict tag creation without also bypassing it for every workflow.
+
+Creating a tag can't release anything by itself:
+
+- Only `release.yml` on `main`, dispatched by a writer or by the version workflow, can release.
+- The release refuses any commit that isn't on `main`.
+- You approve every release after reading the tag and commit in the summary.
 
 ### 4. The `release` environment
 
-Under **Settings → Environments → New environment**, create `release` and set:
+Create the environment under **Settings → Environments → New environment**, named `release`:
 
-- **Required reviewers:** you. Every release then waits for your approval before any secret is released to the job.
-- **Deployment branches and tags:** "Selected branches and tags", then add a **tag** rule `v*`.
-- **Environment secrets and variables:** add the ones in the tables below. Store them in the environment, never as repository secrets.
-
-The workflow also refuses a tag whose commit is not on `main`, and it runs only in `AnywaySolutionsSro/mission-control`.
+- **Required reviewers:** you (or the maintainers team). Every release waits for this approval before the `sign` job, and so any secret, starts.
+- **Prevent self-review:** on, if more than one maintainer can approve.
+- **Allow administrators to bypass configured protection rules:** **untick it.**
+- **Deployment branches and tags:** "Selected branches and tags", with the branch rule `main` and nothing else.
+- **Environment secrets:** add the ones in the table below. Store them in the environment, never as repository secrets.
 
 **Environment secrets:**
 
@@ -92,16 +134,17 @@ The workflow also refuses a tag whose commit is not on `main`, and it runs only 
 | `MC_DEVELOPER_ID_P12_BASE64` | Your Developer ID Application certificate and private key, exported as `.p12` and base64-encoded. |
 | `MC_DEVELOPER_ID_P12_PASSWORD` | The password you set when exporting the `.p12`. |
 | `MC_SIGN_IDENTITY` | The full identity name, e.g. `Developer ID Application: Anyway Solutions s.r.o. (ABCDE12345)`. |
-| `APPLE_ID` | The Apple ID email used for notarisation. |
-| `APPLE_TEAM_ID` | Your 10-character Team ID. The release fails if the bundle's signing team differs. |
-| `APPLE_APP_PASSWORD` | An app-specific password for that Apple ID. |
+| `APPLE_TEAM_ID` | Your 10-character Team ID. The release fails if any signature carries another team. |
+| `APPLE_API_KEY_P8_BASE64` | The App Store Connect API key (`AuthKey_XXXXXXXXXX.p8`), base64-encoded, used for notarisation. |
+| `APPLE_API_KEY_ID` | That key's Key ID. |
+| `APPLE_API_ISSUER_ID` | Your App Store Connect Issuer ID (a UUID). |
 | `SPARKLE_PRIVATE_ED_KEY` | The Sparkle EdDSA private key, as exported by `generate_keys -x`. |
 
-**Environment variable (not a secret):**
+**Repository variable** (not a secret, and not in the environment, because the secret-free `build` job also needs it):
 
 | Name | What it is |
 |---|---|
-| `MC_SPARKLE_PUBLIC_KEY` | The Sparkle public key (base64, 44 characters). `build-app.sh` embeds it as `SUPublicEDKey`, and `release.sh` checks that the update signature verifies against it. |
+| `MC_SPARKLE_PUBLIC_KEY` | The Sparkle public key (base64, 44 characters). `build-app.sh` embeds it as `SUPublicEDKey`, and the signature is checked against it twice: once in `sign`, and again in `publish`. |
 
 Set each secret from a file or a prompt, never as a command-line argument, so it never lands in your shell history:
 
@@ -112,42 +155,52 @@ gh secret set NAME --env release --repo AnywaySolutionsSro/mission-control < fil
 
 ### 5. Developer ID certificate
 
-1. Create the certificate:
-   - In Xcode, open **Settings → Accounts → (your team) → Manage Certificates → + → Developer ID Application**.
-   - Or use developer.apple.com → Certificates. The certificate and its private key land in your login Keychain.
+1. Create the certificate in either place. The certificate and its private key land in your login Keychain.
+   - In Xcode: **Settings → Accounts → (your team) → Manage Certificates → + → Developer ID Application**.
+   - On developer.apple.com: **Certificates**.
 2. Find the exact identity name for `MC_SIGN_IDENTITY`:
    ```sh
    security find-identity -v -p codesigning
    ```
-3. Export the certificate as `.p12`:
-   - Open **Keychain Access → login → My Certificates**.
-   - Expand "Developer ID Application: …" so the private key shows.
-   - Select the certificate and the key, then choose **File → Export Items…** and the `.p12` format.
-   - Set a strong password: it becomes `MC_DEVELOPER_ID_P12_PASSWORD`.
+3. Export the `.p12` from Keychain Access:
+   1. Open **login → My Certificates** and expand "Developer ID Application: …" so the private key shows.
+   2. Select the certificate and the key, then choose **File → Export Items…** with the `.p12` format.
+   3. Set a strong password: it becomes `MC_DEVELOPER_ID_P12_PASSWORD`.
 4. Store the certificate, then delete the export:
    ```sh
    base64 -i DeveloperID.p12 | gh secret set MC_DEVELOPER_ID_P12_BASE64 --env release --repo AnywaySolutionsSro/mission-control
    gh secret set MC_DEVELOPER_ID_P12_PASSWORD --env release --repo AnywaySolutionsSro/mission-control
    gh secret set MC_SIGN_IDENTITY --env release --repo AnywaySolutionsSro/mission-control
+   gh secret set APPLE_TEAM_ID --env release --repo AnywaySolutionsSro/mission-control
    rm DeveloperID.p12
    ```
 
-### 6. Notarisation credentials
+### 6. Notarisation: App Store Connect API key
 
-1. Create an app-specific password: go to <https://account.apple.com>, then **Sign-In and Security → App-Specific Passwords**.
-2. Look up your Team ID at developer.apple.com under **Membership details**.
-3. Store the secrets:
+1. Create the key:
+   1. In App Store Connect, open **Users and Access → Integrations → App Store Connect API → Team Keys**.
+   2. Generate a key with the **Developer** role.
+   3. Download `AuthKey_<KEYID>.p8`. You can download it only once.
+2. Note the Key ID and the Issuer ID shown on that page.
+3. Store the key, then delete the download:
    ```sh
-   gh secret set APPLE_ID --env release --repo AnywaySolutionsSro/mission-control
-   gh secret set APPLE_TEAM_ID --env release --repo AnywaySolutionsSro/mission-control
-   gh secret set APPLE_APP_PASSWORD --env release --repo AnywaySolutionsSro/mission-control
+   base64 -i AuthKey_XXXXXXXXXX.p8 | gh secret set APPLE_API_KEY_P8_BASE64 --env release --repo AnywaySolutionsSro/mission-control
+   gh secret set APPLE_API_KEY_ID --env release --repo AnywaySolutionsSro/mission-control
+   gh secret set APPLE_API_ISSUER_ID --env release --repo AnywaySolutionsSro/mission-control
+   rm AuthKey_XXXXXXXXXX.p8
    ```
 
-To release from your own Mac as well, store the same credentials once as a Keychain profile. `notarytool` asks for the password itself:
+The key is scoped to App Store Connect. Unlike an Apple ID and app-specific password, it can't sign into your Apple account, and you can revoke it on its own.
 
-```sh
-xcrun notarytool store-credentials mc-notary --apple-id you@example.com --team-id ABCDE12345
-```
+In CI the job writes the key to a 0600 file in `$RUNNER_TEMP` and deletes it in an `if: always()` step.
+
+To release from your own Mac, either:
+
+- point `MC_NOTARY_KEY_PATH`, `MC_NOTARY_KEY_ID` and `MC_NOTARY_ISSUER` at a 0600 copy of the key; or
+- store a Keychain profile once and set `MC_NOTARY_PROFILE=mc-notary`:
+  ```sh
+  xcrun notarytool store-credentials mc-notary --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer-uuid>
+  ```
 
 ### 7. Sparkle keys
 
@@ -164,10 +217,10 @@ tar -xJf Sparkle-2.10.1.tar.xz
    ```sh
    ./bin/generate_keys
    ```
-   The private key stays in your login Keychain. The command prints the public key (the value after `SUPublicEDKey`). Run `./bin/generate_keys -p` to print it again later.
-2. Store the public key as an environment variable:
+   The private key stays in your login Keychain. The command prints the public key, the value after `SUPublicEDKey`. Run `./bin/generate_keys -p` to print it again later.
+2. Store the public key as a repository variable:
    ```sh
-   gh variable set MC_SPARKLE_PUBLIC_KEY --env release --repo AnywaySolutionsSro/mission-control --body "<public key>"
+   gh variable set MC_SPARKLE_PUBLIC_KEY --repo AnywaySolutionsSro/mission-control --body "<public key>"
    ```
 3. Export the private key for the secret, store it, then delete the file:
    ```sh
@@ -175,7 +228,7 @@ tar -xJf Sparkle-2.10.1.tar.xz
    gh secret set SPARKLE_PRIVATE_ED_KEY --env release --repo AnywaySolutionsSro/mission-control < sparkle_private_key
    rm sparkle_private_key
    ```
-4. Back up the private key in your password manager. Every installed copy trusts only this key, so losing it means installed apps can no longer update themselves (see [key loss](#troubleshooting-and-key-loss)).
+4. Back up the private key in your password manager. Every installed copy trusts only this key (see [key loss](#troubleshooting-recovery-and-key-loss)).
 
 Use one key for Mission Control and never commit it. The public key is not secret: it ships inside every app.
 
@@ -183,28 +236,31 @@ Use one key for Mission Control and never commit it. The public key is not secre
 
 ### Versions
 
-Tags are `vMAJOR.MINOR.PATCH`, with MINOR and PATCH always two digits: `v1.00.00`, `v1.01.00`, `v1.00.01`.
+Tags are `vMAJOR.MINOR.PATCH`, with MINOR and PATCH always two digits, for example `v1.00.00`, `v1.01.00` or `v1.00.01`.
 
-- **MINOR** goes up for a feature release (`v1.00.00 → v1.01.00`, PATCH back to `00`).
-- **PATCH** goes up for a hotfix (`v1.01.00 → v1.01.01`).
-- **MAJOR** goes up for breaking changes (`v1.02.03 → v2.00.00`).
+- **MINOR** goes up for a feature release, and PATCH goes back to `00`: `v1.00.00 → v1.01.00`.
+- **PATCH** goes up for a hotfix: `v1.01.00 → v1.01.01`.
+- **MAJOR** goes up for breaking changes: `v1.02.03 → v2.00.00`.
 
-MINOR and PATCH stop at 99. Going past that fails loudly; release a `major/*` (or `features/*`) branch instead.
+Limits:
+
+- MAJOR starts at 1.
+- MINOR and PATCH stop at 99. Going past 99 fails loudly; release a `major/*` (or `features/*`) branch instead.
 
 The tag sets both versions in the app:
 
-| Tag | `CFBundleShortVersionString` (shown, `sparkle:shortVersionString`) | `CFBundleVersion` = MAJOR×10000 + MINOR×100 + PATCH (`sparkle:version`, what Sparkle compares) |
+| Tag | `CFBundleShortVersionString`: shown, and `sparkle:shortVersionString` | `CFBundleVersion` = MAJOR×10000 + MINOR×100 + PATCH: `sparkle:version`, the number Sparkle compares |
 |---|---|---|
 | `v1.00.00` | `1.00.00` | `10000` |
 | `v1.00.01` | `1.00.01` | `10001` |
 | `v1.01.00` | `1.01.00` | `10100` |
 | `v12.34.56` | `12.34.56` | `123456` |
 
-`scripts/release.sh version v1.01.00` prints both. `release.yml` refuses any tag that doesn't match `^v[0-9]+\.[0-9]{2}\.[0-9]{2}$`. `release.sh` is a little stricter: MAJOR has no leading zero and at most 4 digits.
+`scripts/release.sh version v1.01.00` prints both. It is the one place that validates a tag: MAJOR 1–9999 with no leading zero, then two-digit MINOR and PATCH. `scripts/release-selftest.sh` tests it, and CI runs the self-test.
 
 ### Automatic: the branch name decides
 
-When a PR is merged into `main`, `version-and-release.yml` reads the name of the merged branch:
+After a PR is merged into `main`, `version-and-release.yml` looks up the merged PR's branch name:
 
 | Merged branch | Effect | Example |
 |---|---|---|
@@ -216,62 +272,107 @@ When a PR is merged into `main`, `version-and-release.yml` reads the name of the
 Rules for the branch name:
 
 - `feature/` (singular) does **not** release; only `features/` does.
-- `<name>` must start with a letter or digit and may contain only letters, digits, `.`, `_`, `-` and `/`. Any other name (spaces, quotes, `$`, …) counts as "anything else".
-- The base is the highest existing `vMAJOR.MINOR.PATCH` tag. When there is none, the first release is `v1.00.00`, whichever of the release prefixes the branch has.
-- PRs from forks never release. Merge them through a maintainer branch, or tag by hand.
+- `<name>` must start with a letter or digit and contain only letters, digits, `.`, `_`, `-` and `/`. Any other name counts as "anything else".
+- The base is the highest existing `vMAJOR.MINOR.PATCH` tag. With no tag yet, the first release is `v1.00.00`, whichever release prefix the branch has.
+- Only PRs from branches of this repository release; fork PRs and direct pushes don't. Merge fork work through a maintainer branch, or tag by hand.
 
-When a release is due, the workflow:
+The workflow then:
 
-1. creates the annotated tag on the merge commit;
-2. starts **Actions → Release** on that tag.
+1. Creates the annotated tag on the merge commit. If two merges race for the same version, the loser computes the next version again and retries, up to 5 times.
+2. Starts **Actions → Release** on `main` with that tag.
 
-You then approve the `release` deployment, as in step 3 below.
+### Manual: tag and dispatch
 
-### Manual: push a tag
-
-Manual tags still work, for example for the first release or for a fork PR. Tag a commit that is on `main`, and push only that tag:
+Use this for a release that didn't come from a release branch. Tag a commit that is on `main`, push only that tag, then start the release on `main`:
 
 ```sh
 git switch main && git pull --ff-only
 git tag -a v1.00.00 -m "Mission Control 1.00.00" && git push origin v1.00.00
+gh workflow run release.yml --repo AnywaySolutionsSro/mission-control --ref main -f tag=v1.00.00
 ```
 
-Don't tag a version that the automatic path will also produce. Its tag creation fails if the tag already exists.
+Pushing a tag alone starts nothing. Don't tag by hand a version that the automatic path will produce.
 
 ### What the release does
 
-1. `release.yml` validates the tag, then checks that the tagged commit is on `main`.
-2. Before any secret is released, it waits for a reviewer to approve the `release` deployment.
-3. In **Actions → Release**, review and approve the deployment.
-4. The `build` job then:
-   - runs `check.sh`;
-   - imports the certificate into a temporary keychain;
-   - builds with `build-app.sh`;
-   - notarises and staples;
-   - zips, Sparkle-signs and writes `appcast.xml`;
-   - deletes the temporary keychain.
-5. The `publish` job, which has no secrets, creates the release as a draft, uploads three files, then publishes it:
-   - `MissionControl-1.00.00.zip`
-   - `appcast.xml`
-   - `SHA256SUMS`
+1. **`resolve`** validates the tag with `scripts/release.sh version`, resolves it to a commit, and checks that the commit is on `main`. The job summary shows:
+   - the tag;
+   - the commit SHA;
+   - the version and build;
+   - whether the commit is on `main`.
+
+   Open that summary first.
+2. **Approve** the `release` deployment only if the summary shows the tag and commit you expect. Until you approve, no secret is used.
+3. **`build`** (no secrets) checks out exactly that commit, then:
+   1. runs `scripts/check.sh`;
+   2. runs `scripts/build-app.sh` with an ad hoc signature;
+   3. uploads the bundle, zipped with `ditto`, as a one-day artifact.
+4. **`sign`** (secrets, no project code):
+   1. Imports the certificate into a temporary keychain and writes the API key to a 0600 file.
+   2. `scripts/sign-app.sh` re-signs inside out with hardened runtime and secure timestamps, in this order:
+      - Sparkle's XPC services;
+      - `Autoupdate`;
+      - `Updater.app`;
+      - `Sparkle.framework`;
+      - `mc-hook`;
+      - the main executable;
+      - the bundle.
+   3. `scripts/release.sh package` takes over:
+      - checks the Info.plist and every signature;
+      - notarises, staples and runs `spctl`;
+      - zips and Sparkle-signs;
+      - checks the signature against `SUPublicEDKey` with OpenSSL;
+      - writes `appcast.xml` and `SHA256SUMS`.
+   4. Deletes the keychain and key files.
+5. **`publish`** (write token, no secrets):
+   1. Re-verifies the files with `scripts/release.sh verify`: checksums, length, URL, and the Ed25519 signature against `MC_SPARKLE_PUBLIC_KEY`.
+   2. Creates a draft with three files, then publishes it:
+      - `MissionControl-1.00.00.zip`
+      - `appcast.xml`
+      - `SHA256SUMS`
+
+   The release is marked **latest** only if no higher version is already published, so an older version that finishes late never replaces a newer one.
 6. Installed apps find the update through `https://github.com/AnywaySolutionsSro/mission-control/releases/latest/download/appcast.xml` within a day, or right away from **Check for Updates…**.
+
+Releases are queued one at a time and never cancelled.
 
 ### From your own Mac
 
-Use this path when GitHub Actions is unavailable. It runs the same scripts. Your Developer ID certificate, the `mc-notary` profile and the Sparkle private key must all be in your login Keychain. The tag must already be pushed for the publish step.
+Use this when GitHub Actions is unavailable. It runs the same scripts. You need:
+
+- your Developer ID certificate in your login Keychain;
+- the Sparkle private key in your login Keychain;
+- notary credentials, as in step 6;
+- the tag already pushed, for the publish step.
 
 ```sh
 eval "$(scripts/release.sh version v1.00.00)"; export MC_VERSION MC_BUILD
-export MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)"
 export MC_SPARKLE_PUBLIC_KEY="<public key>" APPLE_TEAM_ID=ABCDE12345 MC_NOTARY_PROFILE=mc-notary
-scripts/build-app.sh
-scripts/release.sh package          # signs with the Sparkle key in your login Keychain
-scripts/release.sh publish v1.00.00   # needs gh logged in with write access
+MC_SIGN_IDENTITY="-" scripts/build-app.sh
+MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/Mission Control.app"
+scripts/release.sh package                  # Sparkle-signs with the key in your login Keychain
+MC_SPARKLE_PUBLIC_KEY="<public key>" scripts/release.sh verify
+scripts/release.sh publish v1.00.00         # needs gh logged in with write access
 ```
 
 ### Dry run (no Apple, no GitHub)
 
-`MC_DRY_RUN=1 scripts/release.sh package` works on an ad hoc bundle. It skips notarisation, stapling and the Developer ID checks, but runs everything else: the zip, the Sparkle signature with its independent check against the app's `SUPublicEDKey`, the appcast and the checksums.
+The dry run works on an ad hoc bundle:
+
+```sh
+MC_DRY_RUN=1 MC_SIGN_IDENTITY=- scripts/sign-app.sh "build/Mission Control.app"
+MC_DRY_RUN=1 scripts/release.sh package
+```
+
+It skips the Developer ID checks, notarisation and stapling. Everything else runs:
+
+- the inside-out re-sign;
+- the zip;
+- the Sparkle signature and its OpenSSL check against `SUPublicEDKey`;
+- the appcast;
+- the checksums.
+
+Two guards keep dry-run output from shipping:
 
 - It leaves a `.dry-run` marker in `build/release/`, and `release.sh publish` refuses to publish that output.
 - `MC_DRY_RUN=1` is refused on CI.
@@ -284,11 +385,13 @@ tail -c 32 "$tmp/k.der" | base64 > "$tmp/private"                               
 openssl pkey -inform DER -in "$tmp/k.der" -pubout -outform DER | tail -c 32 | base64     # the public key
 ```
 
-Build a bundle with that public key as `MC_SPARKLE_PUBLIC_KEY`, then run:
+Build a bundle with that public key as `MC_SPARKLE_PUBLIC_KEY`, re-sign it as above, then run:
 
 ```sh
 SPARKLE_PRIVATE_ED_KEY="$(cat "$tmp/private")" MC_DRY_RUN=1 scripts/release.sh package
 ```
+
+The Ed25519 check needs OpenSSL 3 or newer. macOS's `/usr/bin/openssl` is LibreSSL, so use Homebrew's `openssl`, or set `MC_OPENSSL`.
 
 ## First install on each Mac
 
@@ -305,10 +408,48 @@ After this first install, every later version arrives through the app's own upda
 
 Updates are checked once a day. **Mission Control → Check for Updates…** checks right away. Installing an update restarts the app. On the Studio, pending decisions survive the restart.
 
-## Troubleshooting and key loss
+## Troubleshooting, recovery and key loss
 
-- **Notarisation rejected:** `release.sh` prints the notary log. The usual causes are a binary missing the hardened runtime or the timestamp, or an unsigned nested binary in Sparkle.framework. Both are handled by `build-app.sh`.
+### Re-running
+
+Every step can be re-run safely:
+
+- **`version-and-release.yml`:**
+  - If the merge commit already has a release tag, the re-run reuses it instead of creating another, then dispatches the release again.
+  - If the tag was created but the dispatch failed, re-run the job, or start the release by hand: `gh workflow run release.yml --ref main -f tag=vX.YY.ZZ`.
+- **`release.yml`:**
+  - **Re-run failed jobs:** this reuses the earlier jobs' artifacts. The unsigned bundle is kept for 1 day and the release files for 7.
+  - **Run it again from scratch:** use the same `gh workflow run` command.
+  - **`publish`** finds an existing draft and resumes it, uploading the files again and publishing. If the release is already published with the same `SHA256SUMS`, publish does nothing. If it was published with *different* files, it stops: never replace a published release, release a new version instead.
+- **A broken release:**
+  1. Delete the draft, or mark the bad release as not latest.
+  2. Fix the problem on `main` through a `hotfix/*` or `bug/*` branch, which releases the next PATCH version.
+
+  Never move or reuse a tag. The tag ruleset and immutable releases also prevent it.
+
+### Errors
+
+- **Notarisation rejected:** `release.sh` prints the notary log. Usual causes:
+  - code signed without the hardened runtime or the timestamp, or unsigned nested code. `sign-app.sh` signs everything inside out and checks each item.
+  - a file in the bundle that isn't code but sits where code is expected.
 - **"the update signature does not match the app's SUPublicEDKey":** the `SPARKLE_PRIVATE_ED_KEY` secret and the `MC_SPARKLE_PUBLIC_KEY` variable are not a pair. Fix them before releasing: installed apps would refuse this update.
-- **"is not on main":** tag a commit that is on `main`.
-- **Sparkle private key lost or leaked:** follow Sparkle's key rotation guidance (<https://sparkle-project.org/documentation/>). Rotating needs one release that installed apps still trust and that carries the new public key. If the key leaked, the Developer ID signature still stops a forged update, so revoke nothing in a hurry. Do rotate it promptly.
-- **Developer ID certificate leaked:** revoke it at developer.apple.com, create a new one and replace the `MC_DEVELOPER_ID_P12_*` and `MC_SIGN_IDENTITY` secrets.
+- **"… is not on main":** the tag points at a commit that never reached `main`. Delete that tag and tag a commit on `main`.
+- **"tag … does not exist":** push the tag before dispatching.
+- **Out-of-order releases:** when an older version is published after a newer one, it isn't marked latest. The appcast that installed apps read stays the newer one's.
+
+### Key loss and leaks
+
+- **Sparkle private key leaked:**
+  1. Rotate it promptly. A leaked key alone can't forge an update, because each update also needs the Developer ID signature, but don't rely on one remaining check.
+  2. Generate a new key pair.
+  3. Release a version signed with the **old** key whose `SUPublicEDKey` is the **new** public key. See Sparkle's key rotation guidance at <https://sparkle-project.org/documentation/>.
+  4. Switch `SPARKLE_PRIVATE_ED_KEY` and `MC_SPARKLE_PUBLIC_KEY` to the new pair for every later release.
+- **Sparkle private key lost:** read the same Sparkle guidance on whether, and how, installed copies can accept a new key. If they can't, ask users to reinstall from the Releases page.
+- **Developer ID certificate leaked:**
+  1. Revoke it at developer.apple.com.
+  2. Create a new one.
+  3. Replace the `MC_DEVELOPER_ID_P12_*` and `MC_SIGN_IDENTITY` secrets.
+- **App Store Connect API key leaked:**
+  1. Revoke it in App Store Connect.
+  2. Create a new one.
+  3. Replace the three `APPLE_API_*` secrets.
