@@ -23,6 +23,7 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 public final class HostRuntime {
     public let paths: HostPaths
     private let hookBinary: URL?
+    private let tmuxServer: String
     private let home: String
     private let runner: any ProcessRunning
     private let http: any HTTPPosting
@@ -30,10 +31,12 @@ public final class HostRuntime {
     private let log: @Sendable (String) -> Void
     private var servers: (control: ControlServer, hooks: HookIntake)?
 
-    /// `hookBinary` nil means mc-hook was not found: `start()` then refuses.
+    /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
+    /// is the app's own server except in headless e2e runs.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
+        tmuxServer: String = TerminalCommand.tmuxServer,
         home: String = NSHomeDirectory(),
         runner: any ProcessRunning = SystemProcessRunner(),
         http: any HTTPPosting = URLSessionPoster(),
@@ -42,6 +45,7 @@ public final class HostRuntime {
     ) {
         self.paths = paths
         self.hookBinary = hookBinary
+        self.tmuxServer = tmuxServer
         self.home = home
         self.runner = runner
         self.http = http
@@ -95,7 +99,7 @@ public final class HostRuntime {
         return HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
-            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath)),
+            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
             notifier: notifier,
             paths: paths,
             config: config,

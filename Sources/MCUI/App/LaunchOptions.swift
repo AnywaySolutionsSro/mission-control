@@ -2,41 +2,80 @@ import Foundation
 import MCHost
 
 public enum LaunchOptionsError: Error, Equatable, Sendable {
-    /// `MC_HOST_ROOT` is empty, relative or contains NUL.
+    /// `MC_HOST_ROOT` (read only with `--host-only`) is empty, relative or contains NUL.
     case invalidHostRoot
+    /// `MC_TMUX_SERVER` (read only with `--host-only`) is not a safe tmux server name.
+    case invalidTmuxServer
+
+    /// Safe to show; names the variable to fix.
+    public var message: String {
+        switch self {
+        case .invalidHostRoot:
+            "\(LaunchOptions.hostRootVariable) must be an absolute path"
+        case .invalidTmuxServer:
+            "\(LaunchOptions.tmuxServerVariable) must be 1 to 64 of A-Z, a-z, 0-9, _ and -, not starting with -"
+        }
+    }
 }
 
 /// How the app was launched. `--host-only` runs the host headless (no window), for tests
-/// and e2e; `MC_HOST_ROOT` moves the host's directory (temporary roots in tests).
+/// and e2e. With `--host-only` only, `MC_HOST_ROOT` moves the host's directory (temporary
+/// roots in tests) and `MC_TMUX_SERVER` names a private tmux server instead of the app's own.
 public struct LaunchOptions: Equatable, Sendable {
     public static let hostOnlyFlag = "--host-only"
     public static let hostRootVariable = "MC_HOST_ROOT"
+    public static let tmuxServerVariable = "MC_TMUX_SERVER"
+    /// Variables honoured only with `--host-only`, in the order they are reported.
+    public static let testOnlyVariables = [hostRootVariable, tmuxServerVariable]
+    static let maxTmuxServerBytes = 64
 
     public let hostOnly: Bool
     public let hostRoot: URL?
+    /// nil means the app's own tmux server.
+    public let tmuxServer: String?
     /// Test-only variables that were set but ignored because this is not `--host-only`.
     public let ignoredVariables: [String]
 
-    public init(hostOnly: Bool, hostRoot: URL?, ignoredVariables: [String] = []) {
+    public init(hostOnly: Bool, hostRoot: URL?, tmuxServer: String? = nil, ignoredVariables: [String] = []) {
         self.hostOnly = hostOnly
         self.hostRoot = hostRoot
+        self.tmuxServer = tmuxServer
         self.ignoredVariables = ignoredVariables
     }
 
     /// `arguments[0]` is the program. Other unknown arguments (such as AppKit's
-    /// `-NSDocumentRevisionsDebugMode YES`) are ignored. `MC_HOST_ROOT` is test-only: it is
-    /// honoured (and validated) only with `--host-only`, and otherwise listed in
-    /// `ignoredVariables`, so the windowed app always uses the standard folder.
+    /// `-NSDocumentRevisionsDebugMode YES`) are ignored. `MC_HOST_ROOT` and `MC_TMUX_SERVER`
+    /// are test-only: they are honoured (and validated) only with `--host-only`, and otherwise
+    /// listed in `ignoredVariables` without being validated, so the windowed app always uses
+    /// the standard folder and its own tmux server.
     public static func parse(arguments: [String], environment: [String: String]) throws(LaunchOptionsError) -> LaunchOptions {
         let hostOnly = arguments.dropFirst().contains(hostOnlyFlag)
-        guard let raw = environment[hostRootVariable] else {
-            return LaunchOptions(hostOnly: hostOnly, hostRoot: nil)
-        }
         guard hostOnly else {
-            return LaunchOptions(hostOnly: false, hostRoot: nil, ignoredVariables: [hostRootVariable])
+            let ignored = testOnlyVariables.filter { environment[$0] != nil }
+            return LaunchOptions(hostOnly: false, hostRoot: nil, ignoredVariables: ignored)
         }
-        guard raw.hasPrefix("/"), !raw.utf8.contains(0) else { throw .invalidHostRoot }
-        return LaunchOptions(hostOnly: true, hostRoot: URL(fileURLWithPath: raw).standardizedFileURL)
+        var root: URL?
+        if let raw = environment[hostRootVariable] {
+            guard raw.hasPrefix("/"), !raw.utf8.contains(0) else { throw .invalidHostRoot }
+            root = URL(fileURLWithPath: raw).standardizedFileURL
+        }
+        var server: String?
+        if let raw = environment[tmuxServerVariable] {
+            guard isSafeTmuxServer(raw) else { throw .invalidTmuxServer }
+            server = raw
+        }
+        return LaunchOptions(hostOnly: true, hostRoot: root, tmuxServer: server)
+    }
+
+    /// `[A-Za-z0-9_-]{1,64}`, not starting with `-` (it names a socket file and a `-L` argument).
+    private static func isSafeTmuxServer(_ name: String) -> Bool {
+        guard (1...maxTmuxServerBytes).contains(name.utf8.count), !name.hasPrefix("-") else { return false }
+        return name.utf8.allSatisfy { byte in
+            (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+                || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+                || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+                || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
+        }
     }
 
     public static func current() throws(LaunchOptionsError) -> LaunchOptions {

@@ -175,8 +175,12 @@ public final class AppShell {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.prepareForTermination() }
         }
-        guard case .success(let options) = environment.options else {
-            phase = .failed("\(LaunchOptions.hostRootVariable) must be an absolute path.")
+        let options: LaunchOptions
+        switch environment.options {
+        case .success(let parsed):
+            options = parsed
+        case .failure(let error):
+            phase = .failed("\(error.message).")
             return
         }
         if !options.ignoredVariables.isEmpty {

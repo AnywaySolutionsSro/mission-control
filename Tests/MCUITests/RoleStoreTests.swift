@@ -136,6 +136,72 @@ struct LaunchOptionsTests {
         }
     }
 
+    @Test func hostOnlyHonoursATmuxServerName() throws {
+        let options = try LaunchOptions.parse(
+            arguments: ["mc", "--host-only"], environment: ["MC_TMUX_SERVER": "mc-e2e_42"]
+        )
+        #expect(options.tmuxServer == "mc-e2e_42")
+        #expect(options == LaunchOptions(hostOnly: true, hostRoot: nil, tmuxServer: "mc-e2e_42"))
+    }
+
+    @Test func theWindowedAppIgnoresTheTmuxServerName() throws {
+        let options = try LaunchOptions.parse(arguments: ["mc"], environment: ["MC_TMUX_SERVER": "bad name!"])
+        #expect(options.tmuxServer == nil)
+        #expect(options.ignoredVariables == ["MC_TMUX_SERVER"])
+        #expect(try LaunchOptions.parse(arguments: ["mc", "--host-only"], environment: [:]).tmuxServer == nil)
+    }
+
+    @Test(arguments: ["", "-leading-dash", "has space", "dot.name", "colon:name", String(repeating: "a", count: 65)])
+    func rejectsAnUnsafeTmuxServerName(_ name: String) {
+        #expect(throws: LaunchOptionsError.invalidTmuxServer) {
+            try LaunchOptions.parse(arguments: ["mc", "--host-only"], environment: ["MC_TMUX_SERVER": name])
+        }
+    }
+
+    /// Every combination of the two test-only variables (unset, valid, invalid) in both modes.
+    @Test(arguments: [nil, "/tmp/mc-root", "relative"] as [String?], [nil, "mc-e2e", "bad name!"] as [String?])
+    func theTestOnlyVariableMatrix(root: String?, server: String?) throws {
+        var environment: [String: String] = [:]
+        environment["MC_HOST_ROOT"] = root
+        environment["MC_TMUX_SERVER"] = server
+
+        // The windowed app never validates nor honours them; it reports which were set.
+        let windowed = try LaunchOptions.parse(arguments: ["mc"], environment: environment)
+        let expected = [root.map { _ in "MC_HOST_ROOT" }, server.map { _ in "MC_TMUX_SERVER" }].compactMap { $0 }
+        #expect(windowed == LaunchOptions(hostOnly: false, hostRoot: nil, tmuxServer: nil, ignoredVariables: expected))
+        #expect(windowed.paths == .standard())
+
+        let arguments = ["mc", "--host-only"]
+        if root == "relative" {
+            #expect(throws: LaunchOptionsError.invalidHostRoot) {
+                try LaunchOptions.parse(arguments: arguments, environment: environment)
+            }
+        } else if server == "bad name!" {
+            #expect(throws: LaunchOptionsError.invalidTmuxServer) {
+                try LaunchOptions.parse(arguments: arguments, environment: environment)
+            }
+        } else {
+            let options = try LaunchOptions.parse(arguments: arguments, environment: environment)
+            #expect(options == LaunchOptions(
+                hostOnly: true, hostRoot: root.map { URL(fileURLWithPath: $0) }, tmuxServer: server, ignoredVariables: []
+            ))
+        }
+    }
+
+    @Test func theWindowedAppListsBothIgnoredVariablesInOrder() throws {
+        let options = try LaunchOptions.parse(
+            arguments: ["mc"], environment: ["MC_TMUX_SERVER": "-x", "MC_HOST_ROOT": "\u{0}"]
+        )
+        #expect(options.ignoredVariables == ["MC_HOST_ROOT", "MC_TMUX_SERVER"])
+        #expect(options.hostRoot == nil && options.tmuxServer == nil)
+    }
+
+    @Test func errorsExplainThemselves() {
+        #expect(LaunchOptionsError.invalidHostRoot.message == "MC_HOST_ROOT must be an absolute path")
+        #expect(LaunchOptionsError.invalidTmuxServer.message
+            == "MC_TMUX_SERVER must be 1 to 64 of A-Z, a-z, 0-9, _ and -, not starting with -")
+    }
+
     @Test func currentReadsThisProcess() throws {
         let options = try LaunchOptions.current()
         #expect(!options.hostOnly)
