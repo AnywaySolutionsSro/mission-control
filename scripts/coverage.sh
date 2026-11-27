@@ -57,7 +57,8 @@ fi
 # test target. Bundles are taken from Tests/ so stale bundles are never read.
 bundle_binary() {
     local bundle="$1"
-    local binary="$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"
+    local binary
+    binary="$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"
     if [[ ! -f "$binary" ]]; then
         echo "coverage: test binary not found at $binary" >&2
         exit 1
