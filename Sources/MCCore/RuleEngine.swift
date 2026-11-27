@@ -61,10 +61,13 @@ public struct RuleEngine: Sendable {
     private func evaluateEdit(path: String?, projectRoot: URL) -> RuleOutcome {
         guard projectRoot.isFileURL, let path,
               let root = PathResolver.resolve(projectRoot.path(percentEncoded: false)),
-              let target = PathResolver.resolve(path) else {
+              let target = PathResolver.resolve(path),
+              let rootID = FileID(ArraySlice(root)) else {
             return .escalate(reason: Self.invalidEditPath)
         }
+        // Both the path bytes and a directory's identity must agree, so any mismatch escalates.
         let inside = target.count > root.count && zip(root, target).allSatisfy { Array($0.utf8) == Array($1.utf8) }
+            && FileID.ancestors(of: target).contains(rootID)
         guard inside else { return .escalate(reason: Self.editOutside) }
         guard !ControlFiles.contains(target.dropFirst(root.count)) else { return .escalate(reason: Self.editControlFile) }
         return .allow(rule: Self.editRule)
@@ -90,15 +93,18 @@ public struct RuleEngine: Sendable {
         }
     }
 
-    /// A gitfile (`gitdir: <path>`) counts only when its repository lies outside the
-    /// project: inside it, outside `.git`, its config would be editable without asking.
+    /// A gitfile (`gitdir: <path>`) counts only when its repository is an existing
+    /// directory outside the project: inside it, outside `.git`, its config would be
+    /// editable without asking. "Inside" is decided by file identity, not path bytes,
+    /// because APFS paths differ in case, normalization and firmlink prefix.
     private static func gitfilePointsOutside(_ gitfile: String, root: [String]) -> Bool {
         guard let data = FileManager.default.contents(atPath: gitfile),
-              let target = gitfileTarget(Array(data)) else { return false }
+              let target = gitfileTarget(Array(data)),
+              let rootID = FileID(ArraySlice(root)) else { return false }
         let absolute = target.hasPrefix("/") ? target : "/" + (root + [target]).joined(separator: "/")
-        guard let resolved = PathResolver.resolve(absolute) else { return false }
-        let inside = resolved.count >= root.count && zip(root, resolved).allSatisfy { Array($0.utf8) == Array($1.utf8) }
-        return !inside
+        guard let resolved = PathResolver.resolve(absolute), FileID(ArraySlice(resolved))?.isDirectory == true else { return false }
+        let ancestors = FileID.ancestors(of: resolved)
+        return !ancestors.contains(nil) && !ancestors.contains(rootID)
     }
 
     private static let gitfilePrefix = Array("gitdir: ".utf8)
@@ -200,6 +206,33 @@ enum ControlFiles {
         let folded = components.map(CommandNormalizer.fold)
         let inWorkflows = zip(folded, folded.dropFirst()).contains { $0 == ".github" && $1 == "workflows" }
         return folded.contains(where: directories.contains) || inWorkflows || folded.suffix(1).contains(where: files.contains)
+    }
+}
+
+/// A file's identity: two paths name the same file exactly when these are equal.
+struct FileID: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let isDirectory: Bool
+
+    /// The identity of the resolved path `components`, or `nil` when it cannot be stat'ed.
+    init?(_ components: ArraySlice<String>) {
+        var info = stat()
+        guard stat("/" + components.joined(separator: "/"), &info) == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        isDirectory = info.st_mode & S_IFMT == S_IFDIR
+    }
+
+    /// Identity is the device and inode only.
+    static func == (lhs: FileID, rhs: FileID) -> Bool {
+        lhs.device == rhs.device && lhs.inode == rhs.inode
+    }
+
+    /// The identities of `components` and each of its ancestors up to `/`; `nil`
+    /// where one cannot be stat'ed (for example a file that does not exist yet).
+    static func ancestors(of components: [String]) -> [FileID?] {
+        (0...components.count).reversed().map { FileID(components.prefix($0)) }
     }
 }
 

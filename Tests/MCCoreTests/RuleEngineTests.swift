@@ -456,6 +456,7 @@ private struct Sandbox {
             try Data(contents.utf8).write(to: gitfile)
             #expect(run("git status", root: box.project, cwd: box.project) == outcome, sourceLocation: sourceLocation)
         }
+        try FileManager.default.createDirectory(at: box.outside.appendingPathComponent("repo.git"), withIntermediateDirectories: true)
         try expect("gitdir: \(box.outside.path)/repo.git\n", .allow(rule: "git status"))
         try expect("gitdir: ../outside/repo.git", .allow(rule: "git status"))
         try expect("gitdir: sub/repo\n", .undecided)
@@ -466,6 +467,9 @@ private struct Sandbox {
         try expect("", .undecided)
         try box.link("escape", to: box.outside.path)
         try expect("gitdir: escape/repo.git\n", .allow(rule: "git status"))
+        try expect("gitdir: \(box.outside.path)/missing.git\n", .undecided)
+        try Data("x".utf8).write(to: box.outside.appendingPathComponent("plain-file"))
+        try expect("gitdir: \(box.outside.path)/plain-file\n", .undecided)
         try box.link("inward", to: box.project.path + "/src")
         try expect("gitdir: \(box.outside.path)/../project/src\n", .undecided)
         try expect("gitdir: inward\n", .undecided)
@@ -511,14 +515,16 @@ private struct Sandbox {
         try expect("gitdir: \r\n", .undecided)
         try expect("gitdir: ", .undecided)
         try expect([0x67, 0x69, 0x74, 0x64, 0x69, 0x72, 0x3A, 0x20, 0x2E, 0x2E, 0xC3, 0x0A], .undecided)
+        try FileManager.default.createDirectory(at: box.outside.appendingPathComponent("repo.git"), withIntermediateDirectories: true)
         try expect("gitdir: \(box.outside.path)/repo.git\n", allowed)
+        try FileManager.default.createDirectory(at: box.outside.appendingPathComponent("x_y-z~1/.git"), withIntermediateDirectories: true)
         try expect("gitdir: ../outside/x_y-z~1/.git\n", allowed)
     }
 
     @Test func acceptsAGitfileButNotASymlinkedGitDirectory() throws {
         let box = try Sandbox()
         defer { box.remove() }
-        try Data("gitdir: /elsewhere\n".utf8).write(to: box.project.appendingPathComponent(".git"))
+        try Data("gitdir: \(box.outside.path)\n".utf8).write(to: box.project.appendingPathComponent(".git"))
         #expect(run("git status", root: box.project, cwd: box.project) == .allow(rule: "git status"))
         try FileManager.default.removeItem(at: box.project.appendingPathComponent(".git"))
         try box.link(".git", to: box.outside.path)
@@ -535,5 +541,101 @@ private struct Sandbox {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
         #expect(run("git status", root: box.project, cwd: locked.appendingPathComponent("sub")) == .undecided)
         #expect(run("git status", root: locked.appendingPathComponent("sub"), cwd: box.project) == .undecided)
+    }
+}
+
+/// Round 5: APFS is case- and normalization-insensitive and has firmlinks, so
+/// "inside the project" is decided by file identity (st_dev, st_ino), not path bytes.
+@Suite struct RuleEngineFileIdentityTests {
+    private let allowed = RuleOutcome.allow(rule: "git status")
+
+    private func status(root: URL) -> RuleOutcome {
+        RuleEngine().evaluate(toolName: "Bash", toolInput: .object(["command": .string("git status")]), projectRoot: root, cwd: root)
+    }
+
+    private func writeGitfile(_ target: String, in root: URL) throws {
+        try Data("gitdir: \(target)\n".utf8).write(to: root.appendingPathComponent(".git"))
+    }
+
+    private func realPath(_ url: URL) throws -> String {
+        let resolved = try #require(realpath(url.path, nil))
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    @Test func caseVariantsOfTheProjectAreInside() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent("inner"), withIntermediateDirectories: true)
+        for target in ["../PROJECT/inner", "../Project/inner", "../project/INNER", box.project.path.uppercased() + "/INNER"] {
+            try writeGitfile(target, in: box.project)
+            #expect(status(root: box.project) == .undecided, "\(target)")
+        }
+        try writeGitfile("../project/inner", in: box.project)
+        #expect(status(root: box.project) == .undecided)
+    }
+
+    @Test func privateAndFirmlinkPrefixesOfTheProjectAreInside() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent("inner"), withIntermediateDirectories: true)
+        let real = try realPath(box.project)
+        for target in [real.uppercased() + "/inner", "/System/Volumes/Data" + real + "/inner"] {
+            try #require(FileManager.default.fileExists(atPath: target))
+            try writeGitfile(target, in: box.project)
+            #expect(status(root: box.project) == .undecided, "\(target)")
+        }
+    }
+
+    @Test func normalizationVariantOfTheProjectIsInside() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("mccore-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let basePath = try { () throws -> String in
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            return try realPath(base)
+        }()
+        let nfd = basePath + "/proje\u{0301}ct"
+        let nfc = basePath + "/proj\u{00E9}ct"
+        #expect(mkdir(nfd, 0o755) == 0)
+        #expect(mkdir(nfd + "/inner", 0o755) == 0)
+        #expect(symlink(nfc + "/inner", nfd + "/link") == 0)
+        let root = URL(fileURLWithPath: nfd)
+        try #require(Array(root.path(percentEncoded: false).utf8).starts(with: Array(nfd.utf8)))
+        try writeGitfile("link", in: root)
+        #expect(status(root: root) == .undecided)
+    }
+
+    @Test func realWorktreeWithAnOutsideGitdirIsARepository() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let main = box.outside.appendingPathComponent("main")
+        let worktree = box.base.appendingPathComponent("wt")
+        try FileManager.default.createDirectory(at: main, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: main)
+        try git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], in: main)
+        try git(["worktree", "add", "-q", worktree.path], in: main)
+        #expect(status(root: worktree) == allowed)
+    }
+
+    @Test func editsAreInsideOnlyByBytesAndIdentity() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(box.path("src/main.swift")) == .allow(rule: "edit-in-project"))
+        #expect(box.edit(box.path("new/file.swift")) == .allow(rule: "edit-in-project"))
+        #expect(box.edit(box.base.path + "/OUTSIDE/x") == .escalate(reason: "edit outside project"))
+        #expect(box.edit(box.base.path + "/Outside/../OUTSIDE/x") == .escalate(reason: "edit outside project"))
+        #expect(box.edit(box.base.path + "/PROJECT/src/main.swift") == .escalate(reason: "edit outside project"))
+        let missingRoot = box.base.appendingPathComponent("missing")
+        #expect(box.edit(missingRoot.path + "/x", root: missingRoot) == .escalate(reason: "invalid edit path"))
+    }
+
+    private func git(_ arguments: [String], in directory: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
     }
 }
