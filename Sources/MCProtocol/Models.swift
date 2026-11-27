@@ -4,6 +4,11 @@ public enum SessionStatus: String, Codable, Sendable {
     case working, waitingOnMe, idle, done, errored
 }
 
+/// The coding agent running in a session.
+public enum AgentKind: String, Codable, Sendable, CaseIterable {
+    case claude, codex
+}
+
 public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let id: String
     public let name: String
@@ -11,6 +16,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let status: SessionStatus
     public let lastActivity: Date
     public let task: String?
+    public let agent: AgentKind
 
     public init(
         id: String,
@@ -18,7 +24,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         projectPath: String,
         status: SessionStatus,
         lastActivity: Date,
-        task: String?
+        task: String?,
+        agent: AgentKind = .claude
     ) {
         self.id = id
         self.name = name
@@ -26,6 +33,24 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.status = status
         self.lastActivity = lastActivity
         self.task = task
+        self.agent = agent
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, projectPath, status, lastActivity, task, agent
+    }
+
+    /// A peer that predates `agent` omits it; its sessions are Claude's. An unknown agent
+    /// is rejected like any other invalid value.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        projectPath = try container.decode(String.self, forKey: .projectPath)
+        status = try container.decode(SessionStatus.self, forKey: .status)
+        lastActivity = try container.decode(Date.self, forKey: .lastActivity)
+        task = try container.decodeIfPresent(String.self, forKey: .task)
+        agent = try container.decodeIfPresent(AgentKind.self, forKey: .agent) ?? .claude
     }
 }
 

@@ -1,3 +1,4 @@
+import MCProtocol
 import SwiftUI
 
 /// The floating Liquid Glass sidebar: areas, projects and the host connection.
@@ -28,6 +29,9 @@ struct Sidebar: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.sidebarProjects) { project in
                         ProjectRow(project: project)
+                        ForEach(project.sessions) { row in
+                            SidebarSessionRow(model: model, row: row, isSelected: isSelected(row))
+                        }
                     }
                 }
             }
@@ -50,6 +54,10 @@ struct Sidebar: View {
         }
         .foregroundStyle(Palette.textPrimary)
         .padding(.horizontal, Metrics.md)
+    }
+
+    private func isSelected(_ row: SessionRowModel) -> Bool {
+        model.selection.area == .sessions && model.selection.sessionId == row.id
     }
 
     private func count(for area: AppArea) -> Int {
@@ -130,5 +138,52 @@ struct ProjectRow: View {
         }
         .padding(.horizontal, Metrics.md)
         .frame(height: 28)
+    }
+}
+
+/// A session under its project: status dot, name and agent. Opens it in the Sessions area.
+struct SidebarSessionRow: View {
+    let model: AppModel
+    let row: SessionRowModel
+    let isSelected: Bool
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Metrics.sm) {
+                Circle()
+                    .fill(Self.dotColor(for: row.status))
+                    .frame(width: 5, height: 5)
+                Text(verbatim: row.shortName)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: Metrics.xs)
+                AgentBadge(agent: row.agent)
+            }
+            .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)
+            .padding(.trailing, Metrics.sm)
+            .frame(height: 26)
+            .background(
+                isSelected ? Palette.neutralSoft : .clear,
+                in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Amber only while it waits on you; errors in muted red.
+    static func dotColor(for status: SessionStatus) -> Color {
+        switch status {
+        case .waitingOnMe: Palette.signal
+        case .errored: Palette.danger
+        case .working: Palette.textSecondary
+        case .idle, .done: Palette.textTertiary.opacity(0.5)
+        }
+    }
+
+    func open() {
+        model.openLiveView(sessionId: row.id)
     }
 }

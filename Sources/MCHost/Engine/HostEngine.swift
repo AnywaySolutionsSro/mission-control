@@ -326,7 +326,8 @@ public actor HostEngine {
         let name = SessionNaming.name(project: project.name, id: id)
         let session = SessionInfo(
             id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
-            task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) }
+            task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
+            agent: .claude
         )
         do {
             let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
@@ -435,7 +436,7 @@ public actor HostEngine {
         guard session.status != status else { return }
         let updated = SessionInfo(
             id: session.id, name: session.name, projectPath: session.projectPath, status: status,
-            lastActivity: clock(), task: session.task
+            lastActivity: clock(), task: session.task, agent: session.agent
         )
         try store.upsert(updated)
         try emit(.sessionUpdated(updated))

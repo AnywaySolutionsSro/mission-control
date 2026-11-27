@@ -1,0 +1,125 @@
+import Foundation
+import MCCore
+import MCHost
+
+public enum HostRuntimeError: Error, Equatable, Sendable {
+    /// `mc-hook` is not next to the app's executable, so sessions could not report back.
+    case hookMissing
+    /// Starting failed; the message is safe to show.
+    case failed(String)
+
+    public var message: String {
+        switch self {
+        case .hookMissing: "mc-hook is missing next to the app."
+        case .failed(let message): message
+        }
+    }
+}
+
+/// The host inside the app (roles `host` and `both`): the engine, its control socket for
+/// the UI (and the laptop, through ssh) and its hook socket for `mc-hook`. Only Unix
+/// sockets in the 0700 host folder; nothing listens on TCP.
+@MainActor
+public final class HostRuntime {
+    public let paths: HostPaths
+    private let hookBinary: URL?
+    private let home: String
+    private let runner: any ProcessRunning
+    private let http: any HTTPPosting
+    private let loginItem: LoginItem?
+    private let log: @Sendable (String) -> Void
+    private var servers: (control: ControlServer, hooks: HookIntake)?
+
+    /// `hookBinary` nil means mc-hook was not found: `start()` then refuses.
+    public init(
+        paths: HostPaths,
+        hookBinary: URL?,
+        home: String = NSHomeDirectory(),
+        runner: any ProcessRunning = SystemProcessRunner(),
+        http: any HTTPPosting = URLSessionPoster(),
+        loginItem: LoginItem? = nil,
+        log: @escaping @Sendable (String) -> Void = AppLog.hostMessage
+    ) {
+        self.paths = paths
+        self.hookBinary = hookBinary
+        self.home = home
+        self.runner = runner
+        self.http = http
+        self.loginItem = loginItem
+        self.log = log
+    }
+
+    public var controlSocketPath: String { paths.controlSocket.path }
+
+    /// `mc-hook` in the executable's directory (`Contents/MacOS` in the bundle, the build
+    /// products directory under `swift run`), or nil when it is not there.
+    public static func locateHook(
+        executable: URL?,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> URL? {
+        guard let hook = executable?.deletingLastPathComponent().appendingPathComponent("mc-hook"),
+              isExecutable(hook.path)
+        else { return nil }
+        return hook
+    }
+
+    /// Prepares the folder, loads (or creates) the config, starts the engine and both
+    /// sockets, then registers the login item. Does nothing when already running.
+    public func start() async throws(HostRuntimeError) {
+        guard servers == nil else { return }
+        guard let hookBinary else { throw .hookMissing }
+        do {
+            let engine = try makeEngine(hookBinary: hookBinary)
+            try await engine.start()
+            let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
+            let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
+            try control.start()
+            do {
+                try hooks.start()
+            } catch {
+                control.stop()
+                throw error
+            }
+            servers = (control, hooks)
+        } catch {
+            log("host: start failed: \(error)")
+            throw .failed(Self.describe(error))
+        }
+        loginItem?.enable()
+    }
+
+    private func makeEngine(hookBinary: URL) throws -> HostEngine {
+        try paths.prepare()
+        let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
+        let notifier = config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
+        return HostEngine(
+            store: try Store(path: paths.database.path),
+            rules: RuleEngine(),
+            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath)),
+            notifier: notifier,
+            paths: paths,
+            config: config,
+            hookBinary: hookBinary,
+            clock: { Date() },
+            log: log
+        )
+    }
+
+    /// Closes both sockets and removes their files.
+    public func stop() {
+        servers?.control.stop()
+        servers?.hooks.stop()
+        servers = nil
+    }
+
+    static func describe(_ error: any Error) -> String {
+        switch error {
+        case HostConfigError.executableNotFound(let name):
+            "\(name) isn’t installed on this Mac."
+        case is HostPathsError:
+            "Its folder must be a private (0700) directory owned by you."
+        default:
+            "See Console (MissionControl › host) for details."
+        }
+    }
+}

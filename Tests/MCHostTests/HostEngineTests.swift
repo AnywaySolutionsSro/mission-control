@@ -489,6 +489,7 @@ import Testing
             #expect(session.projectPath == h.projectPath)
             #expect(session.status == .working)
             #expect(session.task == "fix the bug")
+            #expect(session.agent == .claude)
             #expect(session.name == SessionNaming.name(project: "demo", id: session.id))
 
             let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json")

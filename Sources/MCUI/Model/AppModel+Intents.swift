@@ -26,11 +26,16 @@ extension AppModel {
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        selection.decisionId = id
-        endReply()
-        replyDraft = ""
-        removeOptimistically(record, verdict: verdict)
-        onSend(.decide(id: id, verdict: verdict, message: trimmed.isEmpty ? nil : trimmed))
+        // A reply in progress belongs to the selected card: deciding another card (from a
+        // notification or the menu bar) leaves it, its draft and the selection alone.
+        if !isReplying || selection.decisionId == id {
+            selection.decisionId = id
+            endReply()
+            replyDraft = ""
+        }
+        let text = trimmed.isEmpty ? nil : trimmed
+        removeOptimistically(record, verdict: verdict, message: text)
+        onSend(.decide(id: id, verdict: verdict, message: text))
     }
 
     // MARK: Reply

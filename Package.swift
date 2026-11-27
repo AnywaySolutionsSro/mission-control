@@ -24,6 +24,7 @@ let package = Package(
             dependencies: [
                 "MCProtocol",
                 "MCClient",
+                "MCHost",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]
         ),
@@ -39,6 +40,7 @@ let package = Package(
             name: "MCUITests",
             dependencies: [
                 "MCUI",
+                "MCHost",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],
             exclude: ["__Snapshots__"]

@@ -1,0 +1,243 @@
+import Foundation
+import MCClient
+import MCHost
+import MCProtocol
+import Synchronization
+import Testing
+@testable import MCUI
+
+/// A link to a pretend host: records what the app writes, answers hello with `greeting`.
+final class ScriptedChannel: ByteChannel, Sendable {
+    private let stream: AsyncThrowingStream<Data, any Error>
+    private let input: AsyncThrowingStream<Data, any Error>.Continuation
+    private let written = Mutex<[ClientMessage]>([])
+    private let greeting: ServerMessage?
+
+    init(greeting: ServerMessage? = .event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions))) {
+        (stream, input) = AsyncThrowingStream.makeStream()
+        self.greeting = greeting
+    }
+
+    var writes: [ClientMessage] { written.withLock { $0 } }
+
+    func lines() -> AsyncThrowingStream<Data, any Error> { stream }
+
+    func write(_ data: Data) async throws {
+        let message = try LineCodec.decode(ClientMessage.self, from: data.dropLast())
+        written.withLock { $0.append(message) }
+        if case .hello = message, let greeting {
+            push(greeting)
+        }
+    }
+
+    func close() async {
+        input.finish()
+    }
+
+    func push(_ message: ServerMessage) {
+        input.yield(try! LineCodec.encode(message).dropLast())
+    }
+}
+
+/// Polls a main-actor condition for up to about 5 s.
+@MainActor
+func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<500 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
+@MainActor
+@Suite(.serialized)
+struct AppCoordinatorTests {
+    let center = FakeNotificationCenter()
+
+    func router(_ model: AppModel) -> NotificationRouter {
+        NotificationRouter(center: center, model: model, isAppActive: { false }, onOpen: {})
+    }
+
+    func connection(to channel: ScriptedChannel) -> HostConnection {
+        HostConnection(makeChannel: { channel }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+    }
+
+    @Test func messagesFlowBothWays() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        var roles: [AppRole] = []
+        let coordinator = AppCoordinator(
+            role: .client,
+            model: model,
+            makeConnection: { role in
+                roles.append(role)
+                return connection(to: channel)
+            },
+            host: nil,
+            notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+
+        #expect(await eventually { model.connection == .connected && model.pending.count == 3 })
+        #expect(roles == [.client])
+        #expect(channel.writes.first == .hello(cursor: nil))
+
+        model.approveSelected()
+        model.interrupt(sessionId: Fixtures.sessions[0].id)
+        #expect(await eventually { channel.writes.count == 3 })
+        #expect(channel.writes.dropFirst() == [
+            .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
+            .interrupt(sessionId: Fixtures.sessions[0].id),
+        ])
+
+        let record = Fixtures.decision(30, session: "s-7f3a", headline: "Deploy", detail: "make deploy", age: 0)
+        channel.push(.event(seq: 2, .decisionCreated(record)))
+        #expect(await eventually { center.added.count == 1 })
+        #expect(model.pending.contains { $0.id == record.id })
+
+        await coordinator.stop()
+        await running.value
+        #expect(center.delegate != nil)
+    }
+
+    @Test func sendingWhileOfflineShowsAToast() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel(greeting: nil)
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { channel.writes.count == 1 })
+        model.onSend(.listProjects)
+        #expect(await eventually { model.toast != nil })
+        #expect(model.toast?.message == "Not connected to the host — couldn’t send.")
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func aHostThatCannotStartIsShownAndNothingConnects() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let model = AppModel()
+        var connections = 0
+        let coordinator = AppCoordinator(
+            role: .both, model: model,
+            makeConnection: { _ in
+                connections += 1
+                return connection(to: ScriptedChannel())
+            },
+            host: makeRuntime(root, hook: nil), notifications: router(model)
+        )
+        await coordinator.start()
+        #expect(model.connection == .failed("mc-hook is missing next to the app."))
+        #expect(connections == 0)
+        await coordinator.stop()
+    }
+
+    @Test func startingTwiceRunsOnce() async throws {
+        let model = AppModel()
+        let channel = ScriptedChannel()
+        var connections = 0
+        let coordinator = AppCoordinator(
+            role: .client, model: model,
+            makeConnection: { _ in
+                connections += 1
+                return connection(to: channel)
+            },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        await coordinator.start()
+        #expect(connections == 1)
+        await coordinator.stop()
+        await running.value
+    }
+
+    /// `stop()` while the host is still starting: `start()` must not go on to connect.
+    @Test func stoppingWhileTheHostStartsEndsStart() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let model = AppModel()
+        var connections = 0
+        let runtime = makeRuntime(root)
+        let coordinator = AppCoordinator(
+            role: .both, model: model,
+            makeConnection: { _ in
+                connections += 1
+                return connection(to: ScriptedChannel())
+            },
+            host: runtime, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        await Task.yield()
+        await coordinator.stop()
+        await running.value
+        #expect(connections == 0)
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        await coordinator.start()
+        #expect(connections == 0)
+    }
+
+    /// The Studio: the host in-process and the UI on its local control socket.
+    @Test func bothRoleServesTheLocalWindowThroughTheRealHost() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let demo = root.base.appendingPathComponent("projects/demo/.git")
+        try FileManager.default.createDirectory(at: demo, withIntermediateDirectories: true)
+        let model = AppModel()
+        let runtime = makeRuntime(root)
+        let coordinator = AppCoordinator(
+            role: .both, model: model,
+            makeConnection: { _ in ConnectionFactory.connection(to: .local(path: runtime.controlSocketPath)) },
+            host: runtime, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.beginNewSession()
+        #expect(await eventually { model.projects.map(\.name) == ["demo"] })
+        await coordinator.stop()
+        await running.value
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+    }
+}
+
+/// Records launches instead of starting ssh.
+final class RecordingLauncher: ProcessLauncher, Sendable {
+    let launches = Mutex<[[String]]>([])
+
+    struct Refused: Error {}
+
+    func launch(executable: URL, arguments: [String]) throws -> LaunchedProcess {
+        launches.withLock { $0.append([executable.path] + arguments) }
+        throw Refused()
+    }
+}
+
+@MainActor
+struct ConnectionFactoryTests {
+    @Test func clientsReachTheStudioOverSSH() async throws {
+        let launcher = RecordingLauncher()
+        let config = try #require(ClientConfig(host: "me@studio.local", socketPath: "/Users/me/mc/control.sock"))
+        let model = AppModel()
+        let connection = ConnectionFactory.connection(to: .ssh(config), launcher: launcher)
+        await connection.start()
+        var states = connection.states.makeAsyncIterator()
+        _ = await states.next()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await connection.stop()
+        let first = try #require(launcher.launches.withLock { $0.first })
+        #expect(first.first == "/usr/bin/ssh")
+        #expect(first.suffix(2) == ["me@studio.local", "nc -U '/Users/me/mc/control.sock'"])
+        _ = model
+    }
+
+    @Test func endpointsFollowTheRole() throws {
+        let config = try #require(ClientConfig(host: "studio", socketPath: "/s/control.sock"))
+        #expect(ConnectionFactory.endpoint(role: .client, client: config, localSocket: "/l.sock") == .ssh(config))
+        #expect(ConnectionFactory.endpoint(role: .both, client: config, localSocket: "/l.sock") == .local(path: "/l.sock"))
+        #expect(ConnectionFactory.endpoint(role: .host, client: nil, localSocket: "/l.sock") == .local(path: "/l.sock"))
+        #expect(ConnectionFactory.endpoint(role: .client, client: nil, localSocket: "/l.sock") == nil)
+    }
+}

@@ -1,0 +1,166 @@
+import Foundation
+import MCProtocol
+import UserNotifications
+
+/// The parts of `UNUserNotificationCenter` the router uses, so tests can record them.
+/// `UNUserNotificationCenter` conforms with its own methods.
+@MainActor
+public protocol UserNotificationCentering: AnyObject {
+    var delegate: (any UNUserNotificationCenterDelegate)? { get set }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+    func add(_ request: UNNotificationRequest) async throws
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+}
+
+extension UNUserNotificationCenter: UserNotificationCentering {}
+
+/// Turns new decisions into macOS notifications, and their actions into verdicts.
+///
+/// A notification carries the sanitized headline only. Approve is offered only when the
+/// whole command fits and nothing in it was hidden (the menu bar's rule); otherwise the
+/// only action is Open. Nothing is posted while the app is frontmost with the inbox shown.
+@MainActor
+public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
+    public static let decisionCategory = "DECISION"
+    public static let reviewCategory = "DECISION_REVIEW"
+    public static let approveAction = "APPROVE"
+    public static let denyAction = "DENY"
+    public static let openAction = "OPEN"
+    static let title = "Mission Control"
+    static let thread = "decisions"
+
+    private let center: (any UserNotificationCentering)?
+    private let model: AppModel
+    private let isAppActive: @MainActor () -> Bool
+    private let onOpen: @MainActor () -> Void
+    private let log: @MainActor (String) -> Void
+
+    /// `center` is nil where notifications are unavailable (an unbundled executable).
+    public init(
+        center: (any UserNotificationCentering)?,
+        model: AppModel,
+        isAppActive: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor () -> Void,
+        log: @escaping @MainActor (String) -> Void = AppLog.notice
+    ) {
+        self.center = center
+        self.model = model
+        self.isAppActive = isAppActive
+        self.onOpen = onOpen
+        self.log = log
+    }
+
+    static let categories: Set<UNNotificationCategory> = [
+        UNNotificationCategory(
+            identifier: decisionCategory,
+            actions: [
+                UNNotificationAction(identifier: approveAction, title: "Approve", options: [.authenticationRequired]),
+                UNNotificationAction(identifier: denyAction, title: "Deny", options: [.destructive]),
+            ],
+            intentIdentifiers: []
+        ),
+        UNNotificationCategory(
+            identifier: reviewCategory,
+            actions: [UNNotificationAction(identifier: openAction, title: "Open", options: [.foreground])],
+            intentIdentifiers: []
+        ),
+    ]
+
+    /// Becomes the center's delegate, registers the categories and asks for permission.
+    public func activate() async {
+        guard let center else { return }
+        center.delegate = self
+        center.setNotificationCategories(Self.categories)
+        do {
+            _ = try await center.requestAuthorization(options: [.alert, .sound])
+        } catch {
+            log("notifications: authorization failed")
+        }
+    }
+
+    /// False while the user is already looking at the inbox.
+    public var shouldPost: Bool {
+        !(isAppActive() && model.selection.area == .inbox)
+    }
+
+    /// Called for every message from the host, after the model has applied it.
+    public func handle(_ message: ServerMessage) async {
+        guard let center, case .event(_, let event) = message else { return }
+        switch event {
+        case .decisionCreated(let record) where shouldPost:
+            do {
+                try await center.add(Self.request(for: record))
+            } catch {
+                log("notifications: posting failed")
+            }
+        case .decisionResolved(let record):
+            center.removeDeliveredNotifications(withIdentifiers: [record.id.uuidString])
+        default:
+            break
+        }
+    }
+
+    static func request(for record: DecisionRecord) -> UNNotificationRequest {
+        let headline = SanitizedDecision(record).headline
+        let command = approvableCommand(record)
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = command.map { headline + "\n" + $0 } ?? headline
+        content.threadIdentifier = thread
+        content.categoryIdentifier = command == nil ? reviewCategory : decisionCategory
+        content.sound = .default
+        return UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil)
+    }
+
+    /// The command to show in full on the body's second line when Approve may be offered;
+    /// nil means Open only. Only a Bash command qualifies, and only when it reads exactly as
+    /// it will run: no hidden characters, short enough never to be cut, and unchanged by
+    /// sanitizing. Other tools (MCP, Write, Edit, …) carry input the notification cannot
+    /// show, so they are always reviewed in the window.
+    static func approvableCommand(_ record: DecisionRecord) -> String? {
+        guard record.toolName == "Bash" else { return nil }
+        let revealed = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        let line = CardText.plain(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        guard !record.detail.isEmpty, !revealed.hadHiddenCharacters, !revealed.truncated,
+              revealed.text == record.detail, line == record.detail
+        else { return nil }
+        return line
+    }
+
+    /// Approve and Deny become `.decide` through the model (one verdict per decision, only
+    /// while connected). When that is not possible, or for Open and a click on the
+    /// notification, the window opens on the card instead.
+    public func respond(action: String, identifier: String) {
+        guard action != UNNotificationDismissActionIdentifier, let id = UUID(uuidString: identifier) else { return }
+        let record = model.canDecide ? model.pending.first(where: { $0.id == id }) : nil
+        if let record, action == Self.approveAction, Self.approvableCommand(record) != nil {
+            model.decide(id: id, verdict: .allow)
+        } else if record != nil, action == Self.denyAction {
+            model.decide(id: id, verdict: .deny)
+        } else {
+            model.show(.inbox)
+            model.select(decision: id)
+            onOpen()
+        }
+    }
+
+    // MARK: UNUserNotificationCenterDelegate
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let action = response.actionIdentifier
+        let identifier = response.notification.request.identifier
+        await respond(action: action, identifier: identifier)
+    }
+
+    /// While the app is frontmost, a notification still shows unless the inbox is visible.
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        await shouldPost ? [.banner, .list, .sound] : []
+    }
+}

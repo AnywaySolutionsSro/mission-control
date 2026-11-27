@@ -60,6 +60,7 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let task: String
     public let status: SessionStatus
     public let lastActivity: Date
+    public let agent: AgentKind
 
     init(_ session: SessionInfo) {
         id = session.id
@@ -70,6 +71,15 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         task = session.task.map { CardText.plain($0, maxLength: AppModel.Limits.task) } ?? ""
         status = session.status
         lastActivity = session.lastActivity
+        agent = session.agent
+    }
+
+    /// The name without its project's prefix (`atelier-7f3a` → `7f3a`), for lists that
+    /// already sit under the project. Display only.
+    public var shortName: String {
+        let prefix = projectName + "-"
+        guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
+        return String(name.dropFirst(prefix.count))
     }
 }
 
@@ -112,6 +122,8 @@ public struct SidebarProject: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let isWaiting: Bool
+    /// Its sessions, in the board's order (waiting first), regardless of the search.
+    public let sessions: [SessionRowModel]
 }
 
 /// A project in the New session panel, sanitized for display. `id` is the raw path sent to the host.
