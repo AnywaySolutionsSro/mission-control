@@ -418,6 +418,65 @@ private final class AcceptScript: Sendable {
         }
     }
 
+    /// F3: a fire-and-forget peer that writes its line and closes before the server
+    /// configures the accepted socket (setsockopt then fails with EINVAL) is still read.
+    @Test func readsAPeerThatClosedBeforeTheSocketWasConfigured() async throws {
+        let peerGone = DispatchSemaphore(value: 0)
+        let first = Mutex(true)
+        // Only the first accept waits: the loop calls the acceptor again until EAGAIN.
+        let acceptor: UnixSocketServer.Acceptor = { fd in
+            if first.withLock({ $0 }) {
+                peerGone.wait()
+                first.withLock { $0 = false }
+            }
+            return UnixSocketServer.systemAccept(fd)
+        }
+        let received = Mutex<[Data]>([])
+        let handler: UnixSocketServer.Handler = { connection in
+            if let line = try? await connection.readLine() {
+                received.withLock { $0.append(line) }
+            }
+        }
+        try await withServer(options: .init(acceptor: acceptor), handler: handler) { server in
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            let address = try SocketAddress(path: server.path)
+            let connected = address.withSockaddr { Darwin.connect(fd, $0, $1) }
+            #expect(connected == 0)
+            let bytes = Array(line("fire-and-forget"))
+            #expect(write(fd, bytes, bytes.count) == bytes.count)
+            close(fd)
+            peerGone.signal()
+            try await eventually { received.withLock { $0 } == [Data("fire-and-forget".utf8)] }
+        }
+    }
+
+    @Test func onlyAClosedPeerIsToleratedAndOnlyWhenAsked() throws {
+        var pair: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        close(pair[1])
+        let handle = try SocketHandle.adopt(pair[0], call: "socketpair", receiveTimeout: .seconds(1), toleratesClosedPeer: true)
+        for code in [EINVAL, ECONNRESET] {
+            errno = code
+            try handle.checkOption(-1, toleratesClosedPeer: true)
+            errno = code
+            #expect(throws: SocketError.system(call: "setsockopt", code: code)) {
+                try handle.checkOption(-1, toleratesClosedPeer: false)
+            }
+        }
+        errno = EBADF
+        #expect(throws: SocketError.system(call: "setsockopt", code: EBADF)) {
+            try handle.checkOption(-1, toleratesClosedPeer: true)
+        }
+        try handle.checkOption(0, toleratesClosedPeer: false)
+        // A descriptor that is not a socket still fails to adopt.
+        var pipeEnds: [Int32] = [0, 0]
+        #expect(pipe(&pipeEnds) == 0)
+        close(pipeEnds[1])
+        #expect(throws: SocketError.system(call: "setsockopt", code: ENOTSOCK)) {
+            _ = try SocketHandle.adopt(pipeEnds[0], call: "pipe", toleratesClosedPeer: true)
+        }
+    }
+
     @Test func sendTimeoutBoundsAWriteToAPeerThatNeverReads() async throws {
         let sleeper: UnixSocketServer.Handler = { _ in try? await Task.sleep(for: .seconds(3)) }
         try await withServer(options: .init(idleTimeout: nil), handler: sleeper) { server in

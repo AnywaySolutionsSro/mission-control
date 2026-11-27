@@ -200,8 +200,11 @@ public final class UnixSocketServer: Sendable {
             if code != EAGAIN { backOff(source) }
             return false
         }
-        // A descriptor that cannot be configured is closed by its handle and skipped.
-        if let handle = try? SocketHandle.adopt(fd, call: "accept", receiveTimeout: options.idleTimeout) {
+        // A descriptor that cannot be configured is closed by its handle and skipped. A peer
+        // that already wrote and closed (fire-and-forget hooks) is still read.
+        if let handle = try? SocketHandle.adopt(
+            fd, call: "accept", receiveTimeout: options.idleTimeout, toleratesClosedPeer: true
+        ) {
             admit(handle)
         }
         return true
