@@ -11,7 +11,7 @@ import Testing
             try h.addSession()
             let recorder = await h.subscribe()
             #expect(await recorder.waitFor { !$0.isEmpty })
-            guard case .event(let seq, .snapshot(let sessions, let pending)) = try #require(recorder.messages.first) else {
+            guard case .event(let seq, .snapshot(let sessions, let pending, _, _)) = try #require(recorder.messages.first) else {
                 Issue.record("expected a snapshot first")
                 return
             }
@@ -52,7 +52,7 @@ import Testing
             for staleCursor in [cursor, nil, Int64(0), Int64.max] {
                 let back = StreamRecorder(await h.engine.subscribe(from: staleCursor))
                 #expect(await back.waitFor { !$0.isEmpty })
-                guard case .snapshot(_, let pendingNow) = try #require(back.events.first) else {
+                guard case .snapshot(_, let pendingNow, _, _) = try #require(back.events.first) else {
                     Issue.record("expected a snapshot")
                     return
                 }
@@ -111,7 +111,7 @@ import Testing
             }
             let recorder = await h.subscribe()
             #expect(await recorder.waitFor { !$0.isEmpty })
-            guard case .snapshot(_, let pending) = try #require(recorder.events.first) else {
+            guard case .snapshot(_, let pending, _, _) = try #require(recorder.events.first) else {
                 Issue.record("expected a snapshot")
                 return
             }

@@ -235,7 +235,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
             let client = try await connectControl(h, hello: false)
             try await send(ClientMessage.hello(cursor: nil), on: client)
             let first = try #require(try await readMessage(ServerMessage.self, from: client))
-            guard case .event(_, .snapshot(_, let pending)) = first else {
+            guard case .event(_, .snapshot(_, let pending, _, _)) = first else {
                 Issue.record("expected a snapshot")
                 return
             }
@@ -272,7 +272,7 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         #expect(throws: LineCodecError.tooLarge) { try LineCodec.encode(message) }
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
-        guard case .event(9, .snapshot(_, let shrunk)) = try LineCodec.decode(ServerMessage.self, from: data) else {
+        guard case .event(9, .snapshot(_, let shrunk, _, _)) = try LineCodec.decode(ServerMessage.self, from: data) else {
             Issue.record("expected the snapshot")
             return
         }
@@ -285,7 +285,7 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         let message = ServerMessage.event(seq: 3, .snapshot(sessions: [], pending: pending))
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
-        guard case .event(_, .snapshot(_, let dropped)) = try LineCodec.decode(ServerMessage.self, from: data) else {
+        guard case .event(_, .snapshot(_, let dropped, _, _)) = try LineCodec.decode(ServerMessage.self, from: data) else {
             Issue.record("expected the snapshot")
             return
         }

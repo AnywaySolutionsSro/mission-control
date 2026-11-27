@@ -127,7 +127,7 @@ public final class AppModel {
 
     public func apply(_ event: HostEvent) {
         switch event {
-        case .snapshot(let newSessions, let newPending):
+        case .snapshot(let newSessions, let newPending, _, _):
             sessions = newSessions
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
             retryLostVerdicts(newPending)
@@ -144,6 +144,8 @@ public final class AppModel {
             }
         case .decisionResolved(let record):
             resolve(record)
+        case .unknown:
+            return
         }
         rebuild(userInitiated: false)
     }

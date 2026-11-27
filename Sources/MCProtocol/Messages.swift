@@ -35,16 +35,30 @@ public struct HookReply: Codable, Sendable {
     }
 }
 
+/// The version of this wire protocol. A peer whose version is higher may send what this
+/// one cannot read: the client then asks the user to update instead of reconnecting.
+public enum ProtocolVersion {
+    public static let current = 1
+}
+
 public enum HostEvent: Codable, Sendable, Hashable {
-    case snapshot(sessions: [SessionInfo], pending: [DecisionRecord])
+    /// The host's state: sessions, pending decisions (oldest first), the latest resolved
+    /// decisions (newest first) and the host's protocol version.
+    case snapshot(
+        sessions: [SessionInfo], pending: [DecisionRecord], resolved: [DecisionRecord] = [],
+        protocolVersion: Int = ProtocolVersion.current
+    )
     case sessionUpdated(SessionInfo)
     case sessionRemoved(id: String)
     case decisionCreated(DecisionRecord)
     case decisionResolved(DecisionRecord)
+    /// An event from a newer host. Decoded so the stream goes on; skipped, never sent.
+    case unknown
 }
 
 public enum ClientMessage: Codable, Sendable, Hashable {
-    case hello(cursor: Int64?)
+    /// `protocolVersion` is `nil` from a client that predates it.
+    case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
     case startSession(projectPath: String, prompt: String?)
     case sendText(sessionId: String, text: String)
@@ -57,4 +71,78 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case event(seq: Int64, HostEvent)
     case projects([ProjectInfo])
     case error(String)
+}
+
+// MARK: - HostEvent coding
+
+/// The same shape Swift synthesises (`{"<case>":{<labels or _0>}}`), written by hand so a
+/// newer host's extra snapshot fields default and its unknown events decode as `.unknown`.
+extension HostEvent {
+    private enum Case: String, CodingKey {
+        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved
+    }
+
+    private enum Fields: String, CodingKey {
+        case sessions, pending, resolved, protocolVersion, id
+        case value = "_0"
+    }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let keys = try decoder.container(keyedBy: AnyKey.self).allKeys
+        guard keys.count == 1 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "expected one event"))
+        }
+        guard let kind = Case(rawValue: keys[0].stringValue) else {
+            self = .unknown
+            return
+        }
+        let fields = try decoder.container(keyedBy: Case.self).nestedContainer(keyedBy: Fields.self, forKey: kind)
+        switch kind {
+        case .snapshot:
+            self = .snapshot(
+                sessions: try fields.decode([SessionInfo].self, forKey: .sessions),
+                pending: try fields.decode([DecisionRecord].self, forKey: .pending),
+                resolved: try fields.decodeIfPresent([DecisionRecord].self, forKey: .resolved) ?? [],
+                protocolVersion: try fields.decodeIfPresent(Int.self, forKey: .protocolVersion) ?? ProtocolVersion.current
+            )
+        case .sessionUpdated: self = .sessionUpdated(try fields.decode(SessionInfo.self, forKey: .value))
+        case .sessionRemoved: self = .sessionRemoved(id: try fields.decode(String.self, forKey: .id))
+        case .decisionCreated: self = .decisionCreated(try fields.decode(DecisionRecord.self, forKey: .value))
+        case .decisionResolved: self = .decisionResolved(try fields.decode(DecisionRecord.self, forKey: .value))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Case.self)
+        switch self {
+        case .snapshot(let sessions, let pending, let resolved, let version):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .snapshot)
+            try fields.encode(sessions, forKey: .sessions)
+            try fields.encode(pending, forKey: .pending)
+            try fields.encode(resolved, forKey: .resolved)
+            try fields.encode(version, forKey: .protocolVersion)
+        case .sessionUpdated(let session):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionUpdated)
+            try fields.encode(session, forKey: .value)
+        case .sessionRemoved(let id):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionRemoved)
+            try fields.encode(id, forKey: .id)
+        case .decisionCreated(let record):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .decisionCreated)
+            try fields.encode(record, forKey: .value)
+        case .decisionResolved(let record):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .decisionResolved)
+            try fields.encode(record, forKey: .value)
+        case .unknown:
+            throw EncodingError.invalidValue(
+                self, .init(codingPath: encoder.codingPath, debugDescription: "unknown events are never sent"))
+        }
+    }
 }

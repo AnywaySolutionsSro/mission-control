@@ -179,7 +179,7 @@ struct SidebarSessionRow: View {
         case .waitingOnMe: Palette.signal
         case .errored: Palette.danger
         case .working: Palette.textSecondary
-        case .idle, .done: Palette.textTertiary.opacity(0.5)
+        case .idle, .done, .unknown: Palette.textTertiary.opacity(0.5)
         }
     }
 
