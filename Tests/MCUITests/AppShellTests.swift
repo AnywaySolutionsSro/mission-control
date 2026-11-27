@@ -14,6 +14,7 @@ final class ShellRig {
     let center = FakeNotificationCenter()
     let login = FakeLoginService(status: .notRegistered)
     let launcher = RecordingLauncher()
+    let appEvents = NotificationCenter()
     var activations = 0
     var runtimes: [(HostPaths, URL?, Bool)] = []
 
@@ -29,7 +30,8 @@ final class ShellRig {
 
     func environment(
         options: Result<LaunchOptions, LaunchOptionsError>? = nil,
-        loginService: Bool = true
+        loginService: Bool = true,
+        log: @escaping @MainActor (String) -> Void = { _ in }
     ) -> AppEnvironment {
         AppEnvironment(
             store: store,
@@ -46,7 +48,9 @@ final class ShellRig {
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem
                 )
-            }
+            },
+            appEvents: appEvents,
+            log: log
         )
     }
 }
@@ -183,6 +187,8 @@ struct AppShellTests {
         #expect(!asked)
         _ = live.isAppActive()
         live.activateApp()
+        live.log("live environment test")
+        #expect(live.appEvents === NotificationCenter.default)
         #expect(live.executable != nil)
         let root = try? HostRoot()
         let runtime = live.makeRuntime(root!.paths, nil, nil)

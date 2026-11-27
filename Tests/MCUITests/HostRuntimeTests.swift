@@ -159,6 +159,7 @@ struct HostRuntimeTests {
 final class FakeLoginService: LoginItemService {
     var status: SMAppService.Status
     var registrations = 0
+    var unregistrations = 0
     var fail = false
 
     struct Refused: Error {}
@@ -171,6 +172,12 @@ final class FakeLoginService: LoginItemService {
         registrations += 1
         if fail { throw Refused() }
         status = .enabled
+    }
+
+    func unregister() throws {
+        unregistrations += 1
+        if fail { throw Refused() }
+        status = .notRegistered
     }
 }
 

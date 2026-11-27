@@ -132,7 +132,7 @@ struct LaunchOptionsTests {
     @Test(arguments: ["", "relative/root", "/tmp/a\u{0}b"])
     func rejectsAnUnusableHostRoot(_ root: String) {
         #expect(throws: LaunchOptionsError.invalidHostRoot) {
-            try LaunchOptions.parse(arguments: ["mc"], environment: ["MC_HOST_ROOT": root])
+            try LaunchOptions.parse(arguments: ["mc", "--host-only"], environment: ["MC_HOST_ROOT": root])
         }
     }
 

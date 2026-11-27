@@ -14,21 +14,29 @@ public struct LaunchOptions: Equatable, Sendable {
 
     public let hostOnly: Bool
     public let hostRoot: URL?
+    /// Test-only variables that were set but ignored because this is not `--host-only`.
+    public let ignoredVariables: [String]
 
-    public init(hostOnly: Bool, hostRoot: URL?) {
+    public init(hostOnly: Bool, hostRoot: URL?, ignoredVariables: [String] = []) {
         self.hostOnly = hostOnly
         self.hostRoot = hostRoot
+        self.ignoredVariables = ignoredVariables
     }
 
     /// `arguments[0]` is the program. Other unknown arguments (such as AppKit's
-    /// `-NSDocumentRevisionsDebugMode YES`) are ignored.
+    /// `-NSDocumentRevisionsDebugMode YES`) are ignored. `MC_HOST_ROOT` is test-only: it is
+    /// honoured (and validated) only with `--host-only`, and otherwise listed in
+    /// `ignoredVariables`, so the windowed app always uses the standard folder.
     public static func parse(arguments: [String], environment: [String: String]) throws(LaunchOptionsError) -> LaunchOptions {
-        var root: URL?
-        if let raw = environment[hostRootVariable] {
-            guard raw.hasPrefix("/"), !raw.utf8.contains(0) else { throw .invalidHostRoot }
-            root = URL(fileURLWithPath: raw).standardizedFileURL
+        let hostOnly = arguments.dropFirst().contains(hostOnlyFlag)
+        guard let raw = environment[hostRootVariable] else {
+            return LaunchOptions(hostOnly: hostOnly, hostRoot: nil)
         }
-        return LaunchOptions(hostOnly: arguments.dropFirst().contains(hostOnlyFlag), hostRoot: root)
+        guard hostOnly else {
+            return LaunchOptions(hostOnly: false, hostRoot: nil, ignoredVariables: [hostRootVariable])
+        }
+        guard raw.hasPrefix("/"), !raw.utf8.contains(0) else { throw .invalidHostRoot }
+        return LaunchOptions(hostOnly: true, hostRoot: URL(fileURLWithPath: raw).standardizedFileURL)
     }
 
     public static func current() throws(LaunchOptionsError) -> LaunchOptions {

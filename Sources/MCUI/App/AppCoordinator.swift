@@ -96,6 +96,13 @@ public final class AppCoordinator {
         }
     }
 
+    /// Stops the host at once (its sockets are removed) and keeps `start()` from starting
+    /// it later. For quitting, where `stop()` could not finish.
+    public func stopHost() {
+        stopped = true
+        host?.stop()
+    }
+
     /// Ends the connection and the host; `start()` then returns.
     public func stop() async {
         stopped = true

@@ -102,14 +102,30 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     }
 
     static func request(for record: DecisionRecord) -> UNNotificationRequest {
-        let sanitized = SanitizedDecision(record)
+        let headline = SanitizedDecision(record).headline
+        let command = approvableCommand(record)
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = sanitized.headline
+        content.body = command.map { headline + "\n" + $0 } ?? headline
         content.threadIdentifier = thread
-        content.categoryIdentifier = sanitized.canApproveInline ? decisionCategory : reviewCategory
+        content.categoryIdentifier = command == nil ? reviewCategory : decisionCategory
         content.sound = .default
         return UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil)
+    }
+
+    /// The command to show in full on the body's second line when Approve may be offered;
+    /// nil means Open only. Only a Bash command qualifies, and only when it reads exactly as
+    /// it will run: no hidden characters, short enough never to be cut, and unchanged by
+    /// sanitizing. Other tools (MCP, Write, Edit, …) carry input the notification cannot
+    /// show, so they are always reviewed in the window.
+    static func approvableCommand(_ record: DecisionRecord) -> String? {
+        guard record.toolName == "Bash" else { return nil }
+        let revealed = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        let line = CardText.plain(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        guard !record.detail.isEmpty, !revealed.hadHiddenCharacters, !revealed.truncated,
+              revealed.text == record.detail, line == record.detail
+        else { return nil }
+        return line
     }
 
     /// Approve and Deny become `.decide` through the model (one verdict per decision, only
@@ -117,10 +133,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// notification, the window opens on the card instead.
     public func respond(action: String, identifier: String) {
         guard action != UNNotificationDismissActionIdentifier, let id = UUID(uuidString: identifier) else { return }
-        let card = model.canDecide ? model.pendingCards.first(where: { $0.id == id }) : nil
-        if let card, action == Self.approveAction, card.canApproveInline {
+        let record = model.canDecide ? model.pending.first(where: { $0.id == id }) : nil
+        if let record, action == Self.approveAction, Self.approvableCommand(record) != nil {
             model.decide(id: id, verdict: .allow)
-        } else if card != nil, action == Self.denyAction {
+        } else if record != nil, action == Self.denyAction {
             model.decide(id: id, verdict: .deny)
         } else {
             model.show(.inbox)
@@ -146,12 +162,5 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         await shouldPost ? [.banner, .list, .sound] : []
-    }
-}
-
-extension SanitizedDecision {
-    /// The menu bar's rule: the whole command is visible and nothing in it was hidden.
-    var canApproveInline: Bool {
-        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters
     }
 }

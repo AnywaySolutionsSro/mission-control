@@ -5,6 +5,7 @@ import ServiceManagement
 public protocol LoginItemService: AnyObject {
     var status: SMAppService.Status { get }
     func register() throws
+    func unregister() throws
 }
 
 extension SMAppService: LoginItemService {}
@@ -28,6 +29,17 @@ public struct LoginItem {
             try service.register()
         } catch {
             log("login item: registering failed")
+        }
+    }
+
+    /// Removes the item (a laptop never opens the host at login). One that is not
+    /// registered is left alone.
+    public func disable() {
+        guard service.status == .enabled || service.status == .requiresApproval else { return }
+        do {
+            try service.unregister()
+        } catch {
+            log("login item: unregistering failed")
         }
     }
 }

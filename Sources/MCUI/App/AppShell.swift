@@ -18,6 +18,9 @@ public struct AppEnvironment {
     public var isAppActive: @MainActor () -> Bool
     public var activateApp: @MainActor () -> Void
     public var makeRuntime: @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
+    /// Where app lifecycle notifications (`willTerminate`) are observed.
+    public var appEvents: NotificationCenter
+    public var log: @MainActor (String) -> Void
 
     public init(
         store: RoleStore,
@@ -28,7 +31,9 @@ public struct AppEnvironment {
         loginService: (any LoginItemService)?,
         isAppActive: @escaping @MainActor () -> Bool,
         activateApp: @escaping @MainActor () -> Void,
-        makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
+        makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime,
+        appEvents: NotificationCenter = .default,
+        log: @escaping @MainActor (String) -> Void = AppLog.notice
     ) {
         self.store = store
         self.options = options
@@ -39,6 +44,8 @@ public struct AppEnvironment {
         self.isAppActive = isAppActive
         self.activateApp = activateApp
         self.makeRuntime = makeRuntime
+        self.appEvents = appEvents
+        self.log = log
     }
 
     /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
@@ -149,6 +156,9 @@ public final class AppShell {
     @ObservationIgnored private(set) var coordinator: AppCoordinator?
     @ObservationIgnored private(set) var notifications: NotificationRouter?
     @ObservationIgnored private var running: Task<Void, Never>?
+    /// The previous role's stop, which the next role waits for (it frees the sockets).
+    @ObservationIgnored private var pendingStop: Task<Void, Never>?
+    @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     /// Set by a scene view that can open the main window.
     @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
 
@@ -159,9 +169,19 @@ public final class AppShell {
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)
         phase = .choosingRole
-        guard case .success = environment.options else {
+        // Posted on the main thread just before the app exits; the block runs synchronously.
+        terminationObserver = environment.appEvents.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.prepareForTermination() }
+        }
+        guard case .success(let options) = environment.options else {
             phase = .failed("\(LaunchOptions.hostRootVariable) must be an absolute path.")
             return
+        }
+        if !options.ignoredVariables.isEmpty {
+            let names = options.ignoredVariables.joined(separator: ", ")
+            environment.log("launch: ignored \(names) (honoured only with --host-only)")
         }
         if let role = store.role {
             start(role, client: client)
@@ -190,7 +210,14 @@ public final class AppShell {
         notifications = nil
         running = nil
         phase = .choosingRole
-        Task { await stopping?.stop() }
+        pendingStop = Task { await stopping?.stop() }
+    }
+
+    /// Quitting: the host's sockets are removed before the app exits (synchronously, as
+    /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
+    func prepareForTermination() {
+        coordinator?.stopHost()
+        Task { await shutdown() }
     }
 
     /// Brings the main window forward (menu bar, notifications).
@@ -211,6 +238,9 @@ public final class AppShell {
                 role: role, client: client, localSocket: options.paths.controlSocket.path)
         else { return }
         let host = role.runsHost ? makeRuntime(options.paths) : nil
+        if role == .client {
+            loginItem?.disable()
+        }
         let router = NotificationRouter(
             center: environment.notificationCenter,
             model: model,
@@ -228,16 +258,19 @@ public final class AppShell {
         self.coordinator = coordinator
         notifications = router
         phase = .running(role)
-        running = Task { await coordinator.start() }
+        let previous = pendingStop
+        running = Task {
+            await previous?.value
+            await coordinator.start()
+        }
+    }
+
+    private var loginItem: LoginItem? {
+        guard let service = environment.loginService else { return nil }
+        return LoginItem(service: service, log: environment.log)
     }
 
     private func makeRuntime(_ paths: HostPaths) -> HostRuntime {
-        let loginItem: LoginItem?
-        if let service = environment.loginService {
-            loginItem = LoginItem(service: service)
-        } else {
-            loginItem = nil
-        }
-        return environment.makeRuntime(paths, HostRuntime.locateHook(executable: environment.executable), loginItem)
+        environment.makeRuntime(paths, HostRuntime.locateHook(executable: environment.executable), loginItem)
     }
 }
