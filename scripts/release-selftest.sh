@@ -67,6 +67,41 @@ check "hotfix/c after v1.05.99 overflows" "ERROR" "$(run next-version v1.05.99 h
 check "major/c after v1.99.99" "v2.00.00" "$(run next-version v1.99.99 major/c)"
 check "invalid latest tag" "ERROR" "$(run next-version v1.0.0 features/x)"
 
+# previous-tag <tag>: the highest release tag lower than <tag>
+tags=$'v1.00.00\nv1.01.00\nv1.03.00\nv0.99.00\nv1.0.0'
+check "previous-tag of v1.02.00" "v1.01.00" "$(printf '%s\n' "$tags" | run previous-tag v1.02.00)"
+check "previous-tag of v1.03.00" "v1.01.00" "$(printf '%s\n' "$tags" | run previous-tag v1.03.00)"
+check "previous-tag of v9.00.00" "v1.03.00" "$(printf '%s\n' "$tags" | run previous-tag v9.00.00)"
+check "previous-tag of the first release" "" "$(printf '%s\n' "$tags" | run previous-tag v1.00.00)"
+check "previous-tag of an invalid tag" "ERROR" "$(printf '%s\n' "$tags" | run previous-tag v1.0.0)"
+
+# descends-from <tag> <commit>, in a throwaway repository:
+#   c1 (v1.00.00) -- c2 (v1.01.00) -- c3      main
+#     \-- s1                                  a side branch without v1.01.00's changes
+repo="$(mktemp -d)"
+git_t() { git -C "$repo" -c user.name=selftest -c user.email=selftest@invalid \
+    -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+git_t init -q -b main
+git_t commit -q --allow-empty -m c1 && git_t tag v1.00.00
+git_t commit -q --allow-empty -m c2 && git_t tag v1.01.00
+git_t commit -q --allow-empty -m c3
+c3="$(git_t rev-parse HEAD)"
+git_t switch -q -c side v1.00.00
+git_t commit -q --allow-empty -m s1
+s1="$(git_t rev-parse HEAD)"
+rd() { MC_GIT_DIR="$repo" run descends-from "$@"; }
+check "descends: v1.01.00 -> c3" "yes" "$(rd v1.01.00 "$c3")"
+check "descends: v1.00.00 -> c3" "yes" "$(rd v1.00.00 "$c3")"
+check "descends: v1.01.00 -> its own commit" "yes" "$(rd v1.01.00 v1.01.00)"
+check "descends: v1.01.00 -> side commit (rollback)" "no" "$(rd v1.01.00 "$s1")"
+check "descends: v1.00.00 -> side commit" "yes" "$(rd v1.00.00 "$s1")"
+check "descends: no previous tag" "yes" "$(rd '' "$s1")"
+check "descends: missing tag" "ERROR" "$(rd v7.00.00 "$c3")"
+check "descends: invalid tag" "ERROR" "$(rd 'v1.0.0' "$c3")"
+check "descends: missing commit" "ERROR" "$(rd v1.00.00 0123456789abcdef0123456789abcdef01234567)"
+check "descends: option-like commit" "ERROR" "$(rd v1.00.00 --all)"
+rm -rf "$repo"
+
 # Hostile branch names are "other": no release, and nothing in them is ever executed.
 canary="$(mktemp -d)/canary"
 for hostile in \

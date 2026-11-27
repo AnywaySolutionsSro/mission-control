@@ -12,6 +12,13 @@
 #   scripts/release.sh next-version <latest> <branch>
 #                                                    prints the tag a merge of <branch> into main
 #                                                    releases, or nothing (no release)
+#   scripts/release.sh previous-tag <tag>            prints the highest release tag on stdin that is
+#                                                    lower than <tag> (nothing if none)
+#   scripts/release.sh descends-from <tag> <commit>  prints yes if <tag>'s commit is an ancestor of
+#                                                    <commit> (or <tag> is empty), otherwise no
+#   scripts/release.sh pin-sparkle <app>             checks the app's Sparkle.framework against the
+#                                                    pinned, hash-verified Sparkle release and
+#                                                    replaces it with that release's copy
 #   scripts/release.sh package                       notarise, staple, zip, sign, appcast into build/release/
 #   scripts/release.sh verify                        re-checks build/release/ (checksums, length, URL,
 #                                                    Ed25519 signature against MC_SPARKLE_PUBLIC_KEY)
@@ -36,8 +43,9 @@
 #                          required for verify
 #   MC_OPENSSL             OpenSSL 3 or newer for the Ed25519 check (default: openssl in PATH)
 #   APPLE_TEAM_ID          optional; if set, must equal the bundle's signing team
-#   SPARKLE_BIN            optional directory with sign_update; otherwise the pinned Sparkle
-#                          release is downloaded and its SHA-256 checked
+#   SPARKLE_DIST           optional extracted Sparkle release (bin/sign_update, Sparkle.framework);
+#                          otherwise the pinned release is downloaded and its SHA-256 checked
+#   MC_GIT_DIR             repository for previous-tag/descends-from (default: this checkout)
 #   MC_RELEASE_REPO        owner/name, default AnywaySolutionsSro/mission-control
 #   MC_DRY_RUN=1           skip notarisation, stapling and Developer ID checks (ad hoc bundles);
 #                          a dry-run package can never be published. Refused on CI.
@@ -55,6 +63,7 @@ readonly MIN_SYSTEM_VERSION="26.0"
 readonly REPO="${MC_RELEASE_REPO:-AnywaySolutionsSro/mission-control}"
 readonly SPARKLE_VERSION="2.10.1"
 readonly SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+readonly GIT_DIR_PATH="${MC_GIT_DIR:-.}"
 readonly SPARKLE_URL="https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
 # MAJOR is 1-9999 with no leading zero; MINOR and PATCH are exactly 2 digits.
 readonly VERSION_RE='^[1-9][0-9]{0,3}\.[0-9]{2}\.[0-9]{2}$'
@@ -172,6 +181,44 @@ cmd_next_version() {
     printf 'v%d.%02d.%02d' "$major" "$minor" "$patch"
 }
 
+# Highest release tag among the names on stdin that is lower than <tag>.
+cmd_previous_tag() {
+    [[ $# -eq 1 ]] || fail "usage: release.sh previous-tag <tag> < tag-names"
+    local version limit name best="" best_build=-1 build
+    version="$(version_from_tag "$1")"
+    limit="$(build_number "$version")"
+    while IFS= read -r name || [[ -n "$name" ]]; do
+        [[ "$name" == v* && "${name#v}" =~ $VERSION_RE ]] || continue
+        build="$(build_number "${name#v}")"
+        if ((build < limit && build > best_build)); then
+            best="$name"
+            best_build="$build"
+        fi
+    done
+    printf '%s' "$best"
+}
+
+# yes when <tag> (a release tag, or empty for "none") points at an ancestor of <commit>.
+# A release must never come from a commit that lacks an earlier release's changes.
+cmd_descends_from() {
+    [[ $# -eq 2 ]] || fail "usage: release.sh descends-from <tag or \"\"> <commit>"
+    local tag="$1" commit="$2" base
+    if [[ -z "$tag" ]]; then
+        printf 'yes'
+        return 0
+    fi
+    version_from_tag "$tag" >/dev/null
+    base="$(git -C "$GIT_DIR_PATH" rev-parse --verify --quiet "refs/tags/$tag^{commit}")" \
+        || fail "tag $tag does not exist"
+    git -C "$GIT_DIR_PATH" rev-parse --verify --quiet "$commit^{commit}" >/dev/null \
+        || fail "commit '$commit' does not exist"
+    if git -C "$GIT_DIR_PATH" merge-base --is-ancestor "$base" "$commit"; then
+        printf 'yes'
+    else
+        printf 'no'
+    fi
+}
+
 check_inputs() {
     [[ "$REPO" =~ $REPO_RE ]] || fail "MC_RELEASE_REPO '$REPO' is not owner/name"
     [[ "${MC_VERSION:-}" =~ $VERSION_RE ]] || fail "MC_VERSION is unset or not MAJOR.MINOR.PATCH (1.00.00)"
@@ -259,11 +306,12 @@ notarise() {
     spctl --assess --type execute --verbose=2 "$APP" || fail "Gatekeeper rejects the stapled bundle"
 }
 
-# Echoes the directory holding sign_update.
-sparkle_bin() {
-    if [[ -n "${SPARKLE_BIN:-}" ]]; then
-        [[ -x "$SPARKLE_BIN/sign_update" ]] || fail "SPARKLE_BIN has no executable sign_update"
-        printf '%s' "$SPARKLE_BIN"
+# Echoes an extracted Sparkle release directory (bin/sign_update, Sparkle.framework).
+sparkle_dist() {
+    if [[ -n "${SPARKLE_DIST:-}" ]]; then
+        [[ -x "$SPARKLE_DIST/bin/sign_update" && -d "$SPARKLE_DIST/Sparkle.framework" ]] \
+            || fail "SPARKLE_DIST has no bin/sign_update or Sparkle.framework"
+        printf '%s' "$SPARKLE_DIST"
         return 0
     fi
     local archive="$work/sparkle.tar.xz" actual
@@ -272,12 +320,65 @@ sparkle_bin() {
     actual="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
     [[ "$actual" == "$SPARKLE_SHA256" ]] || fail "Sparkle archive SHA-256 mismatch ($actual)"
     mkdir "$work/sparkle"
-    tar -xJf "$archive" -C "$work/sparkle" ./bin/sign_update
-    printf '%s' "$work/sparkle/bin"
+    tar -xJf "$archive" -C "$work/sparkle" ./bin/sign_update ./Sparkle.framework
+    printf '%s' "$work/sparkle"
+}
+
+# Relative paths of the files and symlinks in a framework, without code signatures.
+framework_entries() {
+    (cd "$1" && find . \( -type f -o -type l \) ! -path '*/_CodeSignature/*' ! -name CodeResources | LC_ALL=C sort)
+}
+
+is_mach_o() {
+    file -b "$1" | grep -q 'Mach-O'
+}
+
+# Every file the app's Sparkle.framework has must be in the pinned release: the same symlink
+# target, the same bytes, or for Mach-O code (re-signed by the build, so its bytes differ)
+# the same architectures. Then the pinned copy replaces it, keeping only the parts the app
+# had (for example without XPCServices), so whatever the build produced, the shipped
+# framework is the hash-verified release.
+cmd_pin_sparkle() {
+    [[ $# -eq 1 ]] || fail "usage: release.sh pin-sparkle <path to Mission Control.app>"
+    local framework="${1%/}/Contents/Frameworks/Sparkle.framework"
+    if [[ ! -e "$framework" ]]; then
+        log "no Sparkle.framework in the bundle, nothing to pin"
+        return 0
+    fi
+    [[ -d "$framework" && ! -L "$framework" ]] || fail "Sparkle.framework is not a directory"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/mc-release.XXXXXX")"
+    local reference entry ours theirs
+    reference="$(sparkle_dist)/Sparkle.framework"
+    framework_entries "$framework" >"$work/app-entries"
+    while IFS= read -r entry; do
+        ours="$framework/$entry"
+        theirs="$reference/$entry"
+        [[ -e "$theirs" || -L "$theirs" ]] || fail "Sparkle.framework has $entry, which Sparkle $SPARKLE_VERSION lacks"
+        if [[ -L "$ours" || -L "$theirs" ]]; then
+            [[ -L "$ours" && -L "$theirs" && "$(readlink "$ours")" == "$(readlink "$theirs")" ]] \
+                || fail "Sparkle.framework symlink $entry differs from Sparkle $SPARKLE_VERSION"
+        elif is_mach_o "$theirs"; then
+            [[ "$(lipo -archs "$ours")" == "$(lipo -archs "$theirs")" ]] \
+                || fail "Sparkle.framework binary $entry has other architectures than Sparkle $SPARKLE_VERSION"
+        else
+            cmp -s "$ours" "$theirs" || fail "Sparkle.framework file $entry differs from Sparkle $SPARKLE_VERSION"
+        fi
+    done <"$work/app-entries"
+
+    # Rebuild it from the pinned copy, entry by entry, so only the parts the app shipped are
+    # kept; sign-app.sh then signs every nested item afresh.
+    local pinned="$work/Sparkle.framework"
+    while IFS= read -r entry; do
+        mkdir -p "$(dirname "$pinned/$entry")"
+        cp -p -P "$reference/$entry" "$pinned/$entry"
+    done <"$work/app-entries"
+    rm -rf "$framework"
+    ditto "$pinned" "$framework"
+    log "Sparkle.framework checked and replaced with the pinned Sparkle $SPARKLE_VERSION"
 }
 
 sparkle_sign() {
-    local sign_update="$1/sign_update" archive="$2" signature
+    local sign_update="$1/bin/sign_update" archive="$2" signature
     if [[ -n "$ed_key" ]]; then
         signature="$(printf '%s' "$ed_key" | "$sign_update" --ed-key-file - -p "$archive")"
     else
@@ -354,7 +455,7 @@ cmd_package() {
     ditto -c -k --sequesterRsrc --keepParent "$APP" "$archive"
 
     local bin signature length
-    bin="$(sparkle_bin)"
+    bin="$(sparkle_dist)"
     signature="$(sparkle_sign "$bin" "$archive")"
     verify_signature "$(plist_value SUPublicEDKey)" "$signature" "$archive"
     length="$(wc -c <"$archive" | tr -d ' ')"
@@ -410,13 +511,16 @@ appcast_attribute() {
     printf '%s' "$values"
 }
 
-# Succeeds when <tag> is at least the highest published release, so it may become "latest".
-is_highest_release() {
-    local tag="$1" highest
-    highest="$(gh release list --repo "$REPO" --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName' \
-        | cmd_latest_tag)"
-    [[ -n "$highest" ]] || return 0
-    (($(build_number "${tag#v}") >= $(build_number "${highest#v}")))
+# Marks the highest published release as latest. Run after every publish, so concurrent or
+# out-of-order publishes converge on the highest version. Fails if the list can't be read.
+converge_latest() {
+    local tags highest
+    tags="$(gh release list --repo "$REPO" --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')" \
+        || fail "could not list the published releases"
+    highest="$(printf '%s\n' "$tags" | cmd_latest_tag)"
+    [[ -n "$highest" ]] || fail "no published release found after publishing"
+    gh release edit "$highest" --repo "$REPO" --latest
+    log "latest release: $highest"
 }
 
 cmd_publish() {
@@ -459,27 +563,31 @@ publish_assets() {
         published="$(gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output - 2>/dev/null || true)"
         [[ "$published" == "$(cat "$OUT_DIR/SHA256SUMS")" ]] \
             || fail "$tag is already published with different files; release a new version instead"
-        log "$tag is already published with these files, nothing to do"
+        log "$tag is already published with these files"
+        converge_latest
         return 0
         ;;
     *) fail "unexpected release state '$state' for $tag" ;;
     esac
 
-    # An older version published late (out of order) must not become "latest".
-    local latest=false
-    if is_highest_release "$tag"; then latest=true; fi
-    gh release edit "$tag" --repo "$REPO" --draft=false --latest="$latest"
-    log "published $tag to $REPO (latest: $latest)"
+    # Published without touching "latest", then the highest published release becomes
+    # latest, so an older version finishing late never replaces a newer one.
+    gh release edit "$tag" --repo "$REPO" --draft=false --latest=false
+    log "published $tag to $REPO"
+    converge_latest
 }
 
 main() {
-    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | package | verify | publish <tag>"
+    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | previous-tag <tag> | descends-from <tag> <commit> | pin-sparkle <app> | package | verify | publish <tag>"
     local command="$1"
     shift
     case "$command" in
     version) cmd_version "$@" ;;
     latest-tag) cmd_latest_tag "$@" ;;
     next-version) cmd_next_version "$@" ;;
+    previous-tag) cmd_previous_tag "$@" ;;
+    descends-from) cmd_descends_from "$@" ;;
+    pin-sparkle) cmd_pin_sparkle "$@" ;;
     package) cmd_package "$@" ;;
     verify) cmd_verify "$@" ;;
     publish) cmd_publish "$@" ;;

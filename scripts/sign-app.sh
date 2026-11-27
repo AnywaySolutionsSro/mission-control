@@ -12,8 +12,10 @@
 #                      "-" (ad hoc) only with MC_DRY_RUN=1, which is refused on CI.
 #   MC_SIGN_KEYCHAIN   optional keychain file holding the identity (CI: the temporary keychain)
 #   APPLE_TEAM_ID      optional; if set, every signature must carry this team
-# Entitlements for the main executable and the bundle come from
-# Resources/MissionControl.entitlements when that file exists.
+#   MC_ENTITLEMENTS    the entitlements file for the main executable and the bundle, or "none".
+#                      Default: Resources/MissionControl.entitlements when it exists. The release
+#                      workflow passes the file from the TAGGED commit (an app input), while this
+#                      script itself always comes from main.
 set -euo pipefail
 set +x
 
@@ -21,7 +23,7 @@ cd "$(dirname "$0")/.."
 
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
 readonly MAIN_EXECUTABLE="MissionControl"
-readonly ENTITLEMENTS="Resources/MissionControl.entitlements"
+readonly DEFAULT_ENTITLEMENTS="Resources/MissionControl.entitlements"
 readonly HELPER_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 
 log() { printf 'sign-app: %s\n' "$*"; }
@@ -30,6 +32,7 @@ fail() { printf 'sign-app: FAILED, %s\n' "$*" >&2; exit 1; }
 is_dry_run() { [[ "${MC_DRY_RUN:-0}" == "1" ]]; }
 
 identity="${MC_SIGN_IDENTITY:-}"
+entitlements_file=""
 signed=()
 
 check_inputs() {
@@ -42,8 +45,17 @@ check_inputs() {
     if [[ -n "${MC_SIGN_KEYCHAIN:-}" ]]; then
         [[ -f "$MC_SIGN_KEYCHAIN" ]] || fail "MC_SIGN_KEYCHAIN is not a file"
     fi
-    if [[ -f "$ENTITLEMENTS" ]]; then
-        plutil -lint "$ENTITLEMENTS" >/dev/null || fail "$ENTITLEMENTS is not a valid plist"
+    case "${MC_ENTITLEMENTS:-}" in
+    "") if [[ -f "$DEFAULT_ENTITLEMENTS" ]]; then entitlements_file="$DEFAULT_ENTITLEMENTS"; fi ;;
+    none) entitlements_file="" ;;
+    *)
+        [[ -f "$MC_ENTITLEMENTS" && ! -L "$MC_ENTITLEMENTS" ]] || fail "MC_ENTITLEMENTS is not a file"
+        entitlements_file="$MC_ENTITLEMENTS"
+        ;;
+    esac
+    if [[ -n "$entitlements_file" ]]; then
+        plutil -lint "$entitlements_file" >/dev/null || fail "$entitlements_file is not a valid plist"
+        log "entitlements: $entitlements_file"
     fi
 }
 
@@ -103,7 +115,7 @@ sign_frameworks() {
 
 sign_executables() {
     local app="$1" helper name entitlements=()
-    if [[ -f "$ENTITLEMENTS" ]]; then entitlements=(--entitlements "$ENTITLEMENTS"); fi
+    if [[ -n "$entitlements_file" ]]; then entitlements=(--entitlements "$entitlements_file"); fi
     for helper in "$app/Contents/MacOS"/*; do
         name="${helper##*/}"
         [[ "$name" != "$MAIN_EXECUTABLE" ]] || continue
