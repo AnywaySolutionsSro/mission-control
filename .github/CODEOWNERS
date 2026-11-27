@@ -1,0 +1,11 @@
+# ADJUST BEFORE PUBLISHING: replace @AnywaySolutionsSro/maintainers with the real team or
+# user(s) who may approve changes to CI, release workflows and scripts. Together with the
+# ruleset's "Require review from Code Owners" (docs/RELEASING.md), no change to these paths
+# can be merged without their review: the required checks and the release pipeline are
+# defined here, so a PR could otherwise weaken its own gate.
+/.github/       @AnywaySolutionsSro/maintainers
+/scripts/       @AnywaySolutionsSro/maintainers
+/Package.swift  @AnywaySolutionsSro/maintainers
+/Package.resolved @AnywaySolutionsSro/maintainers
+/Resources/     @AnywaySolutionsSro/maintainers
+/SECURITY.md    @AnywaySolutionsSro/maintainers
