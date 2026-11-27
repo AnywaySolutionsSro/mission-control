@@ -9,11 +9,25 @@ cd "$(dirname "$0")/.."
 # Anchored on path separators so a source path merely containing "Tests" is still measured.
 IGNORE_REGEX='(/\.build/|/Tests/|/MissionControlApp\.swift$)'
 
-swift test --enable-code-coverage --parallel
+# Swift Testing runs tests concurrently inside one process, and by default the profile
+# counters are bumped with plain load/add/store. Racing increments are lost, and because
+# llvm-cov derives many region counts by subtracting counters, a lost increment makes a
+# covered region read 0 (or an unreachable one read nonzero) at random. Atomic counter
+# updates make the counts exact.
+#
+# The flag is not part of SwiftPM's build signature, so a build made without it would be
+# reused silently. A dedicated scratch path guarantees every object here was built with it.
+SCRATCH_PATH=".build/coverage"
+COVERAGE_FLAGS=(
+    --scratch-path "$SCRATCH_PATH"
+    -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all
+)
 
-CODECOV_JSON="$(swift test --show-codecov-path)"
+swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}"
+
+CODECOV_JSON="$(swift test --show-codecov-path --scratch-path "$SCRATCH_PATH")"
 PROFDATA="$(dirname "$CODECOV_JSON")/default.profdata"
-BIN_DIR="$(swift build --show-bin-path)"
+BIN_DIR="$(swift build --show-bin-path --scratch-path "$SCRATCH_PATH")"
 
 if [[ ! -f "$PROFDATA" ]]; then
     echo "coverage: profile data not found at $PROFDATA" >&2
