@@ -232,7 +232,8 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
   - Updates must carry a valid EdDSA signature from the user's Sparkle key, whose public key is embedded in Info.plist, AND a matching Developer ID code signature. Any update that fails either check is refused.
 - **Signing:** Developer ID Application certificate, hardened runtime, notarised and stapled. Signing secrets live only in GitHub Actions secrets and the user's Keychain, never in the repository.
 - **CI:**
-  - **Pull requests and pushes:** the PR workflow runs scripts/check.sh.
+  - **Every push:** cheap checks only: build, shellcheck, actionlint, and fast tests without coverage.
+  - **Merge gate:** adding the `merge-gate` label to a pull request runs the full 100% coverage check, the bundle build and the end-to-end test. It is a required status check for `main`.
   - **Release (tag `v*`):** check, build, sign, notarise, staple, zip, Sparkle-sign, generate the appcast, then publish the GitHub Release and the appcast.
   - **Runners:** GitHub-hosted macOS runners only. A self-hosted runner on the Studio must never run workflows triggered from forks or pull requests.
 - **Host restarts during update:** pending decisions persist in the store, and in-flight hooks reconnect with the same requestId. The update prompt shows how many decisions are pending.
