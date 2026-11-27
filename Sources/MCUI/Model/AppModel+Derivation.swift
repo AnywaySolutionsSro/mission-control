@@ -9,6 +9,7 @@ extension AppModel {
         let focusedCard = selectedCard?.id
         sessions.sort(by: Self.sessionOrder)
         pending.sort { $0.createdAt < $1.createdAt }
+        let previousRecords = sanitized.mapValues(\.record)
         sanitized = pending.reduce(into: [:]) { cache, record in
             cache[record.id] = sanitized[record.id].flatMap { $0.record == record ? $0 : nil }
                 ?? SanitizedDecision(record)
@@ -19,7 +20,11 @@ extension AppModel {
         pendingCards = pending.compactMap { record in
             sanitized[record.id].map { Self.card($0, session: rowsById[record.sessionId]) }
         }
-        openedDetails.formIntersection(pending.map(\.id))
+        // Opening a card covers what was shown then: a card that left, or whose record
+        // changed, must be opened again.
+        openedDetails = openedDetails.filter { id in
+            pending.contains { $0.id == id && previousRecords[id] == $0 }
+        }
         rebuildDecided()
         if let id = selection.sessionId, rowsById[id] == nil {
             selection.sessionId = nil

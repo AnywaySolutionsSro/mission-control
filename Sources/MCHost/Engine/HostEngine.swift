@@ -499,10 +499,10 @@ public actor HostEngine {
     /// the event log stays bounded and always starts from a usable snapshot.
     private func snapshot() throws -> ServerMessage {
         let pending = Array(try store.pendingDecisions().prefix(Self.maxSnapshotPending))
-        let event = HostEvent.snapshot(
-            sessions: try store.sessions(), pending: pending,
-            resolved: try store.recentResolved(limit: Self.maxSnapshotResolved)
-        )
+        // "Decided for you" shows no detail, so resolved records travel without it: their
+        // details must never push pending ones over the line cap (which would shorten them).
+        let resolved = try store.recentResolved(limit: Self.maxSnapshotResolved).map { $0.withDetail("") }
+        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: pending, resolved: resolved)
         let now = clock()
         if let last = lastSnapshotAt, now.timeIntervalSince(last) < Self.snapshotInterval {
             return .event(seq: lastSeq, event)

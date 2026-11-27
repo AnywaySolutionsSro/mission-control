@@ -137,6 +137,23 @@ struct FinalWaveModelTests {
         #expect(!model.isShowingFullDetail(card.id))
     }
 
+    @Test func aChangedRecordMustBeOpenedAgain() throws {
+        let long = record(1, detail: "echo " + String(repeating: "y", count: 700))
+        let model = makeModel(pending: [long])
+        model.openFullDetail(id: long.id)
+        // An unrelated change keeps it open.
+        model.apply(.event(seq: 2, .sessionRemoved(id: "s-e5d2")))
+        #expect(model.isShowingFullDetail(long.id))
+        let changed = DecisionRecord(
+            id: long.id, sessionId: long.sessionId, requestId: long.requestId, toolName: long.toolName,
+            headline: long.headline, detail: long.detail + "; rm -rf ~", status: .pending, decidedBy: nil, reason: nil,
+            createdAt: long.createdAt, decidedAt: nil
+        )
+        model.apply(.event(seq: 3, .snapshot(sessions: Fixtures.sessions, pending: [changed])))
+        #expect(!model.isShowingFullDetail(long.id))
+        #expect(!model.canApprove(id: long.id))
+    }
+
     // MARK: F4
 
     @Test func cardsSayWhyTheRulesAsked() throws {

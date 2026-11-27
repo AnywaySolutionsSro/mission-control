@@ -86,6 +86,8 @@ import Testing
             #expect(resolved.count == 50)
             #expect(resolved.first?.requestId == "r-54")
             #expect(resolved.last?.requestId == "r-5")
+            // Without their details, so they never crowd pending details out of the line.
+            #expect(resolved.allSatisfy { $0.detail.isEmpty })
         }
     }
 
