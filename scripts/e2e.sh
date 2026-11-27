@@ -18,6 +18,11 @@ readonly WAIT_SECONDS="${MC_E2E_WAIT:-20}"
 readonly REAL_WAIT_SECONDS=180
 readonly MAX_SOCKET_PATH=103
 readonly SERVER="mc-e2e-$$"
+# The app's own tmux server: only ever probed read-only (has-session), never changed.
+readonly APP_SERVER="mission-control"
+# The fake agent waits for this file in its project before asking, so the session can
+# be checked while it is still alive.
+readonly PROBED_MARKER=".e2e-probed"
 
 work=""
 host_pid=""
@@ -151,7 +156,7 @@ write_config() {
     chmod 600 "$work/root/config.json"
 }
 
-# Called as `<claude> --settings <file> --permission-mode default <case>`. Like Claude Code,
+# Called as `<claude> --settings <file> --permission-mode default "e2e <case>"`. Like Claude Code,
 # it runs the PermissionRequest hook command from the settings through a shell with the
 # payload on stdin, then reports the Stop hook. The hook's stdout lands in hook-output.json.
 write_fake_claude() {
@@ -167,15 +172,20 @@ while (($#)); do
     esac
 done
 complain() { printf '%s\n' "$1" > "$PWD/fake-claude-error.txt"; exit 1; }
+# Stay alive until e2e has checked which tmux server runs this session (at most 10 s).
+for _ in $(seq 100); do
+    [[ -f "$PWD/.e2e-probed" ]] && break
+    sleep 0.1
+done
 [[ "$mode" == "default" ]] || complain "permission mode was '$mode'"
 [[ -n "${MC_SESSION_ID:-}" && -n "${MC_HOOK_SOCKET:-}" ]] || complain "MC_SESSION_ID or MC_HOOK_SOCKET missing"
 [[ -f "$settings" ]] || complain "no settings file"
 permission_hook="$(jq -er '.hooks.PermissionRequest[0].hooks[0].command' "$settings")" || complain "no PermissionRequest hook"
 stop_hook="$(jq -er '.hooks.Stop[0].hooks[0].command' "$settings")" || complain "no Stop hook"
 case "$prompt" in
-    approve) tool="Bash" input='{"command":"git push --dry-run"}' ;;
-    deny) tool="Bash" input='{"command":"git push --force origin main"}' ;;
-    rule) tool="Read" input="$(jq -nc --arg path "$PWD/README.md" '{file_path: $path}')" ;;
+    "e2e approve") tool="Bash" input='{"command":"git push --dry-run"}' ;;
+    "e2e deny") tool="Bash" input='{"command":"git push --force origin main"}' ;;
+    "e2e rule") tool="Read" input="$(jq -nc --arg path "$PWD/README.md" '{file_path: $path}')" ;;
     *) complain "unknown case '$prompt'" ;;
 esac
 payload="$(jq -nc --arg tool "$tool" --argjson input "$input" --arg cwd "$PWD" '{
@@ -207,6 +217,25 @@ start_session() {
         || fail "no session started for $path ($(jq -cR 'fromjson? | select(.error)' "$work/out" | tail -n 1))"
     session_id="$(jq -r '.event._1.sessionUpdated._0.id' <<< "$line")"
     session_name="$(jq -r '.event._1.sessionUpdated._0.name' <<< "$line")"
+    expect_private_session "$session_name"
+    : > "$path/$PROBED_MARKER"
+}
+
+# The session runs on this run's private tmux server and not on the app's own one (a
+# server that is not running counts as absent there).
+expect_private_session() {
+    local name=$1 found=0
+    for _ in $(seq $((WAIT_SECONDS * 10))); do
+        if tmux -L "$SERVER" has-session -t "=$name" 2>/dev/null; then
+            found=1
+            break
+        fi
+        sleep 0.1
+    done
+    (( found == 1 )) || fail "session $name is not on the private tmux server $SERVER"
+    if tmux -L "$APP_SERVER" has-session -t "=$name" 2>/dev/null; then
+        fail "session $name is on the $APP_SERVER tmux server"
+    fi
 }
 
 # Waits for a pending decision of session $1 and prints its id.
@@ -239,7 +268,7 @@ expect_idle() {
 
 case_user_allows() {
     local project="$work/projects/approve" session decision
-    start_session "$project" approve
+    start_session "$project" "e2e approve"
     session="$session_id"
     decision="$(pending_decision "$session")"
     send "$(jq -nc --arg id "$decision" '{decide: {id: $id, verdict: "allow"}}')"
@@ -252,19 +281,18 @@ case_user_allows() {
 
 case_rule_allows() {
     local project="$work/projects/rule" session
-    start_session "$project" rule
+    start_session "$project" "e2e rule"
     session="$session_id"
     expect_hook_output "$project" '.hookSpecificOutput.decision == {behavior: "allow"}'
     expect_idle "$session"
-    if jq -cR "fromjson? | select(.event._1.decisionCreated._0.sessionId == \"$session\")" "$work/out" | grep -q .; then
-        fail "a rule-allowed request was shown as a decision"
-    fi
+    [[ -z "$(jq -cR "fromjson? | select(.event._1.decisionCreated._0.sessionId == \"$session\")" "$work/out")" ]] \
+        || fail "a rule-allowed request was shown as a decision"
     log "PASS rule auto-allow"
 }
 
 case_user_denies() {
     local project="$work/projects/deny" session decision
-    start_session "$project" deny
+    start_session "$project" "e2e deny"
     session="$session_id"
     decision="$(pending_decision "$session")"
     send "$(jq -nc --arg id "$decision" '{decide: {id: $id, verdict: "deny", message: "not in e2e"}}')"
@@ -309,12 +337,26 @@ case_real_claude() {
 
 # --- main --------------------------------------------------------------------------
 
+# A warning only: the bundle may be older than the sources it is meant to test.
+warn_if_stale() {
+    local newer
+    newer="$(find Sources -type f -newer "$APP_BIN" -print -quit)"
+    if [[ -n "$newer" ]]; then
+        echo "e2e: WARNING: $APP_BIN is older than $newer; run scripts/build-app.sh" >&2
+    fi
+}
+
 main() {
     require tmux
     require jq
     require nc
     require git
     [[ -x "$APP_BIN" ]] || fail "$APP_BIN not found; run scripts/build-app.sh first"
+    warn_if_stale
+    if [[ "${MC_E2E_REAL:-0}" == "1" ]]; then
+        echo "e2e: NOTICE: MC_E2E_REAL=1 answers claude's trust dialog, so its temporary" \
+            "folder will be added to Claude's trusted folders (~/.claude.json)." >&2
+    fi
 
     local base="${TMPDIR:-/tmp}"
     local created

@@ -39,13 +39,14 @@ install_local() {
         echo "install: Mission Control is running; quit it before opening the new copy." >&2
     fi
     # Copy next to the target, then swap, so a failed copy never leaves a broken app.
-    local staging
+    # `staging` is global so the EXIT trap removes it on any failure.
     staging="$(mktemp -d "$dest/.mission-control-install.XXXXXX")"
     ditto "$APP" "$staging/$APP_NAME"
     codesign --verify --strict --deep "$staging/$APP_NAME"
     rm -rf -- "${dest:?}/$APP_NAME"
     mv "$staging/$APP_NAME" "$dest/$APP_NAME"
     rmdir "$staging"
+    staging=""
     installed_local="$dest/$APP_NAME"
     echo "install: installed $installed_local"
 }
@@ -84,9 +85,20 @@ EOF
     fi
 }
 
+remove_staging() {
+    local status=$?
+    if [[ -n "$staging" && "$(basename "$staging")" == .mission-control-install.* && -d "$staging" ]]; then
+        rm -rf -- "$staging"
+    fi
+    exit "$status"
+}
+
 local_flag=0
 remote_host=""
 installed_local=""
+staging=""
+trap remove_staging EXIT
+trap 'exit 130' INT TERM
 while (($#)); do
     case "$1" in
         --local) local_flag=1; shift ;;
