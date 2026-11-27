@@ -23,21 +23,50 @@ struct ShellWord: Equatable, Sendable {
     }
 }
 
+extension StringProtocol {
+    /// Every scalar is `0`–`9` (true when empty). Checked per scalar: a `Character`
+    /// such as `1` + U+0301 is not a digit to the shell.
+    var isASCIIDigits: Bool { unicodeScalars.allSatisfy { (48...57).contains($0.value) } }
+}
+
 /// A simple command: the tokens between two control operators.
 struct ShellSegment: Equatable, Sendable {
     var tokens: [ShellWord] = []
 
     /// The tokens without redirection operators. Redirection targets stay, so a
     /// command hidden behind `>/dev/null git push` is still seen.
-    var words: [ShellWord] { tokens.filter { !$0.isRedirection } }
-    var hasRedirection: Bool { tokens.contains(where: \.isRedirection) }
+    var words: [ShellWord] { fileTokens.filter { !$0.isRedirection } }
+    /// A redirection to or from a file. Duplicating a descriptor (`2>&1`) is not one.
+    var hasRedirection: Bool { fileTokens.contains(where: \.isRedirection) }
+
+    /// The tokens without fd duplications: `[n]>&m`, `[n]<&m` or `[n]>&-` where `m`
+    /// is digits. (`>&file` writes a file, so it stays.)
+    private var fileTokens: [ShellWord] {
+        var result: [ShellWord] = []
+        var index = 0
+        while index < tokens.count {
+            if index + 1 < tokens.count, Self.isDuplication(tokens[index], tokens[index + 1]) {
+                index += 2
+            } else {
+                result.append(tokens[index])
+                index += 1
+            }
+        }
+        return result
+    }
+
+    private static func isDuplication(_ op: ShellWord, _ target: ShellWord) -> Bool {
+        guard op.isRedirection, op.value.hasSuffix(">&") || op.value.hasSuffix("<&"), op.value.dropLast(2).isASCIIDigits,
+              !target.isRedirection, !target.isDynamic else { return false }
+        return target.value == "-" || (!target.value.isEmpty && target.value.isASCIIDigits)
+    }
 
     /// The tokens without redirection operators and their targets: what the shell
     /// actually runs (`git 2>/dev/null push` is `git push`).
     var commandWords: [ShellWord] {
         var result: [ShellWord] = []
         var skipTarget = false
-        for token in tokens {
+        for token in fileTokens {
             if token.isRedirection {
                 skipTarget = true
             } else if skipTarget {

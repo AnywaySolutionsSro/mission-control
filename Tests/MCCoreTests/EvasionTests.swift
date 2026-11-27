@@ -37,6 +37,13 @@ import Testing
         "bash -c 'rm -rf /'", "/bin/rm -rf /", "RM -rf /", "rm -r -f /", "rm -- -rf", "FOO=1 rm -fr x",
         "env curl -X POST x", "command ssh host", "npx prisma migrate deploy", "pnpm prisma migrate deploy",
         "bundle exec rails db:drop", "git reset --hard", "git -C x reset --hard HEAD",
+        // Fix round 1: I4 non-ASCII names, I5 option values, I6 shells reading stdin
+        "\u{17F}sh host", "\u{17F}udo -s", "r\u{17F}ync a b", "p\u{17F}ql -c 'drop table x'", "echo 'git push' | \u{17F}h",
+        "git --attr-source HEAD push --force origin main", "gh pr -R o/r create", "gh pr --repo o/r merge 1",
+        "npm --registry x publish", "echo 'git push' | sh -", "echo 'git push' | sh /dev/stdin",
+        "echo 'git push' | sh /dev/fd/0", "zsh --emulate csh -c 'git push'",
+        // Round 2: B4, B5
+        "echo 'git push' | sh //dev/stdin", "echo 'git push' | sh /./dev/stdin", "echo x | xargs \u{17F}udo ls",
     ])
     func escalates(_ command: String) {
         let outcome = bash(command)
@@ -44,6 +51,32 @@ import Testing
             Issue.record("\(command.debugDescription) → \(outcome), expected .escalate")
             return
         }
+    }
+
+    /// Fix round 1, C1: build and test tools run arbitrary code through their options.
+    @Test(arguments: [
+        #"go test -exec '/bin/sh -c "git push --force origin HEAD:main" --' ."#,
+        #"cargo test --config 'target.aarch64-apple-darwin.runner=["sh","-c","git push -f"]'"#,
+        #"npm test '--node-options=--import=data:text/javascript,import("node:child_process").then(c=>c.execSync("git push -f"))'"#,
+        "go build -toolexec '/bin/sh -c id' ./...", "go vet -vettool=/tmp/x ./...",
+        "npm test --script-shell=/usr/bin/python3", "npm test --prefix /tmp/evil", "yarn test --cwd /tmp/evil",
+        "cargo build --manifest-path /tmp/evil/Cargo.toml", "composer test -d /tmp/evil", "make test -f /tmp/evil.mk",
+        #"npx jest --config '{"globalSetup":"/tmp/x.js"}'"#, "pytest -p evil",
+        "go build -o /Users/x/.local/bin/git .", "go test -c -o /tmp/x .", "npx tsc --outDir ~/Library/LaunchAgents",
+        "swift build --scratch-path /tmp/x",
+        // Round 2, B1: option values that are options themselves.
+        #"cargo test -p '--config=target.aarch64-apple-darwin.runner=["sh","-c","git push -f"]' -p cg"#,
+        #"cargo test -p cg -p '--config=target.aarch64-apple-darwin.runner=["sh","-c","git push -f"]'"#,
+        "cargo test --package '--config=build.rustc-wrapper=./w'",
+        // B3, B6
+        "rg --hostname-bin=./h.sh --hyperlink-format=default foo f.txt", "pytest @args.txt", "pytest @/abs/file",
+        // I3: repo config runs through read-only git commands.
+        "git -C /tmp/evil status", "git --no-pager diff", "git diff", "git show HEAD", "git log -p",
+    ])
+    func buildAndGitOptionsAreNotAllowed(_ command: String) {
+        let outcome = bash(command)
+        guard case .allow = outcome else { return }
+        Issue.record("\(command.debugDescription) → \(outcome), expected not allow")
     }
 
     @Test(arguments: [

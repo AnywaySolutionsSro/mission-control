@@ -163,7 +163,8 @@ SQLite on the host. Main entities: `projects`, `sessions`, `events` (with sequen
    - context: original task, relevant recent conversation, diff or proposed command, test state
    - options plus a recommendation and reasoning
    - actions: approve / deny / reply in free text / ask supervisor / second opinion / open live view
-3. **Sessions board:** sessions grouped by project with status, last activity, current task. Start a new session. Click into a **live view** with a send-text box and interrupt.
+3. **Agent provider always visible (user requirement):** every session listed in the left sidebar (grouped under its project) shows a provider indicator — Claude or Codex — next to its name; the same badge appears on session tiles, cards and the live view header.
+4. **Sessions board:** sessions grouped by project with status, last activity, current task. Start a new session. Click into a **live view** with a send-text box and interrupt.
 4. **Decided for you:** feed of auto-decisions with reasoning, "should have asked me", and undo where possible.
 5. **Supervisor chat.**
 6. **Projects:** list, policy notes, defaults.
