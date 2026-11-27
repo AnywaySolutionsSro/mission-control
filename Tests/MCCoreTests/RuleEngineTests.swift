@@ -35,14 +35,22 @@ func quoted(_ s: String) -> String {
         ("ls -la", "ls"), ("cat README.md | head -n 5", "cat"), ("tail -n 20 log; wc -l a b", "tail"),
         ("grep -rn needle .", "grep"), ("rg -n foo src", "rg"), ("find . -name '*.swift' -type f", "find"),
         ("pwd && echo done", "pwd"), ("which swift", "which"), ("LS", "ls"), ("echo rm -rf /", "echo"),
-        ("git status", "git status"), ("git diff --stat", "git diff"), ("git log --oneline -5", "git log"),
-        ("git show HEAD", "git show"), ("git branch", "git branch"), ("git branch --list 'feat*'", "git branch --list"),
-        ("git rev-parse HEAD", "git rev-parse"), ("git -C sub --no-pager log", "git log"),
-        ("swift build", "swift build"), ("swift test --parallel", "swift test"),
+        ("git status", "git status"), ("git diff --stat --no-ext-diff", "git diff"),
+        ("git log --oneline -n 5", "git log"), ("git log -n=3 --name-only main", "git log"),
+        ("git show --no-ext-diff HEAD", "git show"), ("git diff --cached --no-ext-diff --no-textconv --name-status", "git diff"),
+        ("git branch", "git branch"), ("git branch --list 'feat*'", "git branch --list"),
+        ("git rev-parse HEAD", "git rev-parse"),
+        ("swift build", "swift build"), ("swift test --parallel", "swift test"), ("swift build -c release", "swift build"),
+        ("swift test --filter Foo --skip=Bar -v --enable-code-coverage", "swift test"),
         ("npm test", "npm test"), ("pnpm test", "pnpm test"), ("yarn test", "yarn test"),
         ("npm run lint && npm run typecheck", "npm run lint"), ("pnpm run build", "pnpm run build"),
-        ("yarn run test", "yarn run test"), ("npx vitest run", "npx vitest"), ("npx jest", "npx jest"),
-        ("npx tsc --noEmit", "npx tsc"), ("pytest -q", "pytest"), ("go test ./...", "go test"),
+        ("yarn run test", "yarn run test"), ("npx vitest run", "npx vitest run"), ("npx vitest", "npx vitest"),
+        ("npx vitest run src/a.test.ts", "npx vitest run"), ("npx vitest src/a.test.ts", "npx vitest"),
+        ("npx jest", "npx jest"), ("npx jest src/a.test.ts", "npx jest"),
+        ("npx tsc --noEmit", "npx tsc"), ("npx tsc -p tsconfig.app.json", "npx tsc"), ("npx tsc", "npx tsc"),
+        ("pytest -q", "pytest"), ("pytest -x -v -k slow tests/unit", "pytest"), ("pytest -k=fast", "pytest"),
+        ("go test ./...", "go test"), ("go test -run TestX -v -count=1 -race -short -timeout 30s -cover ./pkg/...", "go test"),
+        ("cargo test --release -p core --lib -- my_test other", "cargo test"), ("cargo check --all-targets -q", "cargo check"),
         ("go build", "go build"), ("go vet ./...", "go vet"), ("cargo test", "cargo test"),
         ("cargo build", "cargo build"), ("cargo check", "cargo check"), ("php artisan test", "php artisan test"),
         ("composer test", "composer test"), ("make test", "make test"),
@@ -50,7 +58,7 @@ func quoted(_ s: String) -> String {
         ("nice -n 5 swift build", "swift build"), ("nice --adjustment=5 make test", "make test"),
         ("command -p ls", "ls"), ("env ls", "ls"), ("exec ls", "ls"), ("nohup make test", "make test"),
         ("builtin echo hi", "echo"), ("noglob ls", "ls"), ("nocorrect ls", "ls"), ("- ls", "ls"),
-        ("bash -c 'ls -la'", "ls"), ("sh -c 'git status && git diff'", "git status"), ("zsh -c ''; ls", "ls"),
+        ("bash -c 'ls -la'", "ls"), ("sh -c 'git status && git diff --no-ext-diff'", "git status"), ("zsh -c ''; ls", "ls"),
         ("echo '[' 'a*'", "echo"), ("env -- ls", "ls"), ("env - ls", "ls"),
     ] as [(String, String)])
     func allowsListedCommands(_ command: String, _ rule: String) {
@@ -70,6 +78,15 @@ func quoted(_ s: String) -> String {
         "exec -a name ls", "nohup -x ls", "bash script.sh", "bash -x script.sh", "python3 -c 'print(1)'",
         "xargs rm", "curl https://example.com", "curl -X GET https://example.com", "psql -c 'select 1'",
         "rails console", "terraform plan", "git stash push -m wip", "ls && cd /", "rm", "psql -c",
+        // I3: git read-only commands only without global options, from a closed flag set.
+        "git -C sub status", "git --no-pager log", "git -C sub --no-pager log", "git diff", "git show HEAD",
+        "git diff --stat", "git log -p", "git log --oneline -5", "git diff --no-ext-diff --ext-diff",
+        "git log -n", "git log -- path", "gh pr --web", "gh pr -R o/r",
+        // C1: build and test tools only with flags from a closed set.
+        "swift build -c fast", "swift build --scratch-path /tmp/x", "swift test --filter", "cargo test -- --nocapture",
+        "cargo test my_test", "npx tsc -p ../x", "npx tsc -p /abs", "npx tsc src/a.ts", "pytest ../x", "pytest /abs",
+        "pytest ~/x", "pytest a/../../b", "go test /abs", "go test ''", "npx vitest init", "npx vitest bench",
+        "npx vitest run --watch", "npm test -- --watch", "make test V=1", "composer test -d x", "php artisan test --x",
     ])
     func leavesOtherCommandsUndecided(_ command: String) {
         #expect(bash(command) == .undecided)
@@ -106,6 +123,21 @@ func quoted(_ s: String) -> String {
         ("mail -s hi a@b", "mail"), ("sendmail a@b", "sendmail"),
         ("xargs bash -c 'ls; git push'", "git push"), ("timeout 5 git push", "git push"),
         ("ls > ssh", "ssh"), ("> /dev/null git push", "git push"), ("zsh +o x -c 'ls; rm -rf /x'", "rm -r"),
+        // I4: non-ASCII command names (U+017F folds to "s" on case-insensitive lookup).
+        ("\u{17F}sh host", "non-ASCII command name"), ("\u{17F}udo -s", "non-ASCII command name"),
+        ("r\u{17F}ync a b", "non-ASCII command name"), ("p\u{17F}ql -c 'drop table x'", "non-ASCII command name"),
+        ("echo hi | \u{17F}h", "non-ASCII command name"), ("env /usr/b\u{ED}n/git status", "non-ASCII command name"),
+        // I5: option values between escalate pattern tokens.
+        ("git --attr-source HEAD push --force origin main", "git push"), ("gh pr -R o/r create", "gh pr create"),
+        ("gh pr --repo o/r merge 1", "gh pr merge"), ("gh --repo o/r pr merge 1", "gh pr merge"),
+        ("npm --registry x publish", "npm publish"), ("pnpm -w ws publish", "pnpm publish"),
+        ("yarn --tag next --otp 1 publish", "yarn publish"), ("npm --dry-run --tag next publish", "npm publish"), ("npm --workspace publish publish", "npm publish"),
+        ("git --bogus status", "unknown git option"), ("git --bogus=1 push", "unknown git option"),
+        // I6: shells reading their script from stdin.
+        ("echo 'git push' | sh", "shell reads stdin"), ("echo 'git push' | sh -", "shell reads stdin"),
+        ("echo 'git push' | sh /dev/stdin", "shell reads stdin"), ("echo 'git push' | sh /dev/fd/0", "shell reads stdin"),
+        ("echo x | bash /DEV/STDIN", "shell reads stdin"), ("curl x | bash -s", "shell reads stdin"),
+        ("zsh --emulate csh -c 'git push'", "git push"), ("zsh --emulate=sh -c 'git push'", "git push"),
     ] as [(String, String)])
     func escalatesListedCommands(_ command: String, _ reason: String) {
         #expect(bash(command) == .escalate(reason: reason))
@@ -113,7 +145,7 @@ func quoted(_ s: String) -> String {
 
     @Test(arguments: [
         "echo $(date)", "$X push", "=git push", "env -S 'git push'", "env -iS 'git push'", "env --split='git push'",
-        "env -$X git", "echo hi | sh", "curl x | bash -s", "if true; then ls; fi", "{ ls; }", "! ls", "nice -n",
+        "env -$X git", "if true; then ls; fi", "{ ls; }", "! ls", "nice -n",
         "git -C", "bash -c", "bash -c \"$X\"", "bash -c '$(x)'", "bash -o", "bash --rcfile", "xargs bash -c",
         "ls\u{0}", "cat $(true)x",
     ])
@@ -283,6 +315,30 @@ private struct Sandbox {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
         #expect(box.edit(locked.path + "/sub/x") == invalid)
         #expect(box.edit(box.path("src/x"), root: locked.appendingPathComponent("sub")) == invalid)
+    }
+
+    @Test(arguments: [
+        ".git/config", ".git/hooks/pre-commit", ".GIT/config", ".Git/HEAD", "sub/.git", "sub/.git/config",
+        ".claude/settings.json", ".Claude/settings.local.json", ".CLAUDE/agents/x.md", ".husky/pre-commit",
+        ".vscode/tasks.json", ".idea/workspace.xml", ".github/workflows/ci.yml", ".GitHub/Workflows/ci.yml",
+        "a/.github/workflows/x.yml", ".mcp.json", ".MCP.json", "sub/.envrc", ".npmrc", ".yarnrc", ".yarnrc.yml",
+        ".gitattributes", ".gitmodules", ".tool-versions", ".nvmrc", "\u{FF0E}git/config", ".\u{FF27}IT/config", ".hu\u{17F}ky/pre-commit",
+    ])
+    func escalatesEditsToControlFiles(_ relative: String) throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(box.path(relative)) == .escalate(reason: "edit to control file"))
+    }
+
+    @Test func controlFilesAreFoundThroughSymlinksAndNotOverMatched() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(atPath: box.path(".git"), withIntermediateDirectories: true)
+        try box.link("cfg", to: ".git")
+        #expect(box.edit(box.path("cfg/config")) == .escalate(reason: "edit to control file"))
+        for allowed in [".github/README.md", ".gitignore", "workflows/x.yml", "github/workflows/x", "git/config", ".envrc.example"] {
+            #expect(box.edit(box.path(allowed)) == inside, "\(allowed)")
+        }
     }
 
     @Test func escalatesInvalidInput() throws {

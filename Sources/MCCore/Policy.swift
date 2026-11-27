@@ -25,6 +25,47 @@ public enum ArgumentRule: Sendable, Equatable {
     case forbidding([ArgumentMatcher])
     /// At least one argument must match one of the matchers.
     case requiring([ArgumentMatcher])
+    /// Every argument must come from a closed set (allow patterns for tools whose
+    /// options can run code or write outside the project).
+    case closed(ClosedArguments)
+}
+
+/// A test on an option value or an operand.
+public enum ValueCheck: Sendable, Equatable {
+    /// Any value.
+    case any
+    /// One of these exactly.
+    case oneOf([String])
+    /// Not starting with `-`.
+    case nonOption
+    /// Non-empty, not starting with `/`, `~` or `-`, and with no `..` component.
+    case relativePath
+    /// A `relativePath` holding `/` or `.`, so it cannot be a subcommand name.
+    case testPath
+}
+
+/// The arguments a tool may take when it is allowed without asking.
+///
+/// An option with a value (`valueFlags`) takes the next token or `=value`. After a
+/// bare `--`, only `doubleDashOperands` may follow (nothing when it is `nil`).
+public struct ClosedArguments: Sendable, Equatable {
+    public var flags: Set<String>
+    public var valueFlags: [String: ValueCheck]
+    public var operands: ValueCheck?
+    public var doubleDashOperands: ValueCheck?
+    /// Flags that must be present.
+    public var required: [String]
+
+    public init(
+        flags: Set<String> = [], valueFlags: [String: ValueCheck] = [:], operands: ValueCheck? = nil,
+        doubleDashOperands: ValueCheck? = nil, required: [String] = []
+    ) {
+        self.flags = flags
+        self.valueFlags = valueFlags
+        self.operands = operands
+        self.doubleDashOperands = doubleDashOperands
+        self.required = required
+    }
 }
 
 /// A command shape the rules engine recognises.
@@ -68,12 +109,18 @@ private func pattern(_ argv: String, _ rest: ArgumentRule = .any) -> CommandPatt
     CommandPattern(name: argv, argv: argv.split(separator: " ").map(String.init), rest: rest)
 }
 
-/// One pattern per `<prefix> <word>` for each word.
-private func patterns(_ prefixes: [String], _ words: [String]) -> [CommandPattern] {
-    prefixes.flatMap { prefix in words.map { pattern("\(prefix) \($0)") } }
+/// One pattern per `<prefix> <word>` for each word, all with the same argument rule.
+private func patterns(_ prefixes: [String], _ words: [String], _ rest: ArgumentRule = .any) -> [CommandPattern] {
+    prefixes.flatMap { prefix in words.map { pattern("\(prefix) \($0)", rest) } }
 }
 
-private let noOutputFile = ArgumentRule.forbidding([.longFlag("--output")])
+/// `git diff|log|show` without options that write files or run external diff/textconv drivers.
+private func gitHistory(requiring required: [String]) -> ArgumentRule {
+    .closed(ClosedArguments(
+        flags: ["--stat", "--oneline", "--name-only", "--name-status", "--no-ext-diff", "--no-textconv", "--cached", "--staged"],
+        valueFlags: ["-n": .any], operands: .nonOption, required: required
+    ))
+}
 
 private let defaultAllow: [CommandPattern] =
     ["ls", "cat", "head", "tail", "wc", "grep", "pwd", "echo", "which"].map { pattern($0) }
@@ -82,18 +129,32 @@ private let defaultAllow: [CommandPattern] =
         pattern("find", .forbidding(
             ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"].map(ArgumentMatcher.exact)
         )),
-        pattern("git status"), pattern("git diff", noOutputFile), pattern("git log", noOutputFile),
-        pattern("git show", noOutputFile), pattern("git branch", .none),
-        pattern("git branch --list", .forbidding([.prefix("-")])), pattern("git rev-parse"),
+        pattern("git status"), pattern("git diff", gitHistory(requiring: ["--no-ext-diff"])),
+        pattern("git log", gitHistory(requiring: [])), pattern("git show", gitHistory(requiring: ["--no-ext-diff"])),
+        pattern("git branch", .none), pattern("git branch --list", .forbidding([.prefix("-")])), pattern("git rev-parse"),
     ]
-    + patterns(["swift"], ["build", "test"])
-    + patterns(["npm", "pnpm", "yarn"], ["test"])
-    + patterns(["npm run", "pnpm run", "yarn run"], ["test", "build", "lint", "typecheck"])
-    + patterns(["npx"], ["vitest", "jest", "tsc"])
-    + [pattern("pytest")]
-    + patterns(["go"], ["test", "build", "vet"])
-    + patterns(["cargo"], ["test", "build", "check"])
-    + [pattern("php artisan test"), pattern("composer test"), pattern("make test")]
+    + patterns(["swift"], ["build", "test"], .closed(ClosedArguments(
+        flags: ["--parallel", "-v", "--verbose", "--enable-code-coverage"],
+        valueFlags: ["-c": .oneOf(["debug", "release"]), "--filter": .any, "--skip": .any]
+    )))
+    + patterns(["npm", "pnpm", "yarn"], ["test"], .none)
+    + patterns(["npm run", "pnpm run", "yarn run"], ["test", "build", "lint", "typecheck"], .none)
+    + [
+        pattern("npx vitest run", .closed(ClosedArguments(operands: .testPath))),
+        pattern("npx vitest", .closed(ClosedArguments(operands: .testPath))),
+        pattern("npx jest", .closed(ClosedArguments(operands: .relativePath))),
+        pattern("npx tsc", .closed(ClosedArguments(flags: ["--noEmit"], valueFlags: ["-p": .relativePath]))),
+        pattern("pytest", .closed(ClosedArguments(flags: ["-q", "-v", "-x"], valueFlags: ["-k": .any], operands: .relativePath))),
+    ]
+    + patterns(["go"], ["test", "build", "vet"], .closed(ClosedArguments(
+        flags: ["-v", "-race", "-short", "-cover"],
+        valueFlags: ["-run": .any, "-count": .any, "-timeout": .any], operands: .relativePath
+    )))
+    + patterns(["cargo"], ["test", "build", "check"], .closed(ClosedArguments(
+        flags: ["--release", "--lib", "--bins", "--tests", "--all-targets", "-q", "-v"],
+        valueFlags: ["-p": .any, "--package": .any], doubleDashOperands: .nonOption
+    )))
+    + [pattern("php artisan test", .none), pattern("composer test", .none), pattern("make test", .none)]
 
 private let defaultEscalate: [CommandPattern] =
     [

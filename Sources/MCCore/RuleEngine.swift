@@ -25,7 +25,7 @@ public struct RuleEngine: Sendable {
     static let editRule = "edit-in-project"
     static let editOutside = "edit outside project"
     static let invalidEditPath = "invalid edit path"
-    static let unparseable = "unparseable shell"
+    static let editControlFile = "edit to control file"
     static let tooLong = "command too long"
 
     public let policy: Policy
@@ -64,20 +64,25 @@ public struct RuleEngine: Sendable {
             return .escalate(reason: Self.invalidEditPath)
         }
         let inside = target.count > root.count && zip(root, target).allSatisfy { Array($0.utf8) == Array($1.utf8) }
-        return inside ? .allow(rule: Self.editRule) : .escalate(reason: Self.editOutside)
+        guard inside else { return .escalate(reason: Self.editOutside) }
+        guard !ControlFiles.contains(target.dropFirst(root.count)) else { return .escalate(reason: Self.editControlFile) }
+        return .allow(rule: Self.editRule)
     }
 
     // MARK: - Bash
 
     private func evaluateBash(_ command: String?) -> RuleOutcome {
-        guard let command else { return .escalate(reason: Self.unparseable) }
+        let unparseable = RuleOutcome.escalate(reason: Refusal.unparseable.reason)
+        guard let command else { return unparseable }
         guard command.unicodeScalars.count <= Self.maxCommandLength else { return .escalate(reason: Self.tooLong) }
-        guard let segments = ShellSplitter.parse(command) else { return .escalate(reason: Self.unparseable) }
+        guard let segments = ShellSplitter.parse(command) else { return unparseable }
         var commands: [NormalizedCommand] = []
-        for segment in segments {
-            let normalized = CommandNormalizer.normalize(segment, allowable: true, depth: 0)
-            guard let normalized else { return .escalate(reason: Self.unparseable) }
-            commands += normalized
+        do {
+            for segment in segments {
+                commands += try CommandNormalizer.normalize(segment, allowable: true, depth: 0)
+            }
+        } catch {
+            return .escalate(reason: error.reason)
         }
         for command in commands {
             if let reason = escalation(for: command) { return .escalate(reason: reason) }
@@ -108,10 +113,14 @@ public struct RuleEngine: Sendable {
         }
         guard allowRule(for: command) == nil else { return nil }
         let starts = argv.indices.dropFirst().filter { scanNames.contains(CommandNormalizer.commandName(argv[$0])) }
-        guard starts.count <= Self.maxScanStarts else { return Self.unparseable }
+        guard starts.count <= Self.maxScanStarts else { return Refusal.unparseable.reason }
         for index in starts {
-            let suffix = CommandNormalizer.normalize(command.words[index...], allowable: false, depth: command.depth)
-            guard let suffix else { return Self.unparseable }
+            let suffix: [NormalizedCommand]
+            do {
+                suffix = try CommandNormalizer.normalize(command.words[index...], allowable: false, depth: command.depth)
+            } catch {
+                return error.reason
+            }
             for inner in suffix {
                 // Words from a script are new, so they get the full check; the rest were
                 // already scanned here and only need their head checked.
@@ -124,6 +133,30 @@ public struct RuleEngine: Sendable {
 
     private func headEscalation(for command: NormalizedCommand) -> String? {
         policy.escalateCommands.first { $0.escalates(command.argv) }?.name
+    }
+}
+
+/// Paths inside a project whose contents configure tools that run code or grant
+/// permissions (git config and hooks, Claude settings, CI workflows, env loaders).
+enum ControlFiles {
+    private static let directories: Set<String> = [".git", ".claude", ".husky", ".vscode", ".idea"]
+    private static let files: Set<String> = [
+        ".mcp.json", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".gitattributes", ".gitmodules", ".git",
+        ".tool-versions", ".nvmrc",
+    ]
+
+    /// Whether the project-relative, resolved `components` name a control file.
+    static func contains(_ components: ArraySlice<String>) -> Bool {
+        let folded = components.map(fold)
+        let inWorkflows = zip(folded, folded.dropFirst()).contains { $0 == ".github" && $1 == "workflows" }
+        return folded.contains(where: directories.contains) || inWorkflows || folded.suffix(1).contains(where: files.contains)
+    }
+
+    /// NFKC and Unicode case folding, as a case-insensitive file system compares names.
+    private static func fold(_ name: String) -> String {
+        name.precomposedStringWithCompatibilityMapping
+            .folding(options: .caseInsensitive, locale: nil)
+            .precomposedStringWithCompatibilityMapping
     }
 }
 

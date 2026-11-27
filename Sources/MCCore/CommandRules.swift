@@ -20,6 +20,16 @@ struct NormalizedCommand: Equatable, Sendable {
     }
 }
 
+/// Why a command cannot be classified; it escalates with `reason`.
+struct Refusal: Error, Equatable {
+    let reason: String
+
+    static let unparseable = Refusal(reason: "unparseable shell")
+    static let nonASCIICommand = Refusal(reason: "non-ASCII command name")
+    static let unknownGitOption = Refusal(reason: "unknown git option")
+    static let shellReadsStdin = Refusal(reason: "shell reads stdin")
+}
+
 enum CommandNormalizer {
     static let maxDepth = 4
     static let shells: Set<String> = ["bash", "sh", "zsh", "dash", "ksh"]
@@ -48,6 +58,8 @@ enum CommandNormalizer {
         "nice": OptionSpec(shortWithArg: ["n"], longWithArg: ["adjustment"], safe: ["n", "adjustment"]),
     ]
 
+    /// Every git global option makes the command non-allowable: `-C` and `--git-dir`
+    /// point git at another repository's config, and `-c` sets config directly.
     private static let git = OptionSpec(
         shortNoArg: ["p", "P", "v", "h"], shortWithArg: ["C", "c"],
         longNoArg: [
@@ -55,12 +67,13 @@ enum CommandNormalizer {
             "noglob-pathspecs", "icase-pathspecs", "no-optional-locks", "no-lazy-fetch", "no-advice",
             "exec-path", "html-path", "man-path", "info-path", "version", "help", "list-cmds",
         ],
-        longWithArg: ["git-dir", "work-tree", "namespace", "config-env", "super-prefix"],
-        safe: ["C", "no-pager"]
+        longWithArg: ["git-dir", "work-tree", "namespace", "config-env", "super-prefix", "attr-source"],
+        unknownLong: .unknownGitOption
     )
 
     private static let shell = OptionSpec(
-        shortNoArg: nil, shortWithArg: ["o", "O"], longWithArg: ["rcfile", "init-file"], safe: nil, acceptsPlus: true
+        shortNoArg: nil, shortWithArg: ["o", "O"], longWithArg: ["rcfile", "init-file", "emulate"], safe: nil,
+        acceptsPlus: true
     )
 
     /// The lower-cased last path component.
@@ -69,8 +82,20 @@ enum CommandNormalizer {
         return name.lowercased()
     }
 
-    /// Normalises one simple command. `nil` means it cannot be modelled.
-    static func normalize(_ words: ArraySlice<ShellWord>, allowable: Bool, depth: Int) -> [NormalizedCommand]? {
+    /// Normalises every reading of a segment. With a redirection both readings are
+    /// kept: the targets may hide the command (`>/dev/null git push`) or split it
+    /// (`git 2>/dev/null push`). A redirected segment is never allowable.
+    static func normalize(_ segment: ShellSegment, allowable: Bool, depth: Int) throws(Refusal) -> [NormalizedCommand] {
+        let readings = segment.hasRedirection ? [segment.words, segment.commandWords] : [segment.words]
+        var commands: [NormalizedCommand] = []
+        for words in readings {
+            commands += try normalize(ArraySlice(words), allowable: allowable && !segment.hasRedirection, depth: depth)
+        }
+        return commands
+    }
+
+    /// Normalises one simple command.
+    static func normalize(_ words: ArraySlice<ShellWord>, allowable: Bool, depth: Int) throws(Refusal) -> [NormalizedCommand] {
         var rest = words
         var allowable = allowable
         while let first = rest.first, first.isAssignment {
@@ -78,12 +103,14 @@ enum CommandNormalizer {
             allowable = false
         }
         while let first = rest.first {
-            guard !first.isDynamic, !reserved.contains(first.value) else { return nil }
+            guard !first.isDynamic, !reserved.contains(first.value) else { throw .unparseable }
+            // Case-insensitive lookup folds some non-ASCII letters to ASCII (U+017F → "s").
+            guard first.value.unicodeScalars.allSatisfy(\.isASCII) else { throw .nonASCIICommand }
             let name = commandName(first.value)
             guard let spec = wrappers[name] else {
-                return command(name: name, rest, allowable: allowable, depth: depth)
+                return try command(name: name, rest, allowable: allowable, depth: depth)
             }
-            guard let parsed = OptionParser.parse(rest.dropFirst(), spec) else { return nil }
+            let parsed = try OptionParser.parse(rest.dropFirst(), spec)
             rest = parsed.rest
             allowable = allowable && parsed.isAllowable
         }
@@ -93,19 +120,20 @@ enum CommandNormalizer {
     /// `words[0]` is the executable, `name` its normalised name.
     private static func command(
         name: String, _ words: ArraySlice<ShellWord>, allowable: Bool, depth: Int
-    ) -> [NormalizedCommand]? {
+    ) throws(Refusal) -> [NormalizedCommand] {
         var args = words.dropFirst()
         var allowable = allowable && !words[words.startIndex].value.contains("/")
         if shells.contains(name) {
-            guard let parsed = OptionParser.parse(args, shell) else { return nil }
+            let parsed = try OptionParser.parse(args, shell)
             if parsed.seen.contains("c") {
-                return script(parsed.rest.first, allowable: allowable && parsed.isAllowable, depth: depth)
+                return try script(parsed.rest.first, allowable: allowable && parsed.isAllowable, depth: depth)
             }
-            // Without -c and without a script file the shell runs commands from stdin.
-            guard !parsed.rest.isEmpty else { return nil }
+            guard !parsed.seen.contains("s"), let operand = parsed.rest.first, !readsStdin(operand.value) else {
+                throw .shellReadsStdin
+            }
         }
         if name == "git" {
-            guard let parsed = OptionParser.parse(args, git) else { return nil }
+            let parsed = try OptionParser.parse(args, git)
             args = parsed.rest
             allowable = allowable && parsed.isAllowable
         }
@@ -114,29 +142,19 @@ enum CommandNormalizer {
         return [NormalizedCommand(words: normalized, isAllowable: allowable, isFromScript: false, depth: depth)]
     }
 
+    /// A script operand that is standard input (`-`, `/dev/stdin`, `/dev/fd/0`, …).
+    private static func readsStdin(_ operand: String) -> Bool {
+        operand == "-" || operand.lowercased().hasPrefix("/dev/")
+    }
+
     /// The commands of a `sh -c` script.
-    private static func script(_ word: ShellWord?, allowable: Bool, depth: Int) -> [NormalizedCommand]? {
+    private static func script(_ word: ShellWord?, allowable: Bool, depth: Int) throws(Refusal) -> [NormalizedCommand] {
         guard depth < maxDepth, let word, !word.isDynamic, let segments = ShellSplitter.parse(word.value) else {
-            return nil
+            throw .unparseable
         }
         var commands: [NormalizedCommand] = []
         for segment in segments {
-            guard let inner = normalize(segment, allowable: allowable, depth: depth + 1) else { return nil }
-            commands += inner.map { $0.fromScript() }
-        }
-        return commands
-    }
-
-    /// Normalises every reading of a segment. With a redirection both readings are
-    /// kept: the targets may hide the command (`>/dev/null git push`) or split it
-    /// (`git 2>/dev/null push`). A redirected segment is never allowable.
-    static func normalize(_ segment: ShellSegment, allowable: Bool, depth: Int) -> [NormalizedCommand]? {
-        let readings = segment.hasRedirection ? [segment.words, segment.commandWords] : [segment.words]
-        var commands: [NormalizedCommand] = []
-        for words in readings {
-            let allowable = allowable && !segment.hasRedirection
-            guard let normalized = normalize(ArraySlice(words), allowable: allowable, depth: depth) else { return nil }
-            commands += normalized
+            commands += try normalize(segment, allowable: allowable, depth: depth + 1).map { $0.fromScript() }
         }
         return commands
     }
@@ -158,6 +176,8 @@ struct OptionSpec: Sendable {
     var acceptsPlus = false
     /// `NAME=value` operands before the command (`env`).
     var acceptsAssignments = false
+    /// Refuse an unknown long option instead of treating it as a flag without value.
+    var unknownLong: Refusal?
 }
 
 struct ParsedOptions {
@@ -167,8 +187,8 @@ struct ParsedOptions {
 }
 
 enum OptionParser {
-    /// Consumes leading options of `words`; `nil` when they cannot be modelled.
-    static func parse(_ words: ArraySlice<ShellWord>, _ spec: OptionSpec) -> ParsedOptions? {
+    /// Consumes leading options of `words`.
+    static func parse(_ words: ArraySlice<ShellWord>, _ spec: OptionSpec) throws(Refusal) -> ParsedOptions {
         var parsed = ParsedOptions(rest: words)
         while let word = parsed.rest.first {
             let value = word.value
@@ -177,12 +197,13 @@ enum OptionParser {
                 break
             }
             guard value.count > 1, value.hasPrefix("-") || (spec.acceptsPlus && value.hasPrefix("+")) else { break }
-            guard !word.isDynamic else { return nil }
+            guard !word.isDynamic else { throw .unparseable }
             parsed.rest = parsed.rest.dropFirst()
-            let modelled = value.hasPrefix("--")
-                ? parseLong(value.dropFirst(2), spec, &parsed)
-                : parseCluster(Array(value.dropFirst()), spec, &parsed)
-            guard modelled else { return nil }
+            if value.hasPrefix("--") {
+                try parseLong(value.dropFirst(2), spec, &parsed)
+            } else {
+                try parseCluster(Array(value.dropFirst()), spec, &parsed)
+            }
         }
         while spec.acceptsAssignments, let word = parsed.rest.first, word.isAssignment {
             parsed.rest = parsed.rest.dropFirst()
@@ -192,23 +213,24 @@ enum OptionParser {
     }
 
     /// GNU-style: an unambiguous prefix of a long option is accepted.
-    private static func parseLong(_ body: Substring, _ spec: OptionSpec, _ parsed: inout ParsedOptions) -> Bool {
+    private static func parseLong(_ body: Substring, _ spec: OptionSpec, _ parsed: inout ParsedOptions) throws(Refusal) {
         let name = String(body.prefix { $0 != "=" })
         let hasValue = body.contains("=")
         func known(_ names: [String]) -> Bool { names.contains { $0.hasPrefix(name) } }
-        guard !known(spec.longUnmodelable) else { return false }
+        guard !known(spec.longUnmodelable) else { throw .unparseable }
         parsed.seen.insert(name)
         let isKnown = known(spec.longNoArg) || known(spec.longWithArg)
+        if !isKnown, let refusal = spec.unknownLong { throw refusal }
         if !isKnown || !(spec.safe?.contains(name) ?? true) {
             parsed.isAllowable = false
         }
-        guard known(spec.longWithArg), !hasValue else { return true }
-        return consumeValue(&parsed)
+        guard known(spec.longWithArg), !hasValue else { return }
+        try consumeValue(&parsed)
     }
 
-    private static func parseCluster(_ letters: [Character], _ spec: OptionSpec, _ parsed: inout ParsedOptions) -> Bool {
+    private static func parseCluster(_ letters: [Character], _ spec: OptionSpec, _ parsed: inout ParsedOptions) throws(Refusal) {
         for (offset, letter) in letters.enumerated() {
-            guard !spec.shortUnmodelable.contains(letter) else { return false }
+            guard !spec.shortUnmodelable.contains(letter) else { throw .unparseable }
             parsed.seen.insert(String(letter))
             let takesValue = spec.shortWithArg.contains(letter)
             let isKnown = takesValue || (spec.shortNoArg?.contains(letter) ?? true)
@@ -216,20 +238,25 @@ enum OptionParser {
                 parsed.isAllowable = false
             }
             if takesValue {
-                return offset < letters.count - 1 || consumeValue(&parsed)
+                if offset == letters.count - 1 { try consumeValue(&parsed) }
+                return
             }
         }
-        return true
     }
 
-    private static func consumeValue(_ parsed: inout ParsedOptions) -> Bool {
-        guard !parsed.rest.isEmpty else { return false }
+    private static func consumeValue(_ parsed: inout ParsedOptions) throws(Refusal) {
+        guard !parsed.rest.isEmpty else { throw .unparseable }
         parsed.rest = parsed.rest.dropFirst()
-        return true
     }
 }
 
 extension CommandPattern {
+    /// Options known to take a separate value, per command, for escalate matching.
+    private static let valueOptions: [String: Set<String>] = {
+        let packageManager: Set<String> = ["--registry", "--otp", "--tag", "--access", "-w", "--workspace"]
+        return ["gh": ["-r", "--repo"], "npm": packageManager, "pnpm": packageManager, "yarn": packageManager]
+    }()
+
     /// Allow matching: `argv` is an exact prefix of `command` (whose first token is
     /// already the normalised command name) and the rest satisfies `rest`.
     func allows(_ command: [String]) -> Bool {
@@ -243,19 +270,24 @@ extension CommandPattern {
         argv.first.map { Self.token($0.lowercased(), matches: name) } ?? false
     }
 
-    /// Escalate matching: case-insensitive, skipping option tokens between pattern tokens.
-    /// Tokens are lower-cased only as they are reached, keeping a miss cheap.
+    /// Escalate matching: case-insensitive. Between pattern tokens it skips options
+    /// and their values: always for a listed value option, otherwise one following
+    /// non-option token that is not the expected one (over-matching is safe here).
     func escalates(_ command: [String]) -> Bool {
         guard let first = command.first, matchesHead(first.lowercased()) else { return false }
+        let listed = Self.valueOptions[first.lowercased()] ?? []
+        let lowered = { (index: Int) in command[index].lowercased() }
         var cursor = 1
         for expected in argv.dropFirst().map({ $0.lowercased() }) {
-            while cursor < command.count, command[cursor].hasPrefix("-"),
-                  !Self.token(expected, matches: command[cursor].lowercased()) {
+            while cursor < command.count, !Self.token(expected, matches: lowered(cursor)) {
+                let option = lowered(cursor)
+                guard option.hasPrefix("-") else { return false }
                 cursor += 1
+                guard cursor < command.count, !command[cursor].hasPrefix("-") else { continue }
+                let isValue = listed.contains(option) || !Self.token(expected, matches: lowered(cursor))
+                if isValue { cursor += 1 }
             }
-            guard cursor < command.count, Self.token(expected, matches: command[cursor].lowercased()) else {
-                return false
-            }
+            guard cursor < command.count else { return false }
             cursor += 1
         }
         return rest.isSatisfied(by: Array(command[cursor...]))
@@ -278,7 +310,55 @@ extension ArgumentRule {
         case .none: return args.isEmpty
         case .forbidding(let matchers): return !matches(matchers)
         case .requiring(let matchers): return matches(matchers)
+        case .closed(let closed): return closed.accepts(args)
         }
+    }
+}
+
+extension ClosedArguments {
+    func accepts(_ args: [String]) -> Bool {
+        var seen: Set<String> = []
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            index += 1
+            if arg == "--" {
+                guard let check = doubleDashOperands, args[index...].allSatisfy(check.accepts) else { return false }
+                break
+            }
+            if flags.contains(arg) {
+                seen.insert(arg)
+                continue
+            }
+            let name = String(arg.prefix { $0 != "=" })
+            if let check = valueFlags[name] {
+                let inline = name.count < arg.count
+                guard inline || index < args.count else { return false }
+                let value = inline ? String(arg.dropFirst(name.count + 1)) : args[index]
+                index += inline ? 0 : 1
+                guard check.accepts(value) else { return false }
+                continue
+            }
+            guard !arg.hasPrefix("-"), let operands, operands.accepts(arg) else { return false }
+        }
+        return required.allSatisfy(seen.contains)
+    }
+}
+
+extension ValueCheck {
+    func accepts(_ value: String) -> Bool {
+        switch self {
+        case .any: return true
+        case .oneOf(let values): return values.contains(value)
+        case .nonOption: return !value.hasPrefix("-")
+        case .relativePath: return Self.isRelativePath(value)
+        case .testPath: return Self.isRelativePath(value) && (value.contains("/") || value.contains("."))
+        }
+    }
+
+    private static func isRelativePath(_ value: String) -> Bool {
+        guard let first = value.first, !"/~-".contains(first) else { return false }
+        return !value.split(separator: "/").contains("..")
     }
 }
 
