@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import MCProtocol
 import Testing
 @testable import MCHost
@@ -374,6 +375,34 @@ private func expectStoreError(_ body: () throws -> Void) {
         expectStoreError { _ = try SQLiteDatabase(path: directory + "no-such-\(UUID().uuidString)/x.sqlite") }
     }
 
+    /// A failed open must release its connection exactly once. It used to be closed in
+    /// `init` and again in `deinit` (a double free that corrupted the heap and made
+    /// unrelated opens crash or fail with "cannot change into wal mode").
+    @Test func aFailedOpenClosesItsHandleExactlyOnce() throws {
+        let closes = CloseCounter()
+        let missing = NSTemporaryDirectory() + "no-such-\(UUID().uuidString)/x.sqlite"
+        expectStoreError {
+            _ = try SQLiteDatabase(path: missing) { handle in
+                closes.record(handle)
+                sqlite3_close(handle)
+            }
+        }
+        #expect(closes.count == 1)
+    }
+
+    @Test func anOpenDatabaseClosesItsHandleOnceWhenReleased() throws {
+        let closes = CloseCounter()
+        do {
+            let database = try SQLiteDatabase(path: ":memory:") { handle in
+                closes.record(handle)
+                sqlite3_close(handle)
+            }
+            #expect(try database.query("SELECT 1") { $0.int(0) } == [1])
+            #expect(closes.count == 0)
+        }
+        #expect(closes.count == 1)
+    }
+
     @Test func walIsRequiredForFiles() throws {
         let path = tempPath()
         defer { removeDatabaseFiles(path) }
@@ -414,6 +443,12 @@ private func expectStoreError(_ body: () throws -> Void) {
             try? FileManager.default.removeItem(atPath: path + suffix)
         }
     }
+}
+
+/// Counts the connection closes a database performs.
+private final class CloseCounter {
+    private(set) var count = 0
+    func record(_ handle: OpaquePointer?) { count += 1 }
 }
 
 @Suite struct SQLiteDatabaseTests {

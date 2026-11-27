@@ -3,6 +3,8 @@ import Foundation
 public enum ProcessRunnerError: Error, Equatable, Sendable {
     case timedOut
     case outputTooLarge
+    /// The executable path or an argument contains NUL; nothing was launched.
+    case invalidArgument
 }
 
 /// `ProcessRunning` backed by `Foundation.Process`. Arguments are passed as an array.
@@ -29,6 +31,10 @@ public struct SystemProcessRunner: ProcessRunning {
     }
 
     public func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        // Foundation raises an uncatchable exception (aborting the host) on a NUL here.
+        guard !executable.path(percentEncoded: false).utf8.contains(0), args.allSatisfy({ !$0.utf8.contains(0) }) else {
+            throw ProcessRunnerError.invalidArgument
+        }
         let supervisor = Supervisor(killGrace: killGrace)
         let timeout = timeout
         let outputLimit = outputLimit

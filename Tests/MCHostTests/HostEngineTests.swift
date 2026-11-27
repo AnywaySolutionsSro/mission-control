@@ -134,6 +134,28 @@ import Testing
         }
     }
 
+    /// Read-only git is allowed only when Claude's live shell cwd is the project root.
+    @Test func readOnlyGitUsesThePayloadCwd() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            let sub = h.projectPath + "/sub"
+            try FileManager.default.createDirectory(atPath: sub, withIntermediateDirectories: true)
+            let atRoot = gitStatus(cwd: .string(h.projectPath))
+            #expect(await h.engine.handleHook(atRoot).verdict == .allow)
+            let record = try h.store.decision(requestId: atRoot.requestId.uuidString)
+            #expect(record?.status == .allowed)
+
+            let recorder = await h.subscribe()
+            for cwd: JSONValue? in [.string(sub), nil, .number(1), .string("relative")] {
+                let envelope = gitStatus(cwd: cwd)
+                let (task, pending) = try await pendingRequest(h, recorder, envelope: envelope)
+                #expect(pending.status == .pending)
+                _ = await h.engine.handle(.decide(id: pending.id, verdict: .deny, message: nil))
+                #expect(await task.value.verdict == .deny)
+            }
+        }
+    }
+
     @Test func unknownSessionsGetNoDecision() async throws {
         try await withHarness { h in
             let reply = await h.engine.handleHook(h.permission(session: "nobody"))
@@ -511,7 +533,11 @@ import Testing
     }
 
     /// I1: a prompt can never become an option of the claude command line.
-    @Test(arguments: ["--dangerously-skip-permissions", "-p", " --settings=x", "\n\t-x and more", "--permission-mode=bypassPermissions now"])
+    @Test(arguments: [
+        "--dangerously-skip-permissions", "-p", " --settings=x", "\n\t-x and more", "--permission-mode=bypassPermissions now",
+        // N2: a combining mark makes "-\u{301}" one Character that does not equal "-".
+        "-\u{301}-dangerously-skip-permissions now",
+    ])
     func startSessionRefusesOptionLikePrompts(_ prompt: String) async throws {
         try await withHarness { h in
             let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt))
@@ -562,6 +588,9 @@ import Testing
             #expect(await recorder.waitFor { events in events.contains { if case .sessionRemoved = $0 { true } else { false } } })
             let changes = recorder.events.filter { !$0.isSnapshot }
             #expect(changes.count == 2)
+            // N3: tmux may have created the session before failing, so it is killed too.
+            let name = try #require(changes.first?.updatedSession?.name)
+            #expect(h.runner.calls.last == ["kill-session", "-t", "=\(name)"])
             #expect(changes.first?.updatedSession?.status == .working)
         }
     }
@@ -609,6 +638,39 @@ import Testing
                 #expect(await h.engine.handle(message) == [.error("unknown session")])
             }
             #expect(h.runner.calls.isEmpty)
+        }
+    }
+
+    /// N1: NUL and other control characters never reach a process argument.
+    @Test(arguments: ["purge\u{0000} now", "fix\u{1B}[31m it", "a\u{85}b c", "a\u{9F} b", "fix the\r\nbug", "a\u{7F} b"])
+    func startSessionRefusesControlCharacters(_ prompt: String) async throws {
+        try await withHarness { h in
+            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt))
+            #expect(replies == [.error("invalid characters")])
+            #expect(h.runner.calls.isEmpty)
+        }
+    }
+
+    @Test func promptsMayContainNewlinesAndTabs() async throws {
+        try await withHarness { h in
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "fix\nthe\tbug")).isEmpty)
+            #expect(h.runner.calls.first?.last == "fix\nthe\tbug")
+        }
+    }
+
+    @Test(arguments: ["hi\u{0000}", "\u{1B}[2J", "x\u{90}y"])
+    func sendTextRefusesControlCharacters(_ text: String) async throws {
+        try await withHarness { h in
+            try h.addSession()
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: text)) == [.error("invalid characters")])
+            #expect(h.runner.calls.isEmpty)
+        }
+    }
+
+    @Test func sendTextAllowsNewlinesAndTabs() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "a\nb\tc")).isEmpty)
         }
     }
 
@@ -681,4 +743,14 @@ import Testing
             await #expect(throws: TmuxError.self) { try await h.engine.start() }
         }
     }
+}
+
+/// A `git status` permission request from session s-1 with the given payload `cwd`.
+private func gitStatus(cwd: JSONValue?) -> HookEnvelope {
+    var payload: [String: JSONValue] = [
+        "hook_event_name": .string("PermissionRequest"), "tool_name": .string("Bash"),
+        "tool_input": .object(["command": .string("git status")]),
+    ]
+    payload["cwd"] = cwd
+    return HookEnvelope(kind: .permissionRequest, sessionId: "s-1", requestId: UUID(), payload: .object(payload))
 }

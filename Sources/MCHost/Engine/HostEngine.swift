@@ -116,7 +116,9 @@ public actor HostEngine {
             let root = URL(fileURLWithPath: session.projectPath)
             let headline = Headline.make(toolName: tool, input: input, project: root.lastPathComponent)
             let now = clock()
-            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: root)
+            // Claude's live shell cwd from the hook payload, never the project directory.
+            let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: root, cwd: cwd)
             let allowedBy: String?
             if case .allow(let rule) = outcome { allowedBy = rule } else { allowedBy = nil }
             let record = DecisionRecord(
@@ -232,6 +234,7 @@ public actor HostEngine {
             return await startSession(projectPath: projectPath, prompt: prompt)
         case .sendText(let sessionId, let text):
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
+            guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
             return await withSession(sessionId) { try await self.tmux.sendText(name: $0.name, text: text) }
         case .interrupt(let sessionId):
             return await withSession(sessionId) { try await self.tmux.interrupt(name: $0.name) }
@@ -281,13 +284,28 @@ public actor HostEngine {
     static func checkPrompt(_ prompt: String?) -> Result<String?, PromptError> {
         guard let prompt else { return .success(nil) }
         guard prompt.utf8.count <= maxTextBytes else { return .failure(PromptError("prompt too long")) }
+        guard !hasControlCharacters(prompt) else { return .failure(PromptError("invalid characters")) }
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .success(nil) }
-        guard !trimmed.hasPrefix("-") else { return .failure(PromptError("prompt must not start with '-'")) }
+        // Bytes, not Characters: "-\u{301}" is one Character that is not "-".
+        guard trimmed.utf8.first != UInt8(ascii: "-") else {
+            return .failure(PromptError("prompt must not start with '-'"))
+        }
         guard trimmed.contains(where: \.isWhitespace) else {
             return .failure(PromptError("prompt must be more than one word"))
         }
         return .success(prompt)
+    }
+
+    /// NUL, the other C0 controls except newline and tab, DEL and the C1 controls.
+    static func hasControlCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x09, 0x0A: false
+            case 0x00...0x1F, 0x7F...0x9F: true
+            default: false
+            }
+        }
     }
 
     struct PromptError: Error, Equatable {
@@ -325,6 +343,8 @@ public actor HostEngine {
                         + (prompt.map { ["--", $0] } ?? [])
                 )
             } catch {
+                // tmux may have created the session before failing: never leave claude running.
+                try? await tmux.kill(name: name)
                 try? store.removeSession(id: id)
                 try? emit(.sessionRemoved(id: id))
                 throw error

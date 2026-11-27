@@ -60,20 +60,23 @@ final class SQLiteDatabase {
     private var handle: OpaquePointer?
     /// Set when a rollback failed and the connection is stuck inside a transaction.
     private var poisoned = false
+    private let closeHandle: (OpaquePointer?) -> Void
 
-    init(path: String) throws {
+    init(path: String, closeHandle: @escaping (OpaquePointer?) -> Void = { _ = sqlite3_close($0) }) throws {
+        self.closeHandle = closeHandle
         // No SQLite mutex: access is serialised by the owner. Never follow a symlink.
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW
         let code = sqlite3_open_v2(path, &handle, flags, nil)
         guard code == SQLITE_OK else {
-            sqlite3_close(handle)
+            // `self` is fully initialised, so `deinit` runs and closes the half-open handle.
+            // Closing it here as well freed it twice and corrupted the heap.
             throw StoreError.sqlite(code: code, message: String(cString: sqlite3_errstr(code)))
         }
         sqlite3_busy_timeout(handle, 2000)
     }
 
     deinit {
-        sqlite3_close(handle)
+        closeHandle(handle)
     }
 
     @discardableResult
