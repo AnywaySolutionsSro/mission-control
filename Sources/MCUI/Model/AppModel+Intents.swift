@@ -29,8 +29,9 @@ extension AppModel {
         selection.decisionId = id
         endReply()
         replyDraft = ""
-        removeOptimistically(record, verdict: verdict)
-        onSend(.decide(id: id, verdict: verdict, message: trimmed.isEmpty ? nil : trimmed))
+        let text = trimmed.isEmpty ? nil : trimmed
+        removeOptimistically(record, verdict: verdict, message: text)
+        onSend(.decide(id: id, verdict: verdict, message: text))
     }
 
     // MARK: Reply

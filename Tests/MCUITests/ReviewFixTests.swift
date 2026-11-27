@@ -234,7 +234,11 @@ struct ReviewFixTests {
         model.apply(.event(seq: 5, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
         #expect(!model.pending.contains { $0.id == Fixtures.id(1) })
         model.decide(id: Fixtures.id(1), verdict: .deny)
-        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil)])
+        // The snapshot still lists it, so the verdict is re-sent once; a second verdict never is.
+        #expect(sent.all == [
+            .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
+            .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
+        ])
         model.apply(.event(seq: 6, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed))))
         #expect(model.toast == nil)
     }

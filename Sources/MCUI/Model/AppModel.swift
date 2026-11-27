@@ -103,8 +103,8 @@ public final class AppModel {
     @ObservationIgnored var decidedRowCache: [UUID: (record: DecisionRecord, row: DecidedRowModel)] = [:]
     @ObservationIgnored var allSessionRows: [SessionRowModel] = []
     /// Verdicts sent and not yet confirmed by `decisionResolved`. They survive
-    /// snapshots, so a reconnect never resurrects a card or sends a second verdict.
-    @ObservationIgnored var inFlight: [UUID: Verdict] = [:]
+    /// snapshots, so a reconnect never resurrects a card or sends a different verdict.
+    @ObservationIgnored var inFlight: [UUID: InFlightVerdict] = [:]
 
     public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
@@ -130,6 +130,7 @@ public final class AppModel {
         case .snapshot(let newSessions, let newPending):
             sessions = newSessions
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
+            retryLostVerdicts(newPending)
             pending = newPending.filter { inFlight[$0.id] == nil }
         case .sessionUpdated(let session):
             sessions.removeAll { $0.id == session.id }
@@ -152,8 +153,8 @@ public final class AppModel {
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.
-    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict) {
-        inFlight[record.id] = verdict
+    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?) {
+        inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
     }
@@ -168,9 +169,29 @@ public final class AppModel {
         decided.removeAll { $0.id == record.id }
         decided.insert(record, at: 0)
         decided = Array(decided.prefix(Self.decidedLimit))
-        if let sent, !Self.matches(record.status, sent) {
+        if let sent, !Self.matches(record.status, sent.verdict) {
             showToast(.conflict, Self.conflictMessage(record))
         }
+    }
+
+    /// A snapshot that still lists a decision whose verdict is in flight means the verdict
+    /// may have been lost with the old connection. It is re-sent once (deciding is idempotent
+    /// on the host); if the next snapshot still lists it, the card comes back with a toast.
+    private func retryLostVerdicts(_ newPending: [DecisionRecord]) {
+        for record in newPending {
+            guard let entry = inFlight[record.id] else { continue }
+            if entry.resent {
+                inFlight[record.id] = nil
+                showToast(.error, Self.lostMessage(record))
+            } else {
+                inFlight[record.id] = InFlightVerdict(verdict: entry.verdict, message: entry.message, resent: true)
+                onSend(.decide(id: record.id, verdict: entry.verdict, message: entry.message))
+            }
+        }
+    }
+
+    private static func lostMessage(_ record: DecisionRecord) -> String {
+        "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”: couldn’t send — try again."
     }
 
     private static func matches(_ status: DecisionStatus, _ verdict: Verdict) -> Bool {
@@ -211,4 +232,11 @@ public final class AppModel {
             tick()
         }
     }
+}
+
+/// A verdict sent to the host and not yet confirmed.
+struct InFlightVerdict: Equatable {
+    let verdict: Verdict
+    let message: String?
+    var resent = false
 }
