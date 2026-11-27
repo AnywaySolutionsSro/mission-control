@@ -17,6 +17,8 @@ public final class AppModel {
         public static let headline = 120
         public static let summary = 160
         public static let detail = 480
+        /// The opened well: room for a 16 KiB detail even when every byte becomes a token.
+        public static let fullDetail = 131_072
         /// The menu bar's one-line command: longer ones must be opened, not approved inline.
         public static let inlineDetail = 56
         public static let tool = 24
@@ -60,6 +62,8 @@ public final class AppModel {
     public var newSessionProjectPath: String?
     public var newSessionPrompt = ""
     public internal(set) var editingFields: Set<TextInput> = []
+    /// Cards whose full detail the user opened (only those may need it to be approved).
+    public internal(set) var openedDetails: Set<UUID> = []
 
     // MARK: Derived
 
@@ -127,8 +131,9 @@ public final class AppModel {
 
     public func apply(_ event: HostEvent) {
         switch event {
-        case .snapshot(let newSessions, let newPending, _, _):
+        case .snapshot(let newSessions, let newPending, let resolved, _):
             sessions = newSessions
+            mergeDecided(resolved)
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
             retryLostVerdicts(newPending)
             pending = newPending.filter { inFlight[$0.id] == nil }
@@ -174,6 +179,18 @@ public final class AppModel {
         if let sent, !Self.matches(record.status, sent.verdict) {
             showToast(.conflict, Self.conflictMessage(record))
         }
+    }
+
+    /// The snapshot's latest resolved decisions plus those already seen, newest first,
+    /// so "Decided for you" survives a reconnect. The snapshot's copy of a record wins.
+    private func mergeDecided(_ resolved: [DecisionRecord]) {
+        let ids = Set(resolved.map(\.id))
+        let merged = (resolved + decided.filter { !ids.contains($0.id) }).enumerated()
+            .sorted { a, b in
+                let (dateA, dateB) = (a.element.decidedAt ?? a.element.createdAt, b.element.decidedAt ?? b.element.createdAt)
+                return dateA != dateB ? dateA > dateB : a.offset < b.offset
+            }
+        decided = Array(merged.map(\.element).prefix(Self.decidedLimit))
     }
 
     /// A snapshot that still lists a decision whose verdict is in flight means the verdict

@@ -27,7 +27,11 @@ struct DecisionCard: View {
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             }
-            CommandWell(detail: card.detail, showsPrompt: card.showsPrompt)
+            if model.isShowingFullDetail(card.id) {
+                FullDetailWell(detail: card.fullDetail, hostTruncated: card.hostTruncated)
+            } else {
+                CommandWell(detail: card.detail, showsPrompt: card.showsPrompt, hostTruncated: card.hostTruncated)
+            }
             if isReplying {
                 ReplyField(model: model)
             }
@@ -74,8 +78,7 @@ struct DecisionCard: View {
     private var actions: some View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
-                Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
-                    .buttonStyle(PillStyle(kind: .primary))
+                approveOrOpen
                 Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
                     .buttonStyle(PillStyle(kind: .outline))
                 Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
@@ -91,8 +94,25 @@ struct DecisionCard: View {
         }
     }
 
+    /// Approve only for what the user can see in full; otherwise "Open full command", or
+    /// nothing when even that cannot show it all (the host cut it).
+    @ViewBuilder private var approveOrOpen: some View {
+        if model.canApprove(card) {
+            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+                .buttonStyle(PillStyle(kind: .primary))
+        } else if !card.hostTruncated {
+            Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
+                .buttonStyle(PillStyle(kind: .primary))
+        }
+    }
+
     func select() {
         model.select(decision: card.id)
+    }
+
+    func openFullCommand() {
+        model.select(decision: card.id)
+        model.openFullDetail(id: card.id)
     }
 
     func approve() {
@@ -117,6 +137,7 @@ struct DecisionCard: View {
 struct CommandWell: View {
     let detail: RevealedText
     let showsPrompt: Bool
+    var hostTruncated = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
@@ -131,25 +152,68 @@ struct CommandWell: View {
                 Spacer(minLength: 0)
             }
             .font(Typography.mono)
-            if detail.hadHiddenCharacters || detail.truncated {
-                HStack(spacing: Metrics.sm) {
-                    if detail.hadHiddenCharacters {
-                        Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
-                    }
-                    if detail.truncated {
-                        Chip(text: "truncated", tone: .neutral, symbol: "scissors")
-                    }
+            WellChips(detail: detail, hostTruncated: hostTruncated)
+        }
+        .modifier(WellStyle())
+    }
+}
+
+/// The opened well: every line of the detail, scrollable, nothing hidden.
+struct FullDetailWell: View {
+    let detail: RevealedText
+    let hostTruncated: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            // Wrapped, never scrolled sideways: nothing can sit off to the right.
+            ScrollView(.vertical) {
+                Text(verbatim: detail.text)
+                    .font(Typography.mono)
+                    .foregroundStyle(Palette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.visible)
+            .frame(maxHeight: Metrics.fullDetailHeight)
+            WellChips(detail: detail, hostTruncated: hostTruncated)
+        }
+        .modifier(WellStyle())
+    }
+}
+
+/// Why a well may not show everything: hidden characters, a cut, a host-cut detail.
+struct WellChips: View {
+    let detail: RevealedText
+    let hostTruncated: Bool
+
+    var body: some View {
+        if detail.hadHiddenCharacters || detail.truncated || hostTruncated {
+            HStack(spacing: Metrics.sm) {
+                if detail.hadHiddenCharacters {
+                    Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                }
+                if hostTruncated {
+                    Chip(text: "too long to review here · answer in the terminal", tone: .danger, symbol: "scissors")
+                } else if detail.truncated {
+                    Chip(text: "truncated", tone: .neutral, symbol: "scissors")
                 }
             }
         }
-        .padding(.horizontal, Metrics.md + 2)
-        .padding(.vertical, Metrics.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
-                .strokeBorder(Palette.stroke, lineWidth: 1)
-        )
+    }
+}
+
+private struct WellStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Metrics.md + 2)
+            .padding(.vertical, Metrics.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                    .strokeBorder(Palette.stroke, lineWidth: 1)
+            )
     }
 }
 

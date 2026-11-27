@@ -13,6 +13,13 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     public let detail: RevealedText
     /// The same, cut short for the menu bar.
     public let inlineDetail: RevealedText
+    /// Every line of the detail, hidden scalars as tokens, for the opened well.
+    public let fullDetail: RevealedText
+    /// The card's well cannot show the whole request (cut or hidden characters): it must be
+    /// opened before Approve is offered.
+    public let needsFullView: Bool
+    /// The host cut the detail: the whole request cannot be seen here, so it is never approved.
+    public let hostTruncated: Bool
     /// True for shell commands, which get a `$` prompt in the well.
     public let showsPrompt: Bool
     public let projectName: String
@@ -23,7 +30,7 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     /// One-click approval outside the inbox is only offered when the whole command
     /// fits in the menu bar and nothing in it was hidden.
     public var canApproveInline: Bool {
-        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters
+        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated && !fullDetail.truncated
     }
 }
 
@@ -35,16 +42,29 @@ struct SanitizedDecision: Equatable {
     let toolLabel: String
     let detail: RevealedText
     let inlineDetail: RevealedText
+    let fullDetail: RevealedText
 
     init(_ record: DecisionRecord) {
         self.record = record
         let tool = CardText.plain(record.toolName, maxLength: AppModel.Limits.tool)
         headline = CardText.plain(record.headline, maxLength: AppModel.Limits.headline)
-        let reason = record.reason.map { CardText.plain($0, maxLength: AppModel.Limits.summary) } ?? ""
-        summary = reason.isEmpty ? tool : tool + " · " + reason
+        let why = record.ruleReason.map { "Why: " + CardText.plain($0, maxLength: AppModel.Limits.summary) }
+        let reason = record.reason.map { CardText.plain($0, maxLength: AppModel.Limits.summary) }
+        summary = ([tool] + [why, reason].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
         toolLabel = tool.uppercased()
         detail = CardText.reveal(record.detail, maxLength: AppModel.Limits.detail)
         inlineDetail = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        fullDetail = CardText.revealLines(record.detail, maxLength: AppModel.Limits.fullDetail)
+    }
+
+    /// Approve needs the opened well when the card's own well hides anything.
+    var needsFullView: Bool {
+        detail.truncated || detail.hadHiddenCharacters
+    }
+
+    /// Never approvable here: the host cut the detail, or even the full view is cut.
+    var unapprovable: Bool {
+        record.detailTruncated || fullDetail.truncated
     }
 }
 

@@ -19,6 +19,7 @@ extension AppModel {
         pendingCards = pending.compactMap { record in
             sanitized[record.id].map { Self.card($0, session: rowsById[record.sessionId]) }
         }
+        openedDetails.formIntersection(pending.map(\.id))
         rebuildDecided()
         if let id = selection.sessionId, rowsById[id] == nil {
             selection.sessionId = nil
@@ -101,6 +102,9 @@ extension AppModel {
             toolLabel: s.toolLabel,
             detail: s.detail,
             inlineDetail: s.inlineDetail,
+            fullDetail: s.fullDetail,
+            needsFullView: s.needsFullView,
+            hostTruncated: s.unapprovable,
             showsPrompt: s.record.toolName == "Bash",
             projectName: project,
             sessionName: name,

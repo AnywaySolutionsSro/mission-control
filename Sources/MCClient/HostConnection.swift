@@ -26,6 +26,8 @@ public actor HostConnection {
 
     /// How many state changes `states` keeps for a slow reader (only the newest matter).
     public static let stateBufferSize = 16
+    /// Shown, as `.failed`, when the host speaks a newer protocol than this client.
+    public static let updateMessage = "Update Mission Control on this Mac"
 
     private let messageSink: AsyncStream<ServerMessage>.Continuation
     private let stateSink: AsyncStream<ConnectionState>.Continuation
@@ -38,6 +40,8 @@ public actor HostConnection {
     private var liveChannel: (any ByteChannel)?
     private var runTask: Task<Void, Never>?
     private var stopped = false
+    /// The host speaks a newer protocol: retrying cannot help.
+    private var incompatible = false
 
     public init(
         makeChannel: @escaping ChannelFactory,
@@ -80,6 +84,10 @@ public actor HostConnection {
         while !stopped {
             if await connectOnce() { attempt = 0 }
             if stopped { return }
+            if incompatible {
+                stateSink.yield(.failed(Self.updateMessage))
+                return
+            }
             attempt += 1
             stateSink.yield(.reconnecting(attempt: attempt))
             do {
@@ -106,9 +114,20 @@ public actor HostConnection {
             // stop() may have run while the channel was opening and could not close it.
             guard !stopped else { throw CancellationError() }
             let lines = channel.lines()
-            try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: lastSeq)))
+            try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current)))
             for try await line in lines {
-                let message = try LineCodec.decode(ServerMessage.self, from: line)
+                let message: ServerMessage
+                do {
+                    message = try LineCodec.decode(ServerMessage.self, from: line)
+                } catch {
+                    // A newer host's snapshot may not decode; its version still can.
+                    incompatible = Self.announcedVersion(in: line).map { $0 > ProtocolVersion.current } ?? false
+                    throw error
+                }
+                if case .event(_, .snapshot(_, _, _, let version)) = message, version > ProtocolVersion.current {
+                    incompatible = true
+                    break
+                }
                 if !connected {
                     connected = true
                     liveChannel = channel
@@ -126,6 +145,27 @@ public actor HostConnection {
             lastChannelError = diagnostics
         }
         return connected
+    }
+
+    /// The `protocolVersion` of a snapshot line, read without decoding anything else.
+    static func announcedVersion(in line: Data) -> Int? {
+        (try? JSONDecoder().decode(VersionProbe.self, from: line))?.version
+    }
+
+    /// `{"event":{"_1":{"snapshot":{"protocolVersion":N}}}}`, everything else ignored.
+    private struct VersionProbe: Decodable {
+        let version: Int
+
+        private enum Key: String, CodingKey {
+            case event, payload = "_1", snapshot, protocolVersion
+        }
+
+        init(from decoder: any Decoder) throws {
+            let event = try decoder.container(keyedBy: Key.self).nestedContainer(keyedBy: Key.self, forKey: .event)
+            let snapshot = try event.nestedContainer(keyedBy: Key.self, forKey: .payload)
+                .nestedContainer(keyedBy: Key.self, forKey: .snapshot)
+            version = try snapshot.decode(Int.self, forKey: .protocolVersion)
+        }
     }
 
     /// A snapshot is the host's full state, so it is always delivered and resets the seq

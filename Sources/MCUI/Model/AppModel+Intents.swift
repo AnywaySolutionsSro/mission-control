@@ -22,9 +22,11 @@ extension AppModel {
     }
 
     /// Sends the verdict and removes the card at once. `decisionResolved` reconciles.
-    /// Refused while offline, and at most one verdict is ever sent per decision.
+    /// Refused while offline, and at most one verdict is ever sent per decision. Approve is
+    /// refused for a request the user cannot see in full (see `canApprove(id:)`).
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
+        guard verdict == .deny || canApprove(id: id) else { return }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // A reply in progress belongs to the selected card: deciding another card (from a
         // notification or the menu bar) leaves it, its draft and the selection alone.
@@ -36,6 +38,29 @@ extension AppModel {
         let text = trimmed.isEmpty ? nil : trimmed
         removeOptimistically(record, verdict: verdict, message: text)
         onSend(.decide(id: id, verdict: verdict, message: text))
+    }
+
+    // MARK: Full detail
+
+    /// Whether Approve may be sent for a pending decision: never when the host cut its
+    /// detail, and only after the full detail was opened when the card's well hides anything.
+    public func canApprove(id: UUID) -> Bool {
+        guard let decision = sanitized[id], !decision.unapprovable else { return false }
+        return !decision.needsFullView || openedDetails.contains(id)
+    }
+
+    public func canApprove(_ card: DecisionCardModel) -> Bool {
+        canApprove(id: card.id)
+    }
+
+    /// Opens a pending card's well on its full detail ("Open full command").
+    public func openFullDetail(id: UUID) {
+        guard sanitized[id] != nil else { return }
+        openedDetails.insert(id)
+    }
+
+    public func isShowingFullDetail(_ id: UUID) -> Bool {
+        openedDetails.contains(id)
     }
 
     // MARK: Reply
