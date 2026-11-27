@@ -1,0 +1,47 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "MissionControl",
+    platforms: [.macOS("26.0")],
+    products: [
+        .executable(name: "MissionControl", targets: ["MissionControl"]),
+        .executable(name: "mc-hook", targets: ["mc-hook"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.4"),
+        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", exact: "1.19.7"),
+    ],
+    targets: [
+        .target(name: "MCProtocol"),
+        .target(name: "MCSocket", dependencies: ["MCProtocol"]),
+        .target(name: "MCCore", dependencies: ["MCProtocol"]),
+        .target(name: "MCHost", dependencies: ["MCProtocol", "MCSocket", "MCCore"]),
+        .target(name: "MCHookKit", dependencies: ["MCProtocol", "MCSocket"]),
+        .target(name: "MCClient", dependencies: ["MCProtocol", "MCSocket"]),
+        .target(
+            name: "MCUI",
+            dependencies: [
+                "MCProtocol",
+                "MCClient",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ]
+        ),
+        .executableTarget(name: "MissionControl", dependencies: ["MCUI", "MCHost"]),
+        .executableTarget(name: "mc-hook", dependencies: ["MCHookKit"]),
+        .testTarget(name: "MCProtocolTests", dependencies: ["MCProtocol"]),
+        .testTarget(name: "MCSocketTests", dependencies: ["MCSocket"]),
+        .testTarget(name: "MCCoreTests", dependencies: ["MCCore"]),
+        .testTarget(name: "MCHostTests", dependencies: ["MCHost"]),
+        .testTarget(name: "MCHookKitTests", dependencies: ["MCHookKit"]),
+        .testTarget(name: "MCClientTests", dependencies: ["MCClient"]),
+        .testTarget(
+            name: "MCUITests",
+            dependencies: [
+                "MCUI",
+                .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
+            ]
+        ),
+    ],
+    swiftLanguageModes: [.v6]
+)
