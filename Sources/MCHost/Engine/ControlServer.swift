@@ -1,0 +1,112 @@
+import Foundation
+import MCProtocol
+import MCSocket
+
+/// The control socket the app connects to (directly on the Studio, through `ssh … nc -U`
+/// from the laptop). Each line is a `ClientMessage`; `hello` starts the event stream, a
+/// snapshot first. Replies to other messages go to the requesting connection only.
+public final class ControlServer: Sendable {
+    /// Decision details are cut to this many UTF-8 bytes ("…" included) when a line is too large.
+    static let shrunkDetailBytes = 256 + "…".utf8.count
+    /// The detail of every decision when even shortened details do not fit.
+    static let droppedDetail = "(detail too large)"
+
+    private let server: UnixSocketServer
+
+    public init(engine: HostEngine, path: String) throws {
+        server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
+            await Self.serve(connection, engine: engine)
+        }
+    }
+
+    public func start() throws {
+        try server.start()
+    }
+
+    public func stop() {
+        server.stop()
+    }
+
+    static func serve(_ connection: LineConnection, engine: HostEngine) async {
+        var subscription: Task<Void, Never>?
+        defer { subscription?.cancel() }
+        while let line = try? await connection.readLine() {
+            guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
+                await send(.error("invalid message"), on: connection)
+                return
+            }
+            guard case .hello(let cursor) = message else {
+                for reply in await engine.handle(message) {
+                    await send(reply, on: connection)
+                }
+                continue
+            }
+            guard subscription == nil else {
+                await send(.error("already subscribed"), on: connection)
+                continue
+            }
+            let stream = await engine.subscribe(from: cursor)
+            subscription = Task {
+                var messages = stream.makeAsyncIterator()
+                while let message = await messages.next(), await send(message, on: connection) {}
+                // The stream ended (the client fell behind) or a write failed: drop the
+                // connection so the client reconnects and starts again from a snapshot.
+                await connection.close()
+            }
+        }
+    }
+
+    /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
+    /// re-encoded with every decision detail shortened, then with details dropped, so a large
+    /// snapshot never stops a client from connecting. `nil` only when even that is too large.
+    static func encode(_ message: ServerMessage) -> Data? {
+        let attempts: [@Sendable (String) -> String] = [
+            { $0 },
+            { Headline.truncate($0, maxBytes: shrunkDetailBytes) },
+            { _ in droppedDetail },
+        ]
+        for transform in attempts {
+            if let data = try? LineCodec.encode(message.mappingDetails(transform)) { return data }
+        }
+        return nil
+    }
+
+    /// False when the message cannot be encoded within the line cap or written.
+    @discardableResult
+    static func send(_ message: ServerMessage, on connection: LineConnection) async -> Bool {
+        guard let data = encode(message) else { return false }
+        do {
+            try await connection.write(data)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+extension ServerMessage {
+    /// The same message with `transform` applied to every decision detail it carries.
+    func mappingDetails(_ transform: (String) -> String) -> ServerMessage {
+        guard case .event(let seq, let event) = self else { return self }
+        switch event {
+        case .snapshot(let sessions, let pending):
+            return .event(seq: seq, .snapshot(sessions: sessions, pending: pending.map { $0.withDetail(transform($0.detail)) }))
+        case .decisionCreated(let record):
+            return .event(seq: seq, .decisionCreated(record.withDetail(transform(record.detail))))
+        case .decisionResolved(let record):
+            return .event(seq: seq, .decisionResolved(record.withDetail(transform(record.detail))))
+        case .sessionUpdated, .sessionRemoved:
+            return self
+        }
+    }
+}
+
+extension DecisionRecord {
+    func withDetail(_ detail: String) -> DecisionRecord {
+        DecisionRecord(
+            id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline,
+            detail: detail, status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt,
+            decidedAt: decidedAt
+        )
+    }
+}

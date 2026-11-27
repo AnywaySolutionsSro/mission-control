@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import MCProtocol
 import Testing
 @testable import MCHost
@@ -275,12 +276,14 @@ private func expectStoreError(_ body: () throws -> Void) {
         try store.insert(done)
         _ = try store.resolve(id: done.id, verdict: .allow, by: .user, reason: nil, at: Date())
         let at = Date(timeIntervalSince1970: 1_700_000_400)
-        try store.expire(id: waiting.id, at: at)
-        try store.expire(id: done.id, at: at)
-        try store.expire(id: UUID(), at: at)
+        try store.expire(id: waiting.id, at: at, reason: "gone")
+        try store.expire(id: done.id, at: at, reason: "gone")
+        try store.expire(id: UUID(), at: at, reason: "gone")
         #expect(try store.decision(requestId: "w")?.status == .expired)
         #expect(try store.decision(requestId: "w")?.decidedAt == at)
+        #expect(try store.decision(requestId: "w")?.reason == "gone")
         #expect(try store.decision(requestId: "d")?.status == .allowed)
+        #expect(try store.decision(requestId: "d")?.reason == nil)
         // An expired decision can no longer be resolved.
         let late = try store.resolve(id: waiting.id, verdict: .allow, by: .user, reason: nil, at: Date())
         #expect(late?.status == .expired)
@@ -372,6 +375,34 @@ private func expectStoreError(_ body: () throws -> Void) {
         expectStoreError { _ = try SQLiteDatabase(path: directory + "no-such-\(UUID().uuidString)/x.sqlite") }
     }
 
+    /// A failed open must release its connection exactly once. It used to be closed in
+    /// `init` and again in `deinit` (a double free that corrupted the heap and made
+    /// unrelated opens crash or fail with "cannot change into wal mode").
+    @Test func aFailedOpenClosesItsHandleExactlyOnce() throws {
+        let closes = CloseCounter()
+        let missing = NSTemporaryDirectory() + "no-such-\(UUID().uuidString)/x.sqlite"
+        expectStoreError {
+            _ = try SQLiteDatabase(path: missing) { handle in
+                closes.record(handle)
+                sqlite3_close(handle)
+            }
+        }
+        #expect(closes.count == 1)
+    }
+
+    @Test func anOpenDatabaseClosesItsHandleOnceWhenReleased() throws {
+        let closes = CloseCounter()
+        do {
+            let database = try SQLiteDatabase(path: ":memory:") { handle in
+                closes.record(handle)
+                sqlite3_close(handle)
+            }
+            #expect(try database.query("SELECT 1") { $0.int(0) } == [1])
+            #expect(closes.count == 0)
+        }
+        #expect(closes.count == 1)
+    }
+
     @Test func walIsRequiredForFiles() throws {
         let path = tempPath()
         defer { removeDatabaseFiles(path) }
@@ -412,6 +443,12 @@ private func expectStoreError(_ body: () throws -> Void) {
             try? FileManager.default.removeItem(atPath: path + suffix)
         }
     }
+}
+
+/// Counts the connection closes a database performs.
+private final class CloseCounter {
+    private(set) var count = 0
+    func record(_ handle: OpaquePointer?) { count += 1 }
 }
 
 @Suite struct SQLiteDatabaseTests {

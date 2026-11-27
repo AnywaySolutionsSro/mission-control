@@ -41,3 +41,15 @@ import Testing
     let result = ProcessResult(status: 1, stdout: Data([1]), stderr: Data([2]))
     #expect(result == ProcessResult(status: 1, stdout: Data([1]), stderr: Data([2])))
 }
+
+/// N1: Foundation aborts the process on a NUL in an argument; the runner refuses first.
+@Test(arguments: [
+    ("/bin/echo", ["ok", "purge\u{0000} now"]),
+    ("/bin/echo", ["\u{0000}"]),
+    ("/bin/ec\u{0000}ho", ["ok"]),
+])
+func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
+    await #expect(throws: ProcessRunnerError.invalidArgument) {
+        try await SystemProcessRunner().run(URL(fileURLWithPath: executable), args, stdin: nil)
+    }
+}

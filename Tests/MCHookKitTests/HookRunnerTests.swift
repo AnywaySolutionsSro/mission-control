@@ -16,6 +16,8 @@ private enum Step: Sendable {
     /// A reply sent exactly as given (for wrong or missing request ids).
     case raw(HookReply)
     case fail(any Error & Sendable)
+    /// Waits `after` on the transport's clock, then fails (a long-held connection that drops).
+    case failAfter(Duration, any Error & Sendable)
 }
 
 /// Replays a script, recording every envelope it is sent or posted.
@@ -24,10 +26,12 @@ private actor ScriptedTransport: HookTransport {
     private(set) var sent: [HookEnvelope] = []
     private(set) var posted: [HookEnvelope] = []
     private let postError: (any Error & Sendable)?
+    private let clock: TestClock?
 
-    init(_ script: [Step], postError: (any Error & Sendable)? = nil) {
+    init(_ script: [Step], postError: (any Error & Sendable)? = nil, clock: TestClock? = nil) {
         self.script = script
         self.postError = postError
+        self.clock = clock
     }
 
     func send(_ envelope: HookEnvelope) async throws -> HookReply {
@@ -39,6 +43,9 @@ private actor ScriptedTransport: HookTransport {
         case .raw(let reply):
             return reply
         case .fail(let error):
+            throw error
+        case .failAfter(let wait, let error):
+            try await clock?.sleep(for: wait)
             throw error
         }
     }
@@ -287,6 +294,36 @@ private func run(
         #expect(output == .noDecision)
         // Sends at t = 0, 2, …, 600 seconds.
         #expect(await transport.sent.count == 301)
+    }
+
+    /// R5: a host restart after a long wait for the user is still retried, because the retry
+    /// window runs from when the connection was lost, not from when the hook started.
+    @Test func retryWindowRestartsAfterADeliveredRequestIsLost() async {
+        let clock = TestClock()
+        let script: [Step] = [.failAfter(.seconds(3600), HookTransportError.noReply)]
+            + Array(repeating: .fail(TransportDown()), count: 100) + [.reply(.allow, nil)]
+        let transport = ScriptedTransport(script, clock: clock)
+        let output = await HookRunner.run(
+            kind: "permissionRequest", stdin: permissionStdin, env: env, transport: transport,
+            retryDelay: .seconds(2), maxAttempts: .max,
+            maxRetryDuration: .seconds(600), clock: clock
+        )
+        #expect(output.stdout == allowJSON)
+        #expect(await transport.sent.count == 102)
+    }
+
+    /// A connection that never delivered does not restart the window, however long it took.
+    @Test func undeliveredFailuresDoNotRestartTheRetryWindow() async {
+        let clock = TestClock()
+        let transport = ScriptedTransport(
+            [.failAfter(.seconds(3600), TransportDown()), .reply(.allow, nil)], clock: clock)
+        let output = await HookRunner.run(
+            kind: "permissionRequest", stdin: permissionStdin, env: env, transport: transport,
+            retryDelay: .seconds(2), maxAttempts: .max,
+            maxRetryDuration: .seconds(600), clock: clock
+        )
+        #expect(output == .noDecision)
+        #expect(await transport.sent.count == 1)
     }
 
     @Test func cancellationStopsRetryingWithNoDecision() async {

@@ -221,12 +221,12 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    /// Marks a pending decision expired. Anything else is left as it is.
-    public func expire(id: UUID, at: Date) throws {
+    /// Marks a pending decision expired, recording why. Anything else is left as it is.
+    public func expire(id: UUID, at: Date, reason: String?) throws {
         try queue.sync {
             try database.execute(
-                "UPDATE decisions SET status = 'expired', decided_at = ? WHERE id = ? AND status = 'pending'",
-                [.real(at.timeIntervalSince1970), .text(id.uuidString)]
+                "UPDATE decisions SET status = 'expired', decided_at = ?, reason = ? WHERE id = ? AND status = 'pending'",
+                [.real(at.timeIntervalSince1970), Self.optional(reason), .text(id.uuidString)]
             )
         }
     }
