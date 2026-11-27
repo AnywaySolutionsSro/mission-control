@@ -29,28 +29,40 @@ public struct RuleEngine: Sendable {
     static let tooLong = "command too long"
 
     public let policy: Policy
+    /// The user's home directory, where the secrets and per-user toolchain roots are.
+    public let home: String
     /// Command names worth checking when they appear as an argument (`xargs git push`).
     private let scanNames: Set<String>
     private let anywherePatterns: [CommandPattern]
 
-    public init(policy: Policy = .default) {
+    public init(policy: Policy = .default, home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
         self.policy = policy
+        self.home = home
         scanNames = Set(policy.escalateCommands.compactMap { $0.argv.first?.lowercased() })
             .union(CommandNormalizer.shells)
         anywherePatterns = policy.escalateCommands.filter(\.matchesAnywhere)
     }
 
+    /// `cwd` is the agent's working directory: relative paths and commands that name no
+    /// path read there.
     public func evaluate(toolName: String, toolInput: JSONValue, projectRoot: URL, cwd: URL? = nil) -> RuleOutcome {
+        let scope = ReadScope(projectRoot: projectRoot, cwd: cwd, home: home)
         switch toolName {
-        case "Read", "Glob", "Grep", "LS", "TodoWrite":
+        case "TodoWrite":
             return .allow(rule: Self.readOnlyRule)
+        case "Read", "Glob", "Grep", "LS":
+            switch scope.place(tool: toolName, input: toolInput) {
+            case .allowed?: return .allow(rule: Self.readOnlyRule)
+            case .sensitive?: return .escalate(reason: ReadScope.sensitiveReason)
+            case .outside?, nil: return .undecided
+            }
         case "Edit", "Write", "MultiEdit":
             return evaluateEdit(path: toolInput["file_path"]?.stringValue, projectRoot: projectRoot)
         case "NotebookEdit":
             return evaluateEdit(path: toolInput["notebook_path"]?.stringValue, projectRoot: projectRoot)
         case "Bash":
-            let gitReadable = Self.isRepositoryRoot(cwd: cwd, projectRoot: projectRoot)
-            return evaluateBash(toolInput["command"]?.stringValue, gitReadable: gitReadable)
+            let context = BashContext(gitReadable: Self.isRepositoryRoot(cwd: cwd, projectRoot: projectRoot), scope: scope)
+            return evaluateBash(toolInput["command"]?.stringValue, context)
         default:
             return .undecided
         }
@@ -129,7 +141,13 @@ public struct RuleEngine: Sendable {
         return String(decoding: target, as: UTF8.self)
     }
 
-    private func evaluateBash(_ command: String?, gitReadable: Bool) -> RuleOutcome {
+    /// What a Bash command's rules depend on besides its words.
+    struct BashContext {
+        let gitReadable: Bool
+        let scope: ReadScope
+    }
+
+    private func evaluateBash(_ command: String?, _ context: BashContext) -> RuleOutcome {
         let unparseable = RuleOutcome.escalate(reason: Refusal.unparseable.reason)
         guard let command else { return unparseable }
         guard command.unicodeScalars.count <= Self.maxCommandLength else { return .escalate(reason: Self.tooLong) }
@@ -143,25 +161,30 @@ public struct RuleEngine: Sendable {
             return .escalate(reason: error.reason)
         }
         for command in commands {
-            if let reason = escalation(for: command, gitReadable: gitReadable) { return .escalate(reason: reason) }
+            if let reason = escalation(for: command, context) { return .escalate(reason: reason) }
+        }
+        // A read-only command naming a secret escalates, allowable or not.
+        if commands.contains(where: { context.scope.place(command: $0.argv) == .sensitive }) {
+            return .escalate(reason: ReadScope.sensitiveReason)
         }
         var firstRule: String?
         for command in commands {
-            guard let rule = allowRule(for: command, gitReadable: gitReadable) else { return .undecided }
+            guard let rule = allowRule(for: command, context) else { return .undecided }
             firstRule = firstRule ?? rule
         }
         return firstRule.map { .allow(rule: $0) } ?? .undecided
     }
 
-    private func allowRule(for command: NormalizedCommand, gitReadable: Bool) -> String? {
-        guard command.isAllowable else { return nil }
-        let usable = policy.allowCommands.lazy.filter { gitReadable || $0.argv.first != "git" }
+    /// Read-only commands are allowed only when everything they read is in scope.
+    private func allowRule(for command: NormalizedCommand, _ context: BashContext) -> String? {
+        guard command.isAllowable, context.scope.place(command: command.argv) == .allowed else { return nil }
+        let usable = policy.allowCommands.lazy.filter { context.gitReadable || $0.argv.first != "git" }
         return usable.first { $0.allows(command.argv) }?.name
     }
 
     /// The escalate rule `command` hits: at its head, anywhere for `matchesAnywhere`
     /// patterns, and, unless it is allowed, behind any word that names a command.
-    private func escalation(for command: NormalizedCommand, gitReadable: Bool) -> String? {
+    private func escalation(for command: NormalizedCommand, _ context: BashContext) -> String? {
         let argv = command.argv
         for index in argv.indices {
             let name = CommandNormalizer.commandName(argv[index])
@@ -170,7 +193,7 @@ public struct RuleEngine: Sendable {
             let candidate = [name] + argv[(index + 1)...]
             if let hit = eligible.first(where: { $0.escalates(candidate) }) { return hit.name }
         }
-        guard allowRule(for: command, gitReadable: gitReadable) == nil else { return nil }
+        guard allowRule(for: command, context) == nil else { return nil }
         let starts = argv.indices.dropFirst().filter { scanNames.contains(CommandNormalizer.commandName(argv[$0])) }
         guard starts.count <= Self.maxScanStarts else { return Refusal.unparseable.reason }
         for index in starts {
@@ -184,7 +207,7 @@ public struct RuleEngine: Sendable {
                 // Words from a script are new, so they get the full check; the rest were
                 // already scanned here and only need their head checked.
                 let reason = inner.isFromScript
-                    ? escalation(for: inner, gitReadable: gitReadable) : headEscalation(for: inner)
+                    ? escalation(for: inner, context) : headEscalation(for: inner)
                 if let reason { return reason }
             }
         }

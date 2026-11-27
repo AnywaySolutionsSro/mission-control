@@ -10,7 +10,7 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/etc/hosts")]))
+            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/usr/include/stdio.h")]))
             let reply = await h.engine.handleHook(envelope)
             #expect(reply.verdict == .allow)
             #expect(reply.requestId == envelope.requestId)
@@ -19,7 +19,7 @@ import Testing
             #expect(record.status == .allowed)
             #expect(record.decidedBy == .rule("read-only-tool"))
             #expect(record.decidedAt == h.clock.now)
-            #expect(record.headline == "demo · Read: /etc/hosts")
+            #expect(record.headline == "demo · Read: /usr/include/stdio.h")
             try await Task.sleep(for: .milliseconds(50))
             // Announced as resolved (F10), never as a decision to make.
             #expect(recorder.events.allSatisfy { $0.isSnapshot || $0.resolvedDecision?.id == record.id })
@@ -107,7 +107,7 @@ import Testing
             #expect(again.message == "no")
             #expect(again.requestId == envelope.requestId)
 
-            let read = h.permission(tool: "Read", input: .object([:]))
+            let read = h.permission(tool: "TodoWrite", input: .object([:]))
             _ = await h.engine.handleHook(read)
             #expect(await h.engine.handleHook(read).verdict == .allow)
             #expect(recorder.events.compactMap(\.createdDecision).count == 1)

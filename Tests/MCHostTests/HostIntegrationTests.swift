@@ -30,7 +30,7 @@ private func writeAgentScript(at url: URL, hook: URL, out: URL) throws {
         out=\(ShellQuote.quote(out.path))
         printf '%s\\n' "$@" > "$out/$MC_SESSION_ID.args"
         if [ "${6%% *}" = "read" ]; then
-          payload='{"hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}'
+          payload='{"hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"/usr/include/stdio.h"}}'
         else
           payload='{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push origin main"}}'
         fi

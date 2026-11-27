@@ -136,7 +136,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     @Test func aRuleAllowedHookIsAnsweredAtOnce() async throws {
         try await withServers { h in
             try h.addSession()
-            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/etc/hosts")]))
+            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/usr/include/stdio.h")]))
             let hook = try await connectHook(h, envelope)
             let reply = try #require(try await readMessage(HookReply.self, from: hook))
             #expect(reply.verdict == .allow)
