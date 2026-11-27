@@ -225,6 +225,13 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 
 **Step 2 — Supervisor:** triage calls on API key, decision cards with context + recommendation, "Decided for you" feed.
 
+**Step 1.1 — Session artifacts (user requirement; first iteration after the POC install):**
+- Detect files an agent produces: a PostToolUse hook on Write/Edit/MultiEdit/NotebookEdit records written paths; at each Stop, scan the session's project for new or changed files of artifact types (html, pdf, png, jpg, gif, svg, md, csv by default; configurable).
+- UI: an Artifacts tab per session, an artifact count on the session in the sidebar, and the newest artifact linked from the stop/decision card.
+- Preview: PDF via PDFKit and images natively. HTML in a sandboxed WKWebView with no network access, JavaScript off by default, and a per-file "enable scripts" toggle; Markdown rendered as plain text or safe Markdown with no remote content.
+- Download / "Open in default app" on both machines: the file streams over the existing control connection in chunks, capped at 50 MB by default.
+- Security: only paths inside the session's project root (resolved, symlinks checked) can be listed or fetched, and the host re-validates every request; files are never executed; all names are sanitised for display.
+
 **Later, driven by real use:** port forwarding of Studio dev servers to the laptop's localhost (auto-detect listening ports per session, one-click forward over the existing SSH connection, same port number when possible, laptop-only binding; never bind dev servers to 0.0.0.0), supervisor chat, second opinions, turn-end diff review + push/merge gate, per-project policies and learning from corrections, worktrees + snapshots + undo, Codex, adoption of existing tmux sessions, self-hosted ntfy, friend onboarding and signed builds.
 
 ## 11. Testing
