@@ -259,10 +259,12 @@ public actor HostEngine {
             guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
                 return [.error("unknown decision")]
             }
-            guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
+            // Any hook still attached gets the stored verdict, even when the record was
+            // resolved behind the engine's back (another process wrote the store).
             for waiter in waiters.removeAll(for: id) {
                 waiter.resume(returning: Self.reply(for: record))
             }
+            guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
             announceResolution(record)
             return []
         } catch {

@@ -400,6 +400,25 @@ import Testing
         }
     }
 
+    /// F5: a hook still attached to a decision resolved behind the engine's back (another
+    /// process wrote the store) is released with the stored verdict on the next decide.
+    @Test func decidingAResolvedRecordReleasesItsWaiters() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            let recorder = await h.subscribe()
+            let (task, record) = try await pendingRequest(h, recorder)
+            _ = try h.store.resolve(id: record.id, verdict: .deny, by: .user, reason: "elsewhere", at: h.clock.now)
+            let replies = await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
+            #expect(replies.count == 1)
+            let released = await eventually { await h.engine.waiterCount(for: record.id) == 0 }
+            #expect(released)
+            if !released { task.cancel() }
+            let reply = await task.value
+            #expect(reply.verdict == .deny)
+            #expect(reply.message == "elsewhere")
+        }
+    }
+
     @Test func decidingAnUnknownIdIsAnError() async throws {
         try await withHarness { h in
             let replies = await h.engine.handle(.decide(id: UUID(), verdict: .allow, message: nil))
