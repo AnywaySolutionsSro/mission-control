@@ -1,0 +1,38 @@
+name: Select Xcode
+description: >
+  Selects the pinned Xcode on the GitHub-hosted xcode-27 image and fails unless it has
+  Swift 6.2 or newer and a macOS 26 or newer SDK (Package.swift: tools 6.2, macOS 26).
+inputs:
+  xcode:
+    description: Xcode version installed on the runner image, e.g. 27.2
+    required: false
+    default: "27.2"
+runs:
+  using: composite
+  steps:
+    - name: Select and check Xcode
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.xcode }}
+      run: |
+        set -euo pipefail
+        [[ "$XCODE_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::bad Xcode version '$XCODE_VERSION'"; exit 1; }
+        developer_dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+        [[ -d "$developer_dir" ]] || { echo "::error::Xcode $XCODE_VERSION is not installed on this runner image"; exit 1; }
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+        export DEVELOPER_DIR="$developer_dir"
+
+        xcodebuild -version
+        swift --version
+        swift_version="$(swift --version 2>&1 | sed -nE 's/.*Swift version ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
+        read -r swift_major swift_minor <<<"$swift_version"
+        if (( swift_major < 6 || (swift_major == 6 && swift_minor < 2) )); then
+          echo "::error::Swift $swift_major.$swift_minor is older than the 6.2 the package needs"
+          exit 1
+        fi
+        sdk="$(xcrun --sdk macosx --show-sdk-version)"
+        if (( ${sdk%%.*} < 26 )); then
+          echo "::error::macOS SDK $sdk is older than the 26 the package needs"
+          exit 1
+        fi
+        echo "Xcode $XCODE_VERSION, Swift $swift_major.$swift_minor, macOS SDK $sdk"
