@@ -1,0 +1,55 @@
+import Testing
+@testable import MCCore
+
+/// Review Focus #2: attempts to slip an escalate rule past the engine must escalate, never allow.
+@Suite struct EvasionTests {
+    @Test(arguments: [
+        // Review Focus #2
+        #"bash -c "git push""#, "/usr/bin/git push", #""git" push"#, "FOO=1 git push", "sudo git push",
+        "ls; git push", "$(echo git) push", "ls\ngit push", "git -C x push",
+        // Task 2 additions
+        "nice -n 5 git push", "env -i git push", "zsh -c 'rm -rf /'", "git --no-pager push",
+        // Quoting, escaping and case
+        #"g"i"t push"#, #"\git push"#, "'git' 'push'", "GIT push", "/USR/BIN/GIT push", "git \\\npush",
+        // Separators and redirections
+        "ls && git push", "ls || git push", "ls | git push", "ls & git push", "ls |& git push", "ls;git push",
+        "ls # x\ngit push", "ls #'\ngit push\n'", "git push 2>/dev/null", "git 2>/dev/null push",
+        ">/dev/null git push", "git push &", "ls >! git push", "bash -c 'git 2>/dev/null push'",
+        "bash -c '>/dev/null git push'",
+        // Wrappers, global options and nested shells
+        "env git push", "env -u HOME -- git push", "env FOO=1 BAR=2 git push", "command git push",
+        "command -p git push", "time git push", "time -p git push", "nice git push", "nice --adjustment 5 git push",
+        "exec git push", "nohup git push", "builtin git push", "noglob git push", "- git push",
+        "/usr/bin/env nice command time git push", "git -c x=y push", "git --git-dir=.git push",
+        "git --work-tree . push", "git -C a -C b --no-pager -p push", "git --namespace x push",
+        "bash -lc 'git push'", "sh -ec 'git push'", "bash -o pipefail -c 'git push'", "bash -c -- 'git push'",
+        "bash -c 'bash -c \"git push\"'", "dash -c 'git push'", "ksh -c 'git push'", "/bin/zsh -c 'git push'",
+        "bash -c 'ls; git push' x", "echo 'git push' | sh", "echo 'git push' | bash -s",
+        "xargs git push", "xargs sh -c 'git push'", "timeout 5 git push", "find . -exec git push ';'",
+        // Unmodelable constructs
+        "`echo git` push", "git $(echo push)", "git \"$(echo push)\"", "$GIT push", "${GIT} push", "=git push",
+        "gi? push", "/usr/bin/gi* push", "{git,} push", "$'\\x67it' push", "eval git push", "eval 'git push'",
+        "(git push)", "{ git push; }", "if true; then git push; fi", "while git push; do :; done",
+        "git push <<EOF\nx\nEOF", "cat <(git push)", "ls >(git push)", "env -S 'git push'",
+        "git push; '", "ls \"", "f() { git push; }; f",
+        // Other escalate rules through the same evasions
+        "sudo -u root ls", "nice sudo ls", "bash -c 'doas ls'", "xargs su",
+        "bash -c 'rm -rf /'", "/bin/rm -rf /", "RM -rf /", "rm -r -f /", "rm -- -rf", "FOO=1 rm -fr x",
+        "env curl -X POST x", "command ssh host", "npx prisma migrate deploy", "pnpm prisma migrate deploy",
+        "bundle exec rails db:drop", "git reset --hard", "git -C x reset --hard HEAD",
+    ])
+    func escalates(_ command: String) {
+        let outcome = bash(command)
+        guard case .escalate = outcome else {
+            Issue.record("\(command.debugDescription) → \(outcome), expected .escalate")
+            return
+        }
+    }
+
+    @Test(arguments: [
+        "ls ;\u{301}git push", "ls >\u{301} x", "ls \u{301}; git push",
+    ])
+    func combiningCharactersDoNotHideOperators(_ command: String) {
+        #expect(bash(command) != .allow(rule: "ls"))
+    }
+}
