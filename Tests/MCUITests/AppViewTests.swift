@@ -25,7 +25,7 @@ struct AppViewTests {
         let rig = try ShellRig()
         let shell = shell(rig)
         shell.setup.role = .client
-        shell.setup.host = "jakub@studio.local"
+        shell.setup.host = "you@studio"
         assertAppearances(of: ShellView(shell: shell), size: Self.setupSize, named: "role-laptop")
     }
 
