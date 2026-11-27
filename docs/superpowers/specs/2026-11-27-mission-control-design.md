@@ -34,7 +34,7 @@ It must be a general tool that friends can install and run for their own project
 
 ## 3. Non-goals
 
-- No cloud service, relay, or account system.
+- No cloud service, relay, or account system. (GitHub Releases is used only to distribute signed updates.)
 - No phone app. The phone only receives push notifications (and later, perhaps, ntfy action buttons).
 - No team/multi-user collaboration on one machine: one person per host.
 - Not a replacement for the terminal; the user can always attach to any session.
@@ -224,6 +224,18 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 - Spike: confirm hook timeout behaviour.
 
 **Step 2 — Supervisor:** triage calls on API key, decision cards with context + recommendation, "Decided for you" feed.
+
+**Step 1 (added) — Distribution and self-update (user requirement):**
+- **Public repository:** `AnywaySolutionsSro/mission-control`. The user installs once on each Mac from a GitHub Release; everything after that arrives by update.
+- **Update mechanism:** Sparkle 2.
+  - The app checks the appcast daily and asks "Update available — Install & restart". There is also a manual "Check for Updates…" menu item.
+  - Updates must carry a valid EdDSA signature from the user's Sparkle key, whose public key is embedded in Info.plist, AND a matching Developer ID code signature. Any update that fails either check is refused.
+- **Signing:** Developer ID Application certificate, hardened runtime, notarised and stapled. Signing secrets live only in GitHub Actions secrets and the user's Keychain, never in the repository.
+- **CI:**
+  - **Pull requests and pushes:** the PR workflow runs scripts/check.sh.
+  - **Release (tag `v*`):** check, build, sign, notarise, staple, zip, Sparkle-sign, generate the appcast, then publish the GitHub Release and the appcast.
+  - **Runners:** GitHub-hosted macOS runners only. A self-hosted runner on the Studio must never run workflows triggered from forks or pull requests.
+- **Host restarts during update:** pending decisions persist in the store, and in-flight hooks reconnect with the same requestId. The update prompt shows how many decisions are pending.
 
 **Step 1.1 — Session artifacts (user requirement; first iteration after the POC install):**
 - Detect files an agent produces: a PostToolUse hook on Write/Edit/MultiEdit/NotebookEdit records written paths; at each Stop, scan the session's project for new or changed files of artifact types (html, pdf, png, jpg, gif, svg, md, csv by default; configurable).
