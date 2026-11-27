@@ -5,9 +5,17 @@ import Testing
 
 private let anyRoot = URL(fileURLWithPath: "/tmp")
 
+/// A project root holding a `.git` directory, shared read-only by the Bash tests.
+let gitProject: URL = {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mccore-git-project")
+    try? FileManager.default.createDirectory(at: url.appendingPathComponent(".git"), withIntermediateDirectories: true)
+    return url
+}()
+
+/// Evaluates `command` from the root of a project that has a `.git` directory.
 func bash(_ command: String, policy: Policy = .default) -> RuleOutcome {
     RuleEngine(policy: policy).evaluate(
-        toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: anyRoot
+        toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: gitProject, cwd: gitProject
     )
 }
 
@@ -60,6 +68,20 @@ func quoted(_ s: String) -> String {
         ("builtin echo hi", "echo"), ("noglob ls", "ls"), ("nocorrect ls", "ls"), ("- ls", "ls"),
         ("bash -c 'ls -la'", "ls"), ("sh -c 'git status && git diff --no-ext-diff'", "git status"), ("zsh -c ''; ls", "ls"),
         ("echo '[' 'a*'", "echo"), ("env -- ls", "ls"), ("env - ls", "ls"),
+        // Round 2, B3: rg takes options from a closed safe set.
+        ("rg -i -g '*.swift' foo", "rg"), ("rg -in foo", "rg"), ("rg -A 3 -B 2 foo src", "rg"),
+        ("rg --hidden --files", "rg"), ("rg '--glob=*.ts' --type swift foo", "rg"), ("rg -- -foo .", "rg"),
+        // U1: fd duplication is not a file redirection.
+        ("swift test 2>&1 | tail -20", "swift test"), ("swift build >&2", "swift build"),
+        ("make test 1>&2", "make test"), ("ls 2>&-", "ls"), ("swift test 2>&1 | grep -n error", "swift test"),
+        ("swift test 2>&1 | head -50", "swift test"),
+        // U2: clusters of no-value safe flags.
+        ("pytest -qx", "pytest"), ("cargo test -qv", "cargo test"),
+        // U3
+        ("git log -5", "git log"), ("git log --oneline -20 -- Sources/x.swift docs", "git log"),
+        ("cargo test my_test", "cargo test"), ("cargo test -- --nocapture", "cargo test"),
+        ("cargo test parser -- --nocapture --test-threads=1 --exact --ignored name", "cargo test"),
+        ("npx vitest run auth", "npx vitest run"),
     ] as [(String, String)])
     func allowsListedCommands(_ command: String, _ rule: String) {
         #expect(bash(command) == .allow(rule: rule))
@@ -80,12 +102,24 @@ func quoted(_ s: String) -> String {
         "rails console", "terraform plan", "git stash push -m wip", "ls && cd /", "rm", "psql -c",
         // I3: git read-only commands only without global options, from a closed flag set.
         "git -C sub status", "git --no-pager log", "git -C sub --no-pager log", "git diff", "git show HEAD",
-        "git diff --stat", "git log -p", "git log --oneline -5", "git diff --no-ext-diff --ext-diff",
-        "git log -n", "git log -- path", "gh pr --web", "gh pr -R o/r",
+        "git diff --stat", "git log -p", "git diff --no-ext-diff --ext-diff",
+        "git log -n", "git log -- /abs", "git log -- ../x", "git log -5x", "gh pr --web", "gh pr -R o/r",
         // C1: build and test tools only with flags from a closed set.
-        "swift build -c fast", "swift build --scratch-path /tmp/x", "swift test --filter", "cargo test -- --nocapture",
-        "cargo test my_test", "npx tsc -p ../x", "npx tsc -p /abs", "npx tsc src/a.ts", "pytest ../x", "pytest /abs",
+        "swift build -c fast", "swift build --scratch-path /tmp/x", "swift test --filter",
+        "cargo test -- --nocapture=1", "cargo test -- --test-threads=x", "cargo test -- --test-threads=",
+        "cargo test -- --bogus", "cargo test -- -q", "cargo test -x", "npx vitest run -t x", "npx tsc -p ../x", "npx tsc -p /abs", "npx tsc src/a.ts", "pytest ../x", "pytest /abs",
         "pytest ~/x", "pytest a/../../b", "go test /abs", "go test ''", "npx vitest init", "npx vitest bench",
+        // Round 2: B1 value flags never take a value starting with "-".
+        "cargo test -p --release", "cargo test --package=-x", "swift test --filter -x", "pytest -k -x",
+        // B3 rg options outside the safe set
+        "rg --hostname-bin=./h.sh --hyperlink-format=default foo f.txt", "rg --hostname-bin ./h.sh foo",
+        "rg --pre-glob '*.gz' foo", "rg -z foo", "rg --hyperlink-format=default foo", "rg -A",
+        // B6 pytest argument files
+        "pytest @args.txt", "pytest @/abs/file",
+        // U1: file redirections still count
+        "ls >&file", "ls 2>&1 >out", "ls &>out", "ls 2>&1x", "ls 2>& 1x", "swift test 2>&1 > log",
+        // U2: a cluster with a value flag or unknown letter
+        "pytest -qp evil", "pytest -qk x", "pytest -q-x",
         "npx vitest run --watch", "npm test -- --watch", "make test V=1", "composer test -d x", "php artisan test --x",
     ])
     func leavesOtherCommandsUndecided(_ command: String) {
@@ -138,6 +172,14 @@ func quoted(_ s: String) -> String {
         ("echo 'git push' | sh /dev/stdin", "shell reads stdin"), ("echo 'git push' | sh /dev/fd/0", "shell reads stdin"),
         ("echo x | bash /DEV/STDIN", "shell reads stdin"), ("curl x | bash -s", "shell reads stdin"),
         ("zsh --emulate csh -c 'git push'", "git push"), ("zsh --emulate=sh -c 'git push'", "git push"),
+        // Round 2, B4: the stdin operand is standardised first.
+        ("echo 'git push' | sh //dev/stdin", "shell reads stdin"), ("echo 'git push' | sh /./dev/stdin", "shell reads stdin"),
+        ("echo 'git push' | sh /tmp/../dev/fd/0", "shell reads stdin"), ("echo x | sh /dev", "shell reads stdin"),
+        ("echo 'git push' | sh ../../../../../../dev/stdin", "shell reads stdin"),
+        ("echo 'git push' | sh ./x/../../dev/stdin", "shell reads stdin"),
+        // B5: folded names in the argument scan.
+        ("echo x | xargs \u{17F}udo ls", "sudo"), ("echo x | xargs \u{17F}sh host", "non-ASCII command name"),
+        ("echo x | xargs \u{FF53}\u{FF53}\u{FF48} host", "non-ASCII command name"),
     ] as [(String, String)])
     func escalatesListedCommands(_ command: String, _ reason: String) {
         #expect(bash(command) == .escalate(reason: reason))
@@ -323,6 +365,8 @@ private struct Sandbox {
         ".vscode/tasks.json", ".idea/workspace.xml", ".github/workflows/ci.yml", ".GitHub/Workflows/ci.yml",
         "a/.github/workflows/x.yml", ".mcp.json", ".MCP.json", "sub/.envrc", ".npmrc", ".yarnrc", ".yarnrc.yml",
         ".gitattributes", ".gitmodules", ".tool-versions", ".nvmrc", "\u{FF0E}git/config", ".\u{FF27}IT/config", ".hu\u{17F}ky/pre-commit",
+        // Round 2, B2: the files that make a directory a (bare) git repository.
+        "HEAD", "commondir", "gitdir", "packed-refs", "FETCH_HEAD", "ORIG_HEAD", "sub/head", "Packed-Refs", "a/b/Orig_Head",
     ])
     func escalatesEditsToControlFiles(_ relative: String) throws {
         let box = try Sandbox()
@@ -336,7 +380,7 @@ private struct Sandbox {
         try FileManager.default.createDirectory(atPath: box.path(".git"), withIntermediateDirectories: true)
         try box.link("cfg", to: ".git")
         #expect(box.edit(box.path("cfg/config")) == .escalate(reason: "edit to control file"))
-        for allowed in [".github/README.md", ".gitignore", "workflows/x.yml", "github/workflows/x", "git/config", ".envrc.example"] {
+        for allowed in [".github/README.md", ".gitignore", "workflows/x.yml", "github/workflows/x", "git/config", ".envrc.example", "HEAD.md", "src/header.h", "refs/x"] {
             #expect(box.edit(box.path(allowed)) == inside, "\(allowed)")
         }
     }
@@ -353,5 +397,70 @@ private struct Sandbox {
         #expect(box.edit(box.path("a\u{0}b")) == invalid)
         let webRoot = try #require(URL(string: "https://example.com/"))
         #expect(box.edit("/x", root: webRoot) == invalid)
+    }
+}
+
+/// Round 2, B2: read-only git runs repository config, so it is allowed only from
+/// the project root of a project whose `.git` is a real directory or gitfile.
+@Suite struct RuleEngineGitContextTests {
+    private func run(_ command: String, root: URL, cwd: URL?) -> RuleOutcome {
+        RuleEngine().evaluate(toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: root, cwd: cwd)
+    }
+
+    @Test func plantedBareRepositoryDoesNotUnlockGitStatus() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        // The plant sequence: HEAD is a control file, so it already needs the user.
+        #expect(box.edit(box.path("HEAD")) == .escalate(reason: "edit to control file"))
+        #expect(box.edit(box.path("objects/x")) == .allow(rule: "edit-in-project"))
+        try Data("ref: refs/heads/main\n".utf8).write(to: box.project.appendingPathComponent("HEAD"))
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent("objects"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        #expect(run("git status", root: box.project, cwd: box.project) == .undecided)
+        #expect(run("git log --oneline", root: box.project, cwd: box.project) == .undecided)
+    }
+
+    @Test func requiresCwdAtTheRootOfARealRepository() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let web = try #require(URL(string: "https://example.com/"))
+        #expect(run("git status", root: box.project, cwd: nil) == .undecided)
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        #expect(run("git status", root: box.project, cwd: box.project) == .allow(rule: "git status"))
+        #expect(run("git branch; git rev-parse HEAD", root: box.project, cwd: box.project) == .allow(rule: "git branch"))
+        #expect(run("git status", root: box.project, cwd: nil) == .undecided)
+        #expect(run("git status", root: box.project, cwd: box.project.appendingPathComponent("src")) == .undecided)
+        #expect(run("git status", root: box.project, cwd: box.outside) == .undecided)
+        #expect(run("git status", root: box.project, cwd: web) == .undecided)
+        #expect(run("git status", root: web, cwd: box.project) == .undecided)
+        #expect(run("git status", root: box.project, cwd: URL(fileURLWithPath: box.project.path + "/src/..")) == .allow(rule: "git status"))
+        let rootLink = box.base.appendingPathComponent("root-link")
+        try FileManager.default.createSymbolicLink(at: rootLink, withDestinationURL: box.project)
+        #expect(run("git status", root: box.project, cwd: rootLink) == .allow(rule: "git status"))
+        // Other commands do not depend on cwd.
+        #expect(run("ls", root: box.project, cwd: nil) == .allow(rule: "ls"))
+        #expect(run("git push", root: box.project, cwd: nil) == .escalate(reason: "git push"))
+    }
+
+    @Test func acceptsAGitfileButNotASymlinkedGitDirectory() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try Data("gitdir: /elsewhere\n".utf8).write(to: box.project.appendingPathComponent(".git"))
+        #expect(run("git status", root: box.project, cwd: box.project) == .allow(rule: "git status"))
+        try FileManager.default.removeItem(at: box.project.appendingPathComponent(".git"))
+        try box.link(".git", to: box.outside.path)
+        #expect(run("git status", root: box.project, cwd: box.project) == .undecided)
+    }
+
+    @Test func unresolvableCwdIsUndecided() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let locked = box.project.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(run("git status", root: box.project, cwd: locked.appendingPathComponent("sub")) == .undecided)
+        #expect(run("git status", root: locked.appendingPathComponent("sub"), cwd: box.project) == .undecided)
     }
 }

@@ -38,15 +38,21 @@ public enum ValueCheck: Sendable, Equatable {
     case oneOf([String])
     /// Not starting with `-`.
     case nonOption
-    /// Non-empty, not starting with `/`, `~` or `-`, and with no `..` component.
+    /// Non-empty, not starting with `/`, `~`, `-` or `@`, and with no `..` component.
     case relativePath
     /// A `relativePath` holding `/` or `.`, so it cannot be a subcommand name.
     case testPath
+    /// `<option>=<digits>`, such as `--test-threads=4`.
+    case numberedOption(String)
+    /// Any of the checks.
+    case anyOf([ValueCheck])
 }
 
 /// The arguments a tool may take when it is allowed without asking.
 ///
-/// An option with a value (`valueFlags`) takes the next token or `=value`. After a
+/// An option with a value (`valueFlags`) takes the next token or `=value`; the value
+/// may never start with `-`, so an option cannot smuggle another option in. A
+/// single-dash cluster (`-qx`) is accepted when every letter is a flag. After a
 /// bare `--`, only `doubleDashOperands` may follow (nothing when it is `nil`).
 public struct ClosedArguments: Sendable, Equatable {
     public var flags: Set<String>
@@ -55,16 +61,19 @@ public struct ClosedArguments: Sendable, Equatable {
     public var doubleDashOperands: ValueCheck?
     /// Flags that must be present.
     public var required: [String]
+    /// Accept `-<digits>` (`git log -5`).
+    public var allowsNumericFlag: Bool
 
     public init(
         flags: Set<String> = [], valueFlags: [String: ValueCheck] = [:], operands: ValueCheck? = nil,
-        doubleDashOperands: ValueCheck? = nil, required: [String] = []
+        doubleDashOperands: ValueCheck? = nil, required: [String] = [], allowsNumericFlag: Bool = false
     ) {
         self.flags = flags
         self.valueFlags = valueFlags
         self.operands = operands
         self.doubleDashOperands = doubleDashOperands
         self.required = required
+        self.allowsNumericFlag = allowsNumericFlag
     }
 }
 
@@ -118,14 +127,33 @@ private func patterns(_ prefixes: [String], _ words: [String], _ rest: ArgumentR
 private func gitHistory(requiring required: [String]) -> ArgumentRule {
     .closed(ClosedArguments(
         flags: ["--stat", "--oneline", "--name-only", "--name-status", "--no-ext-diff", "--no-textconv", "--cached", "--staged"],
-        valueFlags: ["-n": .any], operands: .nonOption, required: required
+        valueFlags: ["-n": .any], operands: .nonOption, doubleDashOperands: .relativePath, required: required,
+        allowsNumericFlag: true
     ))
 }
+
+/// ripgrep options that only select, format or count matches (`--pre` and
+/// `--hostname-bin` run programs, `-z` runs decompressors, so they are not here).
+private let ripgrep = ArgumentRule.closed(ClosedArguments(
+    flags: [
+        "-n", "-N", "-i", "-S", "-s", "-w", "-x", "-v", "-l", "-c", "-o", "-F", "-u", "-U", "-H", "-I", "-L",
+        "--hidden", "--no-ignore", "--files", "--json", "--count", "--line-number", "--no-line-number",
+        "--ignore-case", "--smart-case", "--case-sensitive", "--fixed-strings", "--word-regexp", "--line-regexp",
+        "--invert-match", "--files-with-matches", "--files-without-match", "--only-matching", "--no-heading",
+        "--heading", "--vimgrep", "--multiline", "--follow", "--stats",
+    ],
+    valueFlags: [
+        "-A": .any, "-B": .any, "-C": .any, "-m": .any, "-g": .any, "-t": .any, "-T": .any, "-e": .any,
+        "--after-context": .any, "--before-context": .any, "--context": .any, "--max-count": .any, "--glob": .any,
+        "--type": .any, "--type-not": .any, "--regexp": .any, "--color": .any, "--sort": .any, "--max-depth": .any,
+    ],
+    operands: .nonOption, doubleDashOperands: .any
+))
 
 private let defaultAllow: [CommandPattern] =
     ["ls", "cat", "head", "tail", "wc", "grep", "pwd", "echo", "which"].map { pattern($0) }
     + [
-        pattern("rg", .forbidding([.prefix("--pre")])),
+        pattern("rg", ripgrep),
         pattern("find", .forbidding(
             ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"].map(ArgumentMatcher.exact)
         )),
@@ -140,7 +168,7 @@ private let defaultAllow: [CommandPattern] =
     + patterns(["npm", "pnpm", "yarn"], ["test"], .none)
     + patterns(["npm run", "pnpm run", "yarn run"], ["test", "build", "lint", "typecheck"], .none)
     + [
-        pattern("npx vitest run", .closed(ClosedArguments(operands: .testPath))),
+        pattern("npx vitest run", .closed(ClosedArguments(operands: .relativePath))),
         pattern("npx vitest", .closed(ClosedArguments(operands: .testPath))),
         pattern("npx jest", .closed(ClosedArguments(operands: .relativePath))),
         pattern("npx tsc", .closed(ClosedArguments(flags: ["--noEmit"], valueFlags: ["-p": .relativePath]))),
@@ -152,7 +180,10 @@ private let defaultAllow: [CommandPattern] =
     )))
     + patterns(["cargo"], ["test", "build", "check"], .closed(ClosedArguments(
         flags: ["--release", "--lib", "--bins", "--tests", "--all-targets", "-q", "-v"],
-        valueFlags: ["-p": .any, "--package": .any], doubleDashOperands: .nonOption
+        valueFlags: ["-p": .any, "--package": .any], operands: .nonOption,
+        doubleDashOperands: .anyOf([
+            .oneOf(["--nocapture", "--exact", "--ignored"]), .numberedOption("--test-threads"), .nonOption,
+        ])
     )))
     + [pattern("php artisan test", .none), pattern("composer test", .none), pattern("make test", .none)]
 

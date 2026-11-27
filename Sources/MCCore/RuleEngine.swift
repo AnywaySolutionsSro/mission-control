@@ -40,7 +40,7 @@ public struct RuleEngine: Sendable {
         anywherePatterns = policy.escalateCommands.filter(\.matchesAnywhere)
     }
 
-    public func evaluate(toolName: String, toolInput: JSONValue, projectRoot: URL) -> RuleOutcome {
+    public func evaluate(toolName: String, toolInput: JSONValue, projectRoot: URL, cwd: URL? = nil) -> RuleOutcome {
         switch toolName {
         case "Read", "Glob", "Grep", "LS", "TodoWrite":
             return .allow(rule: Self.readOnlyRule)
@@ -49,7 +49,8 @@ public struct RuleEngine: Sendable {
         case "NotebookEdit":
             return evaluateEdit(path: toolInput["notebook_path"]?.stringValue, projectRoot: projectRoot)
         case "Bash":
-            return evaluateBash(toolInput["command"]?.stringValue)
+            let gitReadable = Self.isRepositoryRoot(cwd: cwd, projectRoot: projectRoot)
+            return evaluateBash(toolInput["command"]?.stringValue, gitReadable: gitReadable)
         default:
             return .undecided
         }
@@ -71,7 +72,21 @@ public struct RuleEngine: Sendable {
 
     // MARK: - Bash
 
-    private func evaluateBash(_ command: String?) -> RuleOutcome {
+    /// Read-only git commands run repository config (`core.fsmonitor`, diff drivers),
+    /// and git finds the repository from the working directory. They are allowed only
+    /// when `cwd` resolves to exactly `projectRoot` and `projectRoot/.git` is a real
+    /// directory or gitfile, so a bare repository planted in the project is not used.
+    private static func isRepositoryRoot(cwd: URL?, projectRoot: URL) -> Bool {
+        guard let cwd, cwd.isFileURL, projectRoot.isFileURL,
+              let resolvedCwd = PathResolver.resolve(cwd.path(percentEncoded: false)),
+              let root = PathResolver.resolve(projectRoot.path(percentEncoded: false)),
+              resolvedCwd.elementsEqual(root, by: { Array($0.utf8) == Array($1.utf8) }) else { return false }
+        let gitPath = "/" + (root + [".git"]).joined(separator: "/")
+        let type = (try? FileManager.default.attributesOfItem(atPath: gitPath))?[.type] as? FileAttributeType
+        return type == .typeDirectory || type == .typeRegular
+    }
+
+    private func evaluateBash(_ command: String?, gitReadable: Bool) -> RuleOutcome {
         let unparseable = RuleOutcome.escalate(reason: Refusal.unparseable.reason)
         guard let command else { return unparseable }
         guard command.unicodeScalars.count <= Self.maxCommandLength else { return .escalate(reason: Self.tooLong) }
@@ -85,24 +100,25 @@ public struct RuleEngine: Sendable {
             return .escalate(reason: error.reason)
         }
         for command in commands {
-            if let reason = escalation(for: command) { return .escalate(reason: reason) }
+            if let reason = escalation(for: command, gitReadable: gitReadable) { return .escalate(reason: reason) }
         }
         var firstRule: String?
         for command in commands {
-            guard let rule = allowRule(for: command) else { return .undecided }
+            guard let rule = allowRule(for: command, gitReadable: gitReadable) else { return .undecided }
             firstRule = firstRule ?? rule
         }
         return firstRule.map { .allow(rule: $0) } ?? .undecided
     }
 
-    private func allowRule(for command: NormalizedCommand) -> String? {
+    private func allowRule(for command: NormalizedCommand, gitReadable: Bool) -> String? {
         guard command.isAllowable else { return nil }
-        return policy.allowCommands.first { $0.allows(command.argv) }?.name
+        let usable = policy.allowCommands.lazy.filter { gitReadable || $0.argv.first != "git" }
+        return usable.first { $0.allows(command.argv) }?.name
     }
 
     /// The escalate rule `command` hits: at its head, anywhere for `matchesAnywhere`
     /// patterns, and, unless it is allowed, behind any word that names a command.
-    private func escalation(for command: NormalizedCommand) -> String? {
+    private func escalation(for command: NormalizedCommand, gitReadable: Bool) -> String? {
         let argv = command.argv
         for index in argv.indices {
             let name = CommandNormalizer.commandName(argv[index])
@@ -111,7 +127,7 @@ public struct RuleEngine: Sendable {
             let candidate = [name] + argv[(index + 1)...]
             if let hit = eligible.first(where: { $0.escalates(candidate) }) { return hit.name }
         }
-        guard allowRule(for: command) == nil else { return nil }
+        guard allowRule(for: command, gitReadable: gitReadable) == nil else { return nil }
         let starts = argv.indices.dropFirst().filter { scanNames.contains(CommandNormalizer.commandName(argv[$0])) }
         guard starts.count <= Self.maxScanStarts else { return Refusal.unparseable.reason }
         for index in starts {
@@ -124,7 +140,8 @@ public struct RuleEngine: Sendable {
             for inner in suffix {
                 // Words from a script are new, so they get the full check; the rest were
                 // already scanned here and only need their head checked.
-                let reason = inner.isFromScript ? escalation(for: inner) : headEscalation(for: inner)
+                let reason = inner.isFromScript
+                    ? escalation(for: inner, gitReadable: gitReadable) : headEscalation(for: inner)
                 if let reason { return reason }
             }
         }
@@ -143,20 +160,15 @@ enum ControlFiles {
     private static let files: Set<String> = [
         ".mcp.json", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".gitattributes", ".gitmodules", ".git",
         ".tool-versions", ".nvmrc",
+        // The files that make any directory a (bare) git repository.
+        "head", "commondir", "gitdir", "packed-refs", "fetch_head", "orig_head",
     ]
 
     /// Whether the project-relative, resolved `components` name a control file.
     static func contains(_ components: ArraySlice<String>) -> Bool {
-        let folded = components.map(fold)
+        let folded = components.map(CommandNormalizer.fold)
         let inWorkflows = zip(folded, folded.dropFirst()).contains { $0 == ".github" && $1 == "workflows" }
         return folded.contains(where: directories.contains) || inWorkflows || folded.suffix(1).contains(where: files.contains)
-    }
-
-    /// NFKC and Unicode case folding, as a case-insensitive file system compares names.
-    private static func fold(_ name: String) -> String {
-        name.precomposedStringWithCompatibilityMapping
-            .folding(options: .caseInsensitive, locale: nil)
-            .precomposedStringWithCompatibilityMapping
     }
 }
 

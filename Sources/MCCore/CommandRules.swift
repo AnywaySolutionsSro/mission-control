@@ -1,3 +1,5 @@
+import Foundation
+
 /// A simple command after normalisation: wrappers, assignments and git global
 /// options removed, `sh -c` scripts expanded, the executable reduced to its
 /// lower-cased basename.
@@ -76,10 +78,18 @@ enum CommandNormalizer {
         acceptsPlus: true
     )
 
-    /// The lower-cased last path component.
+    /// The last path component, folded as a case-insensitive file system compares
+    /// names (NFKC and Unicode case folding: `ſudo` and fullwidth `ｓｓｈ` fold to ASCII).
     static func commandName(_ word: String) -> String {
         let name = word.lastIndex(of: "/").map { word[word.index(after: $0)...] } ?? Substring(word)
-        return name.lowercased()
+        return fold(String(name))
+    }
+
+    static func fold(_ name: String) -> String {
+        name.precomposedStringWithCompatibilityMapping
+            .folding(options: .caseInsensitive, locale: nil)
+            .precomposedStringWithCompatibilityMapping
+            .lowercased()
     }
 
     /// Normalises every reading of a segment. With a redirection both readings are
@@ -143,8 +153,21 @@ enum CommandNormalizer {
     }
 
     /// A script operand that is standard input (`-`, `/dev/stdin`, `/dev/fd/0`, …).
+    /// The path is standardised first (`//dev/stdin`, `/./dev`, `/tmp/../dev`), and a
+    /// relative path whose `..` climbs out of the working directory into a `dev`
+    /// directory counts too, since the working directory may sit anywhere.
     private static func readsStdin(_ operand: String) -> Bool {
-        operand == "-" || operand.lowercased().hasPrefix("/dev/")
+        guard operand != "-" else { return true }
+        var stack: [Substring] = []
+        var climbsOut = false
+        for component in operand.lowercased().split(separator: "/") where component != "." {
+            if component != ".." {
+                stack.append(component)
+            } else if stack.popLast() == nil {
+                climbsOut = true
+            }
+        }
+        return (operand.hasPrefix("/") || climbsOut) && stack.first == "dev"
     }
 
     /// The commands of a `sh -c` script.
@@ -326,7 +349,7 @@ extension ClosedArguments {
                 guard let check = doubleDashOperands, args[index...].allSatisfy(check.accepts) else { return false }
                 break
             }
-            if flags.contains(arg) {
+            if flags.contains(arg) || isNumericFlag(arg) {
                 seen.insert(arg)
                 continue
             }
@@ -336,12 +359,28 @@ extension ClosedArguments {
                 guard inline || index < args.count else { return false }
                 let value = inline ? String(arg.dropFirst(name.count + 1)) : args[index]
                 index += inline ? 0 : 1
-                guard check.accepts(value) else { return false }
+                // A value that looks like an option could be parsed as one (cargo -p --config=…).
+                guard !value.hasPrefix("-"), check.accepts(value) else { return false }
+                continue
+            }
+            if let letters = clusterFlags(arg) {
+                seen.formUnion(letters)
                 continue
             }
             guard !arg.hasPrefix("-"), let operands, operands.accepts(arg) else { return false }
         }
         return required.allSatisfy(seen.contains)
+    }
+
+    private func isNumericFlag(_ arg: String) -> Bool {
+        allowsNumericFlag && arg.count > 1 && arg.hasPrefix("-") && arg.dropFirst().allSatisfy { ("0"..."9").contains($0) }
+    }
+
+    /// `-qx` as `-q` and `-x`, when every letter is a flag without a value.
+    private func clusterFlags(_ arg: String) -> [String]? {
+        guard arg.count > 2, arg.hasPrefix("-"), !arg.hasPrefix("--") else { return nil }
+        let letters = arg.dropFirst().map { "-\($0)" }
+        return letters.allSatisfy(flags.contains) ? letters : nil
     }
 }
 
@@ -353,11 +392,16 @@ extension ValueCheck {
         case .nonOption: return !value.hasPrefix("-")
         case .relativePath: return Self.isRelativePath(value)
         case .testPath: return Self.isRelativePath(value) && (value.contains("/") || value.contains("."))
+        case .numberedOption(let option):
+            let number = value.dropFirst(option.count + 1)
+            return value.hasPrefix(option + "=") && !number.isEmpty && number.allSatisfy { ("0"..."9").contains($0) }
+        case .anyOf(let checks): return checks.contains { $0.accepts(value) }
         }
     }
 
+    /// `@` is excluded too: pytest and others read arguments from `@file`.
     private static func isRelativePath(_ value: String) -> Bool {
-        guard let first = value.first, !"/~-".contains(first) else { return false }
+        guard let first = value.first, !"/~-@".contains(first) else { return false }
         return !value.split(separator: "/").contains("..")
     }
 }

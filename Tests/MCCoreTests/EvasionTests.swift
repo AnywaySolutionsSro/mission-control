@@ -42,6 +42,8 @@ import Testing
         "git --attr-source HEAD push --force origin main", "gh pr -R o/r create", "gh pr --repo o/r merge 1",
         "npm --registry x publish", "echo 'git push' | sh -", "echo 'git push' | sh /dev/stdin",
         "echo 'git push' | sh /dev/fd/0", "zsh --emulate csh -c 'git push'",
+        // Round 2: B4, B5
+        "echo 'git push' | sh //dev/stdin", "echo 'git push' | sh /./dev/stdin", "echo x | xargs \u{17F}udo ls",
     ])
     func escalates(_ command: String) {
         let outcome = bash(command)
@@ -62,6 +64,12 @@ import Testing
         #"npx jest --config '{"globalSetup":"/tmp/x.js"}'"#, "pytest -p evil",
         "go build -o /Users/x/.local/bin/git .", "go test -c -o /tmp/x .", "npx tsc --outDir ~/Library/LaunchAgents",
         "swift build --scratch-path /tmp/x",
+        // Round 2, B1: option values that are options themselves.
+        #"cargo test -p '--config=target.aarch64-apple-darwin.runner=["sh","-c","git push -f"]' -p cg"#,
+        #"cargo test -p cg -p '--config=target.aarch64-apple-darwin.runner=["sh","-c","git push -f"]'"#,
+        "cargo test --package '--config=build.rustc-wrapper=./w'",
+        // B3, B6
+        "rg --hostname-bin=./h.sh --hyperlink-format=default foo f.txt", "pytest @args.txt", "pytest @/abs/file",
         // I3: repo config runs through read-only git commands.
         "git -C /tmp/evil status", "git --no-pager diff", "git diff", "git show HEAD", "git log -p",
     ])
