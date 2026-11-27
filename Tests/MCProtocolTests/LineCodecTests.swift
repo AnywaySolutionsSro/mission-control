@@ -78,6 +78,19 @@ import Testing
         let noDecision = try LineCodec.decode(HookReply.self, from: Data("{}\n".utf8))
         #expect(noDecision.verdict == nil)
         #expect(noDecision.message == nil)
+        #expect(noDecision.requestId == nil)
+    }
+
+    @Test func hookReplyCarriesTheRequestId() throws {
+        let id = UUID(uuidString: "BBBBBBBB-2222-3333-4444-555555555555")!
+        let reply = HookReply(verdict: .allow, message: nil, requestId: id)
+        let line = try LineCodec.encode(reply)
+        #expect(String(decoding: line, as: UTF8.self)
+            == #"{"requestId":"BBBBBBBB-2222-3333-4444-555555555555","verdict":"allow"}"# + "\n")
+        let decoded = try LineCodec.decode(HookReply.self, from: line)
+        #expect(decoded.requestId == id)
+        #expect(decoded.verdict == .allow)
+        #expect(HookReply(verdict: .deny, message: "m").requestId == nil)
     }
 
     @Test func statusesRoundTrip() throws {

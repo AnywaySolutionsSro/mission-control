@@ -1,0 +1,86 @@
+import Foundation
+
+/// Schema migrations, applied in order. `PRAGMA user_version` records the last one applied.
+enum Migrations {
+    static let all: [[String]] = [
+        [
+            """
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                project_path TEXT NOT NULL,
+                status TEXT NOT NULL,
+                last_activity REAL NOT NULL,
+                task TEXT
+            ) STRICT
+            """,
+            """
+            CREATE TABLE decisions (
+                id TEXT PRIMARY KEY NOT NULL,
+                session_id TEXT NOT NULL,
+                request_id TEXT NOT NULL UNIQUE,
+                tool_name TEXT NOT NULL,
+                headline TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                status TEXT NOT NULL,
+                decided_by TEXT,
+                reason TEXT,
+                created_at REAL NOT NULL,
+                decided_at REAL
+            ) STRICT
+            """,
+            // The audit trail: decisions are never deleted and never change once resolved.
+            """
+            CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions
+            BEGIN SELECT RAISE(ABORT, 'decisions are an audit trail'); END
+            """,
+            """
+            CREATE TRIGGER decisions_immutable_once_resolved BEFORE UPDATE ON decisions
+            WHEN OLD.status != 'pending'
+            BEGIN SELECT RAISE(ABORT, 'resolved decisions are immutable'); END
+            """,
+            """
+            CREATE TABLE events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                kind TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at REAL NOT NULL
+            ) STRICT
+            """,
+            // One row. Deleting events is only allowed while `active` is 1,
+            // which only `pruneEvents` sets, inside its own transaction.
+            """
+            CREATE TABLE maintenance (
+                id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                active INTEGER NOT NULL
+            ) STRICT
+            """,
+            "INSERT INTO maintenance (id, active) VALUES (1, 0)",
+            """
+            CREATE TRIGGER events_no_update BEFORE UPDATE ON events
+            BEGIN SELECT RAISE(ABORT, 'events are append-only'); END
+            """,
+            """
+            CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+            WHEN (SELECT active FROM maintenance WHERE id = 1) = 0
+            BEGIN SELECT RAISE(ABORT, 'events are append-only'); END
+            """,
+        ]
+    ]
+
+    static func apply(to database: SQLiteDatabase) throws {
+        let current = try database.query("PRAGMA user_version") { Int($0.int(0)) }[0]
+        guard current <= all.count else {
+            throw StoreError.invalid("database schema version \(current) is newer than \(all.count)")
+        }
+        for (offset, statements) in all.enumerated() where offset >= current {
+            try database.transaction {
+                for statement in statements {
+                    try database.execute(statement)
+                }
+                // PRAGMA cannot take bound parameters; the value is a trusted integer.
+                try database.execute("PRAGMA user_version = \(offset + 1)")
+            }
+        }
+    }
+}

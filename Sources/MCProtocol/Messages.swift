@@ -25,10 +25,13 @@ public struct HookEnvelope: Codable, Sendable {
 public struct HookReply: Codable, Sendable {
     public let verdict: Verdict?
     public let message: String?
+    /// The `HookEnvelope.requestId` this reply answers. `mc-hook` ignores a verdict without it.
+    public let requestId: UUID?
 
-    public init(verdict: Verdict?, message: String?) {
+    public init(verdict: Verdict?, message: String?, requestId: UUID? = nil) {
         self.verdict = verdict
         self.message = message
+        self.requestId = requestId
     }
 }
 

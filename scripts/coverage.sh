@@ -9,11 +9,43 @@ cd "$(dirname "$0")/.."
 # Anchored on path separators so a source path merely containing "Tests" is still measured.
 IGNORE_REGEX='(/\.build/|/Tests/|/MissionControlApp\.swift$)'
 
-swift test --enable-code-coverage --parallel
+# Swift Testing runs tests concurrently inside one process, and by default the profile
+# counters are bumped with plain load/add/store. Racing increments are lost, and because
+# llvm-cov derives many region counts by subtracting counters, a lost increment makes a
+# covered region read 0 (or an unreachable one read nonzero) at random. Atomic counter
+# updates make the counts exact.
+#
+# The flag is not part of SwiftPM's build signature, so a build made without it would be
+# reused silently. A dedicated scratch path holds only builds made here, and a stamp of the
+# exact flags and compiler wipes it whenever either changes.
+SCRATCH_PATH=".build/coverage"
+ATOMIC_FLAGS=(-Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all)
+COVERAGE_FLAGS=(--scratch-path "$SCRATCH_PATH" "${ATOMIC_FLAGS[@]}")
+STAMP="${ATOMIC_FLAGS[*]} | $(swift --version 2>&1 | tr '\n' ' ')"
+STAMP_FILE="$SCRATCH_PATH/coverage.stamp"
 
-CODECOV_JSON="$(swift test --show-codecov-path)"
+if [[ ! -f "$STAMP_FILE" || "$(cat "$STAMP_FILE")" != "$STAMP" ]]; then
+    rm -rf "$SCRATCH_PATH"
+    mkdir -p "$SCRATCH_PATH"
+    printf '%s' "$STAMP" > "$STAMP_FILE"
+fi
+
+CODECOV_JSON="$(swift test --show-codecov-path --scratch-path "$SCRATCH_PATH")"
 PROFDATA="$(dirname "$CODECOV_JSON")/default.profdata"
-BIN_DIR="$(swift build --show-bin-path)"
+BIN_DIR="$(swift build --show-bin-path --scratch-path "$SCRATCH_PATH")"
+
+# Everything read below must come from the scratch path, never from another build.
+for path in "$CODECOV_JSON" "$BIN_DIR"; do
+    [[ "$path" == "$PWD/$SCRATCH_PATH"/* ]] || {
+        echo "coverage: $path is outside $PWD/$SCRATCH_PATH" >&2
+        exit 1
+    }
+done
+
+# Stale profiles from an earlier run must never be merged into this one.
+find "$(dirname "$CODECOV_JSON")" -maxdepth 1 \( -name '*.profraw' -o -name 'default.profdata' \) -delete 2>/dev/null || true
+
+swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}"
 
 if [[ ! -f "$PROFDATA" ]]; then
     echo "coverage: profile data not found at $PROFDATA" >&2
