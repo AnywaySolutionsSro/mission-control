@@ -30,6 +30,7 @@ It must be a general tool that friends can install and run for their own project
 8. **100% test coverage** (see §11).
 9. **Security is a prime requirement** for every solution and implementation choice (see §11a).
 10. **Everything is reviewed** before it lands (see §11a).
+11. **It must look sick: modern, cool, sleek, responsive, fast** (see §6a).
 
 ## 3. Non-goals
 
@@ -168,6 +169,20 @@ SQLite on the host. Main entities: `projects`, `sessions`, `events` (with sequen
 6. **Projects:** list, policy notes, defaults.
 7. **Settings:** host/pairing, ntfy topic, API key status.
 
+## 6a. Look and feel
+
+User requirement: modern, cool, sleek, responsive, fast. Claude's direction, open to the user's taste once there's something to look at:
+
+- **"Flight deck":** dark-first graphite base with macOS Liquid Glass panels (macOS 26+ `glassEffect`), and a light theme that is equally finished.
+- **One loud signal colour, reserved for "waiting on you".** Everything else is calm and neutral; session status uses small, quiet chips.
+- **Type:** SF Pro for UI and SF Mono for commands, paths, ids and diffs, with a tight typographic scale and generous negative space.
+- **Fast by construction:** every interaction answers within 100 ms, with no blocking spinners. Optimistic updates reconcile with the host, and lists stay smooth at 60/120 fps with hundreds of items.
+- **Motion:** short spring animations for cards arriving or resolving, and nothing decorative that delays an action.
+- **Keyboard-first:**
+  - `j`/`k` move through items, `a` approves, `d` denies and `r` replies.
+  - `⌘N` starts a new session and `⌘1`–`⌘3` switch areas.
+  - Everything is also clickable.
+
 ## 7. Approaches considered
 
 | | Approach | Trade-off | Verdict |
@@ -181,7 +196,7 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 
 ## 8. Constraints
 
-- macOS (Apple silicon); Claude Code installed and logged in on the host (Codex optional); tmux.
+- macOS 26+ (Apple silicon), Xcode installed on the build machine (the Command Line Tools alone cannot run tests); Claude Code installed and logged in on the host (Codex optional); tmux.
 - Remote Login (SSH) enabled on the host.
 - Don't modify the user's global Claude/Codex config without explicit opt-in.
 - All data stays on the host. External traffic is limited to the agents' model API calls, the supervisor's API calls, and ntfy headlines.
