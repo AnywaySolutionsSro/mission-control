@@ -12,6 +12,8 @@ import Sparkle
 @Observable
 public final class SparkleUpdater: Updater {
     public private(set) var canCheckForUpdates = false
+    public var hasPostponedUpdate: Bool { postponedInstall != nil }
+    private var postponedInstall: (() -> Void)?
     @ObservationIgnored let updater: SPUUpdater
     @ObservationIgnored let delegate: SparkleDelegate
     @ObservationIgnored private let userDriver: SPUStandardUserDriver
@@ -20,14 +22,17 @@ public final class SparkleUpdater: Updater {
     /// - Parameters:
     ///   - notice: the pending-decisions line for the update prompt, or nil.
     ///   - prompts: makes the restart confirmation (replaced in tests).
+    ///   - gate: may refuse an update check before anything is fetched (tests refuse all).
     public init(
         bundle: Bundle,
         notice: @escaping @MainActor () -> String?,
-        prompts: any RestartPromptMaking = RestartAlerts()
+        prompts: any RestartPromptMaking = RestartAlerts(),
+        gate: any UpdateCheckGate = AllowUpdateChecks()
     ) {
-        delegate = SparkleDelegate(notice: notice, prompts: prompts)
+        delegate = SparkleDelegate(notice: notice, prompts: prompts, gate: gate)
         userDriver = SPUStandardUserDriver(hostBundle: bundle, delegate: delegate)
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: userDriver, delegate: delegate)
+        delegate.onPostpone = { [weak self] install in self?.postponedInstall = install }
         observation = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             MainActor.assumeIsolated { self?.canCheckForUpdates = updater.canCheckForUpdates }
         }
@@ -37,7 +42,8 @@ public final class SparkleUpdater: Updater {
     public static func live(
         bundle: Bundle = .main,
         notice: @escaping @MainActor () -> String?,
-        log: @MainActor (String) -> Void
+        log: @MainActor (String) -> Void,
+        gate: any UpdateCheckGate = AllowUpdateChecks()
     ) -> SparkleUpdater? {
         let configuration: UpdateConfiguration
         do {
@@ -46,7 +52,7 @@ public final class SparkleUpdater: Updater {
             log("updates: disabled, \(error.message)")
             return nil
         }
-        let updater = SparkleUpdater(bundle: bundle, notice: notice)
+        let updater = SparkleUpdater(bundle: bundle, notice: notice, gate: gate)
         do {
             try updater.start()
         } catch {
@@ -58,7 +64,7 @@ public final class SparkleUpdater: Updater {
     }
 
     /// Starts the scheduled checks. A feed URL left in user defaults by an old API is
-    /// dropped, so only the signed Info.plist decides where updates come from.
+    /// dropped (the delegate pins the feed in any case).
     func start() throws {
         _ = updater.clearFeedURLFromUserDefaults()
         try updater.start()
@@ -70,6 +76,27 @@ public final class SparkleUpdater: Updater {
 
     public func checkForUpdates() {
         updater.checkForUpdates()
+    }
+
+    public func installPostponedUpdate() {
+        let install = postponedInstall
+        postponedInstall = nil
+        install?()
+    }
+}
+
+/// Decides whether an update check may run at all; Sparkle asks before fetching the feed.
+@MainActor
+public protocol UpdateCheckGate {
+    func mayCheck() -> Bool
+}
+
+/// The app's gate: every scheduled or manual check may run.
+public struct AllowUpdateChecks: UpdateCheckGate {
+    public init() {}
+
+    public func mayCheck() -> Bool {
+        true
     }
 }
 
@@ -87,7 +114,8 @@ public protocol RestartPromptMaking {
     func prompt(notice: String) -> any RestartPrompt
 }
 
-/// The real prompt: an alert whose first button installs and restarts.
+/// The real prompt: an alert whose first button installs and restarts now, and whose
+/// second leaves the update to be installed when the app quits.
 public struct RestartAlerts: RestartPromptMaking {
     public init() {}
 
@@ -95,26 +123,32 @@ public struct RestartAlerts: RestartPromptMaking {
         let alert = NSAlert()
         alert.messageText = "Install the update and restart?"
         alert.informativeText = notice
-        alert.addButton(withTitle: "Install & Restart")
-        alert.addButton(withTitle: "Later")
+        alert.addButton(withTitle: "Install & Restart Now")
+        alert.addButton(withTitle: "Install on Quit")
         return alert
     }
 }
 
-/// Adds the pending decisions to the update prompt and asks before restarting over them.
+/// Pins the feed, gates checks, adds the pending decisions to the update prompt and asks
+/// before restarting over them.
 @MainActor
 final class SparkleDelegate: NSObject {
     private let notice: @MainActor () -> String?
     private let prompts: any RestartPromptMaking
+    private let gate: any UpdateCheckGate
+    /// Receives Sparkle's install handler when the user picks "Install on Quit".
+    var onPostpone: (@MainActor (@escaping () -> Void) -> Void)?
 
-    init(notice: @escaping @MainActor () -> String?, prompts: any RestartPromptMaking) {
+    init(notice: @escaping @MainActor () -> String?, prompts: any RestartPromptMaking, gate: any UpdateCheckGate) {
         self.notice = notice
         self.prompts = prompts
+        self.gate = gate
     }
 }
 
 extension SparkleDelegate: @MainActor SPUStandardUserDriverDelegate {
-    /// The update prompt's release notes (plain text or Markdown) lead with the notice.
+    /// A second mention of the notice: in plain-text or Markdown release notes, when the
+    /// update has them. The restart alert below is the one that is always shown.
     func standardUserDriverWillShowReleaseNotesText(
         _ releaseNotes: NSAttributedString,
         forUpdate update: SUAppcastItem,
@@ -132,13 +166,30 @@ extension SparkleDelegate: @MainActor SPUStandardUserDriverDelegate {
 }
 
 extension SparkleDelegate: @MainActor SPUUpdaterDelegate {
-    /// With decisions pending, the restart waits for the user: "Later" postpones it.
+    /// The feed always comes from here, so neither a `-SUFeedURL` argument nor a
+    /// `defaults write` can point the updater elsewhere (Sparkle reads defaults first).
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        UpdateConfiguration.feedURL.absoluteString
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        guard gate.mayCheck() else {
+            throw NSError(domain: "MissionControl.Update", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Update checks are turned off.",
+            ])
+        }
+    }
+
+    /// With decisions pending the restart always waits for the user. "Install & Restart Now"
+    /// lets Sparkle go ahead; "Install on Quit" keeps the handler for a restart later.
     func updater(
         _ updater: SPUUpdater,
         shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
     ) -> Bool {
         guard let notice = notice() else { return false }
-        return prompts.prompt(notice: notice).runModal() != .alertFirstButtonReturn
+        guard prompts.prompt(notice: notice).runModal() != .alertFirstButtonReturn else { return false }
+        onPostpone?(installHandler)
+        return true
     }
 }

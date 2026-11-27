@@ -8,10 +8,16 @@ import Testing
 final class FakeUpdater: Updater {
     var canCheckForUpdates = true
     var automaticallyChecksForUpdates = true
+    var hasPostponedUpdate = false
     var checks = 0
+    var installs = 0
 
     func checkForUpdates() {
         checks += 1
+    }
+
+    func installPostponedUpdate() {
+        installs += 1
     }
 }
 
@@ -72,11 +78,29 @@ struct UpdateWiringTests {
         let actions = CommandActions(shell: shell)
         #expect(!actions.canCheckForUpdates)
         actions.checkForUpdates()
+        #expect(!actions.hasPostponedUpdate)
+        actions.installPostponedUpdate()
+    }
+
+    @Test func aPostponedUpdateCanBeInstalledFromTheMenu() throws {
+        let rig = try ShellRig()
+        let fake = FakeUpdater()
+        let shell = AppShell(environment: rig.environment(makeUpdater: { _ in fake }))
+        let actions = CommandActions(shell: shell)
+        #expect(!actions.hasPostponedUpdate)
+        _ = AppCommands(shell: shell).body
+        fake.hasPostponedUpdate = true
+        #expect(actions.hasPostponedUpdate)
+        _ = AppCommands(shell: shell).body
+        actions.installPostponedUpdate()
+        #expect(fake.installs == 1)
     }
 
     @Test func theVersionLabelShowsOnlyAWellFormedVersion() {
         #expect(AppVersion.label(info: ["CFBundleShortVersionString": "1.00.00"]) == "Mission Control 1.00.00")
         #expect(AppVersion.label(info: ["CFBundleShortVersionString": "12.03.10"]) == "Mission Control 12.03.10")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "01.00.00"]) == "Mission Control (development build)")
+        #expect(AppVersion.label(info: ["CFBundleShortVersionString": "00.00.00"]) == "Mission Control (development build)")
         #expect(AppVersion.label(info: ["CFBundleShortVersionString": "0.00.00"]) == "Mission Control 0.00.00")
         #expect(AppVersion.label(info: nil) == "Mission Control (development build)")
         #expect(AppVersion.label(info: [:]) == "Mission Control (development build)")

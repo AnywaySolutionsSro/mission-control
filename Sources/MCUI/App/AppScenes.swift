@@ -74,6 +74,9 @@ public struct AppCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…", action: actions.checkForUpdates)
                 .disabled(!actions.canCheckForUpdates)
+            if actions.hasPostponedUpdate {
+                Button("Install Update & Restart Now", action: actions.installPostponedUpdate)
+            }
         }
         CommandGroup(replacing: .newItem) {
             Button("New Session", action: actions.newSession)
@@ -120,6 +123,14 @@ struct CommandActions {
 
     func checkForUpdates() {
         shell.updater?.checkForUpdates()
+    }
+
+    var hasPostponedUpdate: Bool {
+        shell.updater?.hasPostponedUpdate ?? false
+    }
+
+    func installPostponedUpdate() {
+        shell.updater?.installPostponedUpdate()
     }
 
     private func perform(_ intent: KeyIntent) {

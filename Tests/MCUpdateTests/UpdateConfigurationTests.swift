@@ -53,6 +53,8 @@ struct UpdateConfigurationTests {
         ("SUFeedURL", "HTTP://github.com/appcast.xml", .insecureFeedURL),
         ("SUFeedURL", "file:///tmp/appcast.xml", .insecureFeedURL),
         ("SUFeedURL", "https:///appcast.xml", .insecureFeedURL),
+        ("SUFeedURL", "https://attacker.example/appcast.xml", .unexpectedFeedURL),
+        ("SUFeedURL", "https://github.com/AnywaySolutionsSro/mission-control/releases/download/appcast.xml", .unexpectedFeedURL),
         ("SUEnableAutomaticChecks", false, .unsafeSetting("SUEnableAutomaticChecks")),
         ("SUEnableAutomaticChecks", nil, .unsafeSetting("SUEnableAutomaticChecks")),
         ("SUAutomaticallyUpdate", true, .unsafeSetting("SUAutomaticallyUpdate")),
@@ -87,6 +89,7 @@ struct UpdateConfigurationTests {
         #expect(UpdateConfigurationError.invalidPublicKey.message.contains("not a valid EdDSA public key"))
         #expect(UpdateConfigurationError.missingFeedURL.message.contains("no update feed"))
         #expect(UpdateConfigurationError.insecureFeedURL.message.contains("HTTPS"))
+        #expect(UpdateConfigurationError.unexpectedFeedURL.message.contains(UpdateConfiguration.feedURL.absoluteString))
         #expect(UpdateConfigurationError.unsafeSetting("SUAutomaticallyUpdate").message.contains("SUAutomaticallyUpdate"))
     }
 }

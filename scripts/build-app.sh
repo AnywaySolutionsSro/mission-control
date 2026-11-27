@@ -13,7 +13,8 @@
 #   MC_BUILD               CFBundleVersion, MAJOR*10000+MINOR*100+PATCH (e.g. 10000); default 0.
 #
 # The merge gate (scripts/check.sh) runs first and a failure stops the build.
-# MC_SKIP_CHECK=1 skips it for fast local iteration only; install.sh never sets it.
+# MC_SKIP_CHECK=1 skips it for fast local ad hoc iteration only: a signed release build
+# refuses it, and install.sh never sets it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,8 +45,8 @@ is_release() { [[ "$SIGN_IDENTITY" != "-" ]]; }
 # --- inputs, checked before anything is built ----------------------------------------
 
 [[ -n "$SIGN_IDENTITY" ]] || die "MC_SIGN_IDENTITY is empty (use - for ad hoc)"
-[[ "$VERSION" =~ ^([0-9]+)\.([0-9]{2})\.([0-9]{2})$ ]] \
-    || die "MC_VERSION must be MAJOR.MINOR.PATCH with two-digit MINOR and PATCH (e.g. 1.00.00), got '$VERSION'"
+[[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.([0-9]{2})\.([0-9]{2})$ ]] \
+    || die "MC_VERSION must be MAJOR.MINOR.PATCH with two-digit MINOR and PATCH and no leading zero in MAJOR (e.g. 1.00.00), got '$VERSION'"
 expected_build=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
 [[ "$BUILD" =~ ^(0|[1-9][0-9]{0,8})$ ]] || die "MC_BUILD must be a non-negative integer, got '$BUILD'"
 [[ "$BUILD" == "$expected_build" ]] \
@@ -60,6 +61,7 @@ fi
 if is_release; then
     [[ -n "$SPARKLE_KEY" ]] || die "MC_SPARKLE_PUBLIC_KEY is required for a signed release build"
     [[ "$BUILD" != 0 ]] || die "a signed release build needs MC_VERSION and MC_BUILD"
+    [[ "${MC_SKIP_CHECK:-}" != "1" ]] || die "MC_SKIP_CHECK=1 is refused for a signed release build"
 fi
 
 if [[ "${MC_SKIP_CHECK:-}" == "1" ]]; then
@@ -85,11 +87,28 @@ plutil -lint "$ENTITLEMENTS" >/dev/null
 
 # --- assemble ------------------------------------------------------------------------
 
+# Everything temporary (the staging bundle, the launch check's root and host) is removed on
+# any exit, including a failure or an interrupt part-way through.
+staging=""
+check_dir=""
+check_pid=""
+cleanup() {
+    if [[ -n "$check_pid" ]]; then
+        kill -TERM "$check_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$check_dir" ]]; then
+        rm -rf "$check_dir"
+    fi
+    if [[ -n "$staging" ]]; then
+        rm -rf "$staging"
+    fi
+}
+trap cleanup EXIT
+
 # Assemble in a private staging directory, then swap it into place, so a failed build
 # never leaves a half-built bundle at build/Mission Control.app.
 mkdir -p "$BUILD_DIR"
 staging="$(mktemp -d "$BUILD_DIR/.staging.XXXXXX")"
-trap 'rm -rf "$staging"' EXIT
 staged_app="$staging/$APP_NAME"
 contents="$staged_app/Contents"
 
@@ -109,12 +128,14 @@ for binary in "${BINARIES[@]}"; do
     install -m 0755 "$bin_path/$binary" "$contents/MacOS/$binary"
 done
 
-# Sparkle, with its symlinks, XPC services, Autoupdate and Updater.app kept inside it.
-# Headers and module maps are build inputs only and are not shipped.
+# Sparkle, with its symlinks, Autoupdate and Updater.app kept inside it. Not shipped:
+# headers and module maps (build inputs), and the XPC services, which only sandboxed apps
+# use (Sparkle documents removing them otherwise; no SUEnable*Service key is set).
 framework="$contents/Frameworks/Sparkle.framework"
 ditto "$bin_path/Sparkle.framework" "$framework"
-rm -rf "$framework/Headers" "$framework/PrivateHeaders" "$framework/Modules" \
-    "$framework/Versions/B/Headers" "$framework/Versions/B/PrivateHeaders" "$framework/Versions/B/Modules"
+rm -rf "$framework/Headers" "$framework/PrivateHeaders" "$framework/Modules" "$framework/XPCServices" \
+    "$framework/Versions/B/Headers" "$framework/Versions/B/PrivateHeaders" "$framework/Versions/B/Modules" \
+    "$framework/Versions/B/XPCServices"
 
 # The app finds Sparkle only in its own Frameworks directory.
 main_binary="$contents/MacOS/MissionControl"
@@ -136,12 +157,9 @@ if is_release; then
 fi
 sign() { codesign "${sign_flags[@]}" "$@"; }
 
-# Sparkle's own order (sparkle-project.org/documentation/sandboxing/#code-signing).
-# The Downloader keeps whatever entitlements Sparkle shipped it with. Neither XPC service
-# is used (they are for sandboxed apps; SUEnable*Service is unset) but both stay signed.
+# Sparkle's own order (sparkle-project.org/documentation/sandboxing/#code-signing), less
+# the XPC services removed above.
 sparkle="$framework/Versions/B"
-sign "$sparkle/XPCServices/Installer.xpc"
-sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
 sign "$sparkle/Autoupdate"
 sign "$sparkle/Updater.app"
 sign "$framework"
@@ -154,26 +172,27 @@ codesign --verify --strict --deep "$staged_app"
 
 # Launch check: the headless host must load (dyld, Sparkle, signatures) and keep running.
 # It runs with a private temporary root and tmux server name, never the user's own.
+# The temporary root and the host are cleaned up by the EXIT trap whatever happens.
 launch_check() {
-    local base="${TMPDIR:-/tmp}" work pid status=0
-    work="$(mktemp -d "${base%/}/mc-build.XXXXXX")"
-    mkdir -m 700 "$work/root"
+    local base="${TMPDIR:-/tmp}" status=0
     local server="mc-build-$$"
-    MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$server" \
-        "$main_binary" --host-only 2>"$work/err" &
-    pid=$!
+    check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")"
+    mkdir -m 700 "$check_dir/root"
+    MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" \
+        "$main_binary" --host-only 2>"$check_dir/err" &
+    check_pid=$!
     sleep "$LAUNCH_CHECK_SECONDS"
-    if ! kill -0 "$pid" 2>/dev/null; then
-        wait "$pid" || status=$?
+    if ! kill -0 "$check_pid" 2>/dev/null; then
+        wait "$check_pid" || status=$?
+        check_pid=""
         echo "build-app: the bundle exited during the launch check (status $status):" >&2
-        cat "$work/err" >&2
-        rm -rf "$work"
+        cat "$check_dir/err" >&2
         return 1
     fi
-    kill -TERM "$pid"
-    wait "$pid" || status=$?
+    kill -TERM "$check_pid"
+    wait "$check_pid" || status=$?
+    check_pid=""
     tmux -L "$server" kill-server 2>/dev/null || true
-    rm -rf "$work"
     [[ $status -eq 0 ]] || { echo "build-app: the host exited with $status after SIGTERM" >&2; return 1; }
 }
 launch_check || die "launch check failed"

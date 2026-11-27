@@ -7,6 +7,8 @@ public enum UpdateConfigurationError: Error, Equatable, Sendable {
     case invalidPublicKey
     case missingFeedURL
     case insecureFeedURL
+    /// An HTTPS feed, but not the project's pinned one.
+    case unexpectedFeedURL
     /// A Sparkle setting is missing or weaker than the policy (named by its Info.plist key).
     case unsafeSetting(String)
 
@@ -16,6 +18,7 @@ public enum UpdateConfigurationError: Error, Equatable, Sendable {
         case .invalidPublicKey: "SUPublicEDKey is not a valid EdDSA public key"
         case .missingFeedURL: "no update feed (SUFeedURL) in Info.plist"
         case .insecureFeedURL: "the update feed must be an HTTPS URL"
+        case .unexpectedFeedURL: "the update feed must be \(UpdateConfiguration.feedURL.absoluteString)"
         case .unsafeSetting(let key): "Info.plist setting \(key) is missing or unsafe"
         }
     }
@@ -84,6 +87,7 @@ public struct UpdateConfiguration: Equatable, Sendable {
         guard url.scheme?.lowercased() == "https", url.host()?.isEmpty == false else {
             throw .insecureFeedURL
         }
+        guard url == feedURL else { throw .unexpectedFeedURL }
         return url
     }
 }
