@@ -1,83 +1,108 @@
-/// Turns untrusted text into inert, single-line plain text for cards and headlines.
-public enum TextSanitizer {
-    private typealias Scanner = String.UnicodeScalarView.Iterator
+/// Untrusted text prepared for display with nothing hidden from the reader.
+public struct RevealedText: Sendable, Equatable {
+    /// Single-line text in which every hidden scalar is a visible token.
+    public let text: String
+    /// True when any scalar was replaced by a token.
+    public let hadHiddenCharacters: Bool
+    /// True when `text` was cut and ends with `…`.
+    public let truncated: Bool
 
-    private static let ellipsis = "…"
-    private static let bidiControls: [ClosedRange<UInt32>] = [0x202A...0x202E, 0x2066...0x2069]
-    /// C1 introducers of string sequences terminated by ST: DCS, SOS, OSC, PM, APC.
-    private static let c1StringIntroducers: Set<UInt32> = [0x90, 0x98, 0x9D, 0x9E, 0x9F]
-    /// Bytes after ESC that introduce string sequences: DCS, SOS, OSC, PM, APC.
-    private static let escStringIntroducers: Set<Unicode.Scalar> = ["P", "X", "]", "^", "_"]
-
-    /// Strips ANSI CSI/OSC/DCS sequences, C0/C1 controls and bidi override/isolate
-    /// scalars, collapses whitespace runs to one space and trims the ends. Text longer
-    /// than `maxLength` characters keeps its first `maxLength` characters plus `…`.
-    public static func plain(_ s: String, maxLength: Int) -> String {
-        let cleaned = stripControls(s)
-            .split(separator: " ", omittingEmptySubsequences: true)
-            .joined(separator: " ")
-        guard cleaned.count > maxLength else { return cleaned }
-        return String(cleaned.prefix(max(maxLength, 0))) + ellipsis
+    public init(text: String, hadHiddenCharacters: Bool, truncated: Bool) {
+        self.text = text
+        self.hadHiddenCharacters = hadHiddenCharacters
+        self.truncated = truncated
     }
+}
 
-    private static func stripControls(_ s: String) -> String {
+/// Turns untrusted text into inert, single-line plain text.
+///
+/// Both functions return at most `maxLength` Characters (including the trailing `…`
+/// when truncated) and at most `maxLength * 4` UTF-8 bytes.
+public enum TextSanitizer {
+    private static let ellipsis: Character = "…"
+    private static let bytesPerCharacter = 4
+
+    /// For headlines and notifications. Drops complete escape sequences and every
+    /// hidden scalar (see `ScalarFilter`), turns whitespace runs into one space and
+    /// trims the ends. Malformed or unterminated sequences lose only their introducer.
+    public static func plain(_ s: String, maxLength: Int) -> String {
         var output = String.UnicodeScalarView()
-        var scanner = s.unicodeScalars.makeIterator()
-        while let scalar = scanner.next() {
-            if scalar.value == 0x1B {
-                skipEscape(&scanner)
-            } else if scalar.value == 0x9B {
-                skipCSI(&scanner)
-            } else if c1StringIntroducers.contains(scalar.value) {
-                skipString(&scanner)
-            } else if scalar.properties.isWhitespace {
-                output.append(" ")
-            } else if !isDropped(scalar) {
+        var filter = ScalarFilter()
+        var pendingSpace = false
+        let scalars = s.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if EscapeSequence.isIntroducer(scalar), let end = EscapeSequence.end(in: scalars, from: index) {
+                index = end
+                continue
+            }
+            index = scalars.index(after: index)
+            switch filter.classify(scalar) {
+            case .whitespace:
+                pendingSpace = !output.isEmpty
+            case .hidden:
+                continue
+            case .visible:
+                if pendingSpace { output.append(" ") }
+                pendingSpace = false
                 output.append(scalar)
             }
         }
-        return String(output)
+        return fit(String(output), maxLength: maxLength).text
     }
 
-    private static func isDropped(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.value < 0x20
-            || (0x7F...0x9F).contains(scalar.value)
-            || bidiControls.contains { $0.contains(scalar.value) }
+    /// For commands, paths and diffs on decision cards. Drops and consumes nothing:
+    /// ESC becomes `␛`, newline `␤`, tab `␉`, and every other hidden scalar
+    /// `\u{XXXX}` (uppercase hex, at least four digits). Spaces stay as they are.
+    public static func reveal(_ s: String, maxLength: Int) -> RevealedText {
+        var output = ""
+        var filter = ScalarFilter()
+        var hadHidden = false
+        for scalar in s.unicodeScalars {
+            let kind = filter.classify(scalar)
+            if kind == .hidden || (kind == .whitespace && ScalarFilter.isInvisible(scalar)) {
+                output += token(for: scalar)
+                hadHidden = true
+            } else {
+                output.unicodeScalars.append(scalar)
+            }
+        }
+        let fitted = fit(output, maxLength: maxLength)
+        return RevealedText(text: fitted.text, hadHiddenCharacters: hadHidden, truncated: fitted.truncated)
     }
 
-    /// Consumes the rest of an ESC sequence: CSI, a string sequence, or
-    /// intermediate bytes followed by one final byte.
-    private static func skipEscape(_ scanner: inout Scanner) {
-        while let next = scanner.next() {
-            if next == "[" {
-                skipCSI(&scanner)
-                return
-            }
-            if escStringIntroducers.contains(next) {
-                skipString(&scanner)
-                return
-            }
-            guard (0x20...0x2F).contains(next.value) else { return }
+    private static func token(for scalar: Unicode.Scalar) -> String {
+        switch scalar {
+        case "\u{1B}": return "␛"
+        case "\n": return "␤"
+        case "\t": return "␉"
+        default:
+            let hex = String(scalar.value, radix: 16, uppercase: true)
+            return "\\u{" + String(repeating: "0", count: max(0, 4 - hex.count)) + hex + "}"
         }
     }
 
-    /// Consumes CSI parameters and intermediates up to the final byte (0x40–0x7E).
-    private static func skipCSI(_ scanner: inout Scanner) {
-        while let next = scanner.next(), !(0x40...0x7E).contains(next.value) {}
-    }
-
-    /// Consumes a string sequence up to BEL, ST (0x9C) or ESC (plus the byte after it).
-    private static func skipString(_ scanner: inout Scanner) {
-        while let next = scanner.next() {
-            switch next.value {
-            case 0x07, 0x9C:
-                return
-            case 0x1B:
-                _ = scanner.next()
-                return
-            default:
-                continue
-            }
+    /// Cuts `s` to `maxLength` Characters and `maxLength * 4` bytes, `…` included.
+    private static func fit(_ s: String, maxLength: Int) -> (text: String, truncated: Bool) {
+        let characterLimit = max(maxLength, 0)
+        let byteLimit = characterLimit * bytesPerCharacter
+        if s.utf8.count <= byteLimit && s.count <= characterLimit {
+            return (s, false)
         }
+        guard characterLimit > 0 else { return ("", true) }
+        let ellipsisBytes = ellipsis.utf8.count
+        var output = ""
+        var characters = 0
+        var bytes = 0
+        for character in s {
+            let size = character.utf8.count
+            guard characters + 1 < characterLimit, bytes + size + ellipsisBytes <= byteLimit else { break }
+            output.append(character)
+            characters += 1
+            bytes += size
+        }
+        output.append(ellipsis)
+        return (output, true)
     }
 }

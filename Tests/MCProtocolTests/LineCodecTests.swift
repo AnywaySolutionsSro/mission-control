@@ -144,4 +144,23 @@ import Testing
             try LineCodec.decode(HookKind.self, from: Data(#""preToolUse""#.utf8))
         }
     }
+
+    // F4 regression: only UTF-8 without a BOM is accepted.
+    @Test(arguments: [
+        Data([0xEF, 0xBB, 0xBF]) + Data("{}".utf8),
+        Data([0xFF, 0xFE, 0x7B, 0x00, 0x7D, 0x00]),
+        Data([0x7B, 0x00, 0x7D, 0x00]),
+        Data([0x00, 0x00, 0x00, 0x7B]),
+        Data([0x22, 0xFF, 0x22]),
+        Data([0x22, 0xC3, 0x22]),
+    ])
+    func decodeRejectsNonUTF8(_ line: Data) {
+        #expect(throws: LineCodecError.invalidEncoding) {
+            try LineCodec.decode(JSONValue.self, from: line)
+        }
+    }
+
+    @Test func decodeAcceptsMultibyteUTF8() throws {
+        #expect(try LineCodec.decode(JSONValue.self, from: Data(#""zażółć""#.utf8)) == .string("zażółć"))
+    }
 }

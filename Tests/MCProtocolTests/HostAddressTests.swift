@@ -29,4 +29,12 @@ import Testing
             try JSONDecoder().decode(HostAddress.self, from: Data(#""-oProxyCommand=x""#.utf8))
         }
     }
+
+    // F5 regression: at most 255 characters.
+    @Test func capsLengthAt255() {
+        #expect(HostAddress(String(repeating: "a", count: 255)) != nil)
+        #expect(HostAddress(String(repeating: "a", count: 256)) == nil)
+        #expect(HostAddress("u@" + String(repeating: "h", count: 253)) != nil)
+        #expect(HostAddress("u@" + String(repeating: "h", count: 254)) == nil)
+    }
 }

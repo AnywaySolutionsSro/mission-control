@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Files excluded from the gate: build products, tests, and the @main wiring file.
-IGNORE_REGEX='(\.build|Tests|MissionControlApp\.swift)'
+# Anchored on path separators so a source path merely containing "Tests" is still measured.
+IGNORE_REGEX='(/\.build/|/Tests/|/MissionControlApp\.swift$)'
 
 swift test --enable-code-coverage --parallel
 
@@ -59,22 +60,24 @@ if [[ -z "$TOTAL" ]]; then
     exit 1
 fi
 
-# Percent columns, in order: regions, functions, lines, branches.
-# llvm-cov prints "-" for a column with nothing to count, which is not a miss.
-read -r -a PERCENTS <<<"$(awk '{ for (i = 2; i <= NF; i++) if ($i ~ /%$/ || $i == "-") printf "%s ", $i }' <<<"$TOTAL")"
-if [[ ${#PERCENTS[@]} -ne 4 ]]; then
-    echo "$REPORT"
-    echo "coverage: expected 4 percent columns in TOTAL row, got ${#PERCENTS[@]}" >&2
-    exit 1
-fi
+# TOTAL columns: 2 regions, 4 regions %, 7 functions %, 10 lines %, 13 branches %.
+read -r FIELDS REGIONS REGION_PCT FUNCTION_PCT LINE_PCT BRANCH_PCT <<<"$(awk '{ print NF, $2, $4, $7, $10, $13 }' <<<"$TOTAL")"
 
-for percent in "${PERCENTS[@]}"; do
-    if [[ "$percent" != "100.00%" && "$percent" != "-" ]]; then
-        echo "$REPORT"
-        echo "coverage: FAILED, TOTAL is not 100.00% (regions functions lines branches: ${PERCENTS[*]})" >&2
-        exit 1
-    fi
+fail() {
+    echo "$REPORT"
+    echo "coverage: FAILED, $1" >&2
+    exit 1
+}
+
+[[ "$FIELDS" == 13 ]] || fail "expected 13 columns in TOTAL row, got $FIELDS"
+# Nothing measured (for example every file ignored) must not pass.
+[[ "$REGIONS" =~ ^[0-9]+$ && "$REGIONS" -gt 0 ]] || fail "no regions measured"
+for percent in "$REGION_PCT" "$FUNCTION_PCT" "$LINE_PCT"; do
+    [[ "$percent" == "100.00%" ]] \
+        || fail "TOTAL is not 100.00% (regions $REGION_PCT, functions $FUNCTION_PCT, lines $LINE_PCT, branches $BRANCH_PCT)"
 done
+# Swift emits no branch regions, so "-" (nothing to count) is accepted here only.
+[[ "$BRANCH_PCT" == "100.00%" || "$BRANCH_PCT" == "-" ]] || fail "branch coverage is $BRANCH_PCT"
 
 echo "$TOTAL"
 echo "coverage: OK, 100.00% regions, functions, lines and branches"

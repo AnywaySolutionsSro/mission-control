@@ -1,11 +1,14 @@
 /// An ssh destination (`host` or `user@host`) that cannot be mistaken for an option.
 ///
 /// Each part must start with an ASCII letter or digit and contain only
-/// ASCII letters, digits, `.`, `_` and `-`.
+/// ASCII letters, digits, `.`, `_` and `-`. At most 255 characters in total.
 public struct HostAddress: Codable, Sendable, Hashable {
+    public static let maxLength = 255
+
     public let value: String
 
     public init?(_ raw: String) {
+        guard raw.utf8.count <= Self.maxLength else { return nil }
         let parts = raw.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count <= 2, parts.allSatisfy(Self.isValidPart) else { return nil }
         value = raw
