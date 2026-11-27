@@ -27,7 +27,7 @@ This document covers:
 
 The four `release.yml` jobs:
 
-- **`resolve`:** validates the tag and requires its commit to be on `main`. It shows both in the summary before you approve.
+- **`resolve`:** validates the tag, and requires its commit to be on `main` and to contain the previous release. It shows these in the summary before you approve.
 - **`build`:** runs the check and the ad hoc build, with no secrets.
 - **`sign`:**
   - re-signs with the Developer ID using `scripts/sign-app.sh`;
@@ -43,7 +43,7 @@ The four `release.yml` jobs:
 How they run:
 
 - **Runners.** All jobs run on GitHub-hosted runners. The macOS jobs use the `xcode-27` image with Xcode 27.2 selected by `.github/actions/xcode`, which fails unless the toolchain has Swift 6.2+ and the macOS 26+ SDK. Never add a self-hosted runner to this public repository.
-- **Release code is reviewed code.** The secrets are only used by `release.yml` as it exists on `main`, started by `workflow_dispatch` on `main`. The `release` environment accepts only `main`, and the version workflow runs on `push` to `main`. A tag, branch or pull request therefore can't bring its own copy of a release workflow.
+- **Release code is reviewed code.** The secrets are only used by `release.yml` as it exists on `main`, started by `workflow_dispatch` on `main`. The `release` environment accepts only `main`, and the version workflow runs on `push` to `main`. A tag, branch or pull request therefore can't bring its own copy of a release workflow. The release tooling (`scripts/release.sh`, `scripts/sign-app.sh`) also always comes from `main`'s commit, never from the tag.
 - **No project code next to the secrets.** All Swift, the tests and the package dependencies run in the `build` job, which has no secrets. The `sign` job gets the built bundle as an artifact and runs only two pure-shell scripts that call Apple tools: `sign-app.sh` and `release.sh`.
 
 ## One-time setup
@@ -66,6 +66,14 @@ Under **Settings → Code security**, enable **Private vulnerability reporting**
 `.github/CODEOWNERS` assigns `.github/`, `scripts/`, the package manifests, `Resources/` and `SECURITY.md` to `@AnywaySolutionsSro/maintainers`. **Replace that placeholder with the real team or user before going public.**
 
 These paths define the checks and the release pipeline. Without the code-owner rule below, a PR could change its own workflow and, for example, make `merge-gate` pass without running anything.
+
+Code owners only take effect when GitHub can resolve them:
+
+1. Give the team (or user) **write** access to the repository: **Settings → Collaborators and teams**. Owners without write access are ignored.
+2. After pushing CODEOWNERS, check it. The command must print `[]`:
+   ```sh
+   gh api repos/AnywaySolutionsSro/mission-control/codeowners/errors --jq '.errors'
+   ```
 
 Create the label:
 
@@ -295,21 +303,36 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
 
 ### What the release does
 
-1. **`resolve`** validates the tag with `scripts/release.sh version`, resolves it to a commit, and checks that the commit is on `main`. The job summary shows:
-   - the tag;
-   - the commit SHA;
-   - the version and build;
-   - whether the commit is on `main`.
+1. **`resolve`** runs on `main`'s dispatched commit. It:
+   - validates the tag with `scripts/release.sh version`;
+   - resolves the tag to a commit;
+   - checks that the commit is on `main`;
+   - checks that the commit **contains the previous release**, the highest release tag below this one. This stops anyone from releasing an older commit under a newer version (a rollback).
 
-   Open that summary first.
-2. **Approve** the `release` deployment only if the summary shows the tag and commit you expect. Until you approve, no secret is used.
-3. **`build`** (no secrets) checks out exactly that commit, then:
+   The job summary shows:
+   - the tag, its commit SHA, and the version and build;
+   - the `main` commit the release tooling comes from;
+   - whether the commit is on `main`;
+   - the previous release and its SHA, whether this commit contains it, and the number of commits since.
+2. **Approve** the `release` deployment in four checks:
+   1. On the run page, confirm the workflow is **Release**, the event is **workflow_dispatch** and the branch is **main**. Only then trust the summary: another workflow or branch could print a convincing summary of its own.
+   2. Open the `resolve` job summary.
+   3. Check that the tag, commit, previous release and commits since are what you expect, and that both checks say **yes**.
+   4. Approve.
+
+   Until you approve, no secret is used.
+3. **`build`** (no secrets) checks out the tag's commit, then:
    1. runs `scripts/check.sh`;
    2. runs `scripts/build-app.sh` with an ad hoc signature;
-   3. uploads the bundle, zipped with `ditto`, as a one-day artifact.
-4. **`sign`** (secrets, no project code):
-   1. Imports the certificate into a temporary keychain and writes the API key to a 0600 file.
-   2. `scripts/sign-app.sh` re-signs inside out with hardened runtime and secure timestamps, in this order:
+   3. uploads the bundle, zipped with `ditto`, as a one-day artifact;
+   4. records the zip's SHA-256.
+4. **`sign`** (secrets, no project code). The release tooling (`scripts/release.sh`, `scripts/sign-app.sh`) comes from `main`'s dispatched commit; only `Resources/` (the entitlements) comes from the tag's commit. Then:
+   1. Downloads the bundle by artifact ID, with GitHub's digest check, and requires the zip's SHA-256 to match the one the `build` job recorded.
+   2. `scripts/release.sh pin-sparkle` handles the app's `Sparkle.framework`:
+      - It compares the framework with the pinned, hash-verified Sparkle release. Every file must exist there, with identical resources and symlinks, and the same architectures for code.
+      - It then replaces the framework with that release's copy, keeping only the parts the app shipped. Whatever the build produced, the shipped Sparkle is the verified one.
+   3. Imports the certificate into a temporary keychain and writes the API key to a 0600 file.
+   4. `scripts/sign-app.sh` re-signs inside out with hardened runtime and secure timestamps, in this order:
       - Sparkle's XPC services;
       - `Autoupdate`;
       - `Updater.app`;
@@ -317,13 +340,13 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
       - `mc-hook`;
       - the main executable;
       - the bundle.
-   3. `scripts/release.sh package` takes over:
+   5. `scripts/release.sh package` takes over:
       - checks the Info.plist and every signature;
       - notarises, staples and runs `spctl`;
       - zips and Sparkle-signs;
       - checks the signature against `SUPublicEDKey` with OpenSSL;
       - writes `appcast.xml` and `SHA256SUMS`.
-   4. Deletes the keychain and key files.
+   6. Deletes the keychain and key files.
 5. **`publish`** (write token, no secrets):
    1. Re-verifies the files with `scripts/release.sh verify`: checksums, length, URL, and the Ed25519 signature against `MC_SPARKLE_PUBLIC_KEY`.
    2. Creates a draft with three files, then publishes it:
@@ -331,10 +354,10 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
       - `appcast.xml`
       - `SHA256SUMS`
 
-   The release is marked **latest** only if no higher version is already published, so an older version that finishes late never replaces a newer one.
+   The release is published without changing **latest**. Then the highest published version is marked latest. Two releases that finish in any order therefore end with the higher one as latest. If the list of releases can't be read, publish fails rather than guessing.
 6. Installed apps find the update through `https://github.com/AnywaySolutionsSro/mission-control/releases/latest/download/appcast.xml` within a day, or right away from **Check for Updates…**.
 
-Releases are queued one at a time and never cancelled.
+Runs for different tags proceed in parallel; they converge on the right "latest" as described above. A second run for the same tag waits for the first and is never cancelled.
 
 ### From your own Mac
 
@@ -349,6 +372,7 @@ Use this when GitHub Actions is unavailable. It runs the same scripts. You need:
 eval "$(scripts/release.sh version v1.00.00)"; export MC_VERSION MC_BUILD
 export MC_SPARKLE_PUBLIC_KEY="<public key>" APPLE_TEAM_ID=ABCDE12345 MC_NOTARY_PROFILE=mc-notary
 MC_SIGN_IDENTITY="-" scripts/build-app.sh
+scripts/release.sh pin-sparkle "build/Mission Control.app"
 MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/Mission Control.app"
 scripts/release.sh package                  # Sparkle-signs with the key in your login Keychain
 MC_SPARKLE_PUBLIC_KEY="<public key>" scripts/release.sh verify
@@ -360,6 +384,7 @@ scripts/release.sh publish v1.00.00         # needs gh logged in with write acce
 The dry run works on an ad hoc bundle:
 
 ```sh
+scripts/release.sh pin-sparkle "build/Mission Control.app"
 MC_DRY_RUN=1 MC_SIGN_IDENTITY=- scripts/sign-app.sh "build/Mission Control.app"
 MC_DRY_RUN=1 scripts/release.sh package
 ```
@@ -435,7 +460,11 @@ Every step can be re-run safely:
 - **"the update signature does not match the app's SUPublicEDKey":** the `SPARKLE_PRIVATE_ED_KEY` secret and the `MC_SPARKLE_PUBLIC_KEY` variable are not a pair. Fix them before releasing: installed apps would refuse this update.
 - **"… is not on main":** the tag points at a commit that never reached `main`. Delete that tag and tag a commit on `main`.
 - **"tag … does not exist":** push the tag before dispatching.
-- **Out-of-order releases:** when an older version is published after a newer one, it isn't marked latest. The appcast that installed apps read stays the newer one's.
+- **Out-of-order releases:** when an older version is published after a newer one, the newer one stays latest. The appcast that installed apps read stays the newer one's. Re-running `publish` for any release re-applies "latest" to the highest.
+- **"does not contain the previous release":** the tag points at a commit older than, or beside, the last release. Release a commit on `main` that includes it.
+- **"No release: … does not contain the latest release":** the version workflow saw a merge commit that predates the newest release tag. Its changes are already in, or will ship with, a later release. Nothing to do.
+- **"No release: … not the merge of exactly one same-repository PR":** a direct push, a fork PR, or GitHub's PR index not ready after 5 tries. Re-run the job, or tag by hand.
+- **"Sparkle.framework … differs from Sparkle 2.10.1":** the build embedded a Sparkle that is not the pinned release, or a different version. Align Package.swift's Sparkle version with `SPARKLE_VERSION` in `scripts/release.sh`.
 
 ### Key loss and leaks
 

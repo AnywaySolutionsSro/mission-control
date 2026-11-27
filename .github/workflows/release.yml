@@ -7,15 +7,23 @@
 # workflow that holds the release secrets is always main's reviewed copy, never a copy
 # from a tag, branch or pull request; the `release` environment only accepts `main`.
 #
+# Two commits are involved:
+#   - main's commit (github.sha, the one dispatched): this workflow and the release tooling
+#     (scripts/release.sh, scripts/sign-app.sh) always come from it;
+#   - the tag's commit: only the app inputs come from it (the source built in `build`, and
+#     Resources/ for the entitlements in `sign`).
+#
 # Jobs:
-#   resolve  (no secrets, read-only) validates the tag with scripts/release.sh, resolves it to
-#            a commit, requires that commit to be on main, and writes tag, commit and the
-#            ancestry result to the job summary BEFORE anyone approves the environment.
-#   build    (no secrets, read-only) checks out exactly that commit, runs the full check
-#            and builds the ad hoc bundle. All project and dependency code runs here.
+#   resolve  (no secrets, read-only) validates the tag with scripts/release.sh, resolves its
+#            commit, requires it to be on main AND to contain the previous release (no
+#            rollback to an older commit), and writes tag, commit, previous release and
+#            commits since to the job summary BEFORE anyone approves the environment.
+#   build    (no secrets, read-only) checks out the tag's commit, runs the full check and
+#            builds the ad hoc bundle. All project and dependency code runs here.
 #   sign     (`release` environment, secrets, read-only) runs NO project code: no swift, no
-#            check.sh, no build-app.sh. Only scripts/sign-app.sh and scripts/release.sh,
-#            which are pure shell plus Apple tools, on the downloaded bundle.
+#            check.sh, no build-app.sh. Only main's scripts/release.sh and scripts/sign-app.sh
+#            (pure shell plus Apple tools) on the downloaded bundle, whose SHA-256 is checked
+#            and whose Sparkle.framework is replaced by the pinned, hash-verified release.
 #   publish  (contents: write, no secrets) re-verifies the files and publishes the release.
 #
 # Security: permissions per job, third-party actions pinned by SHA, GitHub-hosted runners,
@@ -36,9 +44,10 @@ defaults:
 
 permissions: {}
 
-# One release at a time, queued, never cancelled.
+# Runs for different tags proceed independently (publish converges "latest" on the highest
+# release); a second run for the same tag queues behind the first and is never cancelled.
 concurrency:
-  group: release
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -55,15 +64,15 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       build: ${{ steps.resolve.outputs.build }}
     steps:
-      - name: Check out main
+      - name: Check out main (the dispatched commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
 
-      - name: Validate the tag and require its commit on main
+      - name: Validate the tag, require it on main and after the previous release
         id: resolve
         env:
           TAG: ${{ inputs.tag }}
@@ -77,17 +86,36 @@ jobs:
             || { echo "::error::tag $TAG does not exist"; exit 1; }
           main_sha="$(git rev-parse --verify origin/main)"
           if git merge-base --is-ancestor "$sha" origin/main; then on_main=yes; else on_main=no; fi
+
+          # The highest release below this one must be contained in this commit, so no release
+          # can roll the app back to an older commit under a newer version.
+          previous="$(git tag --list 'v*' | scripts/release.sh previous-tag "$TAG")"
+          if [[ -n "$previous" ]]; then
+            previous_sha="$(git rev-parse --verify "refs/tags/$previous^{commit}")"
+            contains_previous="$(scripts/release.sh descends-from "$previous" "$sha")"
+            since="$(git rev-list --count "$previous_sha..$sha")"
+          else
+            previous="none (first release)"; previous_sha="-"; contains_previous="yes"; since="-"
+          fi
           {
             echo "## Release $TAG"
+            echo ""
+            echo "Approve only if this is the **Release** workflow, event **workflow_dispatch**, branch **main**, and the values below are what you expect."
             echo ""
             echo "| | |"
             echo "|---|---|"
             echo "| Tag | \`$TAG\` |"
             echo "| Commit | \`$sha\` |"
             echo "| Version / build | \`$version\` / \`$build\` |"
+            echo "| Release tooling from main | \`$GITHUB_SHA\` |"
             echo "| Commit is on main (\`$main_sha\`) | **$on_main** |"
+            echo "| Previous release | \`$previous\` (\`$previous_sha\`) |"
+            echo "| Contains the previous release | **$contains_previous** |"
+            echo "| Commits since the previous release | $since |"
           } >> "$GITHUB_STEP_SUMMARY"
           [[ "$on_main" == yes ]] || { echo "::error::$TAG ($sha) is not on main; release only reviewed commits."; exit 1; }
+          [[ "$contains_previous" == yes ]] \
+            || { echo "::error::$TAG ($sha) does not contain the previous release $previous; refusing a rollback."; exit 1; }
           {
             echo "tag=$TAG"
             echo "sha=$sha"
@@ -102,6 +130,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      bundle-sha256: ${{ steps.archive.outputs.sha256 }}
     env:
       MC_VERSION: ${{ needs.resolve.outputs.version }}
       MC_BUILD: ${{ needs.resolve.outputs.build }}
@@ -129,9 +161,14 @@ jobs:
 
       # ditto keeps the framework symlinks that an artifact upload would flatten.
       - name: Archive the bundle
-        run: ditto -c -k --keepParent "build/Mission Control.app" "$RUNNER_TEMP/unsigned-app.zip"
+        id: archive
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent "build/Mission Control.app" "$RUNNER_TEMP/unsigned-app.zip"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned-app.zip" | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
 
       - name: Upload the unsigned bundle
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-app
@@ -153,25 +190,48 @@ jobs:
       MC_SPARKLE_PUBLIC_KEY: ${{ vars.MC_SPARKLE_PUBLIC_KEY }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
-      # Only scripts/sign-app.sh, scripts/release.sh and Resources/ are used from the checkout.
-      - name: Check out the tagged commit
+      # The release tooling comes from main's reviewed commit, never from the tag.
+      - name: Check out main (release tooling)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Only Resources/ (the entitlements) is taken from the tagged commit.
+      - name: Check out Resources/ of the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          path: app-inputs
+          sparse-checkout: Resources
           persist-credentials: false
 
+      # Downloaded by id; download-artifact fails on a digest mismatch (digest-mismatch: error).
       - name: Download the unsigned bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: unsigned-app
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ${{ runner.temp }}/unsigned
+          digest-mismatch: error
 
-      - name: Unpack the bundle
+      - name: Check the bundle digest and unpack it
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.bundle-sha256 }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
         run: |
           set -euo pipefail
+          archive="$(find "$RUNNER_TEMP/unsigned" -name unsigned-app.zip -type f)"
+          [[ -n "$archive" && "$(wc -l <<<"$archive")" -eq 1 ]] || { echo "::error::expected one unsigned-app.zip"; exit 1; }
+          actual="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ && "$actual" == "$EXPECTED_SHA256" ]] \
+            || { echo "::error::unsigned bundle SHA-256 $actual is not the $EXPECTED_SHA256 the build job produced"; exit 1; }
+          echo "Bundle SHA-256 $actual matches the build job (artifact digest $ARTIFACT_DIGEST)."
           rm -rf build && mkdir build
-          ditto -x -k "$RUNNER_TEMP/unsigned/unsigned-app.zip" build
+          ditto -x -k "$archive" build
           [[ -d "build/Mission Control.app" ]] || { echo "::error::no bundle in the artifact"; exit 1; }
+
+      - name: Pin Sparkle.framework to the hash-verified Sparkle release
+        run: scripts/release.sh pin-sparkle "build/Mission Control.app"
 
       - name: Import the Developer ID certificate into a temporary keychain
         env:
@@ -222,7 +282,11 @@ jobs:
       - name: scripts/sign-app.sh (Developer ID, inside out)
         env:
           MC_SIGN_IDENTITY: ${{ secrets.MC_SIGN_IDENTITY }}
-        run: scripts/sign-app.sh "build/Mission Control.app"
+        run: |
+          set -euo pipefail
+          entitlements="$GITHUB_WORKSPACE/app-inputs/Resources/MissionControl.entitlements"
+          if [[ -f "$entitlements" ]]; then export MC_ENTITLEMENTS="$entitlements"; else export MC_ENTITLEMENTS=none; fi
+          scripts/sign-app.sh "build/Mission Control.app"
 
       - name: scripts/release.sh package (notarise, staple, zip, Sparkle-sign, appcast)
         env:
@@ -258,10 +322,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Check out the tagged commit
+      - name: Check out main (release tooling)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Download the release files
@@ -269,6 +333,7 @@ jobs:
         with:
           name: release
           path: build/release
+          digest-mismatch: error
 
       - name: scripts/release.sh verify (checksums, length, Ed25519 against the public key)
         env:
