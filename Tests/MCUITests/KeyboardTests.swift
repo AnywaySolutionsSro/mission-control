@@ -1,0 +1,152 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+struct FakeKeyPress: KeyEventRepresentable {
+    let key: KeyEquivalent
+    let modifiers: EventModifiers
+}
+
+struct KeyMapTests {
+    static let plainKeys: [(Character, KeyIntent)] = [
+        ("j", .moveNext),
+        (KeyEquivalent.downArrow.character, .moveNext),
+        ("k", .movePrevious),
+        (KeyEquivalent.upArrow.character, .movePrevious),
+        ("a", .approve),
+        ("d", .deny),
+        ("r", .reply),
+        ("o", .openLiveView),
+        (KeyEquivalent.return.character, .openLiveView),
+        ("/", .focusSearch),
+        (KeyEquivalent.escape.character, .cancel),
+    ]
+
+    @Test(arguments: plainKeys)
+    func plainKeyMapsToIntent(key: Character, intent: KeyIntent) {
+        #expect(KeyMap.intent(for: KeyInput(key: key, modifiers: [])) == intent)
+    }
+
+    @Test func capsLockIsIgnored() {
+        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .capsLock)) == .approve)
+    }
+
+    @Test func commandShortcuts() {
+        #expect(KeyMap.intent(for: KeyInput(key: "n", modifiers: .command)) == .newSession)
+        #expect(KeyMap.intent(for: KeyInput(key: "1", modifiers: .command)) == .showArea(.inbox))
+        #expect(KeyMap.intent(for: KeyInput(key: "2", modifiers: .command)) == .showArea(.sessions))
+        #expect(KeyMap.intent(for: KeyInput(key: "3", modifiers: .command)) == .showArea(.decided))
+        #expect(KeyMap.intent(for: KeyInput(key: "4", modifiers: .command)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "f", modifiers: .command)) == .focusSearch)
+    }
+
+    @Test func unmappedKeysAndModifiersAreIgnored() {
+        #expect(KeyMap.intent(for: KeyInput(key: "x", modifiers: [])) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .option)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .shift)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: [.command, .shift])) == nil)
+    }
+
+    @Test func keyInputFromAKeyEvent() {
+        let input = KeyInput(FakeKeyPress(key: "j", modifiers: .command))
+        #expect(input == KeyInput(key: "j", modifiers: .command))
+    }
+}
+
+@MainActor
+struct KeyboardTests {
+    let sent = SentMessages()
+
+    func makeModel() -> AppModel {
+        let sent = sent
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.onSend = { sent.record($0) }
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
+        return model
+    }
+
+    func press(_ model: AppModel, _ key: Character, _ modifiers: EventModifiers = []) -> Bool {
+        model.handle(KeyInput(key: key, modifiers: modifiers))
+    }
+
+    @Test func jkMoveAndAApproves() {
+        let model = makeModel()
+        #expect(press(model, "j"))
+        #expect(press(model, "j"))
+        #expect(press(model, "k"))
+        #expect(press(model, "a"))
+        #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
+    }
+
+    @Test func dDeniesAndRReplies() {
+        let model = makeModel()
+        #expect(press(model, "d"))
+        #expect(press(model, "r"))
+        #expect(model.isReplying)
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+    }
+
+    @Test func letterKeysAreIgnoredWhileReplying() {
+        let model = makeModel()
+        model.beginReply()
+        #expect(!press(model, "a"))
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(!model.isReplying)
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func decisionKeysOnlyWorkInTheInbox() {
+        let model = makeModel()
+        #expect(press(model, "2", .command))
+        #expect(model.selection.area == .sessions)
+        #expect(!press(model, "a"))
+        #expect(!press(model, "d"))
+        #expect(!press(model, "r"))
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func openLiveViewFromInboxAndSessions() {
+        let model = makeModel()
+        #expect(press(model, "o"))
+        #expect(model.selection == InboxSelection(area: .sessions, decisionId: Fixtures.id(1), sessionId: "s-7f3a"))
+        #expect(press(model, "o"))
+        #expect(model.selection.area == .sessions)
+        model.show(.inbox)
+        model.apply(.event(seq: 2, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        #expect(!press(model, "o"))
+    }
+
+    @Test func newSessionAndSheetCapturesKeys() {
+        let model = makeModel()
+        #expect(press(model, "n", .command))
+        #expect(model.isComposingSession)
+        #expect(!press(model, "j"))
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(!model.isComposingSession)
+    }
+
+    @Test func slashFocusesSearchAndEscapeClearsIt() {
+        let model = makeModel()
+        #expect(press(model, "/"))
+        #expect(model.searchFocusToken == 1)
+        model.query = "atelier"
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(model.query.isEmpty)
+        #expect(!press(model, KeyEquivalent.escape.character))
+    }
+
+    @Test func areaShortcuts() {
+        let model = makeModel()
+        #expect(press(model, "3", .command))
+        #expect(model.selection.area == .decided)
+        #expect(press(model, "1", .command))
+        #expect(model.selection.area == .inbox)
+    }
+
+    @Test func unmappedKeyIsNotHandled() {
+        let model = makeModel()
+        #expect(!press(model, "z"))
+    }
+}

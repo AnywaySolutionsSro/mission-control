@@ -1,0 +1,121 @@
+import MCProtocol
+import SwiftUI
+
+/// The main window: glass sidebar, the selected area, and overlays.
+public struct RootView: View {
+    @Bindable var model: AppModel
+    let terminalHost: HostAddress?
+    @FocusState private var keyboardFocused: Bool
+
+    public init(model: AppModel, terminalHost: HostAddress?) {
+        self.model = model
+        self.terminalHost = terminalHost
+    }
+
+    var hostLabel: String {
+        terminalHost?.value ?? "This Mac"
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(model: model, hostLabel: hostLabel)
+                .padding(Metrics.windowInset)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    ConnectionBanner(state: model.connection, hostLabel: hostLabel)
+                }
+        }
+        .background { Backdrop(isWaiting: model.waitingCount > 0) }
+        .overlay(alignment: .bottom) { ToastView(model: model) }
+        .overlay { composer }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($keyboardFocused)
+        .onKeyPress(phases: .down, action: handle)
+        .onAppear(perform: focusKeyboard)
+        .task { await model.runClock() }
+        .frame(minWidth: 960, minHeight: 620)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.selection.area {
+        case .inbox: InboxView(model: model)
+        case .sessions: SessionsBoard(model: model, host: terminalHost)
+        case .decided: DecidedFeed(model: model)
+        }
+    }
+
+    @ViewBuilder private var composer: some View {
+        if model.isComposingSession {
+            NewSessionSheet(model: model)
+                .transition(.opacity)
+        }
+    }
+
+    func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
+        model.handle(KeyInput(event)) ? .handled : .ignored
+    }
+
+    func focusKeyboard() {
+        keyboardFocused = true
+    }
+}
+
+/// Graphite canvas with a faint warm haze at the top while anything waits on you.
+struct Backdrop: View {
+    let isWaiting: Bool
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Palette.canvas
+            LinearGradient(colors: [Palette.canvasTop, Palette.canvas], startPoint: .top, endPoint: .center)
+            RadialGradient(
+                colors: [Palette.signalGlow.opacity(0.5), .clear],
+                center: .top,
+                startRadius: 0,
+                endRadius: 520
+            )
+            .opacity(isWaiting ? 1 : 0)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// A short-lived glass capsule, e.g. "already denied elsewhere".
+struct ToastView: View {
+    let model: AppModel
+
+    var body: some View {
+        if let toast = model.toast {
+            HStack(spacing: Metrics.sm + 2) {
+                Image(systemName: Self.symbol(toast.kind))
+                    .foregroundStyle(toast.kind == .error ? Palette.danger : Palette.textSecondary)
+                Text(verbatim: toast.message)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(2)
+                Button(action: model.dismissToast) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.textTertiary)
+            }
+            .padding(.horizontal, Metrics.lg)
+            .padding(.vertical, Metrics.md)
+            .background(Palette.surface.opacity(0.85), in: Capsule())
+            .mcGlass(in: Capsule())
+            .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+            .padding(.bottom, Metrics.xxl)
+            .transition(Motion.toastTransition)
+            .task(id: toast.id) { await model.autoDismissToast() }
+        }
+    }
+
+    static func symbol(_ kind: Toast.Kind) -> String {
+        switch kind {
+        case .conflict: "arrow.triangle.2.circlepath"
+        case .error: "exclamationmark.triangle"
+        }
+    }
+}
