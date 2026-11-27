@@ -19,12 +19,15 @@ public enum HeadlessHost {
         case .success(let parsed):
             guard parsed.hostOnly else { return false }
             launch = parsed
-        case .failure:
-            report("mission-control: \(LaunchOptions.hostRootVariable) must be an absolute path")
+        case .failure(let error):
+            report("mission-control: \(error.message)")
             exit(2)
             return true
         }
-        let runtime = HostRuntime(paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable))
+        let runtime = HostRuntime(
+            paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable),
+            tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer
+        )
         Task {
             exit(await run(runtime, until: terminated, report: report))
         }

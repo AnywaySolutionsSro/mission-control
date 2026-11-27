@@ -124,6 +124,12 @@ struct AppShellTests {
         #expect(shell.phase == .failed("MC_HOST_ROOT must be an absolute path."))
     }
 
+    @Test func anInvalidTmuxServerIsShown() throws {
+        let rig = try ShellRig()
+        let shell = AppShell(environment: rig.environment(options: .failure(.invalidTmuxServer)))
+        #expect(shell.phase == .failed("\(LaunchOptionsError.invalidTmuxServer.message)."))
+    }
+
     @Test func choosingAClientNeedsAValidStudio() throws {
         let rig = try ShellRig()
         let shell = AppShell(environment: rig.environment())
