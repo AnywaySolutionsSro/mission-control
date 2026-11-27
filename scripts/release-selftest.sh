@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Self-test of the version logic in scripts/release.sh: tag -> MC_VERSION/MC_BUILD,
-# the highest release tag, and the branch-name bump. Needs only bash; CI runs it in `lint`.
+# Self-test of scripts/release.sh: the version logic (tag -> MC_VERSION/MC_BUILD, the
+# highest release tag, the branch-name bump), the appcast signature check, and publish's
+# draft gate and tag re-check (against a fake gh). Needs bash and OpenSSL 3; CI runs it in `lint`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -117,6 +118,85 @@ for hostile in \
 done
 check "no hostile branch name was executed" "absent" "$([[ -e "$canary" ]] && echo present || echo absent)"
 rm -rf "$(dirname "$canary")"
+
+# verify-appcast: the appcast's embedded Sparkle signature (sign_update's
+# "<!-- sparkle-signatures: ... -->" block), checked with OpenSSL against the public key.
+openssl_bin="${MC_OPENSSL:-openssl}"
+[[ "$("$openssl_bin" version 2>/dev/null)" =~ ^OpenSSL\ ([3-9]|[1-9][0-9])\. ]] \
+    || { echo "release-selftest: needs OpenSSL 3 or newer (set MC_OPENSSL)" >&2; exit 1; }
+keys="$(mktemp -d)"
+"$openssl_bin" genpkey -algorithm ed25519 -out "$keys/k.pem" 2>/dev/null
+"$openssl_bin" genpkey -algorithm ed25519 -out "$keys/other.pem" 2>/dev/null
+public_of() { "$openssl_bin" pkey -in "$1" -pubout -outform DER | tail -c 32 | base64; }
+public="$(public_of "$keys/k.pem")"
+other_public="$(public_of "$keys/other.pem")"
+content='<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Mission Control</title></channel></rss>
+'
+# Writes <file> as <content> plus a signature block made with <key> over <signed> bytes.
+signed_appcast() {
+    local file="$1" key="$2" body="$3" signed="${4:-$3}" length="${5:-}" sig
+    printf '%s' "$signed" >"$keys/signed"
+    sig="$("$openssl_bin" pkeyutl -sign -inkey "$key" -rawin -in "$keys/signed" | base64 | tr -d '\n')"
+    length="${length:-$(printf '%s' "$body" | wc -c | tr -d ' ')}"
+    printf '%s<!-- sparkle-signatures:\nedSignature: %s\nlength: %s\n-->\n' "$body" "$sig" "$length" >"$file"
+}
+va() { MC_SPARKLE_PUBLIC_KEY="${2:-$public}" "$RELEASE" verify-appcast "$1" >/dev/null 2>&1 && echo OK || echo ERROR; }
+signed_appcast "$keys/good.xml" "$keys/k.pem" "$content"
+check "verify-appcast accepts a signed appcast" "OK" "$(va "$keys/good.xml")"
+check "verify-appcast rejects another key" "ERROR" "$(va "$keys/good.xml" "$other_public")"
+check "verify-appcast rejects a malformed key" "ERROR" "$(va "$keys/good.xml" "not-a-key")"
+printf '%s' "$content" >"$keys/unsigned.xml"
+check "verify-appcast rejects an unsigned appcast" "ERROR" "$(va "$keys/unsigned.xml")"
+signed_appcast "$keys/tampered.xml" "$keys/k.pem" "${content/Mission Control/Evil Control}" "$content"
+check "verify-appcast rejects a changed appcast" "ERROR" "$(va "$keys/tampered.xml")"
+signed_appcast "$keys/length.xml" "$keys/k.pem" "$content" "$content" 10
+check "verify-appcast rejects a wrong length" "ERROR" "$(va "$keys/length.xml")"
+cp "$keys/good.xml" "$keys/appended.xml"
+printf '<rss><channel><item/></channel></rss>\n' >>"$keys/appended.xml"
+check "verify-appcast rejects data after the signature" "ERROR" "$(va "$keys/appended.xml")"
+cat "$keys/good.xml" "$keys/good.xml" >"$keys/twice.xml"
+check "verify-appcast rejects two signature blocks" "ERROR" "$(va "$keys/twice.xml")"
+check "verify-appcast rejects a missing file" "ERROR" "$(va "$keys/none.xml")"
+rm -rf "$keys"
+
+# publish: a copy of release.sh in a scratch tree, with a fake gh that records its calls.
+# The release stays a draft unless MC_AUTO_PUBLISH is true, and is un-drafted only while
+# the tag still resolves to the commit that was built (MC_EXPECTED_SHA).
+tree="$(mktemp -d)"
+mkdir -p "$tree/scripts" "$tree/bin" "$tree/build/release"
+cp "$RELEASE" "$tree/scripts/release.sh"
+built_sha="0123456789abcdef0123456789abcdef01234567"
+cat >"$tree/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_GH_LOG"
+case "$1 $2" in
+"release view") exit 1 ;;
+"api repos/o/r/commits/refs/tags/v1.00.00") printf '%s\n' "$FAKE_TAG_SHA" ;;
+"release list") printf 'v1.00.00\n' ;;
+esac
+exit 0
+GH
+chmod +x "$tree/bin/gh"
+(cd "$tree/build/release" && printf 'zip' >MissionControl-1.00.00.zip \
+    && printf '<sparkle:shortVersionString>1.00.00</sparkle:shortVersionString>\n' >appcast.xml \
+    && shasum -a 256 MissionControl-1.00.00.zip appcast.xml >SHA256SUMS)
+publish() {
+    : >"$tree/gh.log"
+    env PATH="$tree/bin:$PATH" FAKE_GH_LOG="$tree/gh.log" FAKE_TAG_SHA="$2" MC_RELEASE_REPO=o/r \
+        MC_AUTO_PUBLISH="$1" MC_EXPECTED_SHA="$3" "$tree/scripts/release.sh" publish v1.00.00 >/dev/null 2>&1 \
+        && echo OK || echo ERROR
+}
+undrafted() { grep -c -- '--draft=false' "$tree/gh.log" || true; }
+check "publish without MC_AUTO_PUBLISH succeeds" "OK" "$(publish "" "$built_sha" "$built_sha")"
+check "publish without MC_AUTO_PUBLISH leaves a draft" "0" "$(undrafted)"
+check "publish with MC_AUTO_PUBLISH=false leaves a draft" "OK 0" "$(publish false "$built_sha" "$built_sha") $(undrafted)"
+check "publish with MC_AUTO_PUBLISH=true publishes" "OK 1" "$(publish true "$built_sha" "$built_sha") $(undrafted)"
+check "publish refuses a tag that moved" "ERROR 0" \
+    "$(publish true "fedcba9876543210fedcba9876543210fedcba98" "$built_sha") $(undrafted)"
+check "publish needs the built commit" "ERROR 0" "$(publish true "$built_sha" "") $(undrafted)"
+check "publish refuses a malformed built commit" "ERROR 0" "$(publish true "$built_sha" "HEAD") $(undrafted)"
+rm -rf "$tree"
 
 if ((failures > 0)); then
     echo "release-selftest: $failures FAILED" >&2
