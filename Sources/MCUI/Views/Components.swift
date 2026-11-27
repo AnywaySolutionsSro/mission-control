@@ -61,19 +61,16 @@ struct PillStyle: ButtonStyle {
     let kind: Kind
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Typography.button)
-            .foregroundStyle(Self.foreground(kind))
-            .padding(.horizontal, kind == .quiet ? Metrics.sm : Metrics.md + 2)
-            .frame(height: Metrics.pillHeight)
-            .background(Self.fill(kind), in: Capsule())
-            .overlay(Capsule().strokeBorder(Self.border(kind), lineWidth: 1))
-            .opacity(Self.pressedOpacity(configuration.isPressed))
-            .contentShape(Capsule())
+        PillBody(kind: kind, isPressed: configuration.isPressed) { configuration.label }
     }
 
     static func pressedOpacity(_ pressed: Bool) -> Double {
         pressed ? 0.75 : 1
+    }
+
+    /// Disabled pills fade so an unavailable action never looks clickable.
+    static func enabledOpacity(_ enabled: Bool) -> Double {
+        enabled ? 1 : 0.35
     }
 
     static func foreground(_ kind: Kind) -> Color {
@@ -90,6 +87,26 @@ struct PillStyle: ButtonStyle {
 
     static func border(_ kind: Kind) -> Color {
         kind == .outline ? Palette.strokeStrong : .clear
+    }
+}
+
+/// The pill itself; a view so it can read whether the button is enabled.
+private struct PillBody<Label: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let kind: PillStyle.Kind
+    let isPressed: Bool
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        label
+            .font(Typography.button)
+            .foregroundStyle(PillStyle.foreground(kind))
+            .padding(.horizontal, kind == .quiet ? Metrics.sm : Metrics.md + 2)
+            .frame(height: Metrics.pillHeight)
+            .background(PillStyle.fill(kind), in: Capsule())
+            .overlay(Capsule().strokeBorder(PillStyle.border(kind), lineWidth: 1))
+            .opacity(PillStyle.pressedOpacity(isPressed) * PillStyle.enabledOpacity(isEnabled))
+            .contentShape(Capsule())
     }
 }
 
@@ -190,6 +207,8 @@ struct SearchField: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .focused($focused)
+                .onChange(of: focused, reportFocus)
+                .onDisappear(perform: endEditing)
             KeyCap(label: "/")
         }
         .padding(.horizontal, Metrics.md)
@@ -201,9 +220,18 @@ struct SearchField: View {
     func focus() {
         focused = true
     }
+
+    func reportFocus() {
+        model.setEditing(.search, focused)
+    }
+
+    func endEditing() {
+        model.setEditing(.search, false)
+    }
 }
 
-/// "New session ⌘N".
+/// "New session ⌘N". The shortcut itself lives in `KeyMap`, so it obeys the same
+/// guards as every other key (not while replying or typing).
 struct NewSessionButton: View {
     let model: AppModel
 
@@ -221,7 +249,6 @@ struct NewSessionButton: View {
             .mcGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("n", modifiers: .command)
     }
 }
 

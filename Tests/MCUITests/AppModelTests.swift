@@ -11,6 +11,7 @@ struct AppModelTests {
         let sent = sent
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.onSend = { sent.record($0) }
+        model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending.reversed())))
         return model
     }
@@ -97,7 +98,7 @@ struct AppModelTests {
 
     @Test func connectionStateIsApplied() {
         let model = makeModel()
-        #expect(model.connection == .connecting)
+        #expect(model.connection == .connected)
         model.apply(.reconnecting(attempt: 2))
         #expect(model.connection == .reconnecting(attempt: 2))
     }

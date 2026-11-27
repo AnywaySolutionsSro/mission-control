@@ -34,14 +34,15 @@ struct InboxView: View {
                             model: model,
                             card: card,
                             isSelected: card.id == selectedId,
-                            isReplying: model.isReplying && card.id == selectedId
+                            isReplying: model.isReplying && card.id == selectedId,
+                            canDecide: model.canDecide
                         )
                         .transition(Motion.cardTransition)
                     }
                 }
                 .padding(.horizontal, Metrics.contentInset)
                 .padding(.vertical, Metrics.xs)
-                .animation(Motion.card, value: model.cards.map(\.id))
+                .animation(Motion.card, value: model.cardsVersion)
             }
             .scrollIndicators(.never)
         }

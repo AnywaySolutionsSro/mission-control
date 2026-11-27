@@ -6,6 +6,7 @@ struct SessionDetail: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
     let host: HostAddress?
+    @FocusState private var draftFocused: Bool
 
     private var panel: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -14,12 +15,11 @@ struct SessionDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             header
-            TerminalPane(sessionName: session.name, host: host)
+            TerminalPane(sessionName: session.rawName, host: host)
                 .padding(Metrics.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: TerminalHostView.background), in: panel)
+                .background(Palette.terminal, in: panel)
                 .overlay(panel.strokeBorder(Palette.stroke, lineWidth: 1))
-                .colorScheme(.dark)
                 .id(session.id)
             sendBar
         }
@@ -53,6 +53,9 @@ struct SessionDetail: View {
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .onSubmit(model.submitSessionDraft)
+                .focused($draftFocused)
+                .onChange(of: draftFocused, reportFocus)
+                .onDisappear(perform: endEditing)
                 .padding(.horizontal, Metrics.md)
                 .frame(height: Metrics.pillHeight + 4)
                 .background(Palette.well, in: Capsule())
@@ -62,5 +65,13 @@ struct SessionDetail: View {
             }
             .buttonStyle(PillStyle(kind: .primary))
         }
+    }
+
+    func reportFocus() {
+        model.setEditing(.sessionDraft, draftFocused)
+    }
+
+    func endEditing() {
+        model.setEditing(.sessionDraft, false)
     }
 }

@@ -2,8 +2,13 @@ import Foundation
 import MCProtocol
 import Observation
 
+/// A text field that, while focused, takes the keyboard away from the decision keys.
+public enum TextInput: Hashable, Sendable {
+    case search, reply, sessionDraft, newSessionPrompt
+}
+
 /// The client's state. Every derived list is computed here when data changes,
-/// never in a view's `body`.
+/// never in a view's `body` (see `AppModel+Derivation`).
 @MainActor
 @Observable
 public final class AppModel {
@@ -12,24 +17,30 @@ public final class AppModel {
         public static let headline = 120
         public static let summary = 160
         public static let detail = 480
+        /// The menu bar's one-line command: longer ones must be opened, not approved inline.
+        public static let inlineDetail = 56
         public static let tool = 24
         public static let name = 64
+        public static let path = 160
         public static let task = 120
         public static let toast = 160
     }
 
     public static let decidedLimit = 200
+    /// After a card the user had selected is removed by someone else, decision keys
+    /// pause this long so a keypress meant for it cannot land on its neighbour.
+    public static let settleDuration: TimeInterval = 0.6
 
     // MARK: Source of truth
 
     /// Waiting sessions first (longest blocked first), then the most recently active.
-    public private(set) var sessions: [SessionInfo] = []
-    /// Pending decisions, oldest first.
-    public private(set) var pending: [DecisionRecord] = []
+    public internal(set) var sessions: [SessionInfo] = []
+    /// Pending decisions, oldest first, without those whose verdict is in flight.
+    public internal(set) var pending: [DecisionRecord] = []
     /// Resolved decisions, newest first, capped at `decidedLimit`.
-    public private(set) var decided: [DecisionRecord] = []
+    public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
-    public private(set) var projects: [ProjectInfo] = []
+    public internal(set) var projects: [ProjectInfo] = []
     public var selection = InboxSelection()
     public private(set) var toast: Toast?
     public private(set) var now: Date
@@ -40,23 +51,39 @@ public final class AppModel {
         didSet { rebuildFiltered() }
     }
     public internal(set) var searchFocusToken = 0
+    /// Bumped when Escape should hand focus from a text field back to the window.
+    public internal(set) var blurToken = 0
     public internal(set) var isReplying = false
     public var replyDraft = ""
     public var sessionDraft = ""
     public internal(set) var isComposingSession = false
     public var newSessionProjectPath: String?
     public var newSessionPrompt = ""
+    public internal(set) var editingFields: Set<TextInput> = []
 
     // MARK: Derived
 
-    public private(set) var cards: [DecisionCardModel] = []
-    public private(set) var sessionRows: [SessionRowModel] = []
-    public private(set) var sessionGroups: [SessionGroup] = []
-    public private(set) var decidedRows: [DecidedRowModel] = []
-    public private(set) var sidebarProjects: [SidebarProject] = []
+    public internal(set) var cards: [DecisionCardModel] = []
+    /// Every pending card, ignoring the search query (the menu bar shows these).
+    public internal(set) var pendingCards: [DecisionCardModel] = []
+    /// Changes whenever the visible cards' ids change; drives the card animation.
+    public internal(set) var cardsVersion = 0
+    public internal(set) var sessionRows: [SessionRowModel] = []
+    public internal(set) var sessionGroups: [SessionGroup] = []
+    public internal(set) var decidedRows: [DecidedRowModel] = []
+    public internal(set) var sidebarProjects: [SidebarProject] = []
+    public internal(set) var projectChoices: [ProjectChoiceModel] = []
 
     public var waitingCount: Int { pending.count }
     public var oldestPendingDate: Date? { pending.first?.createdAt }
+    public var isEditingText: Bool { !editingFields.isEmpty }
+    /// Verdicts can only be sent while the host is reachable.
+    public var canDecide: Bool { connection == .connected }
+
+    /// True briefly after the selected card was removed by someone else.
+    public var isSettling: Bool {
+        settleUntil.map { clock() < $0 } ?? false
+    }
 
     /// The selected card, or the first card when the selection is stale.
     public var selectedCard: DecisionCardModel? {
@@ -70,13 +97,14 @@ public final class AppModel {
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
-    @ObservationIgnored private let clock: @Sendable () -> Date
-    @ObservationIgnored private var sanitized: [UUID: SanitizedDecision] = [:]
-    /// Every pending card, ignoring the search query (the menu bar shows these).
-    public private(set) var pendingCards: [DecisionCardModel] = []
-    @ObservationIgnored private var allSessionRows: [SessionRowModel] = []
-    /// Verdicts sent but not yet confirmed by `decisionResolved`.
-    @ObservationIgnored private var optimistic: [UUID: (record: DecisionRecord, verdict: Verdict)] = [:]
+    @ObservationIgnored let clock: @Sendable () -> Date
+    @ObservationIgnored var settleUntil: Date?
+    @ObservationIgnored var sanitized: [UUID: SanitizedDecision] = [:]
+    @ObservationIgnored var decidedRowCache: [UUID: (record: DecisionRecord, row: DecidedRowModel)] = [:]
+    @ObservationIgnored var allSessionRows: [SessionRowModel] = []
+    /// Verdicts sent and not yet confirmed by `decisionResolved`. They survive
+    /// snapshots, so a reconnect never resurrects a card or sends a second verdict.
+    @ObservationIgnored var inFlight: [UUID: Verdict] = [:]
 
     public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
@@ -91,7 +119,7 @@ public final class AppModel {
             apply(event)
         case .projects(let list):
             projects = list.sorted { $0.name < $1.name }
-            rebuildSidebar()
+            rebuildProjects()
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         }
@@ -101,8 +129,8 @@ public final class AppModel {
         switch event {
         case .snapshot(let newSessions, let newPending):
             sessions = newSessions
-            pending = newPending
-            optimistic = [:]
+            inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
+            pending = newPending.filter { inFlight[$0.id] == nil }
         case .sessionUpdated(let session):
             sessions.removeAll { $0.id == session.id }
             sessions.append(session)
@@ -110,11 +138,13 @@ public final class AppModel {
             sessions.removeAll { $0.id == id }
         case .decisionCreated(let record):
             pending.removeAll { $0.id == record.id }
-            pending.append(record)
+            if inFlight[record.id] == nil {
+                pending.append(record)
+            }
         case .decisionResolved(let record):
             resolve(record)
         }
-        rebuild()
+        rebuild(userInitiated: false)
     }
 
     public func apply(_ state: ConnectionState) {
@@ -123,21 +153,22 @@ public final class AppModel {
 
     /// Hides a card the user just decided until the host confirms the verdict.
     func removeOptimistically(_ record: DecisionRecord, verdict: Verdict) {
-        optimistic[record.id] = (record, verdict)
+        inFlight[record.id] = verdict
         pending.removeAll { $0.id == record.id }
-        rebuild()
+        rebuild(userInitiated: true)
     }
 
     private func resolve(_ record: DecisionRecord) {
         pending.removeAll { $0.id == record.id }
-        let sent = optimistic.removeValue(forKey: record.id)
+        let sent = inFlight.removeValue(forKey: record.id)
         guard record.status != .pending else {
             pending.append(record)
             return
         }
+        decided.removeAll { $0.id == record.id }
         decided.insert(record, at: 0)
         decided = Array(decided.prefix(Self.decidedLimit))
-        if let sent, !Self.matches(record.status, sent.verdict) {
+        if let sent, !Self.matches(record.status, sent) {
             showToast(.conflict, Self.conflictMessage(record))
         }
     }
@@ -179,89 +210,5 @@ public final class AppModel {
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }
-    }
-
-    // MARK: Derivation
-
-    private func rebuild() {
-        sessions.sort(by: Self.sessionOrder)
-        pending.sort { $0.createdAt < $1.createdAt }
-        sanitized = pending.reduce(into: [:]) { cache, record in
-            cache[record.id] = sanitized[record.id].flatMap { $0.record == record ? $0 : nil }
-                ?? SanitizedDecision(record)
-        }
-        let rows = sessions.map(SessionRowModel.init)
-        let rowsById = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        allSessionRows = rows
-        pendingCards = pending.compactMap { record in
-            sanitized[record.id].map { Self.card($0, session: rowsById[record.sessionId]) }
-        }
-        decidedRows = decided.map(DecidedRowModel.init)
-        if let id = selection.sessionId, rowsById[id] == nil {
-            selection.sessionId = nil
-        }
-        rebuildFiltered()
-        rebuildSidebar()
-    }
-
-    private func rebuildFiltered() {
-        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let previous = cards.map(\.id)
-        cards = needle.isEmpty ? pendingCards : pendingCards.filter { $0.searchKey.contains(needle) }
-        sessionRows = needle.isEmpty
-            ? allSessionRows
-            : allSessionRows.filter { ($0.name + " " + $0.projectName + " " + $0.task).lowercased().contains(needle) }
-        sessionGroups = Dictionary(grouping: sessionRows, by: \.projectPath)
-            .map { SessionGroup(id: $0.key, name: $0.value[0].projectName, sessions: $0.value) }
-            .sorted { $0.name < $1.name }
-        clampSelection(previous: previous)
-    }
-
-    private func rebuildSidebar() {
-        let waiting = Set(sessions.filter { $0.status == .waitingOnMe }.map(\.projectPath))
-        let source = projects.isEmpty
-            ? Array(Set(sessions.map(\.projectPath))).map { (CardText.projectName($0), $0) }
-            : projects.map { (CardText.plain($0.name, maxLength: Limits.name), $0.path) }
-        sidebarProjects = source
-            .map { SidebarProject(id: $0.1, name: $0.0, isWaiting: waiting.contains($0.1)) }
-            .sorted { $0.name < $1.name }
-    }
-
-    /// Keeps the selected card valid: if it vanished, select the card now at its index.
-    private func clampSelection(previous: [UUID]) {
-        guard let id = selection.decisionId, !cards.contains(where: { $0.id == id }) else { return }
-        guard let oldIndex = previous.firstIndex(of: id), !cards.isEmpty else {
-            selection.decisionId = nil
-            return
-        }
-        selection.decisionId = cards[min(oldIndex, cards.count - 1)].id
-    }
-
-    private static func card(_ s: SanitizedDecision, session: SessionRowModel?) -> DecisionCardModel {
-        let project = session?.projectName ?? "unknown"
-        let name = session?.name ?? CardText.plain(s.record.sessionId, maxLength: Limits.name)
-        return DecisionCardModel(
-            id: s.record.id,
-            sessionId: s.record.sessionId,
-            headline: s.headline,
-            summary: s.summary,
-            toolLabel: s.toolLabel,
-            detail: s.detail,
-            showsPrompt: s.record.toolName == "Bash",
-            projectName: project,
-            sessionName: name,
-            createdAt: s.record.createdAt,
-            searchKey: [s.headline, s.summary, s.detail.text, project, name].joined(separator: " ").lowercased()
-        )
-    }
-
-    private static func sessionOrder(_ a: SessionInfo, _ b: SessionInfo) -> Bool {
-        let aWaiting = a.status == .waitingOnMe
-        let bWaiting = b.status == .waitingOnMe
-        if aWaiting != bWaiting { return aWaiting }
-        if a.lastActivity != b.lastActivity {
-            return aWaiting ? a.lastActivity < b.lastActivity : a.lastActivity > b.lastActivity
-        }
-        return a.id < b.id
     }
 }

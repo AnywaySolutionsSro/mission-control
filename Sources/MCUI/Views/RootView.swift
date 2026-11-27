@@ -34,6 +34,7 @@ public struct RootView: View {
         .focused($keyboardFocused)
         .onKeyPress(phases: .down, action: handle)
         .onAppear(perform: focusKeyboard)
+        .onChange(of: model.blurToken, focusKeyboard)
         .task { await model.runClock() }
         .frame(minWidth: 960, minHeight: 620)
     }

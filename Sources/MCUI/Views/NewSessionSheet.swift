@@ -30,6 +30,8 @@ struct NewSessionSheet: View {
                     .font(Typography.body)
                     .lineLimit(3...6)
                     .focused($promptFocused)
+                    .onChange(of: promptFocused, reportFocus)
+                    .onDisappear(perform: endEditing)
                     .padding(Metrics.md)
                     .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
                     .overlay(
@@ -56,11 +58,11 @@ struct NewSessionSheet: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: Metrics.xxs) {
-                    ForEach(model.projects, id: \.path) { project in
+                    ForEach(model.projectChoices) { project in
                         ProjectChoice(
                             model: model,
                             project: project,
-                            isSelected: project.path == model.newSessionProjectPath
+                            isSelected: project.id == model.newSessionProjectPath
                         )
                     }
                 }
@@ -84,12 +86,20 @@ struct NewSessionSheet: View {
     func focusPrompt() {
         promptFocused = true
     }
+
+    func reportFocus() {
+        model.setEditing(.newSessionPrompt, promptFocused)
+    }
+
+    func endEditing() {
+        model.setEditing(.newSessionPrompt, false)
+    }
 }
 
 /// A selectable project row in the New session panel.
 struct ProjectChoice: View {
     let model: AppModel
-    let project: ProjectInfo
+    let project: ProjectChoiceModel
     let isSelected: Bool
 
     var body: some View {
@@ -97,11 +107,11 @@ struct ProjectChoice: View {
             HStack(spacing: Metrics.sm + 2) {
                 Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textTertiary)
-                Text(verbatim: CardText.plain(project.name, maxLength: AppModel.Limits.name))
+                Text(verbatim: project.name)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
                 Spacer()
-                Text(verbatim: CardText.plain(project.path, maxLength: AppModel.Limits.name))
+                Text(verbatim: project.path)
                     .font(Typography.monoSmall)
                     .foregroundStyle(Palette.textTertiary)
                     .truncationMode(.head)
@@ -119,6 +129,6 @@ struct ProjectChoice: View {
     }
 
     func choose() {
-        model.newSessionProjectPath = project.path
+        model.newSessionProjectPath = project.id
     }
 }

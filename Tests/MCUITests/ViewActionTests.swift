@@ -19,7 +19,7 @@ struct ViewActionTests {
     @Test func cardButtons() {
         let model = makeModel()
         let second = model.cards[1]
-        let card = DecisionCard(model: model, card: second, isSelected: false, isReplying: false)
+        let card = DecisionCard(model: model, card: second, isSelected: false, isReplying: false, canDecide: true)
         card.select()
         #expect(model.selection.decisionId == second.id)
         card.reply()
@@ -28,7 +28,7 @@ struct ViewActionTests {
         #expect(model.selection == InboxSelection(area: .sessions, decisionId: second.id, sessionId: "s-21c9"))
         card.approve()
         let first = model.cards[0]
-        DecisionCard(model: model, card: first, isSelected: true, isReplying: false).deny()
+        DecisionCard(model: model, card: first, isSelected: true, isReplying: false, canDecide: true).deny()
         #expect(sent.all == [
             .decide(id: second.id, verdict: .allow, message: nil),
             .decide(id: first.id, verdict: .deny, message: nil),
@@ -38,8 +38,8 @@ struct ViewActionTests {
     @Test func menuBarRowButtons() {
         let model = makeModel()
         let cards = model.cards
-        MenuBarRow(model: model, card: cards[0]).approve()
-        MenuBarRow(model: model, card: cards[1]).deny()
+        MenuBarRow(model: model, card: cards[0], onOpen: {}).approve()
+        MenuBarRow(model: model, card: cards[1], onOpen: {}).deny()
         #expect(sent.all == [
             .decide(id: cards[0].id, verdict: .allow, message: nil),
             .decide(id: cards[1].id, verdict: .deny, message: nil),
@@ -55,8 +55,8 @@ struct ViewActionTests {
         #expect(model.selection.sessionId == model.sessionRows[0].id)
         SidebarItem(model: model, area: .decided, count: 0, isSelected: false).select()
         #expect(model.selection.area == .decided)
-        ProjectChoice(model: model, project: Fixtures.projects[0], isSelected: false).choose()
-        #expect(model.newSessionProjectPath == Fixtures.projects[0].path)
+        ProjectChoice(model: model, project: model.projectChoices[0], isSelected: false).choose()
+        #expect(model.newSessionProjectPath == model.projectChoices[0].id)
     }
 
     @Test func focusHelpersAreSafeOutsideAWindow() {
@@ -65,6 +65,33 @@ struct ViewActionTests {
         ReplyField(model: model).focus()
         NewSessionSheet(model: model).focusPrompt()
         RootView(model: model, terminalHost: nil).focusKeyboard()
+    }
+
+    /// Outside a window no field is focused, so each reports "not editing".
+    @Test func textFieldsReportFocus() {
+        let model = makeModel()
+        let session = model.sessionRows[0]
+        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+            model.setEditing(input, true)
+        }
+        SearchField(model: model).reportFocus()
+        ReplyField(model: model).reportFocus()
+        SessionDetail(model: model, session: session, host: nil).reportFocus()
+        NewSessionSheet(model: model).reportFocus()
+        #expect(!model.isEditingText)
+        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+            model.setEditing(input, true)
+        }
+        SearchField(model: model).endEditing()
+        ReplyField(model: model).endEditing()
+        SessionDetail(model: model, session: session, host: nil).endEditing()
+        NewSessionSheet(model: model).endEditing()
+        #expect(!model.isEditingText)
+    }
+
+    @Test func terminalErrorMessages() {
+        #expect(TerminalPane.message(for: .unsafeSessionName).contains("not safe"))
+        #expect(TerminalPane.message(for: .tmuxNotFound).contains("brew install tmux"))
     }
 
     @Test func rootHandlesKeyEvents() {
@@ -78,6 +105,7 @@ struct ViewActionTests {
 
     @Test func pillStyleHelpers() {
         #expect(PillStyle.pressedOpacity(true) < PillStyle.pressedOpacity(false))
+        #expect(PillStyle.enabledOpacity(false) < PillStyle.enabledOpacity(true))
     }
 
     @Test func statusChipStyles() {

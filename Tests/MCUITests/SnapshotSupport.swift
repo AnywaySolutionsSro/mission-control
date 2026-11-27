@@ -38,6 +38,8 @@ func assertAppearances(
         let root = view
             .environment(\.glassRendering, glass)
             .environment(\.terminalLauncher, .inert)
+            .environment(\.terminalSurface, .preview)
+            .environment(\.terminalSystem, .fake())
             .frame(width: size.width, height: size.height)
         let controller = NSHostingController(rootView: root)
         controller.view.appearance = NSAppearance(named: appearance)
@@ -57,12 +59,13 @@ func assertAppearances(
 
 /// A canvas-coloured backdrop for component snapshots.
 struct Canvas<Content: View>: View {
+    var alignment: Alignment = .center
     @ViewBuilder let content: Content
 
     var body: some View {
         content
             .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             .background(Palette.canvas)
     }
 }

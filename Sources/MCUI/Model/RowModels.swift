@@ -11,12 +11,20 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     public let toolLabel: String
     /// The command or path, every hidden scalar shown as a visible token.
     public let detail: RevealedText
+    /// The same, cut short for the menu bar.
+    public let inlineDetail: RevealedText
     /// True for shell commands, which get a `$` prompt in the well.
     public let showsPrompt: Bool
     public let projectName: String
     public let sessionName: String
     public let createdAt: Date
     let searchKey: String
+
+    /// One-click approval outside the inbox is only offered when the whole command
+    /// fits in the menu bar and nothing in it was hidden.
+    public var canApproveInline: Bool {
+        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters
+    }
 }
 
 /// The sanitized, session-independent part of a card, cached per record.
@@ -26,6 +34,7 @@ struct SanitizedDecision: Equatable {
     let summary: String
     let toolLabel: String
     let detail: RevealedText
+    let inlineDetail: RevealedText
 
     init(_ record: DecisionRecord) {
         self.record = record
@@ -35,12 +44,17 @@ struct SanitizedDecision: Equatable {
         summary = reason.isEmpty ? tool : tool + " · " + reason
         toolLabel = tool.uppercased()
         detail = CardText.reveal(record.detail, maxLength: AppModel.Limits.detail)
+        inlineDetail = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
     }
 }
 
 public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let id: String
+    /// Sanitized, for display only.
     public let name: String
+    /// Exactly as the host sent it: what the live view validates and attaches to,
+    /// so a name that sanitizing would change is refused rather than rewritten.
+    public let rawName: String
     public let projectName: String
     public let projectPath: String
     public let task: String
@@ -50,6 +64,7 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     init(_ session: SessionInfo) {
         id = session.id
         name = CardText.plain(session.name, maxLength: AppModel.Limits.name)
+        rawName = session.name
         projectName = CardText.projectName(session.projectPath)
         projectPath = session.projectPath
         task = session.task.map { CardText.plain($0, maxLength: AppModel.Limits.task) } ?? ""
@@ -97,6 +112,13 @@ public struct SidebarProject: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let isWaiting: Bool
+}
+
+/// A project in the New session panel, sanitized for display. `id` is the raw path sent to the host.
+public struct ProjectChoiceModel: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let path: String
 }
 
 public struct Toast: Identifiable, Equatable, Sendable {

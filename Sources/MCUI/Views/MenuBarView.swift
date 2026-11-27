@@ -20,6 +20,11 @@ public struct MenuBarView: View {
                     .font(Typography.title)
                     .foregroundStyle(model.waitingCount == 0 ? Palette.textPrimary : Palette.signal)
                 Spacer()
+                if !model.canDecide {
+                    Text("offline · decisions paused")
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textTertiary)
+                }
                 ConnectionDot(state: model.connection)
             }
             if model.pendingCards.isEmpty {
@@ -27,9 +32,9 @@ public struct MenuBarView: View {
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             } else {
-                VStack(spacing: Metrics.sm) {
+                VStack(spacing: Metrics.md) {
                     ForEach(model.pendingCards.prefix(Self.maxRows)) { card in
-                        MenuBarRow(model: model, card: card)
+                        MenuBarRow(model: model, card: card, onOpen: onOpen)
                     }
                 }
             }
@@ -52,41 +57,75 @@ public struct MenuBarView: View {
     }
 }
 
-/// A one-line pending decision with compact approve and deny buttons.
+/// A pending decision with its command, deny, and approve when the whole command
+/// is visible. A command that is cut or had hidden characters must be opened in
+/// the window first, so nothing is approved unseen.
 struct MenuBarRow: View {
     let model: AppModel
     let card: DecisionCardModel
+    let onOpen: @MainActor () -> Void
 
     var body: some View {
-        HStack(spacing: Metrics.sm) {
+        HStack(alignment: .top, spacing: Metrics.sm) {
             Capsule()
                 .fill(Palette.signal)
-                .frame(width: Metrics.accentWidth, height: 30)
-            VStack(alignment: .leading, spacing: 1) {
+                .frame(width: Metrics.accentWidth)
+                .frame(maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: card.headline)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                Text(verbatim: card.inlineDetail.text)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if card.inlineDetail.hadHiddenCharacters {
+                    Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                }
                 AgeText(model: model, since: card.createdAt, prefix: card.projectName + " · ")
                     .font(Typography.small)
-                    .foregroundStyle(Palette.textSecondary)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
             }
-            .lineLimit(1)
             Spacer(minLength: Metrics.xs)
+            buttons
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: Metrics.xs + 2) {
             Button(action: deny) { Image(systemName: "xmark") }
                 .buttonStyle(PillStyle(kind: .outline))
                 .help("Deny")
-            Button(action: approve) { Image(systemName: "checkmark") }
-                .buttonStyle(PillStyle(kind: .primary))
-                .help("Approve")
+                .disabled(!model.canDecide)
+            if card.canApproveInline {
+                Button(action: approve) { Image(systemName: "checkmark") }
+                    .buttonStyle(PillStyle(kind: .primary))
+                    .help("Approve")
+                    .disabled(!model.canDecide)
+            } else {
+                Button(action: open) { Text("Open") }
+                    .buttonStyle(PillStyle(kind: .primary))
+                    .help("Review the full command in Mission Control")
+            }
         }
     }
 
     func approve() {
+        guard card.canApproveInline else { return }
         model.decide(id: card.id, verdict: .allow)
     }
 
     func deny() {
         model.decide(id: card.id, verdict: .deny)
+    }
+
+    func open() {
+        model.show(.inbox)
+        model.select(decision: card.id)
+        onOpen()
     }
 }
 

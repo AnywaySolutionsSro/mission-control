@@ -16,61 +16,85 @@ final class LaunchRecorder {
 
 @MainActor
 struct TerminalPaneTests {
+    static let system = TerminalSystem.fake(variables: ["PATH": "/usr/bin"], executables: ["/opt/homebrew/bin/tmux"])
+
     @Test func remoteAttachUsesSshWithAnExactQuotedTarget() throws {
         let host = try #require(HostAddress("me@studio.local"))
-        let command = TerminalCommand.attach(sessionName: "atelier-7f3a", host: host)
-        #expect(command == TerminalCommand(
-            executable: "/usr/bin/ssh",
-            arguments: ["-t", "--", "me@studio.local", "tmux -L mission-control attach -t '=atelier-7f3a'"]
-        ))
+        let command = try TerminalCommand.attach(sessionName: "atelier-7f3a", host: host, system: Self.system).get()
+        #expect(command.executable == "/usr/bin/ssh")
+        #expect(command.arguments == [
+            "-t", "--", "me@studio.local",
+            "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH tmux -L mission-control attach -t '=atelier-7f3a'",
+        ])
     }
 
-    @Test func localAttachRunsTmuxDirectly() {
-        let command = TerminalCommand.attach(sessionName: "atelier-7f3a", host: nil)
-        #expect(command == TerminalCommand(
-            executable: "/usr/bin/env",
-            arguments: ["tmux", "-L", "mission-control", "attach", "-t", "=atelier-7f3a"]
-        ))
+    @Test func localAttachRunsTmuxDirectly() throws {
+        let command = try TerminalCommand.attach(sessionName: "atelier-7f3a", host: nil, system: Self.system).get()
+        #expect(command.executable == "/opt/homebrew/bin/tmux")
+        #expect(command.arguments == ["-L", "mission-control", "attach", "-t", "=atelier-7f3a"])
     }
 
     nonisolated static let unsafeNames = [
-        "", "Atelier", "a b", "a;rm -rf ~", "a'b", "$(id)", "a:1", "a.b", "a\nb", "über",
+        "", "Atelier", "a b", "a;rm -rf ~", "a'b", "$(id)", "a:1", "a.b", "a\nb", "über", "prod\u{200B}",
         String(repeating: "a", count: 65),
     ]
 
     @Test(arguments: unsafeNames)
     func unsafeNamesAreRefused(name: String) {
-        #expect(TerminalCommand.attach(sessionName: name, host: HostAddress("studio")) == nil)
-        #expect(TerminalCommand.attach(sessionName: name, host: nil) == nil)
+        #expect(TerminalCommand.attach(sessionName: name, host: HostAddress("studio"), system: Self.system) == .failure(.unsafeSessionName))
+        #expect(TerminalCommand.attach(sessionName: name, host: nil, system: Self.system) == .failure(.unsafeSessionName))
     }
 
     @Test func longestValidName() {
-        #expect(TerminalCommand.attach(sessionName: String(repeating: "a", count: 64), host: nil) != nil)
+        let name = String(repeating: "a", count: 64)
+        #expect((try? TerminalCommand.attach(sessionName: name, host: nil, system: Self.system).get()) != nil)
     }
 
-    @Test func hostViewStartsTheCommandThroughTheLauncher() {
+    @Test func hostViewStartsTheCommandThroughTheLauncherWithTheTheme() {
         let recorder = LaunchRecorder()
-        let command = TerminalCommand.attach(sessionName: "docs-site-9b10", host: nil)!
-        let host = TerminalHostView(command: command, launcher: recorder.launcher)
+        let command = try! TerminalCommand.attach(sessionName: "docs-site-9b10", host: nil, system: Self.system).get()
+        let theme = TerminalTheme.forScheme(.light)
+        let host = TerminalHostView(command: command, launcher: recorder.launcher, theme: theme)
         let view = host.makeTerminal()
         #expect(recorder.commands == [command])
+        #expect(view.nativeBackgroundColor == theme.background)
+        #expect(view.nativeForegroundColor == theme.foreground)
         TerminalHostView.dismantleNSView(view, coordinator: ())
+    }
+
+    @Test func themesDifferPerScheme() {
+        #expect(TerminalTheme.forScheme(.dark) != TerminalTheme.forScheme(.light))
     }
 
     @Test func paneStartsTheTerminalWhenRendered() {
         let recorder = LaunchRecorder()
         let pane = TerminalPane(sessionName: "docs-site-9b10", host: HostAddress("studio"))
             .environment(\.terminalLauncher, recorder.launcher)
+            .environment(\.terminalSystem, Self.system)
             .frame(width: 400, height: 200)
         let controller = NSHostingController(rootView: pane)
         controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 200)
         controller.view.layoutSubtreeIfNeeded()
         #expect(recorder.commands.first?.executable == "/usr/bin/ssh")
+        #expect(recorder.commands.first?.environment.first?.hasPrefix("PATH=") == true)
     }
 
-    @Test func liveLauncherStartsAProcess() {
+    @Test func paneShowsMissingTmux() {
+        let recorder = LaunchRecorder()
+        let pane = TerminalPane(sessionName: "docs-site-9b10", host: nil)
+            .environment(\.terminalLauncher, recorder.launcher)
+            .environment(\.terminalSystem, .fake(executables: []))
+            .frame(width: 400, height: 200)
+        let controller = NSHostingController(rootView: pane)
+        controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 200)
+        controller.view.layoutSubtreeIfNeeded()
+        #expect(recorder.commands.isEmpty)
+    }
+
+    @Test func liveLauncherStartsAProcessWithTheEnvironment() {
         let view = LocalProcessTerminalView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
-        TerminalLauncher.live.start(view, TerminalCommand(executable: "/usr/bin/true", arguments: []))
+        let command = TerminalCommand(executable: "/usr/bin/true", arguments: [], environment: ["PATH=/usr/bin"])
+        TerminalLauncher.live.start(view, command)
         #expect(view.process.running)
         view.terminate()
     }

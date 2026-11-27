@@ -5,22 +5,29 @@ import MCProtocol
 extension AppModel {
     // MARK: Deciding
 
+    /// The card the decision keys act on, or nil while offline or settling.
+    private var decidableCard: DecisionCardModel? {
+        guard selection.area == .inbox, canDecide, !isSettling else { return nil }
+        return selectedCard
+    }
+
     public func approveSelected() {
-        guard selection.area == .inbox, let card = selectedCard else { return }
+        guard let card = decidableCard else { return }
         decide(id: card.id, verdict: .allow)
     }
 
     public func denySelected(message: String?) {
-        guard selection.area == .inbox, let card = selectedCard else { return }
+        guard let card = decidableCard else { return }
         decide(id: card.id, verdict: .deny, message: message)
     }
 
     /// Sends the verdict and removes the card at once. `decisionResolved` reconciles.
+    /// Refused while offline, and at most one verdict is ever sent per decision.
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
-        guard let record = pending.first(where: { $0.id == id }) else { return }
+        guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         selection.decisionId = id
-        isReplying = false
+        endReply()
         replyDraft = ""
         removeOptimistically(record, verdict: verdict)
         onSend(.decide(id: id, verdict: verdict, message: trimmed.isEmpty ? nil : trimmed))
@@ -29,13 +36,29 @@ extension AppModel {
     // MARK: Reply
 
     public func beginReply() {
-        guard selection.area == .inbox, let card = selectedCard else { return }
+        guard let card = decidableCard else { return }
         selection.decisionId = card.id
         isReplying = true
     }
 
     public func cancelReply() {
+        endReply()
+    }
+
+    private func endReply() {
         isReplying = false
+        editingFields.remove(.reply)
+    }
+
+    // MARK: Text fields
+
+    /// Called by each text field as it gains or loses focus.
+    public func setEditing(_ input: TextInput, _ isEditing: Bool) {
+        if isEditing {
+            editingFields.insert(input)
+        } else {
+            editingFields.remove(input)
+        }
     }
 
     /// Replying denies the request and tells Claude what to do instead.
@@ -52,6 +75,7 @@ extension AppModel {
 
     public func select(decision id: UUID) {
         selection.decisionId = id
+        settleUntil = nil
     }
 
     public func select(session id: String) {
@@ -60,6 +84,7 @@ extension AppModel {
 
     /// Moves through cards (inbox) or sessions (sessions area), wrapping at both ends.
     public func moveSelection(by offset: Int) {
+        settleUntil = nil
         switch selection.area {
         case .inbox:
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
@@ -128,14 +153,19 @@ extension AppModel {
     }
 
     public func cancelNewSession() {
-        isComposingSession = false
+        endComposing()
     }
 
     public func submitNewSession() {
         guard let path = newSessionProjectPath else { return }
         startSession(projectPath: path, prompt: newSessionPrompt)
         newSessionPrompt = ""
+        endComposing()
+    }
+
+    private func endComposing() {
         isComposingSession = false
+        editingFields.remove(.newSessionPrompt)
     }
 
     // MARK: Keyboard
@@ -150,7 +180,7 @@ extension AppModel {
         if intent == .cancel {
             return cancel()
         }
-        guard !isComposingSession, !isReplying else { return false }
+        guard !isComposingSession, !isReplying, !isEditingText else { return false }
         switch intent {
         case .moveNext: moveSelection(by: 1)
         case .movePrevious: moveSelection(by: -1)
@@ -167,6 +197,9 @@ extension AppModel {
             return selection.sessionId != nil
         }
         guard selection.area == .inbox, let card = selectedCard else { return false }
+        if intent != .openLiveView, decidableCard == nil {
+            return false
+        }
         switch intent {
         case .approve: approveSelected()
         case .deny: denySelected(message: nil)
@@ -178,15 +211,21 @@ extension AppModel {
         return true
     }
 
+    /// Escape: close the composer, else the reply, else clear the search. If a text
+    /// field had focus, focus also returns to the window so the keys work again.
     private func cancel() -> Bool {
+        let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
         } else if isReplying {
             cancelReply()
         } else if !query.isEmpty {
             query = ""
-        } else {
+        } else if !wasEditing {
             return false
+        }
+        if wasEditing {
+            blurToken += 1
         }
         return true
     }

@@ -49,6 +49,7 @@ struct ViewSnapshotTests {
         let root = RootView(model: model, terminalHost: Self.studio)
             .environment(\.glassRendering, .liquid)
             .environment(\.terminalLauncher, .inert)
+            .environment(\.terminalSystem, .fake())
         let controller = NSHostingController(rootView: root)
         controller.view.frame = CGRect(origin: .zero, size: SnapshotSize.window)
         controller.view.layoutSubtreeIfNeeded()
@@ -126,7 +127,7 @@ struct ViewSnapshotTests {
         model.replyDraft = "Push to a feature branch and open a PR instead"
         let card = model.cards[0]
         let view = Canvas {
-            DecisionCard(model: model, card: card, isSelected: true, isReplying: true)
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: true, canDecide: true)
         }
         assertAppearances(of: view, size: SnapshotSize.card, named: "card-replying")
     }
@@ -135,16 +136,30 @@ struct ViewSnapshotTests {
         let model = Models.hostile()
         let card = model.cards[1]
         let view = Canvas {
-            DecisionCard(model: model, card: card, isSelected: false, isReplying: false)
+            DecisionCard(model: model, card: card, isSelected: false, isReplying: false, canDecide: true)
         }
         assertAppearances(of: view, size: CGSize(width: 860, height: 420), named: "card-hostile")
     }
 
     @Test func menuBar() {
         let model = Models.typical()
-        assertAppearances(of: Canvas { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar")
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar")
         let empty = Models.empty()
-        assertAppearances(of: Canvas { MenuBarView(model: empty, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-empty")
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: empty, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-empty")
+    }
+
+    @Test func menuBarHostileAndOffline() {
+        let model = Models.hostile()
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-hostile")
+    }
+
+    @Test func decisionCardOffline() {
+        let model = Models.typical(connection: .reconnecting(attempt: 2))
+        let view = Canvas {
+            DecisionCard(model: model, card: model.cards[0], isSelected: true, isReplying: false, canDecide: model.canDecide)
+        }
+        assertAppearances(of: view, size: SnapshotSize.card, named: "card-offline")
     }
 
     @Test func statusChips() {

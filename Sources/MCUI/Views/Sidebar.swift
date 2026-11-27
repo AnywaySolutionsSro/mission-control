@@ -92,7 +92,6 @@ struct SidebarItem: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(KeyEquivalent(Character(String(area.rawValue))), modifiers: .command)
     }
 
     @ViewBuilder private var badge: some View {

@@ -31,6 +31,9 @@ public enum Palette {
     public static let positive = dynamic(light: 0x1F9D55, dark: 0x3DDC84)
     public static let neutralSoft = dynamic(light: 0x000000, lightAlpha: 0.05, dark: 0xFFFFFF, darkAlpha: 0.07)
 
+    // The live terminal's surface (matches `TerminalTheme`).
+    public static let terminal = dynamic(light: 0xFBFBFC, dark: 0x08090B)
+
     // Primary action: a light pill on dark, a dark pill on light.
     public static let primaryFill = dynamic(light: 0x15171C, dark: 0xF1F2F4)
     public static let primaryText = dynamic(light: 0xFFFFFF, dark: 0x0B0C0F)

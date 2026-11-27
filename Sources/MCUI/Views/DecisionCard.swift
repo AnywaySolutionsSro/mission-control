@@ -10,6 +10,7 @@ struct DecisionCard: View {
     let card: DecisionCardModel
     let isSelected: Bool
     let isReplying: Bool
+    let canDecide: Bool
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -72,12 +73,18 @@ struct DecisionCard: View {
 
     private var actions: some View {
         HStack(spacing: Metrics.sm + 2) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
-                .buttonStyle(PillStyle(kind: .primary))
-            Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
-                .buttonStyle(PillStyle(kind: .outline))
-            Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
-                .buttonStyle(PillStyle(kind: .quiet))
+            Group {
+                Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+                    .buttonStyle(PillStyle(kind: .primary))
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
+                    .buttonStyle(PillStyle(kind: .outline))
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                    .buttonStyle(PillStyle(kind: .quiet))
+            }
+            .disabled(!canDecide)
+            if !canDecide {
+                Chip(text: "offline · decisions paused", tone: .neutral, symbol: "wifi.slash")
+            }
             Spacer(minLength: Metrics.sm)
             Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
@@ -159,6 +166,8 @@ struct ReplyField: View {
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .focused($focused)
+                .onChange(of: focused, reportFocus)
+                .onDisappear(perform: endEditing)
                 .onSubmit(model.submitReply)
             KeyCap(label: "↩")
             Text("send").font(Typography.small).foregroundStyle(Palette.textTertiary)
@@ -177,5 +186,13 @@ struct ReplyField: View {
 
     func focus() {
         focused = true
+    }
+
+    func reportFocus() {
+        model.setEditing(.reply, focused)
+    }
+
+    func endEditing() {
+        model.setEditing(.reply, false)
     }
 }

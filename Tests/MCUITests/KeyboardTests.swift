@@ -63,6 +63,7 @@ struct KeyboardTests {
         let sent = sent
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.onSend = { sent.record($0) }
+        model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
         return model
     }
