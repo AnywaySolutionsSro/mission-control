@@ -31,8 +31,8 @@ check "v1.01.00" "MC_VERSION=1.01.00${nl}MC_BUILD=10100" "$(run version v1.01.00
 check "v1.00.01" "MC_VERSION=1.00.01${nl}MC_BUILD=10001" "$(run version v1.00.01)"
 check "v12.34.56" "MC_VERSION=12.34.56${nl}MC_BUILD=123456" "$(run version v12.34.56)"
 check "v1.08.09 (not octal)" "MC_VERSION=1.08.09${nl}MC_BUILD=10809" "$(run version v1.08.09)"
-check "v0.99.99" "MC_VERSION=0.99.99${nl}MC_BUILD=9999" "$(run version v0.99.99)"
-for bad in v1.0.0 1.00.00 v1.00.000 v01.00.00 v1.00 v1.00.00-rc1 'v1.00.00;x' "v1.00.00${nl}v2.00.00" '' v12345.00.00; do
+check "v9999.99.99" "MC_VERSION=9999.99.99${nl}MC_BUILD=99999999" "$(run version v9999.99.99)"
+for bad in v1.0.0 1.00.00 v1.00.000 v01.00.00 v1.00 v1.00.00-rc1 'v1.00.00;x' "v1.00.00${nl}v2.00.00" '' v12345.00.00 v0.99.99 v0.00.00; do
     check "version rejects [${bad//$nl/\\n}]" "ERROR" "$(run version "$bad")"
 done
 
@@ -43,6 +43,8 @@ check "latest-tag ignores other names" "v1.00.01" \
     "$(printf 'v1.0.0\nv9.9\nv1.00.01\nnightly\nv2.00.00-rc1\n' | run latest-tag)"
 check "latest-tag with no release tag" "" "$(printf 'v1.0.0\n' | run latest-tag)"
 check "latest-tag with no input" "" "$(run latest-tag </dev/null)"
+check "latest-tag ignores MAJOR 0" "" "$(printf 'v0.99.99\n' | run latest-tag)"
+check "major/x after v9999.00.00 overflows" "ERROR" "$(run next-version v9999.00.00 major/x)"
 
 # next-version <latest> <branch>
 check "features/x after v1.00.00" "v1.01.00" "$(run next-version v1.00.00 features/x)"

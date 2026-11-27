@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Turns a Developer ID signed build/Mission Control.app into a release: notarise, staple,
-# zip, Sparkle-sign, write appcast.xml and SHA256SUMS, and publish them as a GitHub Release.
-# The release workflow (.github/workflows/release.yml) runs exactly these commands, and
-# you can run them on your own Mac too. See docs/RELEASING.md.
+# Turns a Developer ID signed build/Mission Control.app (scripts/sign-app.sh) into a
+# release: notarise, staple, zip, Sparkle-sign, write appcast.xml and SHA256SUMS, and
+# publish them as a GitHub Release. The release workflow (.github/workflows/release.yml)
+# runs exactly these commands, and you can run them on your own Mac too. Pure shell plus
+# Apple tools, curl, openssl and gh: it never builds or runs project code.
+# See docs/RELEASING.md.
 #
 #   scripts/release.sh version <tag>                 prints MC_VERSION=… and MC_BUILD=… for a tag
 #   scripts/release.sh latest-tag                    prints the highest release tag among the
@@ -11,7 +13,11 @@
 #                                                    prints the tag a merge of <branch> into main
 #                                                    releases, or nothing (no release)
 #   scripts/release.sh package                       notarise, staple, zip, sign, appcast into build/release/
-#   scripts/release.sh publish <tag>                 uploads build/release/ as the GitHub Release <tag>
+#   scripts/release.sh verify                        re-checks build/release/ (checksums, length, URL,
+#                                                    Ed25519 signature against MC_SPARKLE_PUBLIC_KEY)
+#   scripts/release.sh publish <tag>                 uploads build/release/ as the GitHub Release <tag>;
+#                                                    resumes a draft, and is a no-op for an identical
+#                                                    published release
 #
 # Versions: tags are vMAJOR.MINOR.PATCH with two-digit MINOR and PATCH (v1.00.00).
 #   MC_VERSION = the tag without "v" (CFBundleShortVersionString, sparkle:shortVersionString)
@@ -19,13 +25,16 @@
 # Branch merged into main -> bump: features/* MINOR, hotfix/* and bug/* PATCH, major/* MAJOR,
 # anything else no release. With no release tag yet, the first release is v1.00.00.
 #
-# Secrets come only from the environment or the Keychain, never from arguments:
-#   MC_NOTARY_PROFILE      notarytool Keychain profile (xcrun notarytool store-credentials)
-#   MC_NOTARY_KEYCHAIN     optional keychain file holding that profile (CI: the temp keychain)
+# Secrets come only from the environment, files or the Keychain, never from arguments.
+# Notarisation uses an App Store Connect API key, or a Keychain profile on your own Mac:
+#   MC_NOTARY_KEY_PATH     the .p8 key file (mode 0600), with MC_NOTARY_KEY_ID and MC_NOTARY_ISSUER
+#   MC_NOTARY_PROFILE      or a notarytool Keychain profile (xcrun notarytool store-credentials)
 #   SPARKLE_PRIVATE_ED_KEY optional; without it sign_update reads the key from your login Keychain
 # Other inputs:
 #   MC_VERSION, MC_BUILD   must match the bundle's Info.plist (set them for build-app.sh too)
-#   MC_SPARKLE_PUBLIC_KEY  optional; if set, must equal the bundle's SUPublicEDKey
+#   MC_SPARKLE_PUBLIC_KEY  optional for package (if set, must equal the bundle's SUPublicEDKey);
+#                          required for verify
+#   MC_OPENSSL             OpenSSL 3 or newer for the Ed25519 check (default: openssl in PATH)
 #   APPLE_TEAM_ID          optional; if set, must equal the bundle's signing team
 #   SPARKLE_BIN            optional directory with sign_update; otherwise the pinned Sparkle
 #                          release is downloaded and its SHA-256 checked
@@ -47,8 +56,8 @@ readonly REPO="${MC_RELEASE_REPO:-AnywaySolutionsSro/mission-control}"
 readonly SPARKLE_VERSION="2.10.1"
 readonly SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 readonly SPARKLE_URL="https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
-# MAJOR has no leading zero and at most 4 digits; MINOR and PATCH are exactly 2 digits.
-readonly VERSION_RE='^(0|[1-9][0-9]{0,3})\.[0-9]{2}\.[0-9]{2}$'
+# MAJOR is 1-9999 with no leading zero; MINOR and PATCH are exactly 2 digits.
+readonly VERSION_RE='^[1-9][0-9]{0,3}\.[0-9]{2}\.[0-9]{2}$'
 readonly FIRST_TAG="v1.00.00"
 readonly MAX_MAJOR=9999
 readonly MAX_PART=99
@@ -59,6 +68,10 @@ readonly REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 # Ed25519: a 32-byte public key and a 64-byte signature, base64.
 readonly PUBLIC_KEY_RE='^[A-Za-z0-9+/]{43}=$'
 readonly SIGNATURE_RE='^[A-Za-z0-9+/]{86}==$'
+readonly KEY_ID_RE='^[A-Z0-9]{8,12}$'
+readonly ISSUER_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+# DER SubjectPublicKeyInfo header of an Ed25519 public key (RFC 8410), as printf octal escapes.
+readonly ED25519_SPKI_PREFIX='\060\052\060\005\006\003\053\145\160\003\041\000'
 
 # Read the Sparkle private key once and drop it from the environment, so no child
 # process (notarytool, ditto, curl, gh) ever inherits it.
@@ -168,13 +181,33 @@ check_inputs() {
         [[ "${GITHUB_ACTIONS:-}" != "true" ]] || fail "MC_DRY_RUN=1 is not allowed on CI"
         log "DRY RUN: no notarisation, no stapling, no Developer ID checks; never publish this"
     else
-        [[ -n "${MC_NOTARY_PROFILE:-}" ]] || fail "MC_NOTARY_PROFILE is unset"
+        check_notary_inputs
     fi
-    [[ -d "$APP" ]] || fail "$APP not found, run scripts/build-app.sh first"
+    [[ -d "$APP" ]] || fail "$APP not found, run scripts/build-app.sh and scripts/sign-app.sh first"
+}
+
+check_notary_inputs() {
+    if [[ -n "${MC_NOTARY_KEY_PATH:-}" ]]; then
+        [[ -f "$MC_NOTARY_KEY_PATH" && ! -L "$MC_NOTARY_KEY_PATH" ]] || fail "MC_NOTARY_KEY_PATH is not a file"
+        [[ "$(stat -f '%Lp' "$MC_NOTARY_KEY_PATH")" == "600" ]] || fail "MC_NOTARY_KEY_PATH must have mode 0600"
+        [[ "${MC_NOTARY_KEY_ID:-}" =~ $KEY_ID_RE ]] || fail "MC_NOTARY_KEY_ID is unset or malformed"
+        [[ "${MC_NOTARY_ISSUER:-}" =~ $ISSUER_RE ]] || fail "MC_NOTARY_ISSUER is unset or not a UUID"
+    elif [[ -z "${MC_NOTARY_PROFILE:-}" ]]; then
+        fail "set MC_NOTARY_KEY_PATH, MC_NOTARY_KEY_ID and MC_NOTARY_ISSUER, or MC_NOTARY_PROFILE"
+    fi
+}
+
+# One notarytool argument per line.
+notary_args() {
+    if [[ -n "${MC_NOTARY_KEY_PATH:-}" ]]; then
+        printf '%s\n' --key "$MC_NOTARY_KEY_PATH" --key-id "$MC_NOTARY_KEY_ID" --issuer "$MC_NOTARY_ISSUER"
+    else
+        printf '%s\n' --keychain-profile "$MC_NOTARY_PROFILE"
+    fi
 }
 
 check_bundle_plist() {
-    local key expected actual
+    local pair key expected actual
     for pair in "CFBundleIdentifier=$BUNDLE_ID" "CFBundleShortVersionString=$MC_VERSION" \
         "CFBundleVersion=$MC_BUILD" "LSMinimumSystemVersion=$MIN_SYSTEM_VERSION" \
         "SUFeedURL=https://github.com/$REPO/releases/latest/download/appcast.xml"; do
@@ -207,8 +240,8 @@ check_code_signature() {
 }
 
 notarise() {
-    local args=(--keychain-profile "$MC_NOTARY_PROFILE")
-    if [[ -n "${MC_NOTARY_KEYCHAIN:-}" ]]; then args+=(--keychain "$MC_NOTARY_KEYCHAIN"); fi
+    local args=() arg
+    while IFS= read -r arg; do args+=("$arg"); done < <(notary_args)
     local upload="$work/notarize.zip" result status submission
     ditto -c -k --keepParent "$APP" "$upload"
     log "submitting to the Apple notary service and waiting"
@@ -255,23 +288,24 @@ sparkle_sign() {
     printf '%s' "$signature"
 }
 
-# Checks the signature against the public key embedded in the app, independently of
-# sign_update: an update signed with any other key would be refused by every install.
+# Checks an Ed25519 signature with OpenSSL, independently of sign_update: an update signed
+# with any key other than the app's SUPublicEDKey would be refused by every install.
 verify_signature() {
-    local public_key="$1" signature="$2" archive="$3"
-    xcrun swift - "$public_key" "$signature" "$archive" <<'SWIFT' || fail "the update signature does not match the app's SUPublicEDKey"
-import CryptoKit
-import Foundation
-
-let arguments = CommandLine.arguments
-guard arguments.count == 4,
-      let keyData = Data(base64Encoded: arguments[1]),
-      let signature = Data(base64Encoded: arguments[2]),
-      let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData),
-      let archive = FileManager.default.contents(atPath: arguments[3])
-else { exit(2) }
-exit(key.isValidSignature(signature, for: archive) ? 0 : 1)
-SWIFT
+    local public_key="$1" signature="$2" archive="$3" openssl="${MC_OPENSSL:-openssl}" dir
+    [[ "$public_key" =~ $PUBLIC_KEY_RE ]] || fail "the public key is not an Ed25519 key"
+    [[ "$signature" =~ $SIGNATURE_RE ]] || fail "the signature is not an Ed25519 signature"
+    [[ "$("$openssl" version 2>/dev/null)" =~ ^OpenSSL\ ([3-9]|[1-9][0-9])\. ]] \
+        || fail "the Ed25519 check needs OpenSSL 3 or newer (set MC_OPENSSL)"
+    dir="$(mktemp -d "$work/ed25519.XXXXXX")"
+    # shellcheck disable=SC2059 # the prefix is a fixed string of octal escapes
+    printf "$ED25519_SPKI_PREFIX" >"$dir/public.der"
+    printf '%s' "$public_key" | "$openssl" base64 -d -A >>"$dir/public.der"
+    printf '%s' "$signature" | "$openssl" base64 -d -A >"$dir/signature"
+    [[ "$(wc -c <"$dir/public.der" | tr -d ' ')" == 44 && "$(wc -c <"$dir/signature" | tr -d ' ')" == 64 ]] \
+        || fail "the public key or signature has the wrong length"
+    "$openssl" pkeyutl -verify -pubin -keyform DER -inkey "$dir/public.der" -rawin \
+        -in "$archive" -sigfile "$dir/signature" >/dev/null \
+        || fail "the update signature does not match the app's SUPublicEDKey"
 }
 
 # Every value below is validated against a strict pattern first, so none needs escaping.
@@ -323,11 +357,66 @@ cmd_package() {
     bin="$(sparkle_bin)"
     signature="$(sparkle_sign "$bin" "$archive")"
     verify_signature "$(plist_value SUPublicEDKey)" "$signature" "$archive"
-    length="$(stat -f '%z' "$archive")"
+    length="$(wc -c <"$archive" | tr -d ' ')"
     write_appcast "$archive_name" "$length" "$signature"
     (cd "$OUT_DIR" && shasum -a 256 "$archive_name" appcast.xml >SHA256SUMS)
     if is_dry_run; then : >"$DRY_RUN_MARKER"; fi
     log "packaged $OUT_DIR: $archive_name ($length bytes), appcast.xml, SHA256SUMS"
+}
+
+# Re-checks a packaged build/release/ on any machine (the publish job runs it on Linux).
+cmd_verify() {
+    [[ $# -eq 0 ]] || fail "usage: release.sh verify"
+    [[ "$REPO" =~ $REPO_RE ]] || fail "MC_RELEASE_REPO '$REPO' is not owner/name"
+    [[ "${MC_SPARKLE_PUBLIC_KEY:-}" =~ $PUBLIC_KEY_RE ]] || fail "MC_SPARKLE_PUBLIC_KEY is unset or not an Ed25519 key"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/mc-release.XXXXXX")"
+    local archive archive_name version signature length
+    archive="$(release_archive)"
+    archive_name="${archive##*/}"
+    version="$(archive_version "$archive_name")"
+    (cd "$OUT_DIR" && shasum -a 256 -c SHA256SUMS >/dev/null) || fail "SHA256SUMS does not match"
+    signature="$(appcast_attribute 'sparkle:edSignature')"
+    length="$(appcast_attribute 'length')"
+    [[ "$length" == "$(wc -c <"$archive" | tr -d ' ')" ]] || fail "appcast length does not match $archive_name"
+    grep -qF "url=\"https://github.com/$REPO/releases/download/v$version/$archive_name\"" "$OUT_DIR/appcast.xml" \
+        || fail "appcast enclosure URL is not for $archive_name"
+    grep -qF "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" "$OUT_DIR/appcast.xml" \
+        || fail "appcast.xml is not for $version"
+    verify_signature "$MC_SPARKLE_PUBLIC_KEY" "$signature" "$archive"
+    log "verified $OUT_DIR: checksums, length, URL and Ed25519 signature"
+}
+
+# The single MissionControl-<version>.zip in build/release/.
+release_archive() {
+    local found=() file
+    for file in "$OUT_DIR"/MissionControl-*.zip; do
+        if [[ -f "$file" ]]; then found+=("$file"); fi
+    done
+    [[ ${#found[@]} -eq 1 ]] || fail "expected exactly one MissionControl-*.zip in $OUT_DIR"
+    [[ "$(archive_version "${found[0]##*/}")" =~ $VERSION_RE ]] || fail "unexpected archive name ${found[0]##*/}"
+    printf '%s' "${found[0]}"
+}
+
+archive_version() {
+    local name="${1#MissionControl-}"
+    printf '%s' "${name%.zip}"
+}
+
+# The value of an attribute that appears exactly once in appcast.xml.
+appcast_attribute() {
+    local values
+    values="$(grep -oE " $1=\"[^\"]*\"" "$OUT_DIR/appcast.xml" | sed -E 's/^[^"]*"//; s/"$//')"
+    [[ -n "$values" && "$values" != *$'\n'* ]] || fail "appcast.xml has no single $1"
+    printf '%s' "$values"
+}
+
+# Succeeds when <tag> is at least the highest published release, so it may become "latest".
+is_highest_release() {
+    local tag="$1" highest
+    highest="$(gh release list --repo "$REPO" --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName' \
+        | cmd_latest_tag)"
+    [[ -n "$highest" ]] || return 0
+    (($(build_number "${tag#v}") >= $(build_number "${highest#v}")))
 }
 
 cmd_publish() {
@@ -337,26 +426,54 @@ cmd_publish() {
     ! is_dry_run || fail "MC_DRY_RUN=1, refusing to publish"
     [[ ! -e "$DRY_RUN_MARKER" ]] || fail "$OUT_DIR was packaged as a dry run, refusing to publish"
     [[ "$REPO" =~ $REPO_RE ]] || fail "MC_RELEASE_REPO '$REPO' is not owner/name"
-    local archive="$OUT_DIR/MissionControl-$version.zip"
+    local archive="$OUT_DIR/MissionControl-$version.zip" file
     for file in "$archive" "$OUT_DIR/appcast.xml" "$OUT_DIR/SHA256SUMS"; do
         [[ -f "$file" ]] || fail "$file not found, run release.sh package first"
     done
     grep -qF "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" "$OUT_DIR/appcast.xml" \
         || fail "appcast.xml is not for $version"
     (cd "$OUT_DIR" && shasum -a 256 -c SHA256SUMS) || fail "SHA256SUMS does not match"
+    publish_assets "$tag" "$version" "$archive" "$OUT_DIR/appcast.xml" "$OUT_DIR/SHA256SUMS"
+}
 
-    # Draft first, then publish: releases/latest (and so every installed app) only ever
-    # sees a release whose assets are all uploaded.
-    gh release create "$tag" --repo "$REPO" --verify-tag --draft \
-        --title "Mission Control $version" \
-        --notes "Mission Control $version. Install: download MissionControl-$version.zip, unzip, move Mission Control to /Applications and open it. Installed copies update themselves." \
-        "$archive" "$OUT_DIR/appcast.xml" "$OUT_DIR/SHA256SUMS"
-    gh release edit "$tag" --repo "$REPO" --draft=false --latest
-    log "published $tag to $REPO"
+# Creates the draft, or resumes an existing draft, then publishes it. An already published
+# release with the same SHA256SUMS is left alone, so a re-run is harmless.
+publish_assets() {
+    local tag="$1" version="$2" state published
+    shift 2
+    state="$(gh release view "$tag" --repo "$REPO" --json isDraft --jq '.isDraft' 2>/dev/null || printf 'missing')"
+    case "$state" in
+    missing)
+        # Draft first, then publish: releases/latest (and so every installed app) only ever
+        # sees a release whose assets are all uploaded.
+        gh release create "$tag" --repo "$REPO" --verify-tag --draft \
+            --title "Mission Control $version" \
+            --notes "Mission Control $version. Install: download MissionControl-$version.zip, unzip, move Mission Control to /Applications and open it. Installed copies update themselves." \
+            "$@"
+        ;;
+    true)
+        log "resuming the existing draft release $tag"
+        gh release upload "$tag" --repo "$REPO" --clobber "$@"
+        ;;
+    false)
+        published="$(gh release download "$tag" --repo "$REPO" --pattern SHA256SUMS --output - 2>/dev/null || true)"
+        [[ "$published" == "$(cat "$OUT_DIR/SHA256SUMS")" ]] \
+            || fail "$tag is already published with different files; release a new version instead"
+        log "$tag is already published with these files, nothing to do"
+        return 0
+        ;;
+    *) fail "unexpected release state '$state' for $tag" ;;
+    esac
+
+    # An older version published late (out of order) must not become "latest".
+    local latest=false
+    if is_highest_release "$tag"; then latest=true; fi
+    gh release edit "$tag" --repo "$REPO" --draft=false --latest="$latest"
+    log "published $tag to $REPO (latest: $latest)"
 }
 
 main() {
-    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | package | publish <tag>"
+    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | package | verify | publish <tag>"
     local command="$1"
     shift
     case "$command" in
@@ -364,6 +481,7 @@ main() {
     latest-tag) cmd_latest_tag "$@" ;;
     next-version) cmd_next_version "$@" ;;
     package) cmd_package "$@" ;;
+    verify) cmd_verify "$@" ;;
     publish) cmd_publish "$@" ;;
     *) fail "unknown command '$command'" ;;
     esac
