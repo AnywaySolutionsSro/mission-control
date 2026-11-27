@@ -10,9 +10,9 @@ public enum HeadlessHost {
     public static func launch(
         options: Result<LaunchOptions, LaunchOptionsError>,
         executable: URL?,
-        until terminated: @escaping @MainActor () async -> Void = TerminationSignals.waitForTermination,
-        report: @escaping @MainActor (String) -> Void = standardError,
-        exit: @escaping @MainActor (Int32) -> Void = { Darwin.exit($0) }
+        until terminated: @escaping @MainActor () async -> Void,
+        report: @escaping @MainActor (String) -> Void,
+        exit: @escaping @MainActor (Int32) -> Void
     ) -> Bool {
         let launch: LaunchOptions
         switch options {
@@ -35,7 +35,7 @@ public enum HeadlessHost {
     public static func run(
         _ runtime: HostRuntime,
         until terminated: @MainActor () async -> Void,
-        report: @MainActor (String) -> Void = standardError
+        report: @MainActor (String) -> Void
     ) async -> Int32 {
         do {
             try await runtime.start()

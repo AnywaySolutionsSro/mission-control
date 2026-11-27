@@ -33,6 +33,7 @@ struct SessionDetail: View {
                         .font(Typography.mono.weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
                     StatusChip(status: session.status)
+                    AgentBadge(agent: session.agent)
                 }
                 Text(verbatim: session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task)
                     .font(Typography.secondary)

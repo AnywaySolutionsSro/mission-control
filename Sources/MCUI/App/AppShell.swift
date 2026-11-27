@@ -5,7 +5,6 @@ import MCHost
 import MCProtocol
 import Observation
 import ServiceManagement
-import UserNotifications
 
 /// Everything the shell takes from the machine, so tests can provide their own.
 @MainActor
@@ -43,8 +42,11 @@ public struct AppEnvironment {
     }
 
     /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
-    /// only inside an app bundle (the notification center refuses unbundled executables).
-    public static func live() -> AppEnvironment {
+    /// only inside an app bundle (the notification center aborts an unbundled executable,
+    /// so `notifications` is called only then).
+    public static func live(
+        notifications: @escaping @MainActor () -> any UserNotificationCentering
+    ) -> AppEnvironment {
         AppEnvironment(
             store: RoleStore(defaults: .standard),
             options: Result { () throws(LaunchOptionsError) in try LaunchOptions.current() },
@@ -52,18 +54,18 @@ public struct AppEnvironment {
             launcher: SSHChannel.defaultLauncher,
             notificationCenter: notificationCenter(
                 isBundled: Bundle.main.bundleURL.pathExtension == "app",
-                make: UNUserNotificationCenter.current
+                make: notifications
             ),
             loginService: SMAppService.mainApp,
-            isAppActive: { NSApp?.isActive ?? false },
-            activateApp: { NSApp?.activate() },
+            isAppActive: { NSApplication.shared.isActive },
+            activateApp: { NSApplication.shared.activate() },
             makeRuntime: HostRuntime.standard
         )
     }
 
     static func notificationCenter(
         isBundled: Bool,
-        make: () -> any UserNotificationCentering
+        make: @MainActor () -> any UserNotificationCentering
     ) -> (any UserNotificationCentering)? {
         isBundled ? make() : nil
     }

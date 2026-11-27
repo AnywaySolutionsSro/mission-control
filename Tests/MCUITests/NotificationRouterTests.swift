@@ -144,6 +144,13 @@ struct NotificationRouterTests {
         #expect(logged == ["notifications: authorization failed"])
     }
 
+    @Test func theDefaultLogTakesFailures() async {
+        center.failAuthorization = true
+        let router = NotificationRouter(center: center, model: makeModel(), isAppActive: { false }, onOpen: {})
+        await router.activate()
+        #expect(center.authorizationOptions != nil)
+    }
+
     @Test func withoutACenterNothingHappens() async {
         let router = NotificationRouter(center: nil, model: makeModel(), isAppActive: { false }, onOpen: {})
         await router.activate()

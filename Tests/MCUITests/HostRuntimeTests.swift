@@ -189,6 +189,13 @@ struct LoginItemTests {
         #expect(service.registrations == 1)
     }
 
+    @Test func aRefusalWithTheDefaultLogDoesNotThrow() {
+        let service = FakeLoginService(status: .notRegistered)
+        service.fail = true
+        LoginItem(service: service).enable()
+        #expect(service.registrations == 1)
+    }
+
     @Test func aRefusalIsLogged() {
         let service = FakeLoginService(status: .notRegistered)
         service.fail = true
@@ -213,7 +220,8 @@ struct HeadlessHostTests {
     @Test func theWindowedAppIsNotHeadless() {
         let exit = Exit()
         let launched = HeadlessHost.launch(
-            options: .success(LaunchOptions(hostOnly: false, hostRoot: nil)), executable: nil, exit: { exit.code = $0 }
+            options: .success(LaunchOptions(hostOnly: false, hostRoot: nil)), executable: nil,
+            until: {}, report: { _ in }, exit: { exit.code = $0 }
         )
         #expect(!launched)
         #expect(exit.code == nil)
@@ -224,7 +232,7 @@ struct HeadlessHostTests {
         var reported: [String] = []
         let launched = HeadlessHost.launch(
             options: .failure(.invalidHostRoot), executable: nil,
-            report: { reported.append($0) }, exit: { exit.code = $0 }
+            until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
         )
         #expect(launched)
         #expect(exit.code == 2)
@@ -237,7 +245,7 @@ struct HeadlessHostTests {
         let runtime = makeRuntime(root)
         let code = await HeadlessHost.run(runtime, until: {
             #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
-        })
+        }, report: { _ in })
         #expect(code == 0)
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
@@ -284,15 +292,22 @@ struct HeadlessHostTests {
         }
     }
 
+    /// SIGTERM is ignored before the first one is sent, so it never ends the test runner;
+    /// its default action is restored afterwards.
     @Test func terminationSignalsEndTheWait() async throws {
-        signal(SIGUSR2, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGINT, SIG_IGN)
+        defer {
+            signal(SIGTERM, SIG_DFL)
+            signal(SIGINT, SIG_DFL)
+        }
         let finished = Flag()
-        let waiter = Task {
-            await TerminationSignals.wait(for: [SIGUSR2])
+        let waiter = Task { @MainActor in
+            await TerminationSignals.waitForTermination()
             finished.set()
         }
         for _ in 0..<500 where !finished.value {
-            kill(getpid(), SIGUSR2)
+            kill(getpid(), SIGTERM)
             try await Task.sleep(for: .milliseconds(10))
         }
         await waiter.value

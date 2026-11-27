@@ -18,7 +18,8 @@ enum Fixtures {
         project: String,
         status: SessionStatus,
         age: TimeInterval,
-        task: String?
+        task: String?,
+        agent: AgentKind = .claude
     ) -> SessionInfo {
         SessionInfo(
             id: id,
@@ -26,7 +27,8 @@ enum Fixtures {
             projectPath: "/Users/me/code/\(project)",
             status: status,
             lastActivity: ago(age),
-            task: task
+            task: task,
+            agent: agent
         )
     }
 
@@ -74,9 +76,9 @@ enum Fixtures {
 
     static let sessions: [SessionInfo] = [
         session("s-7f3a", project: "atelier", status: .waitingOnMe, age: 720, task: "Ship the gallery grid"),
-        session("s-21c9", project: "billing-api", status: .waitingOnMe, age: 360, task: "Upgrade to Rust 1.92"),
+        session("s-21c9", project: "billing-api", status: .waitingOnMe, age: 360, task: "Upgrade to Rust 1.92", agent: .codex),
         session("s-c04e", project: "mission-control", status: .waitingOnMe, age: 48, task: "Trim the sessions table"),
-        session("s-9b10", project: "docs-site", status: .working, age: 2, task: "Rewrite the pairing guide"),
+        session("s-9b10", project: "docs-site", status: .working, age: 2, task: "Rewrite the pairing guide", agent: .codex),
         session("s-e5d2", project: "search-svc", status: .errored, age: 180, task: "Fix flaky ranking test"),
     ]
 

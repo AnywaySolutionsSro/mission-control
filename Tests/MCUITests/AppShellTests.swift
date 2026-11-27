@@ -173,11 +173,21 @@ struct AppShellTests {
     }
 
     @Test func theLiveEnvironmentIsSafeToBuildInTests() {
-        let live = AppEnvironment.live()
-        #expect(live.notificationCenter == nil) // the test runner is not an app bundle
-        #expect(!live.isAppActive() || live.isAppActive())
+        var asked = false
+        let live = AppEnvironment.live(notifications: {
+            asked = true
+            return FakeNotificationCenter()
+        })
+        // The test runner is not an app bundle, so the center is never even created.
+        #expect(live.notificationCenter == nil)
+        #expect(!asked)
+        _ = live.isAppActive()
         live.activateApp()
         #expect(live.executable != nil)
+        let root = try? HostRoot()
+        let runtime = live.makeRuntime(root!.paths, nil, nil)
+        #expect(runtime.paths == root!.paths)
+        root!.cleanUp()
     }
 
     @Test func notificationsNeedAnAppBundle() {

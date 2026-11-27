@@ -29,7 +29,7 @@ public enum Metrics {
     public static let controlHeight: CGFloat = 30
     public static let keycapSize: CGFloat = 16
     public static let dotSize: CGFloat = 6
-    public static let tileWidth: CGFloat = 196
+    public static let tileWidth: CGFloat = 216
     public static let stripHeight: CGFloat = 86
     public static let searchWidth: CGFloat = 260
     public static let glowRadius: CGFloat = 18
