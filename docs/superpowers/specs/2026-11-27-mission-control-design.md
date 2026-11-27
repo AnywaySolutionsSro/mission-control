@@ -209,7 +209,7 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 
 **Step 2 — Supervisor:** triage calls on API key, decision cards with context + recommendation, "Decided for you" feed.
 
-**Later, driven by real use:** supervisor chat, second opinions, turn-end diff review + push/merge gate, per-project policies and learning from corrections, worktrees + snapshots + undo, Codex, adoption of existing tmux sessions, self-hosted ntfy, friend onboarding and signed builds.
+**Later, driven by real use:** port forwarding of Studio dev servers to the laptop's localhost (auto-detect listening ports per session, one-click forward over the existing SSH connection, same port number when possible, laptop-only binding; never bind dev servers to 0.0.0.0), supervisor chat, second opinions, turn-end diff review + push/merge gate, per-project policies and learning from corrections, worktrees + snapshots + undo, Codex, adoption of existing tmux sessions, self-hosted ntfy, friend onboarding and signed builds.
 
 ## 11. Testing
 
