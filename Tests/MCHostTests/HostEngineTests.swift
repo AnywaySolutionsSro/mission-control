@@ -38,7 +38,7 @@ import Testing
             #expect(record.detail == "git push origin main")
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .waitingOnMe } })
             #expect(try h.session()?.status == .waitingOnMe)
-            #expect(await eventually { h.poster.posted == ["demo · Bash: git push origin main"] })
+            #expect(await eventually { h.poster.posted == ["demo · Bash needs you"] })
 
             #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)).isEmpty)
             let reply = await task.value
@@ -112,6 +112,28 @@ import Testing
         }
     }
 
+    /// M1: a request id only re-attaches or replays for the same session and tool.
+    @Test func aRequestIdFromAnotherSessionOrToolGetsNoDecision() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            try h.addSession(id: "s-2")
+            let recorder = await h.subscribe()
+            let envelope = h.permission()
+            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let otherSession = h.permission(session: "s-2", requestId: envelope.requestId)
+            let otherTool = h.permission(tool: "Write", input: .object([:]), requestId: envelope.requestId)
+            #expect(await h.engine.handleHook(otherSession).verdict == nil)
+            #expect(await h.engine.handleHook(otherTool).verdict == nil)
+            #expect(await h.engine.waiterCount(for: record.id) == 1)
+
+            _ = await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
+            #expect(await task.value.verdict == .allow)
+            #expect(await h.engine.handleHook(otherSession).verdict == nil)
+            #expect(await h.engine.handleHook(otherTool).verdict == nil)
+            #expect(await h.engine.handleHook(envelope).verdict == .allow)
+        }
+    }
+
     @Test func unknownSessionsGetNoDecision() async throws {
         try await withHarness { h in
             let reply = await h.engine.handleHook(h.permission(session: "nobody"))
@@ -149,7 +171,7 @@ import Testing
         }
     }
 
-    /// The ntfy push carries only `Headline.make`, never other tool input.
+    /// M6: the ntfy push names the project and tool only, never any tool input.
     @Test func ntfyGetsOnlyTheHeadline() async throws {
         try await withHarness { h in
             try h.addSession()
@@ -162,9 +184,9 @@ import Testing
             let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
             #expect(await eventually { h.poster.posted.count == 1 })
             let posted = try #require(h.poster.posted.first)
-            #expect(posted == Headline.make(toolName: "Bash", input: input, project: "demo"))
-            #expect(posted.count <= 120)
+            #expect(posted == "demo · Bash needs you")
             #expect(!posted.contains("SECRET"))
+            #expect(!posted.contains("curl"))
             _ = await h.engine.handle(.decide(id: record.id, verdict: .deny, message: nil))
             _ = await task.value
         }
@@ -237,7 +259,11 @@ import Testing
             #expect(expired.id == record.id)
             #expect(expired.reason == "answered in terminal or session ended")
             #expect(expired.decidedBy == nil)
-            #expect(try h.store.decision(requestId: envelope.requestId.uuidString)?.status == .expired)
+            // I3: the reason is stored, and the emitted record is the stored one.
+            let stored = try h.store.decision(requestId: envelope.requestId.uuidString)
+            #expect(stored?.status == .expired)
+            #expect(stored?.reason == "answered in terminal or session ended")
+            #expect(stored == expired)
             #expect(await recorder.waitFor { $0.last?.updatedSession?.status == .working })
             // A late retry of an expired request gets no decision.
             #expect(await h.engine.handleHook(envelope).verdict == nil)
@@ -352,9 +378,10 @@ import Testing
         }
     }
 
-    @Test func decidingAnUnknownIdSendsNothing() async throws {
+    @Test func decidingAnUnknownIdIsAnError() async throws {
         try await withHarness { h in
-            #expect(await h.engine.handle(.decide(id: UUID(), verdict: .allow, message: nil)).isEmpty)
+            let replies = await h.engine.handle(.decide(id: UUID(), verdict: .allow, message: nil))
+            #expect(replies == [.error("unknown decision")])
         }
     }
 
@@ -450,7 +477,7 @@ import Testing
             #expect(h.runner.calls == [[
                 "new-session", "-d", "-s", session.name, "-c", h.projectPath,
                 "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e", "MC_SESSION_ID=\(session.id)",
-                "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default", "fix the bug",
+                "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default", "--", "fix the bug",
             ]])
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.id == session.id } })
         }
@@ -483,23 +510,59 @@ import Testing
         }
     }
 
+    /// I1: a prompt can never become an option of the claude command line.
+    @Test(arguments: ["--dangerously-skip-permissions", "-p", " --settings=x", "\n\t-x and more", "--permission-mode=bypassPermissions now"])
+    func startSessionRefusesOptionLikePrompts(_ prompt: String) async throws {
+        try await withHarness { h in
+            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt))
+            #expect(replies == [.error("prompt must not start with '-'")])
+            #expect(h.runner.calls.isEmpty)
+        }
+    }
+
+    /// I1: claude dispatches a lone subcommand name (`purge`, `update`) even after `--`.
+    @Test(arguments: ["purge", "update", " doctor ", "install\n"])
+    func startSessionRefusesSingleWordPrompts(_ prompt: String) async throws {
+        try await withHarness { h in
+            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt))
+            #expect(replies == [.error("prompt must be more than one word")])
+            #expect(h.runner.calls.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["", "  \n "])
+    func aBlankPromptIsNoPrompt(_ prompt: String) async throws {
+        try await withHarness { h in
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt)).isEmpty)
+            #expect(h.runner.calls.first?.last == "default")
+            let task = try h.store.sessions().first?.task
+            #expect(task == nil)
+        }
+    }
+
     @Test func startSessionCapsThePrompt() async throws {
         try await withHarness { h in
-            let atCap = String(repeating: "p", count: HostEngine.maxTextBytes)
+            let atCap = String(repeating: "p ", count: HostEngine.maxTextBytes / 2)
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: atCap)).isEmpty)
             let over = atCap + "p"
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: over)) == [.error("prompt too long")])
         }
     }
 
+    /// M2: the session exists before tmux starts and is rolled back when tmux fails.
     @Test func startSessionReportsATmuxFailureAndCleansUp() async throws {
         try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("boom".utf8)) }) { h in
+            let recorder = await h.subscribe()
             let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
             #expect(replies == [.error("could not start session")])
             let check526 = try h.store.sessions().isEmpty
             #expect(check526)
             let check527 = try FileManager.default.contentsOfDirectory(atPath: h.paths.settingsDir.path).isEmpty
             #expect(check527)
+            #expect(await recorder.waitFor { events in events.contains { if case .sessionRemoved = $0 { true } else { false } } })
+            let changes = recorder.events.filter { !$0.isSnapshot }
+            #expect(changes.count == 2)
+            #expect(changes.first?.updatedSession?.status == .working)
         }
     }
 

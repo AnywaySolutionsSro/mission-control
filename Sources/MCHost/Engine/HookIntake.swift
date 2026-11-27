@@ -13,11 +13,19 @@ public final class HookIntake: Sendable {
     /// Each pending permission request holds one connection for as long as the user takes.
     public static let maxConnections = 256
 
+    /// `mc-hook` writes its envelope at once; a connection that sends nothing for this long
+    /// is closed so it cannot hold a slot. After the first line there is no idle timeout.
+    public static let defaultFirstLineTimeout: Duration = .seconds(5)
+
     private let server: UnixSocketServer
 
-    public init(engine: HostEngine, path: String) throws {
+    public init(
+        engine: HostEngine,
+        path: String,
+        firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout
+    ) throws {
         server = try UnixSocketServer(path: path, idleTimeout: nil, maxConnections: Self.maxConnections) { connection in
-            await Self.serve(connection, engine: engine)
+            await Self.serve(connection, engine: engine, firstLineTimeout: firstLineTimeout)
         }
     }
 
@@ -34,8 +42,28 @@ public final class HookIntake: Sendable {
         case gone
     }
 
-    static func serve(_ connection: LineConnection, engine: HostEngine) async {
-        guard let line = try? await connection.readLine(),
+    /// The first line, or `nil` (and the connection closed) at end of stream, on an error,
+    /// or when nothing arrives within `timeout`.
+    static func firstLine(of connection: LineConnection, timeout: Duration) async -> Data? {
+        await withTaskGroup(of: Data?.self) { group in
+            group.addTask { try? await connection.readLine() }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            // Two children, so `next()` always has a result; flatten its optional line.
+            let first = await group.next().flatMap { $0 }
+            group.cancelAll()
+            if first == nil {
+                // Wakes a read still blocked on a silent peer.
+                await connection.close()
+            }
+            return first
+        }
+    }
+
+    static func serve(_ connection: LineConnection, engine: HostEngine, firstLineTimeout: Duration) async {
+        guard let line = await firstLine(of: connection, timeout: firstLineTimeout),
               let envelope = try? LineCodec.decode(HookEnvelope.self, from: line)
         else { return }
         guard envelope.kind == .permissionRequest else {

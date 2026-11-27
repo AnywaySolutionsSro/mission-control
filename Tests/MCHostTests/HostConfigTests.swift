@@ -298,12 +298,40 @@ private func mode(_ path: String) throws -> Int {
     }
 
     @Test func detailPrefersTheCommandAndIsCapped() {
+        #expect(Headline.maxDetailBytes == 4096)
         #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string("ls -la")])) == "ls -la")
         let edit = Headline.detail(toolName: "Edit", input: .object(["file_path": .string("/a"), "old_string": .string("x")]))
         #expect(edit == #"{"file_path":"/a","old_string":"x"}"#)
         let big = Headline.detail(toolName: "Bash", input: .object(["command": .string(String(repeating: "y", count: 100_000))]))
-        #expect(big.count == Headline.maxDetailLength)
+        #expect(big.utf8.count == Headline.maxDetailBytes)
         #expect(big.hasSuffix("…"))
+        let exact = String(repeating: "y", count: Headline.maxDetailBytes)
+        #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string(exact)])) == exact)
         #expect(Headline.detail(toolName: "X", input: .number(.nan)) == "")
+    }
+
+    /// I2: cuts fall on scalar boundaries, so stacked combining marks stay valid text.
+    @Test func zalgoDetailIsCutOnAScalarBoundary() {
+        let zalgo = "Z" + String(repeating: "\u{0301}\u{0336}\u{20D2}", count: 5000)
+        let detail = Headline.detail(toolName: "Bash", input: .object(["command": .string(zalgo)]))
+        #expect(detail.utf8.count <= Headline.maxDetailBytes)
+        #expect(detail.hasSuffix("…"))
+        #expect(zalgo.unicodeScalars.starts(with: detail.unicodeScalars.dropLast()))
+    }
+
+    @Test func truncateKeepsShortTextAndCutsLongText() {
+        #expect(Headline.truncate("abc", maxBytes: 3) == "abc")
+        #expect(Headline.truncate("abcd", maxBytes: 3) == "…")
+        #expect(Headline.truncate("abcdef", maxBytes: 5) == "ab…")
+        #expect(Headline.truncate("é" + "abc", maxBytes: 4) == "…")
+        #expect(Headline.truncate("é" + "abcd", maxBytes: 5) == "é…")
+    }
+
+    /// M6: the push names project and tool only.
+    @Test func notificationNamesProjectAndToolOnly() {
+        #expect(Headline.notification(toolName: "Bash", project: "atelier") == "atelier · Bash needs you")
+        let hostile = Headline.notification(toolName: "Ba\u{1B}[31msh\n", project: String(repeating: "p", count: 300))
+        #expect(hostile.count == Headline.maxLength)
+        #expect(!hostile.unicodeScalars.contains { $0.value < 0x20 })
     }
 }

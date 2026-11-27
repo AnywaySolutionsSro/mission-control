@@ -99,6 +99,27 @@ import Testing
         }
     }
 
+    /// I2: a snapshot carries at most the 200 oldest pending decisions.
+    @Test func snapshotsHoldAtMostTheOldestPendingDecisions() async throws {
+        try await withHarness { h in
+            let base = h.clock.now
+            for index in 0..<300 {
+                try h.store.insert(DecisionRecord(
+                    id: UUID(), sessionId: "s-1", requestId: "r-\(index)", toolName: "Bash", headline: "h",
+                    detail: String(repeating: "d", count: 4096), status: .pending, decidedBy: nil, reason: nil,
+                    createdAt: base.addingTimeInterval(Double(300 - index)), decidedAt: nil))
+            }
+            let recorder = await h.subscribe()
+            #expect(await recorder.waitFor { !$0.isEmpty })
+            guard case .snapshot(_, let pending) = try #require(recorder.events.first) else {
+                Issue.record("expected a snapshot")
+                return
+            }
+            #expect(pending.count == HostEngine.maxSnapshotPending)
+            #expect(Set(pending.map(\.requestId)) == Set((100..<300).map { "r-\($0)" }))
+        }
+    }
+
     @Test func cancellingASubscriptionRemovesIt() async throws {
         try await withHarness { h in
             let recorder = await h.subscribe()
@@ -153,16 +174,20 @@ import Testing
             #expect(await h.engine.handleHook(h.event(.stop)).verdict == nil)
             #expect(try h.session()?.status == .working)
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)) == [.error("could not start session")])
+            // M2: nothing is started for a session that could not be stored.
+            #expect(h.runner.calls.isEmpty)
         }
     }
 
-    @Test func aFailedAnnouncementOfADecisionIsReported() async throws {
+    /// M4: the decision took effect, so the decider is not told it failed.
+    @Test func aFailedAnnouncementOfADecisionStillSucceeds() async throws {
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
             let (task, record) = try await pendingRequest(h, recorder)
             try h.breakTable("events")
-            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)) == [.error("store failure")])
+            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)).isEmpty)
+            #expect(try h.store.decision(requestId: record.requestId)?.status == .allowed)
             // The waiting hook still gets the recorded decision.
             #expect(await task.value.verdict == .allow)
         }

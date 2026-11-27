@@ -11,6 +11,8 @@ import MCProtocol
 public actor HostEngine {
     public static let defaultGracePeriod: Duration = .seconds(10)
     public static let defaultEventsKept = 10_000
+    /// Snapshots carry at most this many pending decisions, the oldest first.
+    public static let maxSnapshotPending = 200
     /// Prompts and text sent to a session.
     public static let maxTextBytes = 10_240
     /// User messages attached to a decision.
@@ -21,6 +23,7 @@ public actor HostEngine {
     static let snapshotInterval: TimeInterval = 60
     static let maxTaskLength = 200
     static let expiredReason = "answered in terminal or session ended"
+    static let unannouncedReason = "host could not announce the decision"
     static let attentionTypes: Set<String> = ["idle_prompt", "agent_needs_input", "elicitation_dialog"]
 
     private let store: Store
@@ -99,6 +102,10 @@ public actor HostEngine {
     private func permission(_ envelope: HookEnvelope) async -> HookReply? {
         do {
             if let existing = try store.decision(requestId: envelope.requestId.uuidString) {
+                // A request id only re-attaches or replays for the session and tool that made it.
+                guard existing.sessionId == envelope.sessionId,
+                      existing.toolName == envelope.payload["tool_name"]?.stringValue
+                else { return nil }
                 guard existing.status == .pending else { return Self.reply(for: existing) }
                 return await wait(for: existing.id, requestId: envelope.requestId)
             }
@@ -121,7 +128,7 @@ public actor HostEngine {
             try store.insert(record)
             guard allowedBy == nil else { return Self.reply(for: record) }
             try announce(record, in: session)
-            notify(headline)
+            notify(Headline.notification(toolName: tool, project: root.lastPathComponent))
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
@@ -135,7 +142,7 @@ public actor HostEngine {
             try transition(session, to: .waitingOnMe)
         } catch {
             // Nobody may decide what clients never saw; the hook falls back to the terminal.
-            try? store.expire(id: record.id, at: clock())
+            try? store.expire(id: record.id, at: clock(), reason: Self.unannouncedReason)
             throw error
         }
     }
@@ -179,15 +186,11 @@ public actor HostEngine {
             guard waiters.takeGrace(for: decision, generation: generation),
                   let record = try store.pendingDecisions().first(where: { $0.id == decision })
             else { return }
-            let now = clock()
-            try store.expire(id: decision, at: now)
-            let expired = DecisionRecord(
-                id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: record.toolName,
-                headline: record.headline, detail: record.detail, status: .expired, decidedBy: nil,
-                reason: Self.expiredReason, createdAt: record.createdAt, decidedAt: now
-            )
-            try emit(.decisionResolved(expired))
-            try settle(sessionId: record.sessionId)
+            try store.expire(id: decision, at: clock(), reason: Self.expiredReason)
+            if let expired = try store.decision(requestId: record.requestId) {
+                try emit(.decisionResolved(expired))
+                try settle(sessionId: record.sessionId)
+            }
         } catch {
             log("host: expiring a decision failed: \(error)")
         }
@@ -247,14 +250,13 @@ public actor HostEngine {
             let wasPending = try store.pendingDecisions().contains { $0.id == id }
             let reason = message.map { TextSanitizer.plain($0, maxLength: Self.maxMessageLength) }
             guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
-                return []
+                return [.error("unknown decision")]
             }
             guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
             for waiter in waiters.removeAll(for: id) {
                 waiter.resume(returning: Self.reply(for: record))
             }
-            try emit(.decisionResolved(record))
-            try settle(sessionId: record.sessionId)
+            announceResolution(record)
             return []
         } catch {
             log("host: deciding failed: \(error)")
@@ -262,32 +264,69 @@ public actor HostEngine {
         }
     }
 
-    private func startSession(projectPath: String, prompt: String?) async -> [ServerMessage] {
-        guard (prompt?.utf8.count ?? 0) <= Self.maxTextBytes else { return [.error("prompt too long")] }
+    /// The decision already took effect, so a failure to announce it is only logged:
+    /// clients catch up from their next snapshot.
+    private func announceResolution(_ record: DecisionRecord) {
+        do {
+            try emit(.decisionResolved(record))
+            try settle(sessionId: record.sessionId)
+        } catch {
+            log("host: announcing a decision failed (clients catch up on reconnect): \(error)")
+        }
+    }
+
+    /// The prompt as claude's last argument, or an error. A blank prompt is no prompt.
+    /// It may not start with "-" (it would be an option) and must be more than one word:
+    /// claude dispatches a lone subcommand name (`purge`, `update`) even after `--`.
+    static func checkPrompt(_ prompt: String?) -> Result<String?, PromptError> {
+        guard let prompt else { return .success(nil) }
+        guard prompt.utf8.count <= maxTextBytes else { return .failure(PromptError("prompt too long")) }
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .success(nil) }
+        guard !trimmed.hasPrefix("-") else { return .failure(PromptError("prompt must not start with '-'")) }
+        guard trimmed.contains(where: \.isWhitespace) else {
+            return .failure(PromptError("prompt must be more than one word"))
+        }
+        return .success(prompt)
+    }
+
+    struct PromptError: Error, Equatable {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    private func startSession(projectPath: String, prompt rawPrompt: String?) async -> [ServerMessage] {
+        let prompt: String?
+        switch Self.checkPrompt(rawPrompt) {
+        case .success(let checked): prompt = checked
+        case .failure(let error): return [.error(error.message)]
+        }
         guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
         // Only a scanned project, matched exactly: never an arbitrary path.
         guard let project = projects.first(where: { $0.path == projectPath }) else { return [.error("unknown project")] }
         let id = UUID().uuidString.lowercased()
         let name = SessionNaming.name(project: project.name, id: id)
+        let session = SessionInfo(
+            id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
+            task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) }
+        )
         do {
             let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
-            try await tmux.start(
-                name: name,
-                cwd: URL(fileURLWithPath: project.path),
-                env: ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path],
-                command: [config.claudePath, "--settings", settings.path, "--permission-mode", "default"]
-                    + (prompt.map { [$0] } ?? [])
-            )
-            let session = SessionInfo(
-                id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
-                task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) }
-            )
+            // The session exists before its hooks can fire; it is rolled back if tmux fails.
+            try store.upsert(session)
             do {
-                try store.upsert(session)
                 try emit(.sessionUpdated(session))
+                try await tmux.start(
+                    name: name,
+                    cwd: URL(fileURLWithPath: project.path),
+                    env: ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path],
+                    // `--` keeps the prompt from ever being read as an option.
+                    command: [config.claudePath, "--settings", settings.path, "--permission-mode", "default"]
+                        + (prompt.map { ["--", $0] } ?? [])
+                )
             } catch {
                 try? store.removeSession(id: id)
-                try? await tmux.kill(name: name)
+                try? emit(.sessionRemoved(id: id))
                 throw error
             }
             return []
@@ -414,7 +453,8 @@ public actor HostEngine {
     /// At most once a minute the snapshot is also stored, then old events are pruned, so
     /// the event log stays bounded and always starts from a usable snapshot.
     private func snapshot() throws -> ServerMessage {
-        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: try store.pendingDecisions())
+        let pending = Array(try store.pendingDecisions().prefix(Self.maxSnapshotPending))
+        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: pending)
         let now = clock()
         if let last = lastSnapshotAt, now.timeIntervalSince(last) < Self.snapshotInterval {
             return .event(seq: lastSeq, event)

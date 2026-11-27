@@ -20,16 +20,16 @@ private func builtHookBinary() -> URL? {
 
 private let allowJSON = #"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"# + "\n"
 
-/// A stand-in for `claude`: invoked as `agent --settings <file> --permission-mode default <prompt>`,
+/// A stand-in for `claude`: invoked as `agent --settings <file> --permission-mode default -- <prompt>`,
 /// it records its arguments, then pipes one PermissionRequest payload through the real
-/// `mc-hook` and saves what the hook printed. Prompt `read` asks for a Read, anything else
+/// `mc-hook` and saves what the hook printed. A prompt starting `read` asks for a Read, anything else
 /// for `git push origin main`.
 private func writeAgentScript(at url: URL, hook: URL, out: URL) throws {
     let script = """
         #!/bin/sh
         out=\(ShellQuote.quote(out.path))
         printf '%s\\n' "$@" > "$out/$MC_SESSION_ID.args"
-        if [ "$5" = "read" ]; then
+        if [ "${6%% *}" = "read" ]; then
           payload='{"hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}'
         else
           payload='{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push origin main"}}'
@@ -107,7 +107,7 @@ private func hookOutput(_ rig: Rig, session: String) async throws -> String {
 struct HostIntegrationTests {
     @Test func approvingFromTheControlSocketAllowsTheAgent() async throws {
         try await withRig { rig in
-            let session = try await startSession(rig, prompt: "push")
+            let session = try await startSession(rig, prompt: "push it")
             let created = try await readUntil(rig.control) { $0.hostEvent?.createdDecision != nil }
             let record = try #require(created.hostEvent?.createdDecision)
             #expect(record.sessionId == session)
@@ -120,13 +120,13 @@ struct HostIntegrationTests {
 
             let args = try String(contentsOf: rig.out.appendingPathComponent(session + ".args"), encoding: .utf8)
             let settings = rig.paths.settingsDir.appendingPathComponent(session + ".json").path
-            #expect(args == "--settings\n\(settings)\n--permission-mode\ndefault\npush\n")
+            #expect(args == "--settings\n\(settings)\n--permission-mode\ndefault\n--\npush it\n")
         }
     }
 
     @Test func denyingFromTheControlSocketDeniesWithTheMessage() async throws {
         try await withRig { rig in
-            let session = try await startSession(rig, prompt: "push")
+            let session = try await startSession(rig, prompt: "push it")
             let created = try await readUntil(rig.control) { $0.hostEvent?.createdDecision != nil }
             let record = try #require(created.hostEvent?.createdDecision)
             try await send(ClientMessage.decide(id: record.id, verdict: .deny, message: "not on main"), on: rig.control)
@@ -143,7 +143,7 @@ struct HostIntegrationTests {
 
     @Test func ruleAllowedToolsNeverReachTheUser() async throws {
         try await withRig { rig in
-            let session = try await startSession(rig, prompt: "read")
+            let session = try await startSession(rig, prompt: "read hosts")
             #expect(try await hookOutput(rig, session: session) == allowJSON)
             try await send(ClientMessage.listProjects, on: rig.control)
             // The next message after the session events is the projects reply: no decision card.
