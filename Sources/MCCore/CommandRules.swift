@@ -373,7 +373,7 @@ extension ClosedArguments {
     }
 
     private func isNumericFlag(_ arg: String) -> Bool {
-        allowsNumericFlag && arg.count > 1 && arg.hasPrefix("-") && arg.dropFirst().allSatisfy { ("0"..."9").contains($0) }
+        allowsNumericFlag && arg.count > 1 && arg.hasPrefix("-") && arg.dropFirst().isASCIIDigits
     }
 
     /// `-qx` as `-q` and `-x`, when every letter is a flag without a value.
@@ -394,7 +394,7 @@ extension ValueCheck {
         case .testPath: return Self.isRelativePath(value) && (value.contains("/") || value.contains("."))
         case .numberedOption(let option):
             let number = value.dropFirst(option.count + 1)
-            return value.hasPrefix(option + "=") && !number.isEmpty && number.allSatisfy { ("0"..."9").contains($0) }
+            return value.hasPrefix(option + "=") && !number.isEmpty && number.isASCIIDigits
         case .anyOf(let checks): return checks.contains { $0.accepts(value) }
         }
     }

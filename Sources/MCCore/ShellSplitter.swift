@@ -23,6 +23,12 @@ struct ShellWord: Equatable, Sendable {
     }
 }
 
+extension StringProtocol {
+    /// Every scalar is `0`–`9` (true when empty). Checked per scalar: a `Character`
+    /// such as `1` + U+0301 is not a digit to the shell.
+    var isASCIIDigits: Bool { unicodeScalars.allSatisfy { (48...57).contains($0.value) } }
+}
+
 /// A simple command: the tokens between two control operators.
 struct ShellSegment: Equatable, Sendable {
     var tokens: [ShellWord] = []
@@ -50,10 +56,9 @@ struct ShellSegment: Equatable, Sendable {
     }
 
     private static func isDuplication(_ op: ShellWord, _ target: ShellWord) -> Bool {
-        let digits = { (text: Substring) in text.allSatisfy { ("0"..."9").contains($0) } }
-        guard op.isRedirection, op.value.hasSuffix(">&") || op.value.hasSuffix("<&"), digits(op.value.dropLast(2)),
+        guard op.isRedirection, op.value.hasSuffix(">&") || op.value.hasSuffix("<&"), op.value.dropLast(2).isASCIIDigits,
               !target.isRedirection, !target.isDynamic else { return false }
-        return target.value == "-" || (!target.value.isEmpty && digits(Substring(target.value)))
+        return target.value == "-" || (!target.value.isEmpty && target.value.isASCIIDigits)
     }
 
     /// The tokens without redirection operators and their targets: what the shell

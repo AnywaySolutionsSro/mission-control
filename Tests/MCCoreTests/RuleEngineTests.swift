@@ -118,6 +118,10 @@ func quoted(_ s: String) -> String {
         "pytest @args.txt", "pytest @/abs/file",
         // U1: file redirections still count
         "ls >&file", "ls 2>&1 >out", "ls &>out", "ls 2>&1x", "ls 2>& 1x", "swift test 2>&1 > log",
+        // Round 3: a digit followed by a combining mark is one Character but a file name to the shell.
+        "echo payload >&1\u{301}", "echo payload >&1\u{FE0F}", "echo payload >&0\u{20E3}", "ls 2>&1\u{301}",
+        "ls <&1\u{301}", "git log -5\u{301}", "cargo test -- --test-threads=1\u{301}", "cargo test -- --test-threads=\u{0663}",
+        "git log -\u{0665}",
         // U2: a cluster with a value flag or unknown letter
         "pytest -qp evil", "pytest -qk x", "pytest -q-x",
         "npx vitest run --watch", "npm test -- --watch", "make test V=1", "composer test -d x", "php artisan test --x",
@@ -440,6 +444,37 @@ private struct Sandbox {
         // Other commands do not depend on cwd.
         #expect(run("ls", root: box.project, cwd: nil) == .allow(rule: "ls"))
         #expect(run("git push", root: box.project, cwd: nil) == .escalate(reason: "git push"))
+    }
+
+    /// Round 3: a gitfile counts only when its `gitdir:` lies outside the project;
+    /// inside it (but outside `.git`) the repository config would be agent-editable.
+    @Test func acceptsAGitfileOnlyWhenItsGitdirIsOutsideTheProject() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let gitfile = box.project.appendingPathComponent(".git")
+        func expect(_ contents: String, _ outcome: RuleOutcome, sourceLocation: SourceLocation = #_sourceLocation) throws {
+            try Data(contents.utf8).write(to: gitfile)
+            #expect(run("git status", root: box.project, cwd: box.project) == outcome, sourceLocation: sourceLocation)
+        }
+        try expect("gitdir: \(box.outside.path)/repo.git\n", .allow(rule: "git status"))
+        try expect("gitdir: ../outside/repo.git", .allow(rule: "git status"))
+        try expect("gitdir: sub/repo\n", .undecided)
+        try expect("gitdir: \(box.project.path)/src\n", .undecided)
+        try expect("gitdir: ./\n", .undecided)
+        try expect("gitdir: \n", .undecided)
+        try expect("not a gitfile\n", .undecided)
+        try expect("", .undecided)
+        try box.link("escape", to: box.outside.path)
+        try expect("gitdir: escape/repo.git\n", .allow(rule: "git status"))
+        try box.link("inward", to: box.project.path + "/src")
+        try expect("gitdir: \(box.outside.path)/../project/src\n", .undecided)
+        try expect("gitdir: inward\n", .undecided)
+        try box.link("loop-a", to: "loop-b")
+        try box.link("loop-b", to: "loop-a")
+        try expect("gitdir: loop-a/x\n", .undecided)
+        try FileManager.default.removeItem(at: gitfile)
+        try Data([0x67, 0x69, 0x74, 0x64, 0x69, 0x72, 0x3A, 0x20, 0xFF]).write(to: gitfile)
+        #expect(run("git status", root: box.project, cwd: box.project) == .undecided)
     }
 
     @Test func acceptsAGitfileButNotASymlinkedGitDirectory() throws {

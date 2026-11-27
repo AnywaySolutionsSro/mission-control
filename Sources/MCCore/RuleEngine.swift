@@ -83,7 +83,26 @@ public struct RuleEngine: Sendable {
               resolvedCwd.elementsEqual(root, by: { Array($0.utf8) == Array($1.utf8) }) else { return false }
         let gitPath = "/" + (root + [".git"]).joined(separator: "/")
         let type = (try? FileManager.default.attributesOfItem(atPath: gitPath))?[.type] as? FileAttributeType
-        return type == .typeDirectory || type == .typeRegular
+        switch type {
+        case .typeDirectory?: return true
+        case .typeRegular?: return gitfilePointsOutside(gitPath, root: root)
+        default: return false
+        }
+    }
+
+    /// A gitfile (`gitdir: <path>`) counts only when its repository lies outside the
+    /// project: inside it, outside `.git`, its config would be editable without asking.
+    private static func gitfilePointsOutside(_ gitfile: String, root: [String]) -> Bool {
+        guard let data = FileManager.default.contents(atPath: gitfile),
+              let text = String(data: data, encoding: .utf8),
+              let line = text.split(separator: "\n", omittingEmptySubsequences: false).first,
+              line.hasPrefix("gitdir: ") else { return false }
+        let target = line.dropFirst("gitdir: ".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        let absolute = target.hasPrefix("/") ? target : "/" + (root + [target]).joined(separator: "/")
+        guard let resolved = PathResolver.resolve(absolute) else { return false }
+        let inside = resolved.count >= root.count && zip(root, resolved).allSatisfy { Array($0.utf8) == Array($1.utf8) }
+        return !inside
     }
 
     private func evaluateBash(_ command: String?, gitReadable: Bool) -> RuleOutcome {
