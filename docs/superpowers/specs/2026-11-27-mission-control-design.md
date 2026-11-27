@@ -1,0 +1,243 @@
+# Mission Control — Design
+
+**Date:** 2026-11-27
+**Status:** Draft for approval
+**Reviews:** builder check (Opus), architecture review (Fable 5.2). Findings folded in. [V] = verified against official docs during review.
+
+## 1. Intent
+
+An engineer runs up to ~20 AI coding sessions (Claude Code, Codex) in parallel across many projects on one powerful Mac (a Mac Studio). The bottleneck is no longer the coding. It is:
+
+- knowing **which session is waiting on me**,
+- getting **the context needed to decide** without re-reading a terminal scrollback,
+- doing all of that **from another machine** (a laptop), without opening and closing terminal windows.
+
+Mission Control is the user's **own agent harness** for that machine. It owns all agent sessions, sees all projects and the local environment, and runs a **supervisor Claude agent** that the user works with. The supervisor triages, decides technical matters on its own, prepares business decisions with a recommendation, gives second opinions, and can start or continue work on request. The Mac app on the laptop is a window into it. **The Studio does all the work.**
+
+It must be a general tool that friends can install and run for their own projects on their own machines.
+
+**Delivery style:** a proof of concept installable on the laptop as soon as possible, then improved iteratively as issues appear in real use. No multi-day big-bang build. See §10.
+
+## 2. Goals
+
+1. One list of **decisions that need me**, across all projects and sessions, each with enough context to answer it in under a minute in most cases.
+2. The supervisor **decides without me whenever no business logic is in question**, and logs every such decision with reasoning.
+3. **Control every session remotely**: start, answer, nudge, interrupt, restart, retire, and view live output.
+4. **Talk to the supervisor** about any project or session ("what needs me?", "why is X stuck?", "start a session in Y and do Z", "second opinion on this plan").
+5. Notifications: native macOS notifications on the laptop, plus **free phone push via ntfy** so being away from the laptop doesn't freeze everything.
+6. **No hosting.** Nothing the user has to run or pay for outside their own machines.
+7. Installable by friends with a single app download and a short setup.
+8. **100% test coverage** (see §11).
+9. **Security is a prime requirement** for every solution and implementation choice (see §11a).
+10. **Everything is reviewed** before it lands (see §11a).
+
+## 3. Non-goals
+
+- No cloud service, relay, or account system.
+- No phone app. The phone only receives push notifications (and later, perhaps, ntfy action buttons).
+- No team/multi-user collaboration on one machine: one person per host.
+- Not a replacement for the terminal; the user can always attach to any session.
+- Mission Control is not itself a coding agent for project work; it orchestrates Claude Code / Codex sessions.
+- macOS only.
+
+## 4. Anti-goals (failure even if it "works")
+
+- The decision list is noisy: the user ends up reviewing technical trivia.
+- The supervisor quietly makes a business-logic call the user would have made differently, and the user can't see or undo it.
+- Sessions stall for hours because the laptop was closed.
+- The tool opens a remote shell to the machine (open ports, weak auth), or the supervisor can be prompt-injected into approving dangerous actions.
+- Decision cards are so thin the user still has to open the terminal to understand them.
+
+## 5. Architecture
+
+```
+ Laptop                                   Mac Studio (does all the work)
+┌──────────────────────┐   SSH tunnel    ┌──────────────────────────────────────────┐
+│ Mission Control.app  │ ◄────────────►  │ mc-core (TypeScript/Node, LaunchAgent)   │
+│ thin native shell:   │  (LAN or        │  ├─ Session manager (tmux)               │
+│  SSH tunnel, native  │   Tailscale)    │  ├─ Event intake (Claude/Codex hooks)    │
+│  notifications,      │                 │  ├─ Rules engine (deterministic)         │
+│  WebView hosting the │                 │  ├─ Triage + supervisor (Claude API)     │
+│  web UI served by    │                 │  ├─ Decision store (SQLite)              │
+│  mc-core             │                 │  ├─ ntfy push                            │
+└──────────────────────┘                 │  └─ Local API + web UI (Unix socket)     │
+        Phone ◄── ntfy push ─────────────│  tmux: claude / codex worker sessions    │
+                                         └──────────────────────────────────────────┘
+```
+
+### 5.1 Components
+
+- **`mc-core`** (Studio): TypeScript/Node service, run as a **LaunchAgent** (starts at login, restarts on crash). It owns everything: sessions, hooks endpoint, rules, supervisor, database, API, and serves the web UI.
+- **Mission Control.app** (laptop, and optionally on the Studio): a **thin native shell** (SwiftUI + WKWebView). It manages the SSH tunnel and reconnection, turns events into native macOS notifications (with actions such as "Approve"), and hosts the web UI. Keeping the UI as web content served by `mc-core` lets it change in minutes and ship without rebuilding the app. Claude's call, made for iteration speed.
+- **Web UI**: served by `mc-core`, rendered inside the app (and usable in a browser for debugging).
+
+### 5.2 Connectivity and security
+
+- `mc-core` listens on a **Unix socket** (mode 0600) only. No TCP port.
+- The app forwards it with `ssh -L <local.sock>:<remote.sock>` using the user's existing SSH keys (Remote Login on the host). Reachability away from home comes from Tailscale (free tier) or any VPN.
+- Every server→client event carries a **sequence number**. On reconnect (laptop sleep drops the tunnel constantly) the client replays from its last cursor.
+- The app ships Developer ID-signed, non-sandboxed (needed to spawn `ssh` and read `~/.ssh`). For the POC, a local unsigned build is fine.
+
+### 5.3 Session manager
+
+- Worker sessions run in Mission Control's own tmux server (`tmux -L mission-control`), one tmux session per worker, named `<project>-<shortid>`.
+- Starting a session means choosing project dir, agent (claude, later codex), initial prompt, and model. Hook configuration is injected **per session** (`claude --settings <generated file>`); the user's global config is never modified.
+- Operations: start, send text, interrupt (Esc), restart, resume (`claude --resume`), retire, live view (`capture-pane` stream), and attach from a terminal on the host.
+- **Later:** each session in its own git worktree by default; a git snapshot ref per turn (enables real undo); a concurrency cap for builds/tests across sessions; adoption of sessions in the user's own tmux.
+- State per session: project, agent, status (`working`, `waiting-on-supervisor`, `waiting-on-me`, `idle`, `done`, `errored`), current task, last activity.
+
+### 5.4 Event intake
+
+| Source | Mechanism | Used for |
+|---|---|---|
+| Claude Code permission prompts | **`PermissionRequest`** hook [V] (fires only when a prompt would appear, so the user's own allow rules filter first). Implemented as an `http` hook [V] or a small script calling `mc-core`. **Holds** until decided and returns allow/deny + message. | Rules / supervisor / user decision |
+| Claude Code needs input | `Notification` hook with matchers `idle_prompt`, `agent_needs_input`, `elicitation_dialog` [V] | "Session waiting on me" |
+| Claude Code turn end / failure | `Stop` (input includes `last_assistant_message` [V]) and `StopFailure` | Status, triage, turn-end review. `Stop` can block = continue [V]; respect `stop_hook_active` and the 8-continuation cap [V]. |
+| Codex | Codex hooks [V]: `PermissionRequest`, `PreToolUse`, `Stop`, `SessionStart` (600 s default timeout). Same intake path as Claude. `codex app-server` [V] later. | Same as Claude |
+| Transcripts | JSONL under `~/.claude/projects` / `~/.codex/sessions`, **secondary** context only (format unstable); prefer hook payloads | Context for cards |
+
+**Holding a pending decision:**
+- The hook holds while the decision is pending (configurable timeout, default 24 h). The session shows `waiting-on-me`.
+- Pending decisions are persisted by `tool_use_id`. If `mc-core` restarts, the hook reconnects and retries.
+- **To verify early (POC):** what Claude Code does when a `PermissionRequest` hook times out. The intended fallback is the normal interactive prompt; it is unconfirmed.
+
+### 5.5 Deciding: rules, triage, supervisor
+
+Decisions flow through three stages:
+
+1. **Hard rules (deterministic code, no model).**
+   - **Always escalate to the user**, and the model can never approve these: irreversible or outward-facing actions. Examples are force-push, push to protected or shared branches, PR/merge, production deploys, data deletion, migrations against real databases, sending emails or messages, and spending money. Matching uses command and tool patterns, plus per-project config.
+   - **Always allow:** reads, edits inside the session's project dir, and allowlisted build/test commands. These are logged as "rule: <name>".
+2. **Triage (model, tool-less).** Anything the rules don't settle goes to a small structured-output Claude call with no tools: `{decide: allow|deny|escalate, business_logic: bool, reason, summary, recommendation}`.
+   - Calls for independent events run in parallel.
+   - The triage model sees untrusted text (transcripts, diffs), so it has **no tools**. That limits what a prompt injection can achieve to a wrong classification within the hard-rule fence.
+3. **Supervisor (model with tools, chat).** The conversational agent the user talks to. It can list sessions, get context, start, steer or interrupt sessions, and run investigation commands through a **command allowlist** (read-only enforcement in code, not by prompt). It cannot approve actions in the hard-rule "always escalate" set.
+
+**What counts as business logic** (escalated): product behaviour, pricing and money flows, data model or retention, user-facing copy, roles and permissions, scope changes, and ambiguous requirements. When uncertain, escalate. Everything technical is decided automatically and appears in the **"Decided for you"** feed with reasoning.
+
+**Catching business logic changed silently (three layers):**
+1. Workers get injected instructions to stop and ask when they touch business logic (cheap first net).
+2. **Turn-end review:** at `Stop`, `mc-core` computes the git diff since the last reviewed snapshot itself, so Bash/sed/codegen edits are covered. A fresh-context reviewer, with no worker narrative, checks it.
+   - It runs only when the diff touches per-project sensitive paths (migrations, pricing, permissions, copy, schema) or exceeds a size threshold.
+   - It runs async, and a business-logic finding becomes a decision card (confirm or roll back).
+3. **Hard gate at the irreversible boundary:** commit to a shared branch, push, PR, or merge is held until the diff has been cleared.
+
+**Per-project policy:** a note per project defining what counts as business logic there, sensitive paths, and always-ask/always-allow rules. A global default ships with the app.
+
+**Learning from corrections:** "should have asked me" (or the reverse) on any auto-decision makes the supervisor propose a rule. The user confirms it; rules are never added silently.
+
+**Second opinion:** on any card or session, the supervisor reviews the plan or diff independently of the worker.
+
+**Credentials [V]:**
+- The supervisor and triage use an **Anthropic API key**, the permitted path for a distributed app built on the Claude API / Agent SDK. Max plans include monthly API credits that may cover it.
+- `mc-core` never reads, stores, or proxies Claude subscription OAuth tokens.
+- Workers stay ordinary `claude` sessions on each person's own login, which is explicitly permitted.
+- **Personal mode:** for the owner only, the supervisor may instead run as an ordinary `claude` session with Mission Control MCP tools on their subscription. It is not the default for friends.
+
+### 5.6 Decision store
+
+SQLite on the host. Main entities: `projects`, `sessions`, `events` (with sequence numbers), `decisions` (pending/answered/expired, decided by rule/triage/supervisor/user, reasoning), `policies`, `policy_rules`, `supervisor_conversations`. All history is local and exportable.
+
+### 5.7 Notifications
+
+- **Laptop:** native macOS notifications from the app.
+- **Phone:** ntfy push.
+  - The POC uses the free public ntfy.sh server with a random secret topic, sending **only a headline** ("atelier needs you: approve migration"). No code, diffs, or transcripts.
+  - Later, optionally self-host ntfy on the Studio over Tailscale (free, no third party).
+- Notification rules: which decisions notify, quiet hours (later).
+
+## 6. The app (UI)
+
+1. **Inbox: decisions waiting on me.** Sorted by how long a session has been blocked. Badge count.
+2. **Decision card:**
+   - a one-line headline
+   - why it needs the user
+   - context: original task, relevant recent conversation, diff or proposed command, test state
+   - options plus a recommendation and reasoning
+   - actions: approve / deny / reply in free text / ask supervisor / second opinion / open live view
+3. **Sessions board:** sessions grouped by project with status, last activity, current task. Start a new session. Click into a **live view** with a send-text box and interrupt.
+4. **Decided for you:** feed of auto-decisions with reasoning, "should have asked me", and undo where possible.
+5. **Supervisor chat.**
+6. **Projects:** list, policy notes, defaults.
+7. **Settings:** host/pairing, ntfy topic, API key status.
+
+## 7. Approaches considered
+
+| | Approach | Trade-off | Verdict |
+|---|---|---|---|
+| A | **Interactive sessions in tmux, controller integrated via hooks** | Keeps real terminals you can attach to. Blocking `PermissionRequest` hooks give structured approvals for both Claude and Codex. | **Chosen.** |
+| B | Fully headless sessions via Agent SDK / Codex app-server | Most structured control. Codex `--remote` keeps a TUI [V], but Claude loses live terminals. | Rejected for v1. Codex app-server remains a later upgrade. |
+| C | A + hosted E2E relay | Friends need no VPN, but it means running a public service with reach into users' machines. | Rejected: no hosting. |
+| — | Existing free tools (Claude Agent View, Happier, Happy, Vibe Kanban, Claude Squad) | Cover "where am I needed", but none has a supervisor that decides technical matters and escalates only business logic. | User chose a custom build. |
+
+UI delivery: native Mac app (user's choice), implemented as a thin native shell around a web UI served by `mc-core` (Claude's call, for iteration speed).
+
+## 8. Constraints
+
+- macOS (Apple silicon); Claude Code installed and logged in on the host (Codex optional); tmux.
+- Remote Login (SSH) enabled on the host.
+- Don't modify the user's global Claude/Codex config without explicit opt-in.
+- All data stays on the host. External traffic is limited to the agents' model API calls, the supervisor's API calls, and ntfy headlines.
+- **To verify:** whether workers can authenticate after an unattended host reboot. Claude Code keeps OAuth credentials in the login Keychain, so auto-login may be required.
+
+## 9. Decisions made by Claude (user may override)
+
+- Escalate irreversible/outward-facing actions in addition to business logic, enforced in code.
+- Thin native shell + web UI served by `mc-core`.
+- Unix-socket SSH forward; no TCP ports.
+- SQLite; `mc-core` as LaunchAgent.
+- `PermissionRequest` hook holds up to 24 h; persistence across restarts.
+- Tool-less triage calls separate from the tool-using supervisor.
+- Policy rules from corrections are proposed, not auto-applied.
+- ntfy.sh with headline-only payloads for the POC.
+
+## 10. Delivery: POC first, then iterate
+
+**Step 1 — POC (install on the laptop the same day):**
+- `mc-core`: start Claude sessions in tmux with injected hooks; receive `PermissionRequest` / `Notification` / `Stop`; hold permission requests; hard rules (always-allow / always-escalate); SQLite; Unix-socket API with event sequence/replay; web UI.
+- Web UI: inbox with approve/deny, sessions list, live view with send-text and interrupt, start-session form.
+- App: SSH tunnel to the Studio, WebView, native notifications.
+- ntfy headline push.
+- Spike: confirm hook timeout behaviour.
+
+**Step 2 — Supervisor:** triage calls on API key, decision cards with context + recommendation, "Decided for you" feed.
+
+**Later, driven by real use:** supervisor chat, second opinions, turn-end diff review + push/merge gate, per-project policies and learning from corrections, worktrees + snapshots + undo, Codex, adoption of existing tmux sessions, self-hosted ntfy, friend onboarding and signed builds.
+
+## 11. Testing
+
+- **100% coverage** (lines, branches, functions, statements), enforced in CI and as a pre-commit check, for all TypeScript (`mc-core` and the web UI). TDD throughout.
+- External boundaries (tmux, ssh, Claude API, ntfy, filesystem clock) sit behind small interfaces with in-memory fakes, so logic is fully unit-tested. Integration tests run against real tmux and a real SQLite file. An end-to-end test drives a fake agent through the hook → decision → answer loop.
+- Swift shell: keep it as thin as possible. Its logic (tunnel management, reconnection, notification mapping) lives in a testable Swift package at 100% coverage. The remaining view glue is covered by a UI smoke test.
+
+## 11a. Security and review (prime requirements)
+
+Mission Control can approve actions in shells on the user's machine. Treat it as security-critical software at every step, including the POC.
+
+**Security requirements:**
+- **No network exposure:** Unix socket only (0600), reached solely through SSH with the user's keys. No TCP listeners, no hosted relay.
+- **Hard rules are code, not prompts:** the always-escalate set can never be approved by any model. Tests prove each pattern holds, including evasion attempts (aliases, `bash -c`, chained commands, env tricks).
+- **Untrusted input everywhere:** transcripts, diffs, repo files, hook payloads and web content are untrusted.
+  - Every hook payload and API request is schema-validated (e.g. zod).
+  - Models that read untrusted text have no tools (triage) or an enforced allowlist (supervisor).
+- **Least privilege:** the supervisor's shell is allowlisted in code. `mc-core` never handles Claude OAuth tokens. The API key lives in the macOS Keychain, never in files or logs.
+- **Safe process handling:** no shell string interpolation. tmux, ssh and git are invoked with argument arrays. Text sent to sessions is passed literally (`send-keys -l`).
+- **Web UI:** strict CSP, no inline scripts, all rendered content escaped (transcripts and diffs are hostile input). There are no cookies; the API is reachable only over the tunnel. The WebView loads only `mc-core` origins.
+- **Privacy:** ntfy receives headlines only. Logs redact secrets. All data stays on the host.
+- **Audit:** every decision (rule, triage, supervisor, user) is recorded with who, what and why; the log is append-only.
+- **Fail safe:** on any error, timeout, or ambiguity, escalate to the user or fall back to the normal prompt. Never auto-allow.
+- **Dependencies:** minimal, pinned, `npm audit` / lockfile checks in CI.
+
+**Review requirements:**
+- Every change goes through code review (code-reviewer + typescript/Swift reviewer) **and** a security review (security-reviewer) before merging. CRITICAL and HIGH findings block.
+- Design-level choices (each step in §10) get an architecture review before building.
+- A periodic independent review of the whole system (e.g. Fable) before sharing with friends.
+- Work happens on feature branches; `main` only receives reviewed, fully tested changes.
+
+## 12. Left to the builder
+
+- API shape and event protocol, database schema details.
+- Exact rule patterns for always-allow / always-escalate (sensible defaults, configurable).
+- Web UI framework (keep it light).
+- Terminal rendering in the live view.
+- Supervisor/triage prompts and context sizing.
