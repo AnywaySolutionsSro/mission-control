@@ -3,6 +3,7 @@ import Foundation
 import MCClient
 import MCHost
 import MCProtocol
+import MCUpdate
 import Observation
 import ServiceManagement
 
@@ -21,6 +22,11 @@ public struct AppEnvironment {
     /// Where app lifecycle notifications (`willTerminate`) are observed.
     public var appEvents: NotificationCenter
     public var log: @MainActor (String) -> Void
+    /// Makes the self-updater, given the pending-decisions notice for its prompt; nil when
+    /// updates are off (tests, development builds).
+    public var makeUpdater: @MainActor (@escaping @MainActor () -> String?) -> (any Updater)?
+    /// "Mission Control 1.00.00", shown in the role picker.
+    public var versionLabel: String
 
     public init(
         store: RoleStore,
@@ -33,7 +39,9 @@ public struct AppEnvironment {
         activateApp: @escaping @MainActor () -> Void,
         makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime,
         appEvents: NotificationCenter = .default,
-        log: @escaping @MainActor (String) -> Void = AppLog.notice
+        log: @escaping @MainActor (String) -> Void = AppLog.notice,
+        makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
+        versionLabel: String = AppVersion.label(info: nil)
     ) {
         self.store = store
         self.options = options
@@ -46,6 +54,8 @@ public struct AppEnvironment {
         self.makeRuntime = makeRuntime
         self.appEvents = appEvents
         self.log = log
+        self.makeUpdater = makeUpdater
+        self.versionLabel = versionLabel
     }
 
     /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
@@ -66,7 +76,9 @@ public struct AppEnvironment {
             loginService: SMAppService.mainApp,
             isAppActive: { NSApplication.shared.isActive },
             activateApp: { NSApplication.shared.activate() },
-            makeRuntime: HostRuntime.standard
+            makeRuntime: HostRuntime.standard,
+            makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
+            versionLabel: AppVersion.label(info: Bundle.main.infoDictionary)
         )
     }
 
@@ -161,6 +173,8 @@ public final class AppShell {
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     /// Set by a scene view that can open the main window.
     @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
+    /// The self-updater, or nil when updates are off.
+    @ObservationIgnored public private(set) var updater: (any Updater)?
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -169,6 +183,7 @@ public final class AppShell {
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)
         phase = .choosingRole
+        updater = environment.makeUpdater { [weak self] in self?.updateNotice }
         // Posted on the main thread just before the app exits; the block runs synchronously.
         terminationObserver = environment.appEvents.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
@@ -190,6 +205,19 @@ public final class AppShell {
         if let role = store.role {
             start(role, client: client)
         }
+    }
+
+    public var versionLabel: String { environment.versionLabel }
+
+    /// The update prompt's line about pending decisions: only where the host runs, since
+    /// only there does the update restart the engine that holds them.
+    var updateNotice: String? {
+        Self.updateNotice(phase: phase, pending: model.waitingCount)
+    }
+
+    static func updateNotice(phase: Phase, pending: Int) -> String? {
+        guard case .running(let role) = phase, role.runsHost else { return nil }
+        return UpdateNotice.pendingDecisions(pending)
     }
 
     public var terminalHost: HostAddress? {
