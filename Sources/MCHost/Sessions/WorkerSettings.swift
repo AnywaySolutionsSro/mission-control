@@ -15,6 +15,7 @@ public enum WorkerSettings {
     }
 
     private struct Group: Encodable {
+        let matcher: String
         let hooks: [Command]
     }
 
@@ -38,7 +39,7 @@ public enum WorkerSettings {
         var hooks: [String: [Group]] = [:]
         for (kind, event) in events {
             let command = Command(type: "command", command: ShellQuote.quote(path) + " " + kind.rawValue, timeout: timeoutSeconds)
-            hooks[event] = [Group(hooks: [command])]
+            hooks[event] = [Group(matcher: "", hooks: [command])]
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

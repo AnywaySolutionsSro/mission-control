@@ -1,18 +1,57 @@
 import Foundation
 
+public enum ProcessRunnerError: Error, Equatable, Sendable {
+    case timedOut
+    case outputTooLarge
+}
+
 /// `ProcessRunning` backed by `Foundation.Process`. Arguments are passed as an array.
+///
+/// Each call has a deadline (SIGTERM, then SIGKILL after `killGrace`), follows Task
+/// cancellation, and caps captured stdout and stderr at `outputLimit` bytes each.
 public struct SystemProcessRunner: ProcessRunning {
-    public init() {}
+    public static let defaultTimeout: Duration = .seconds(10)
+    public static let defaultKillGrace: Duration = .seconds(1)
+    public static let defaultOutputLimit = 8 << 20
+
+    private let timeout: Duration
+    private let killGrace: Duration
+    private let outputLimit: Int
+
+    public init(
+        timeout: Duration = SystemProcessRunner.defaultTimeout,
+        killGrace: Duration = SystemProcessRunner.defaultKillGrace,
+        outputLimit: Int = SystemProcessRunner.defaultOutputLimit
+    ) {
+        self.timeout = timeout
+        self.killGrace = killGrace
+        self.outputLimit = outputLimit
+    }
 
     public func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(with: Result { try Self.runBlocking(executable, args, stdin: stdin) })
+        let supervisor = Supervisor(killGrace: killGrace)
+        let timeout = timeout
+        let outputLimit = outputLimit
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global().async {
+                    continuation.resume(with: Result {
+                        try Self.runBlocking(
+                            executable, args, stdin: stdin, supervisor: supervisor,
+                            timeout: timeout, outputLimit: outputLimit
+                        )
+                    })
+                }
             }
+        } onCancel: {
+            supervisor.stop(.cancelled)
         }
     }
 
-    private static func runBlocking(_ executable: URL, _ args: [String], stdin: Data?) throws -> ProcessResult {
+    private static func runBlocking(
+        _ executable: URL, _ args: [String], stdin: Data?, supervisor: Supervisor,
+        timeout: Duration, outputLimit: Int
+    ) throws -> ProcessResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
@@ -24,6 +63,10 @@ public struct SystemProcessRunner: ProcessRunning {
         process.standardInput = inPipe
 
         try process.run()
+        supervisor.attach(process)
+
+        let deadline = DispatchWorkItem { supervisor.stop(.timedOut) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
 
         let group = DispatchGroup()
         let outBox = DataBox()
@@ -31,7 +74,7 @@ public struct SystemProcessRunner: ProcessRunning {
         for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
             group.enter()
             DispatchQueue.global().async {
-                box.set(pipe.fileHandleForReading.readDataToEndOfFile())
+                drain(pipe.fileHandleForReading, into: box, limit: outputLimit) { supervisor.stop(.outputTooLarge) }
                 group.leave()
             }
         }
@@ -43,8 +86,76 @@ public struct SystemProcessRunner: ProcessRunning {
         try? writer.close()
 
         process.waitUntilExit()
-        group.wait()
+        deadline.cancel()
+        // A grandchild may keep a pipe open after the child is gone; do not wait for it forever.
+        _ = group.wait(timeout: .now() + .seconds(2))
+
+        if let failure = supervisor.failure { throw failure }
         return ProcessResult(status: process.terminationStatus, stdout: outBox.value, stderr: errBox.value)
+    }
+
+    /// Reads to EOF, calling `onOverflow` and stopping once more than `limit` bytes arrive.
+    private static func drain(_ handle: FileHandle, into box: DataBox, limit: Int, onOverflow: () -> Void) {
+        while let chunk = try? handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            if box.append(chunk) > limit {
+                onOverflow()
+                try? handle.close()
+                return
+            }
+        }
+    }
+}
+
+private extension Duration {
+    var seconds: Double {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+/// Stops one child: SIGTERM, then SIGKILL after the grace period. The first reason wins.
+private final class Supervisor: @unchecked Sendable {
+    enum Reason { case cancelled, timedOut, outputTooLarge }
+
+    private let lock = NSLock()
+    private let killGrace: Duration
+    private var process: Process?
+    private var reason: Reason?
+
+    init(killGrace: Duration) {
+        self.killGrace = killGrace
+    }
+
+    var failure: (any Error)? {
+        switch lock.withLock({ reason }) {
+        case .cancelled: CancellationError()
+        case .timedOut: ProcessRunnerError.timedOut
+        case .outputTooLarge: ProcessRunnerError.outputTooLarge
+        case nil: nil
+        }
+    }
+
+    func attach(_ newProcess: Process) {
+        let alreadyStopped = lock.withLock {
+            process = newProcess
+            return reason != nil
+        }
+        if alreadyStopped { terminate(newProcess) }
+    }
+
+    func stop(_ newReason: Reason) {
+        let target: Process? = lock.withLock {
+            if reason == nil { reason = newReason }
+            return process
+        }
+        if let target { terminate(target) }
+    }
+
+    private func terminate(_ target: Process) {
+        target.terminate()
+        let pid = target.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + killGrace.seconds) {
+            if target.isRunning { kill(pid, SIGKILL) }
+        }
     }
 }
 
@@ -53,14 +164,14 @@ private final class DataBox: @unchecked Sendable {
     private var data = Data()
 
     var value: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
+        lock.withLock { data }
     }
 
-    func set(_ newValue: Data) {
-        lock.lock()
-        data = newValue
-        lock.unlock()
+    /// Appends and returns the new total size.
+    func append(_ chunk: Data) -> Int {
+        lock.withLock {
+            data.append(chunk)
+            return data.count
+        }
     }
 }

@@ -4,7 +4,6 @@ public enum TmuxError: Error, Equatable, Sendable {
     case invalidSessionName(String)
     case invalidEnvironmentKey(String)
     case emptyCommand
-    case invalidLineCount(Int)
     case commandFailed(status: Int32, stderr: String)
     case undecodableOutput
 }
@@ -37,18 +36,18 @@ public struct TmuxController: Sendable {
     /// Sends `text` literally, then `Enter` in a separate call (a combined call does not submit).
     public func sendText(name: String, text: String) async throws {
         try Self.validate(name: name)
-        try await execute(["send-keys", "-t", name, "-l", "--", text])
-        try await execute(["send-keys", "-t", name, "Enter"])
+        try await execute(["send-keys", "-t", Self.paneTarget(name), "-l", "--", text])
+        try await execute(["send-keys", "-t", Self.paneTarget(name), "Enter"])
     }
 
     public func interrupt(name: String) async throws {
         try Self.validate(name: name)
-        try await execute(["send-keys", "-t", name, "Escape"])
+        try await execute(["send-keys", "-t", Self.paneTarget(name), "Escape"])
     }
 
     public func kill(name: String) async throws {
         try Self.validate(name: name)
-        try await execute(["kill-session", "-t", name])
+        try await execute(["kill-session", "-t", Self.sessionTarget(name)])
     }
 
     /// Session names on this server. A server that is not running has no sessions.
@@ -66,8 +65,8 @@ public struct TmuxController: Sendable {
 
     public func capture(name: String, lines: Int) async throws -> String {
         try Self.validate(name: name)
-        guard lines > 0 else { throw TmuxError.invalidLineCount(lines) }
-        let result = try await execute(["capture-pane", "-t", name, "-p", "-S", "-\(lines)"])
+        let clamped = min(max(lines, 1), Self.maxCaptureLines)
+        let result = try await execute(["capture-pane", "-t", Self.paneTarget(name), "-p", "-S", "-\(clamped)"])
         return try Self.decode(result.stdout)
     }
 
@@ -79,6 +78,15 @@ public struct TmuxController: Sendable {
         }
         return result
     }
+
+    static let maxCaptureLines = 10_000
+
+    /// `=name` matches the session exactly; a bare name falls back to prefix matching,
+    /// which could hit another session.
+    private static func sessionTarget(_ name: String) -> String { "=" + name }
+
+    /// Pane commands need the exact session plus a trailing colon (`=name:`).
+    private static func paneTarget(_ name: String) -> String { "=" + name + ":" }
 
     private static func decode(_ data: Data) throws -> String {
         guard let text = String(data: data, encoding: .utf8) else { throw TmuxError.undecodableOutput }

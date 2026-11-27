@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import MCHost
 
-private let tmuxPath = "/opt/homebrew/bin/tmux"
+let tmuxPath = "/opt/homebrew/bin/tmux"
 
 /// Runs `body` against a private tmux server and always kills that server afterwards.
 /// The server name is unique, so neither the default server nor `mission-control` is touched.
-private func withPrivateServer(_ body: (TmuxController, String) async throws -> Void) async throws {
+func withPrivateServer(_ body: (TmuxController, String) async throws -> Void) async throws {
     let server = "mc-test-\(UUID().uuidString.prefix(8).lowercased())"
     let runner = SystemProcessRunner()
     let tmux = URL(fileURLWithPath: tmuxPath)

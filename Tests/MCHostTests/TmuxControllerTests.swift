@@ -121,8 +121,8 @@ func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
     let runner = FakeProcessRunner()
     try await makeController(runner).sendText(name: "s1", text: text)
     #expect(runner.calls.map(\.args) == [
-        ["-L", "mission-control", "send-keys", "-t", "s1", "-l", "--", text],
-        ["-L", "mission-control", "send-keys", "-t", "s1", "Enter"],
+        ["-L", "mission-control", "send-keys", "-t", "=s1:", "-l", "--", text],
+        ["-L", "mission-control", "send-keys", "-t", "=s1:", "Enter"],
     ])
 }
 
@@ -145,7 +145,7 @@ func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
 @Test func interruptSendsEscape() async throws {
     let runner = FakeProcessRunner()
     try await makeController(runner).interrupt(name: "s1")
-    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "send-keys", "-t", "s1", "Escape"]])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "send-keys", "-t", "=s1:", "Escape"]])
 }
 
 @Test func interruptRejectsBadName() async {
@@ -157,7 +157,7 @@ func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
 @Test func killKillsSession() async throws {
     let runner = FakeProcessRunner()
     try await makeController(runner).kill(name: "s1")
-    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "kill-session", "-t", "s1"]])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "kill-session", "-t", "=s1"]])
 }
 
 @Test func killRejectsBadName() async {
@@ -200,14 +200,14 @@ func listWithoutServerIsEmpty(stderr: String) async throws {
     let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("hello\n")])
     let text = try await makeController(runner).capture(name: "s1", lines: 50)
     #expect(text == "hello\n")
-    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "capture-pane", "-t", "s1", "-p", "-S", "-50"]])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "capture-pane", "-t", "=s1:", "-p", "-S", "-50"]])
 }
 
-@Test(arguments: [0, -3])
-func captureRejectsBadLineCount(lines: Int) async {
-    await #expect(throws: TmuxError.invalidLineCount(lines)) {
-        try await makeController(FakeProcessRunner()).capture(name: "s1", lines: lines)
-    }
+@Test(arguments: [(0, "-1"), (-3, "-1"), (1, "-1"), (10_000, "-10000"), (10_001, "-10000"), (Int.max, "-10000")])
+func captureClampsLineCount(lines: Int, expected: String) async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("x")])
+    _ = try await makeController(runner).capture(name: "s1", lines: lines)
+    #expect(runner.calls[0].args.suffix(2) == ["-S", expected])
 }
 
 @Test func captureRejectsBadName() async {

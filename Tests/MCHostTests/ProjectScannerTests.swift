@@ -68,7 +68,7 @@ private func makeDir(_ url: URL, git: Bool) throws {
 
     let projects = try ProjectScanner(roots: [rootA, rootB, rootA]).scan()
     #expect(projects.map(\.name) == ["a", "b", "b"])
-    #expect(projects[1].path == rootA.appendingPathComponent("b").path)
+    #expect(Set(projects.dropFirst().map(\.path)) == [rootA.appendingPathComponent("b").path, rootB.appendingPathComponent("b").path])
 }
 
 @Test func missingRootThrows() {
