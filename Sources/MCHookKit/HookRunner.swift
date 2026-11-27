@@ -39,7 +39,8 @@ public struct HookRunner {
     /// - `permissionRequest`: one `requestId` per invocation, re-sent on every retry so the
     ///   host can dedupe. A verdict counts only if the reply names that `requestId`. Transient
     ///   errors are retried after `retryDelay`, at most `maxAttempts` sends (at least one) and
-    ///   only while `maxRetryDuration` has not passed; terminal errors stop at once.
+    ///   only while `maxRetryDuration` has not passed since the hook started or since the host
+    ///   last dropped a delivered request (`noReply`); terminal errors stop at once.
     /// - `notification`, `stop`, `stopFailure`: posted once without waiting for a reply;
     ///   errors are ignored.
     public static func run(
@@ -116,7 +117,10 @@ public struct HookRunner {
         policy: RetryPolicy,
         clock: C
     ) async -> HookReply? where C.Duration == Duration {
-        let deadline = clock.now.advanced(by: policy.maxDuration)
+        // The retry window runs from when the connection was last lost: a request the host
+        // received and then dropped (`noReply`, e.g. a host restart during a long wait for the
+        // user) restarts it, so the request is re-sent however long the user took.
+        var deadline = clock.now.advanced(by: policy.maxDuration)
         var attempt = 0
         var keepTrying = true
         while keepTrying {
@@ -128,6 +132,9 @@ public struct HookRunner {
                 }
                 return reply
             } catch {
+                if case HookTransportError.noReply = error {
+                    deadline = clock.now.advanced(by: policy.maxDuration)
+                }
                 guard !isTerminal(error), attempt < policy.maxAttempts, clock.now < deadline else { return nil }
                 // A cancelled sleep ends the loop.
                 keepTrying = (try? await clock.sleep(for: policy.delay)) != nil
