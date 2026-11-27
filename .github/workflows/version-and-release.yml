@@ -1,0 +1,106 @@
+# Tags a merge into main by the name of the merged branch, then starts the release.
+#   features/*        MINOR + 1, PATCH = 00   (v1.01.00 -> v1.02.00)
+#   hotfix/*, bug/*   PATCH + 1               (v1.01.00 -> v1.01.01)
+#   major/*           MAJOR + 1, MINOR = PATCH = 00
+#   anything else     no tag, no release
+# The base is the highest existing vMAJOR.MINOR.PATCH tag; with none, the first release is
+# v1.00.00. The logic lives in scripts/release.sh (next-version) and is tested by
+# scripts/release-selftest.sh.
+#
+# A tag created with GITHUB_TOKEN triggers no workflow, so this workflow dispatches
+# release.yml on the new tag ref. release.yml then runs in the protected `release`
+# environment exactly as for a tag pushed by hand.
+#
+# Security:
+# - `pull_request` closed (never pull_request_target); runs only for a merged PR whose
+#   branch lives in this repository, so fork branch names never drive a release.
+# - The branch name is untrusted: it reaches the shell only through an environment
+#   variable, and release.sh maps any unusual name to "no release".
+# - No secrets. The token can create the tag (contents: write) and dispatch the release
+#   workflow (actions: write), nothing else; checkout keeps no credentials.
+name: Version and release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+# One at a time, so two merges never compute the same next version.
+concurrency:
+  group: version-and-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: tag the merge
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.repository == 'AnywaySolutionsSro/mission-control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - name: Check out the merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Next version from the branch name
+        id: next
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'v*' | scripts/release.sh latest-tag)"
+          tag="$(scripts/release.sh next-version "$latest" "$BRANCH")"
+          if [[ -z "$tag" ]]; then
+            echo "No release: the merged branch is not features/*, hotfix/*, bug/* or major/*."
+          else
+            echo "Latest release tag: ${latest:-none}; next: $tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create the annotated tag on the merge commit
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad merge commit sha"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag $TAG already exists"
+            exit 1
+          fi
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f tag="$TAG" -f object="$MERGE_SHA" -f type=commit \
+            -f message="Mission Control ${TAG#v} (PR #$PR_NUMBER)" --jq .sha)"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$tag_sha" >/dev/null
+          echo "Tagged $MERGE_SHA as $TAG"
+
+      - name: Start the release on the new tag
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
+          echo "Release workflow dispatched for $TAG; approve the 'release' deployment in Actions."

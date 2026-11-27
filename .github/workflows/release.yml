@@ -1,0 +1,217 @@
+# Release a tag vMAJOR.MINOR.PATCH (v1.00.00): full check, Developer ID build, notarise,
+# staple, zip, Sparkle-sign, appcast, then a GitHub Release with the zip, appcast.xml and
+# SHA256SUMS. One-time setup and the secrets are described in docs/RELEASING.md.
+#
+# Triggers:
+# - a tag pushed by a person (manual release);
+# - workflow_dispatch ON THE TAG REF with input `tag`, which version-and-release.yml uses
+#   after it tags a merge into main (a tag pushed with GITHUB_TOKEN triggers no workflow,
+#   but a dispatch does). Running on the tag ref keeps the `release` environment's
+#   "v* tags only" deployment rule in force for both paths.
+#
+# Security:
+# - Never triggered by pull requests or forks.
+# - The signing secrets live in the protected `release` environment (required reviewer,
+#   v* tags only) and reach only the `build` job, and within it only the steps that need
+#   them. The tests run before any secret is touched.
+# - `build` has a read-only token; only `publish`, which holds no secrets, can write.
+# - The temporary keychain and key files are deleted in an `if: always()` step.
+# - No caches: the release always builds from scratch. GitHub-hosted runners only.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (vMAJOR.MINOR.PATCH, e.g. v1.00.00); run the workflow on this tag
+        required: true
+        type: string
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs before the `release` environment asks for approval, so a bad tag never reaches it.
+  validate:
+    name: validate the tag
+    if: github.repository == 'AnywaySolutionsSro/mission-control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Validate the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          # The value is not echoed until it has passed the pattern.
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]{2}\.[0-9]{2}$ ]]; then
+            echo "::error::the tag is not vMAJOR.MINOR.PATCH with two-digit MINOR and PATCH (v1.00.00)"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "::error::run this workflow on the tag ref refs/tags/$tag"
+            exit 1
+          fi
+          echo "Releasing $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build, sign, notarise
+    needs: validate
+    runs-on: xcode-27
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
+    env:
+      MC_NOTARY_PROFILE: mc-notary
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Version from the tag
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: scripts/release.sh version "$TAG" | tee -a "$GITHUB_ENV"
+
+      - name: The tagged commit is on main
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; release only reviewed commits."; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo "::error::checkout is not $GITHUB_SHA"; exit 1; }
+
+      - name: Select Xcode
+        uses: ./.github/actions/xcode
+
+      - name: scripts/check.sh (100% coverage gate, before any secret is used)
+        run: scripts/check.sh
+
+      - name: Import the Developer ID certificate into a temporary keychain
+        env:
+          MC_DEVELOPER_ID_P12_BASE64: ${{ secrets.MC_DEVELOPER_ID_P12_BASE64 }}
+          MC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MC_DEVELOPER_ID_P12_PASSWORD }}
+          MC_SIGN_IDENTITY: ${{ secrets.MC_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/mc-signing.keychain-db"
+          p12="$RUNNER_TEMP/mc-signing.p12"
+          echo "MC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+
+          printf '%s' "$MC_DEVELOPER_ID_P12_BASE64" | base64 --decode > "$p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$p12" -k "$keychain" -f pkcs12 -P "$MC_DEVELOPER_ID_P12_PASSWORD" \
+            -T /usr/bin/codesign >/dev/null
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+
+          # Put the temporary keychain first in the search list so codesign finds the identity.
+          search_list=("$keychain")
+          while IFS= read -r entry; do
+            entry="${entry#"${entry%%[![:space:]]*}"}"
+            entry="${entry%\"}"
+            search_list+=("${entry#\"}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${search_list[@]}"
+
+          security find-identity -v -p codesigning "$keychain" | grep -qF "\"$MC_SIGN_IDENTITY\"" \
+            || { echo "::error::MC_SIGN_IDENTITY is not a valid code signing identity in the imported certificate"; exit 1; }
+
+      - name: Store the notary credentials in the temporary keychain
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          xcrun notarytool store-credentials "$MC_NOTARY_PROFILE" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" \
+            --keychain "$MC_KEYCHAIN" --validate >/dev/null
+
+      - name: scripts/build-app.sh (Developer ID, hardened runtime)
+        env:
+          MC_SIGN_IDENTITY: ${{ secrets.MC_SIGN_IDENTITY }}
+          MC_SPARKLE_PUBLIC_KEY: ${{ vars.MC_SPARKLE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          unset MC_SKIP_CHECK
+          scripts/build-app.sh
+
+      - name: scripts/release.sh package (notarise, staple, zip, Sparkle-sign, appcast)
+        env:
+          MC_NOTARY_KEYCHAIN: ${{ env.MC_KEYCHAIN }}
+          MC_SPARKLE_PUBLIC_KEY: ${{ vars.MC_SPARKLE_PUBLIC_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: scripts/release.sh package
+
+      - name: Delete the temporary keychain and key files
+        if: always()
+        run: |
+          if [[ -n "${MC_KEYCHAIN:-}" && -e "$MC_KEYCHAIN" ]]; then
+            security delete-keychain "$MC_KEYCHAIN" || rm -f "$MC_KEYCHAIN"
+          fi
+          rm -f "$RUNNER_TEMP/mc-signing.p12" "$RUNNER_TEMP/mc-signing.keychain-db"
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            build/release/MissionControl-*.zip
+            build/release/appcast.xml
+            build/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish GitHub Release
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: build/release
+
+      - name: scripts/release.sh publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MC_RELEASE_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: scripts/release.sh publish "$TAG"
