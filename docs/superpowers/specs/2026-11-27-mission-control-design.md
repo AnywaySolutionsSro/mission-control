@@ -240,7 +240,7 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
   - Tags have the form `vMAJOR.MINOR.PATCH` with two-digit MINOR and PATCH, e.g. `v1.00.00`.
   - A feature release bumps MINOR (`v1.01.00`); a hotfix bumps PATCH (`v1.00.01`).
   - CFBundleShortVersionString is `1.00.00`. CFBundleVersion, which Sparkle uses for ordering, is MAJOR*10000 + MINOR*100 + PATCH.
-- **Automatic version bumps (user requirement):** merging a pull request into `main` bumps the version according to the merged branch's name. `feature/*` bumps MINOR, `hotfix/*` bumps PATCH, `major/*` bumps MAJOR, and any other branch makes no release (Claude's call, open to correction). The workflow tags the merge commit and runs the release.
+- **Automatic version bumps (user requirement):** merging a pull request into `main` bumps the version according to the merged branch's name. `features/*` bumps MINOR and `hotfix/*` or `bug/*` bumps PATCH (both user-specified). `major/*` bumps MAJOR (Claude's call). Any other branch makes no release. The workflow tags the merge commit and runs the release.
 - **Host restarts during update:** pending decisions persist in the store, and in-flight hooks reconnect with the same requestId. The update prompt shows how many decisions are pending.
 
 **Step 1.1 — Session artifacts (user requirement; first iteration after the POC install):**
