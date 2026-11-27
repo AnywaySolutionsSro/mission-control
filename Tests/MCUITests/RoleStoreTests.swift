@@ -136,6 +136,33 @@ struct LaunchOptionsTests {
         }
     }
 
+    @Test func hostOnlyHonoursATmuxServerName() throws {
+        let options = try LaunchOptions.parse(
+            arguments: ["mc", "--host-only"], environment: ["MC_TMUX_SERVER": "mc-e2e_42"]
+        )
+        #expect(options.tmuxServer == "mc-e2e_42")
+        #expect(options == LaunchOptions(hostOnly: true, hostRoot: nil, tmuxServer: "mc-e2e_42"))
+    }
+
+    @Test func theWindowedAppIgnoresTheTmuxServerName() throws {
+        let options = try LaunchOptions.parse(arguments: ["mc"], environment: ["MC_TMUX_SERVER": "bad name!"])
+        #expect(options.tmuxServer == nil)
+        #expect(try LaunchOptions.parse(arguments: ["mc", "--host-only"], environment: [:]).tmuxServer == nil)
+    }
+
+    @Test(arguments: ["", "-leading-dash", "has space", "dot.name", "colon:name", String(repeating: "a", count: 65)])
+    func rejectsAnUnsafeTmuxServerName(_ name: String) {
+        #expect(throws: LaunchOptionsError.invalidTmuxServer) {
+            try LaunchOptions.parse(arguments: ["mc", "--host-only"], environment: ["MC_TMUX_SERVER": name])
+        }
+    }
+
+    @Test func errorsExplainThemselves() {
+        #expect(LaunchOptionsError.invalidHostRoot.message == "MC_HOST_ROOT must be an absolute path")
+        #expect(LaunchOptionsError.invalidTmuxServer.message
+            == "MC_TMUX_SERVER must be 1 to 64 of A-Z, a-z, 0-9, _ and -, not starting with -")
+    }
+
     @Test func currentReadsThisProcess() throws {
         let options = try LaunchOptions.current()
         #expect(!options.hostOnly)

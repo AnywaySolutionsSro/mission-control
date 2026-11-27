@@ -15,6 +15,18 @@ struct NoTmuxRunner: ProcessRunning {
     }
 }
 
+/// Like `NoTmuxRunner`, and records each call's arguments.
+final class RecordingTmuxRunner: ProcessRunning, Sendable {
+    private let recorded = Mutex<[[String]]>([])
+
+    var calls: [[String]] { recorded.withLock { $0 } }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        recorded.withLock { $0.append(args) }
+        return ProcessResult(status: 1, stdout: Data(), stderr: Data("no server running on /tmp/x".utf8))
+    }
+}
+
 struct NoHTTP: HTTPPosting {
     func post(_ url: URL, body: Data, headers: [String: String]) async throws -> Int { 200 }
 }
@@ -81,6 +93,31 @@ struct HostRuntimeTests {
         runtime.stop()
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
         #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+    }
+
+    @Test func drivesTheNamedTmuxServer() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runner = RecordingTmuxRunner()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), tmuxServer: "mc-e2e-test",
+            runner: runner, http: NoHTTP()
+        )
+        try await runtime.start()
+        runtime.stop()
+        #expect(runner.calls.first?.prefix(2) == ["-L", "mc-e2e-test"])
+    }
+
+    @Test func theDefaultTmuxServerIsTheAppsOwn() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runner = RecordingTmuxRunner()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP()
+        )
+        try await runtime.start()
+        runtime.stop()
+        #expect(runner.calls.first?.prefix(2) == ["-L", TerminalCommand.tmuxServer])
     }
 
     @Test func refusesToStartWithoutTheHook() async throws {
@@ -237,6 +274,18 @@ struct HeadlessHostTests {
         #expect(launched)
         #expect(exit.code == 2)
         #expect(reported == ["mission-control: MC_HOST_ROOT must be an absolute path"])
+    }
+
+    @Test func anInvalidTmuxServerExitsWithUsage() {
+        let exit = Exit()
+        var reported: [String] = []
+        let launched = HeadlessHost.launch(
+            options: .failure(.invalidTmuxServer), executable: nil,
+            until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
+        )
+        #expect(launched)
+        #expect(exit.code == 2)
+        #expect(reported == ["mission-control: \(LaunchOptionsError.invalidTmuxServer.message)"])
     }
 
     @Test func runsUntilTerminatedThenStops() async throws {
