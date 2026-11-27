@@ -19,6 +19,7 @@ public enum SSHCommand {
         }
         return [
             "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "ConnectTimeout=10",
             "--", host.value, "nc -U " + ShellQuote.quote(socketPath),
         ]
     }

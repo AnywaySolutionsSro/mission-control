@@ -14,6 +14,18 @@ final class FakeChannel: ByteChannel {
         case waitForCancellation
     }
 
+    /// What the fake host does once the client's first line (hello) arrives.
+    enum AfterHello: Sendable {
+        /// Answers with `FakeChannel.greeting`, as the real host answers hello with a snapshot.
+        case answer
+        /// Says nothing (the link is up but the host has not spoken).
+        case silent
+        /// Hangs up, like ssh failing to connect or authenticate after accepting stdin.
+        case hangUp
+    }
+
+    static let greeting = ServerMessage.projects([])
+
     private struct State {
         var written: [Data] = []
         var closed = false
@@ -23,10 +35,14 @@ final class FakeChannel: ByteChannel {
     private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
     private let state = Mutex(State())
     private let writeBehaviour: WriteBehaviour
+    private let afterHello: AfterHello
+    private let diagnosticText: String?
 
-    init(write: WriteBehaviour = .succeed) {
+    init(write: WriteBehaviour = .succeed, afterHello: AfterHello = .answer, diagnostics: String? = nil) {
         (stream, continuation) = AsyncThrowingStream.makeStream()
         writeBehaviour = write
+        self.afterHello = afterHello
+        diagnosticText = diagnostics
     }
 
     func lines() -> AsyncThrowingStream<Data, any Error> { stream }
@@ -37,8 +53,19 @@ final class FakeChannel: ByteChannel {
         case .fail: throw FakeError()
         case .waitForCancellation: try? await Task.sleep(for: .seconds(3600))
         }
-        state.withLock { $0.written.append(data) }
+        let isFirst = state.withLock { state in
+            state.written.append(data)
+            return state.written.count == 1
+        }
+        guard isFirst else { return }
+        switch afterHello {
+        case .answer: try serve(Self.greeting)
+        case .silent: break
+        case .hangUp: drop()
+        }
     }
+
+    func diagnostics() async -> String? { diagnosticText }
 
     func close() async {
         state.withLock { $0.closed = true }

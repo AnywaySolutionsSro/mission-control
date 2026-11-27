@@ -39,18 +39,28 @@ enum LinePump {
         yield: (Data) -> Void
     ) -> (any Error)? {
         var buffer = LineBuffer(maxLineBytes: maxLineBytes)
-        let chunk = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
-        defer { chunk.deallocate() }
-        var count = read(chunk)
+        return drain(read: read) { try buffer.append($0).forEach(yield) }
+    }
+
+    /// Calls `read` until end of file or failure, passing each chunk read to `chunk`.
+    /// Returns nil at end of file, or the read error or the error `chunk` threw.
+    static func drain(
+        read: (UnsafeMutableRawBufferPointer) -> Int,
+        chunk: (Data) throws -> Void
+    ) -> (any Error)? {
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
+        defer { buffer.deallocate() }
+        var count = read(buffer)
         while count > 0 {
             do {
-                try buffer.append(Data(UnsafeRawBufferPointer(rebasing: chunk[..<count]))).forEach(yield)
+                try chunk(Data(UnsafeRawBufferPointer(rebasing: buffer[..<count])))
             } catch {
                 return error
             }
-            count = read(chunk)
+            count = read(buffer)
         }
-        return count == 0 ? nil : ChannelError.system(errno)
+        guard count < 0 else { return nil }
+        return ChannelError.system(errno)
     }
 }
 

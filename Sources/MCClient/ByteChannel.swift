@@ -10,6 +10,13 @@ public protocol ByteChannel: Sendable {
     func write(_ data: Data) async throws
     /// Ends the link. Idempotent; finishes `lines()`.
     func close() async
+    /// After `close()`: a short, sanitized explanation of why the link ended (for example
+    /// the tail of ssh's stderr), or nil if there is none.
+    func diagnostics() async -> String?
+}
+
+extension ByteChannel {
+    public func diagnostics() async -> String? { nil }
 }
 
 public enum ChannelError: Error, Equatable, Sendable {
@@ -19,6 +26,8 @@ public enum ChannelError: Error, Equatable, Sendable {
     case alreadyReading
     /// The Unix socket path is empty, contains NUL or does not fit `sun_path`.
     case invalidSocketPath
+    /// The process listening on the Unix socket is not the expected user.
+    case peerRejected
     /// A system call failed with this `errno`.
     case system(Int32)
 }

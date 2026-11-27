@@ -6,8 +6,10 @@ public final class LocalSocketChannel: ByteChannel {
     private let core: DescriptorChannel
 
     /// Connects to the socket at `path`. Throws `ChannelError.invalidSocketPath` for a path
-    /// that is empty, contains NUL or does not fit `sun_path`, and `.system` if connecting fails.
-    public init(path: String) throws {
+    /// that is empty, contains NUL or does not fit `sun_path`, `.system` if connecting fails,
+    /// and `.peerRejected` unless the listening process runs as `expectedPeerUID` (by
+    /// default this user), so a socket planted by another user is never trusted.
+    public init(path: String, expectedPeerUID: uid_t = getuid()) throws {
         var address = sockaddr_un()
         let bytes = Array(path.utf8)
         guard !bytes.isEmpty,
@@ -25,6 +27,10 @@ public final class LocalSocketChannel: ByteChannel {
                     try check(connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)))
                 }
             }
+            var peerUID: uid_t = 0
+            var peerGID: gid_t = 0
+            try check(getpeereid(fd, &peerUID, &peerGID))
+            guard peerUID == expectedPeerUID else { throw ChannelError.peerRejected }
         } catch {
             Darwin.close(fd)
             throw error

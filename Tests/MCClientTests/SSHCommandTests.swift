@@ -10,7 +10,7 @@ import Testing
         let path = "/Users/me/Library/Application Support/MissionControl/control.sock"
         #expect(try SSHCommand.arguments(host: host, socketPath: path) == [
             "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-            "--", "me@studio.local",
+            "-o", "ConnectTimeout=10", "--", "me@studio.local",
             "nc -U '/Users/me/Library/Application Support/MissionControl/control.sock'",
         ])
     }

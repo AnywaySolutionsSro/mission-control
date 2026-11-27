@@ -71,6 +71,24 @@ import Testing
         await channel.close()
     }
 
+    @Test func refusesAServerOwnedByAnotherUser() throws {
+        let server = try TestSocketServer()
+        #expect(throws: ChannelError.peerRejected) {
+            try LocalSocketChannel(path: server.path, expectedPeerUID: getuid() + 1)
+        }
+        let peer = try server.accept()
+        defer { close(peer) }
+        // The rejected connection was closed straight away.
+        #expect(RawIO.readLine(peer) == nil)
+    }
+
+    @Test func hasNoDiagnostics() async throws {
+        let server = try TestSocketServer()
+        let channel = try LocalSocketChannel(path: server.path, expectedPeerUID: getuid())
+        #expect(await channel.diagnostics() == nil)
+        await channel.close()
+    }
+
     @Test func connectingToAMissingSocketFails() throws {
         let server = try TestSocketServer()
         #expect(throws: ChannelError.system(ENOENT)) {
