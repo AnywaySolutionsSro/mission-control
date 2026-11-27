@@ -40,7 +40,8 @@ let package = Package(
             dependencies: [
                 "MCUI",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
-            ]
+            ],
+            exclude: ["__Snapshots__"]
         ),
     ],
     swiftLanguageModes: [.v6]

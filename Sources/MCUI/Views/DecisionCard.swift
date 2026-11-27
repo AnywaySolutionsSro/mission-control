@@ -1,0 +1,198 @@
+import MCProtocol
+import SwiftUI
+
+/// One pending decision: what, where, the exact command, and big approve/deny targets.
+///
+/// Every untrusted string arrives pre-sanitized in `card` and is drawn with
+/// `Text(verbatim:)`, so nothing is parsed as Markdown.
+struct DecisionCard: View {
+    @Bindable var model: AppModel
+    let card: DecisionCardModel
+    let isSelected: Bool
+    let isReplying: Bool
+    let canDecide: Bool
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm + 2) {
+            meta
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                Text(verbatim: card.headline)
+                    .font(Typography.headline)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: card.summary)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            CommandWell(detail: card.detail, showsPrompt: card.showsPrompt)
+            if isReplying {
+                ReplyField(model: model)
+            }
+            actions
+        }
+        .padding(Metrics.cardPadding)
+        .padding(.leading, Metrics.xs)
+        .background(isSelected ? Palette.surfaceHover : Palette.surface, in: shape)
+        .overlay(alignment: .leading) { accent }
+        .overlay(shape.strokeBorder(isSelected ? Palette.signal.opacity(0.75) : Palette.stroke, lineWidth: 1))
+        .shadow(color: isSelected ? Palette.signalGlow : .clear, radius: Metrics.glowRadius)
+        .contentShape(shape)
+        .onTapGesture(perform: select)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: card.headline))
+    }
+
+    private var meta: some View {
+        HStack(spacing: Metrics.sm) {
+            WaitingChip(model: model, since: card.createdAt)
+            Text(verbatim: card.projectName)
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.textPrimary)
+            Text(verbatim: "·").foregroundStyle(Palette.textTertiary)
+            Text(verbatim: card.sessionName)
+                .font(Typography.monoSmall)
+                .foregroundStyle(Palette.textSecondary)
+            Spacer(minLength: Metrics.sm)
+            Text(verbatim: card.toolLabel)
+                .font(Typography.chip)
+                .tracking(Typography.chipTracking)
+                .foregroundStyle(Palette.textTertiary)
+        }
+        .lineLimit(1)
+    }
+
+    private var accent: some View {
+        Capsule()
+            .fill(Palette.signal.opacity(isSelected ? 1 : 0.45))
+            .frame(width: Metrics.accentWidth)
+            .padding(.vertical, Metrics.cardPadding + Metrics.xs)
+    }
+
+    private var actions: some View {
+        HStack(spacing: Metrics.sm + 2) {
+            Group {
+                Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+                    .buttonStyle(PillStyle(kind: .primary))
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
+                    .buttonStyle(PillStyle(kind: .outline))
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                    .buttonStyle(PillStyle(kind: .quiet))
+            }
+            .disabled(!canDecide)
+            if !canDecide {
+                Chip(text: "offline · decisions paused", tone: .neutral, symbol: "wifi.slash")
+            }
+            Spacer(minLength: Metrics.sm)
+            Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
+                .buttonStyle(PillStyle(kind: .quiet))
+        }
+    }
+
+    func select() {
+        model.select(decision: card.id)
+    }
+
+    func approve() {
+        model.decide(id: card.id, verdict: .allow)
+    }
+
+    func deny() {
+        model.decide(id: card.id, verdict: .deny)
+    }
+
+    func reply() {
+        model.select(decision: card.id)
+        model.beginReply()
+    }
+
+    func openLiveView() {
+        model.openLiveView(sessionId: card.sessionId)
+    }
+}
+
+/// The recessed SF Mono well holding the exact command or path.
+struct CommandWell: View {
+    let detail: RevealedText
+    let showsPrompt: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+                if showsPrompt {
+                    Text(verbatim: "$").foregroundStyle(Palette.textTertiary)
+                }
+                Text(verbatim: detail.text)
+                    .foregroundStyle(Palette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .font(Typography.mono)
+            if detail.hadHiddenCharacters || detail.truncated {
+                HStack(spacing: Metrics.sm) {
+                    if detail.hadHiddenCharacters {
+                        Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                    }
+                    if detail.truncated {
+                        Chip(text: "truncated", tone: .neutral, symbol: "scissors")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.md + 2)
+        .padding(.vertical, Metrics.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                .strokeBorder(Palette.stroke, lineWidth: 1)
+        )
+    }
+}
+
+/// Inline reply: denies the request with a message telling Claude what to do instead.
+struct ReplyField: View {
+    @Bindable var model: AppModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Image(systemName: "arrowshape.turn.up.left")
+                .foregroundStyle(Palette.textTertiary)
+            TextField("Tell Claude what to do instead", text: $model.replyDraft)
+                .textFieldStyle(.plain)
+                .font(Typography.body)
+                .focused($focused)
+                .onChange(of: focused, reportFocus)
+                .onDisappear(perform: endEditing)
+                .onSubmit(model.submitReply)
+            KeyCap(label: "↩")
+            Text("send").font(Typography.small).foregroundStyle(Palette.textTertiary)
+            KeyCap(label: "esc")
+            Text("cancel").font(Typography.small).foregroundStyle(Palette.textTertiary)
+        }
+        .padding(.horizontal, Metrics.md)
+        .frame(height: Metrics.pillHeight + 4)
+        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                .strokeBorder(Palette.strokeStrong, lineWidth: 1)
+        )
+        .onAppear(perform: focus)
+    }
+
+    func focus() {
+        focused = true
+    }
+
+    func reportFocus() {
+        model.setEditing(.reply, focused)
+    }
+
+    func endEditing() {
+        model.setEditing(.reply, false)
+    }
+}
