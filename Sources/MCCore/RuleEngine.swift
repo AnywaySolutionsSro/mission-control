@@ -94,15 +94,27 @@ public struct RuleEngine: Sendable {
     /// project: inside it, outside `.git`, its config would be editable without asking.
     private static func gitfilePointsOutside(_ gitfile: String, root: [String]) -> Bool {
         guard let data = FileManager.default.contents(atPath: gitfile),
-              let text = String(data: data, encoding: .utf8),
-              let line = text.split(separator: "\n", omittingEmptySubsequences: false).first,
-              line.hasPrefix("gitdir: ") else { return false }
-        let target = line.dropFirst("gitdir: ".count).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return false }
+              let target = gitfileTarget(Array(data)) else { return false }
         let absolute = target.hasPrefix("/") ? target : "/" + (root + [target]).joined(separator: "/")
         guard let resolved = PathResolver.resolve(absolute) else { return false }
         let inside = resolved.count >= root.count && zip(root, resolved).allSatisfy { Array($0.utf8) == Array($1.utf8) }
         return !inside
+    }
+
+    private static let gitfilePrefix = Array("gitdir: ".utf8)
+    private static let gitfileTargetBytes = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~-".utf8)
+
+    /// The path git reads from a gitfile: the bytes after `gitdir: ` with only trailing
+    /// `\n`/`\r` removed (git's `read_gitfile_gently`). Only plain ASCII path bytes are
+    /// accepted, so whitespace, control characters and non-ASCII cannot be read differently.
+    private static func gitfileTarget(_ bytes: [UInt8]) -> String? {
+        guard bytes.starts(with: gitfilePrefix) else { return nil }
+        let content = bytes.dropFirst(gitfilePrefix.count)
+        let end = content.lastIndex { $0 != UInt8(ascii: "\n") && $0 != UInt8(ascii: "\r") }
+        guard let end else { return nil }
+        let target = content[...end]
+        guard target.allSatisfy(gitfileTargetBytes.contains) else { return nil }
+        return String(decoding: target, as: UTF8.self)
     }
 
     private func evaluateBash(_ command: String?, gitReadable: Bool) -> RuleOutcome {

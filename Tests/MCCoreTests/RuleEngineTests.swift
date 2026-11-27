@@ -477,6 +477,44 @@ private struct Sandbox {
         #expect(run("git status", root: box.project, cwd: box.project) == .undecided)
     }
 
+    /// Round 4: git strips only trailing `\n`/`\r` from the whole gitfile and uses the
+    /// rest literally, so `gitdir: .. ` names an in-project `.. ` directory, not the
+    /// parent. Any target git might read differently is not trusted.
+    @Test func parsesTheGitfileTargetByteForByteLikeGit() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let gitfile = box.project.appendingPathComponent(".git")
+        func expect(_ bytes: [UInt8], _ outcome: RuleOutcome, sourceLocation: SourceLocation = #_sourceLocation) throws {
+            try Data(bytes).write(to: gitfile)
+            #expect(run("git status", root: box.project, cwd: box.project) == outcome, sourceLocation: sourceLocation)
+        }
+        func expect(_ contents: String, _ outcome: RuleOutcome, sourceLocation: SourceLocation = #_sourceLocation) throws {
+            try expect(Array(contents.utf8), outcome, sourceLocation: sourceLocation)
+        }
+        let allowed = RuleOutcome.allow(rule: "git status")
+        for dir in [".. ", "..\t", "..\u{00A0}"] {
+            try FileManager.default.createDirectory(at: box.project.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        try expect("gitdir: .. \n", .undecided)
+        try expect("gitdir: ..\t\n", .undecided)
+        try expect("gitdir: ..\u{00A0}\n", .undecided)
+        try expect("gitdir:  ..\n", .undecided)
+        try expect("gitdir: ..\n/inner\n", .undecided)
+        try expect("gitdir: ..\u{0}\n", .undecided)
+        try expect("gitdir: \(box.outside.path)/a b\n", .undecided)
+        try expect("gitdir:..\n", .undecided)
+        try expect(" gitdir: ..\n", .undecided)
+        try expect("gitdir: ..\r\n", allowed)
+        try expect("gitdir: ..\n\r\n\n", allowed)
+        try expect("gitdir: ..", allowed)
+        try expect("gitdir: sub/repo\r\n", .undecided)
+        try expect("gitdir: \r\n", .undecided)
+        try expect("gitdir: ", .undecided)
+        try expect([0x67, 0x69, 0x74, 0x64, 0x69, 0x72, 0x3A, 0x20, 0x2E, 0x2E, 0xC3, 0x0A], .undecided)
+        try expect("gitdir: \(box.outside.path)/repo.git\n", allowed)
+        try expect("gitdir: ../outside/x_y-z~1/.git\n", allowed)
+    }
+
     @Test func acceptsAGitfileButNotASymlinkedGitDirectory() throws {
         let box = try Sandbox()
         defer { box.remove() }
