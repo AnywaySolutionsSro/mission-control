@@ -45,11 +45,11 @@ private actor Recorder {
 
 private func withServer(
     path: String = freshSocketPath(),
-    peerCheck: @escaping @Sendable (Int32) -> Bool = PeerCredentials.isSameUser,
+    options: UnixSocketServer.Options = UnixSocketServer.Options(),
     handler: @escaping UnixSocketServer.Handler = echo,
     _ body: (UnixSocketServer) async throws -> Void
 ) async throws {
-    let server = try UnixSocketServer(path: path, peerCheck: peerCheck, handler: handler)
+    let server = try UnixSocketServer(path: path, options: options, handler: handler)
     try server.start()
     defer {
         server.stop()
@@ -91,16 +91,33 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
         }
     }
 
-    @Test func tightensAnExistingDirectoryTo0700() async throws {
+    @Test func rejectsAnExistingDirectoryThatIsNot0700() throws {
         let path = freshSocketPath()
+        let dir = directory(of: path)
         try FileManager.default.createDirectory(
-            atPath: directory(of: path),
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o755]
-        )
+            atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let server = try UnixSocketServer(path: path) { _ in }
+        #expect(throws: SocketError.insecureDirectory(dir)) { try server.start() }
+        // Someone else's directory permissions are never changed.
+        #expect(mode(of: dir) == 0o755)
+    }
+
+    @Test func acceptsAnExisting0700Directory() async throws {
+        let path = freshSocketPath()
+        try FileManager.default.createDirectory(atPath: directory(of: path), withIntermediateDirectories: true)
+        #expect(chmod(directory(of: path), 0o700) == 0)
         try await withServer(path: path) { server in
             #expect(mode(of: directory(of: server.path)) == 0o700)
         }
+    }
+
+    @Test func rejectsADirectoryThatCannotBeCreated() throws {
+        let file = NSTemporaryDirectory() + "mc-" + UUID().uuidString.prefix(8)
+        try Data().write(to: URL(fileURLWithPath: file))
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        let server = try UnixSocketServer(path: file + "/sub/t.sock") { _ in }
+        #expect(throws: SocketError.insecureDirectory(file + "/sub")) { try server.start() }
     }
 
     @Test func overCapLineClosesTheConnection() async throws {
@@ -146,7 +163,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
     @Test func replacesAStaleSocket() async throws {
         let path = freshSocketPath()
         try FileManager.default.createDirectory(
-            atPath: directory(of: path), withIntermediateDirectories: true)
+            atPath: directory(of: path), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // A socket file left behind by a crashed server: bound, then closed without unlinking.
         _ = try UnixSocketServer.bindListener(SocketAddress(path: path))
         var info = stat()
@@ -164,7 +181,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
     @Test func refusesToDeleteANonSocketFile() throws {
         let path = freshSocketPath()
         let dir = directory(of: path)
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         try Data("keep me".utf8).write(to: URL(fileURLWithPath: path))
 
@@ -174,7 +191,8 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
     }
 
     @Test func handlesManyConcurrentConnections() async throws {
-        try await withServer { server in
+        // Above the default cap of 64, so the cap is raised for this test.
+        try await withServer(options: .init(maxConnections: 128)) { server in
             let path = server.path
             let replies = try await withThrowingTaskGroup(of: Bool.self) { group in
                 for index in 0..<100 {
@@ -195,7 +213,7 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
 
     @Test func rejectsPeersThatFailTheCredentialCheck() async throws {
         let recorder = Recorder()
-        try await withServer(peerCheck: { _ in false }, handler: { _ in await recorder.called() }) { server in
+        try await withServer(options: .init(peerCheck: { _ in false }), handler: { _ in await recorder.called() }) { server in
             let client = try await UnixSocketClient.connect(path: server.path)
             #expect(try await client.readLine() == nil)
             await client.close()
@@ -277,9 +295,188 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
     @Test func connectRejectsAServerThatFailsTheCredentialCheck() async throws {
         try await withServer { server in
             #expect(throws: SocketError.peerRejected) {
-                _ = try UnixSocketClient.connect(path: server.path, peerCheck: { _ in false })
+                _ = try UnixSocketClient.connect(path: server.path, sendTimeout: nil, peerCheck: { _ in false })
             }
         }
+    }
+}
+
+// MARK: - Hardening
+
+/// An accept function that replays scripted results before falling back to `accept(2)`.
+private final class AcceptScript: Sendable {
+    private let script: Mutex<[(fd: Int32, code: Int32)]>
+    private let count = Mutex(0)
+
+    init(_ script: [(fd: Int32, code: Int32)]) {
+        self.script = Mutex(script)
+    }
+
+    var calls: Int { count.withLock { $0 } }
+
+    var accept: UnixSocketServer.Acceptor {
+        { [self] fd in
+            count.withLock { $0 += 1 }
+            if let next = script.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { return next }
+            return UnixSocketServer.systemAccept(fd)
+        }
+    }
+}
+
+@Suite struct UnixSocketServerHardeningTests {
+    @Test func refusesToReplaceALiveSocket() async throws {
+        try await withServer { live in
+            let second = try UnixSocketServer(path: live.path) { _ in }
+            #expect(throws: SocketError.alreadyRunning) { try second.start() }
+            second.stop()
+            let client = try await UnixSocketClient.connect(path: live.path)
+            try await client.write(line("still"))
+            #expect(try await client.readLine() == Data("still".utf8))
+            await client.close()
+        }
+    }
+
+    @Test func staleProbeOutcomes() throws {
+        #expect(throws: SocketError.alreadyRunning) { try UnixSocketServer.checkStaleProbe(0) }
+        try UnixSocketServer.checkStaleProbe(ECONNREFUSED)
+        try UnixSocketServer.checkStaleProbe(ENOENT)
+        #expect(throws: SocketError.system(call: "connect", code: EACCES)) {
+            try UnixSocketServer.checkStaleProbe(EACCES)
+        }
+    }
+
+    @Test func stopLeavesASocketThatReplacedOurs() throws {
+        let path = freshSocketPath()
+        let server = try UnixSocketServer(path: path) { _ in }
+        defer { try? FileManager.default.removeItem(atPath: directory(of: path)) }
+        try server.start()
+        #expect(unlink(path) == 0)
+        _ = try UnixSocketServer.bindListener(SocketAddress(path: path))
+        server.stop()
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func reclaimsAnIdleClient() async throws {
+        let recorder = Recorder()
+        let handler: UnixSocketServer.Handler = { connection in
+            do { _ = try await connection.readLine() } catch { await recorder.record(error) }
+        }
+        try await withServer(options: .init(idleTimeout: .milliseconds(200)), handler: handler) { server in
+            let client = try await UnixSocketClient.connect(path: server.path)
+            let started = ContinuousClock.now
+            #expect(try await client.readLine() == nil)
+            #expect(ContinuousClock.now - started < .seconds(5))
+            try await eventually { await recorder.errors.count == 1 }
+            #expect(await recorder.errors.first as? SocketError == .timedOut)
+            try await eventually { server.connectionCount == 0 }
+        }
+    }
+
+    @Test func idleTimeoutDoesNotLimitAHandlerThatHasReadItsLine() async throws {
+        let slow: UnixSocketServer.Handler = { connection in
+            guard let request = try? await connection.readLine() else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            try? await connection.write(request + Data("\n".utf8))
+        }
+        try await withServer(options: .init(idleTimeout: .milliseconds(200)), handler: slow) { server in
+            let client = try await UnixSocketClient.connect(path: server.path)
+            try await client.write(line("wait"))
+            #expect(try await client.readLine() == Data("wait".utf8))
+            await client.close()
+        }
+    }
+
+    @Test func refusesConnectionsAboveTheCap() async throws {
+        #expect(UnixSocketServer.Options().maxConnections == 64)
+        let hold: UnixSocketServer.Handler = { connection in _ = try? await connection.readLine() }
+        try await withServer(options: .init(idleTimeout: nil), handler: hold) { server in
+            var clients: [LineConnection] = []
+            for _ in 0..<64 {
+                clients.append(try await UnixSocketClient.connect(path: server.path))
+            }
+            try await eventually { server.connectionCount == 64 }
+            let extra = try await UnixSocketClient.connect(path: server.path)
+            #expect(try await extra.readLine() == nil)
+            #expect(server.connectionCount == 64)
+            for client in clients { await client.close() }
+            try await eventually { server.connectionCount == 0 }
+        }
+    }
+
+    @Test func backsOffWhenAcceptFails() async throws {
+        let script = AcceptScript([(-1, EINTR), (999_999, 0), (-1, EMFILE)])
+        let options = UnixSocketServer.Options(acceptor: script.accept, acceptBackoff: .milliseconds(300))
+        try await withServer(options: options) { server in
+            let started = ContinuousClock.now
+            let client = try await UnixSocketClient.connect(path: server.path)
+            try await client.write(line("after"))
+            #expect(try await client.readLine() == Data("after".utf8))
+            #expect(ContinuousClock.now - started >= .milliseconds(300))
+            // No busy loop while the source is suspended.
+            #expect(script.calls < 10)
+            await client.close()
+        }
+    }
+
+    @Test func sendTimeoutBoundsAWriteToAPeerThatNeverReads() async throws {
+        let sleeper: UnixSocketServer.Handler = { _ in try? await Task.sleep(for: .seconds(3)) }
+        try await withServer(options: .init(idleTimeout: nil), handler: sleeper) { server in
+            let client = try await UnixSocketClient.connect(path: server.path, sendTimeout: .milliseconds(200))
+            let chunk = Data(count: 512 * 1024)
+            await #expect(throws: SocketError.timedOut) {
+                for _ in 0..<64 { try await client.write(chunk) }
+            }
+            await client.close()
+        }
+    }
+}
+
+@Suite struct SocketIOTests {
+    @Test func retriesInterruptedCalls() {
+        var results: [(Int, Int32)] = [(-1, EINTR), (-1, EINTR), (5, 0)]
+        let outcome = SocketIO.retryingInterrupts {
+            let next = results.removeFirst()
+            errno = next.1
+            return next.0
+        }
+        #expect(outcome.result == 5)
+        #expect(results.isEmpty)
+    }
+
+    @Test func returnsOtherFailuresWithTheirErrno() {
+        let outcome = SocketIO.retryingInterrupts {
+            errno = EBADF
+            return -1
+        }
+        #expect(outcome.result == -1)
+        #expect(outcome.code == EBADF)
+    }
+
+    @Test func writeAllLoopsOverPartialWrites() {
+        var offsets: [Int] = []
+        let error = SocketIO.writeAll(count: 10) { offset, remaining in
+            offsets.append(offset)
+            return min(4, remaining)
+        }
+        #expect(error == nil)
+        #expect(offsets == [0, 4, 8])
+    }
+
+    @Test func writeAllReportsAStalledWrite() {
+        #expect(SocketIO.writeAll(count: 3) { _, _ in 0 } == .writeStalled)
+    }
+
+    @Test func writeAllReportsFailures() {
+        let error = SocketIO.writeAll(count: 3) { _, _ in
+            errno = EPIPE
+            return -1
+        }
+        #expect(error == .system(call: "write", code: EPIPE))
+    }
+
+    @Test func timeoutsMapToTimedOut() {
+        #expect(SocketIO.error(call: "read", code: EAGAIN) == .timedOut)
+        #expect(SocketIO.error(call: "read", code: EBADF) == .system(call: "read", code: EBADF))
     }
 }
 
@@ -344,11 +541,16 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
         #expect(try await reader.value == nil)
     }
 
-    @Test func readAndWriteErrorsOnABadDescriptorThrow() async throws {
+    @Test func readErrorThrowsAndClosesTheConnection() async throws {
         let connection = LineConnection(handle: SocketHandle(fd: -1))
         await #expect(throws: SocketError.system(call: "read", code: EBADF)) {
             _ = try await connection.readLine()
         }
+        await #expect(throws: SocketError.closed) { try await connection.write(line("x")) }
+    }
+
+    @Test func writeErrorOnABadDescriptorThrows() async throws {
+        let connection = LineConnection(handle: SocketHandle(fd: -1))
         await #expect(throws: SocketError.system(call: "write", code: EBADF)) {
             try await connection.write(line("x"))
         }

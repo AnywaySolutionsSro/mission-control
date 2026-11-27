@@ -7,13 +7,20 @@ import Synchronization
 /// Connects to a `UnixSocketServer`.
 public enum UnixSocketClient {
     /// Connects to the socket at `path`. Throws unless the listening process runs as this user.
-    public static func connect(path: String) async throws -> LineConnection {
-        try connect(path: path, peerCheck: PeerCredentials.isSameUser)
+    /// With a `sendTimeout`, a write that makes no progress for that long throws
+    /// `SocketError.timedOut`.
+    public static func connect(path: String, sendTimeout: Duration? = nil) async throws -> LineConnection {
+        try connect(path: path, sendTimeout: sendTimeout, peerCheck: PeerCredentials.isSameUser)
     }
 
-    static func connect(path: String, peerCheck: (Int32) -> Bool) throws -> LineConnection {
+    static func connect(
+        path: String,
+        sendTimeout: Duration?,
+        peerCheck: (Int32) -> Bool
+    ) throws -> LineConnection {
         let address = try SocketAddress(path: path)
-        let handle = try SocketHandle.adopt(socket(AF_UNIX, SOCK_STREAM, 0), call: "socket")
+        let handle = try SocketHandle.adopt(
+            socket(AF_UNIX, SOCK_STREAM, 0), call: "socket", sendTimeout: sendTimeout)
         try address.withSockaddr { address, length in
             _ = try Posix.check(Darwin.connect(handle.fd, address, length), "connect")
         }
@@ -25,8 +32,9 @@ public enum UnixSocketClient {
 /// A JSON-lines connection over a Unix socket.
 ///
 /// Lines are capped at `LineCodec.maxLineBytes` including the newline. A longer incoming line
-/// closes the connection and throws `LineCodecError.tooLarge`; at most one cap plus one read
-/// chunk is ever buffered. Use one reader at a time; writes may come from any task.
+/// throws `LineCodecError.tooLarge`; at most one cap plus one read chunk is ever buffered.
+/// Any read error (including a receive timeout, `SocketError.timedOut`) closes the connection.
+/// Use one reader at a time; writes may come from any task.
 public actor LineConnection {
     static let readChunkBytes = 65_536
 
@@ -40,23 +48,29 @@ public actor LineConnection {
     /// The next line without its newline, or `nil` at end of stream or after `close()`.
     /// An unterminated tail at end of stream is discarded.
     public func readLine() async throws -> Data? {
-        while !handle.isShutdown {
-            let split: LineSplitter.Split?
-            do {
-                split = try LineSplitter.next(in: buffer)
-            } catch {
-                close()
-                throw error
-            }
-            if let split {
+        var outcome: Result<Data?, any Error>?
+        while outcome == nil, !handle.isShutdown {
+            outcome = await advance()
+        }
+        return try (outcome ?? .success(nil)).get()
+    }
+
+    /// One step of `readLine`: a complete line, end of stream (`.success(nil)`), a failure
+    /// (after which the connection is closed), or `nil` once one more chunk is buffered.
+    private func advance() async -> Result<Data?, any Error>? {
+        do {
+            if let split = try LineSplitter.next(in: buffer) {
                 buffer = split.rest
-                return split.line
+                return .success(split.line)
             }
             let chunk = try await handle.readChunk(maxBytes: Self.readChunkBytes)
-            guard !chunk.isEmpty else { return nil }
+            guard !chunk.isEmpty else { return .success(nil) }
             buffer.append(chunk)
+            return nil
+        } catch {
+            close()
+            return .failure(error)
         }
-        return nil
     }
 
     /// Writes `data` in full. Throws `LineCodecError.tooLarge` above the line cap.
@@ -113,9 +127,15 @@ final class SocketHandle: Sendable {
         Darwin.close(fd)
     }
 
-    /// Wraps a freshly created descriptor: close-on-exec, no SIGPIPE, blocking.
-    /// A failed `fd` throws with `errno`; a configuration failure closes it.
-    static func adopt(_ fd: Int32, call: String) throws(SocketError) -> SocketHandle {
+    /// Wraps a freshly created descriptor: close-on-exec, no SIGPIPE, blocking, and the
+    /// optional `SO_RCVTIMEO` / `SO_SNDTIMEO`. A failed `fd` throws with `errno`; a
+    /// configuration failure throws and the handle closes the descriptor.
+    static func adopt(
+        _ fd: Int32,
+        call: String,
+        receiveTimeout: Duration? = nil,
+        sendTimeout: Duration? = nil
+    ) throws(SocketError) -> SocketHandle {
         let handle = SocketHandle(fd: try Posix.check(fd, call))
         try Posix.check(fcntl(fd, F_SETFD, FD_CLOEXEC), "fcntl")
         var one: Int32 = 1
@@ -124,12 +144,26 @@ final class SocketHandle: Sendable {
             "setsockopt"
         )
         try handle.setNonBlocking(false)
+        if let receiveTimeout {
+            try handle.setTimeout(SO_RCVTIMEO, receiveTimeout)
+        }
+        if let sendTimeout {
+            try handle.setTimeout(SO_SNDTIMEO, sendTimeout)
+        }
         return handle
     }
 
     func setNonBlocking(_ enabled: Bool) throws(SocketError) {
         let flags = try Posix.check(fcntl(fd, F_GETFL), "fcntl")
         try Posix.check(fcntl(fd, F_SETFL, enabled ? flags | O_NONBLOCK : flags & ~O_NONBLOCK), "fcntl")
+    }
+
+    private func setTimeout(_ option: Int32, _ duration: Duration) throws(SocketError) {
+        var value = SocketIO.timeval(duration)
+        try Posix.check(
+            setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size)),
+            "setsockopt"
+        )
     }
 
     var isShutdown: Bool {
@@ -159,7 +193,11 @@ final class SocketHandle: Sendable {
     func writeAll(_ data: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             writeQueue.async {
-                continuation.resume(with: self.blockingWrite(data))
+                if let error = self.blockingWrite(data) {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
             }
         }
     }
@@ -167,22 +205,17 @@ final class SocketHandle: Sendable {
     private func blockingRead(maxBytes: Int) -> Result<Data, SocketError> {
         var bytes = [UInt8](repeating: 0, count: maxBytes)
         let (count, code) = bytes.withUnsafeMutableBytes { raw in
-            let count = Darwin.read(fd, raw.baseAddress, maxBytes)
-            return (count, errno)
+            SocketIO.retryingInterrupts { Darwin.read(fd, raw.baseAddress, maxBytes) }
         }
-        guard count >= 0 else { return .failure(.system(call: "read", code: code)) }
+        guard count >= 0 else { return .failure(SocketIO.error(call: "read", code: code)) }
         return .success(Data(bytes[0..<count]))
     }
 
-    private func blockingWrite(_ data: Data) -> Result<Void, SocketError> {
+    private func blockingWrite(_ data: Data) -> SocketError? {
         data.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let written = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
-                guard written > 0 else { return .failure(.system(call: "write", code: errno)) }
-                offset += written
+            SocketIO.writeAll(count: raw.count) { offset, remaining in
+                Darwin.write(fd, raw.baseAddress! + offset, remaining)
             }
-            return .success(())
         }
     }
 }
