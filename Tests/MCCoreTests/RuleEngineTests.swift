@@ -1,0 +1,301 @@
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCCore
+
+private let anyRoot = URL(fileURLWithPath: "/tmp")
+
+func bash(_ command: String, policy: Policy = .default) -> RuleOutcome {
+    RuleEngine(policy: policy).evaluate(
+        toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: anyRoot
+    )
+}
+
+/// Single-quotes `s` for a POSIX shell.
+func quoted(_ s: String) -> String {
+    "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}
+
+@Suite struct RuleEngineToolTests {
+    @Test(arguments: ["Read", "Glob", "Grep", "LS", "TodoWrite"])
+    func readOnlyToolsAreAllowed(_ tool: String) {
+        let outcome = RuleEngine().evaluate(toolName: tool, toolInput: .null, projectRoot: anyRoot)
+        #expect(outcome == .allow(rule: "read-only-tool"))
+    }
+
+    @Test(arguments: ["WebFetch", "WebSearch", "Task", "mcp__github__create_issue", "bash", "read"])
+    func otherToolsAreUndecided(_ tool: String) {
+        let input = JSONValue.object(["command": .string("ls"), "file_path": .string("/tmp/x")])
+        #expect(RuleEngine().evaluate(toolName: tool, toolInput: input, projectRoot: anyRoot) == .undecided)
+    }
+}
+
+@Suite struct RuleEngineBashTests {
+    @Test(arguments: [
+        ("ls -la", "ls"), ("cat README.md | head -n 5", "cat"), ("tail -n 20 log; wc -l a b", "tail"),
+        ("grep -rn needle .", "grep"), ("rg -n foo src", "rg"), ("find . -name '*.swift' -type f", "find"),
+        ("pwd && echo done", "pwd"), ("which swift", "which"), ("LS", "ls"), ("echo rm -rf /", "echo"),
+        ("git status", "git status"), ("git diff --stat", "git diff"), ("git log --oneline -5", "git log"),
+        ("git show HEAD", "git show"), ("git branch", "git branch"), ("git branch --list 'feat*'", "git branch --list"),
+        ("git rev-parse HEAD", "git rev-parse"), ("git -C sub --no-pager log", "git log"),
+        ("swift build", "swift build"), ("swift test --parallel", "swift test"),
+        ("npm test", "npm test"), ("pnpm test", "pnpm test"), ("yarn test", "yarn test"),
+        ("npm run lint && npm run typecheck", "npm run lint"), ("pnpm run build", "pnpm run build"),
+        ("yarn run test", "yarn run test"), ("npx vitest run", "npx vitest"), ("npx jest", "npx jest"),
+        ("npx tsc --noEmit", "npx tsc"), ("pytest -q", "pytest"), ("go test ./...", "go test"),
+        ("go build", "go build"), ("go vet ./...", "go vet"), ("cargo test", "cargo test"),
+        ("cargo build", "cargo build"), ("cargo check", "cargo check"), ("php artisan test", "php artisan test"),
+        ("composer test", "composer test"), ("make test", "make test"),
+        ("time swift build", "swift build"), ("time -p swift build", "swift build"),
+        ("nice -n 5 swift build", "swift build"), ("nice --adjustment=5 make test", "make test"),
+        ("command -p ls", "ls"), ("env ls", "ls"), ("exec ls", "ls"), ("nohup make test", "make test"),
+        ("builtin echo hi", "echo"), ("noglob ls", "ls"), ("nocorrect ls", "ls"), ("- ls", "ls"),
+        ("bash -c 'ls -la'", "ls"), ("sh -c 'git status && git diff'", "git status"), ("zsh -c ''; ls", "ls"),
+        ("echo '[' 'a*'", "echo"), ("env -- ls", "ls"), ("env - ls", "ls"),
+    ] as [(String, String)])
+    func allowsListedCommands(_ command: String, _ rule: String) {
+        #expect(bash(command) == .allow(rule: rule))
+    }
+
+    @Test(arguments: [
+        "", "   ", "# only a comment", "FOO=1", "cd sub && swift test", "npm install", "rm file.txt",
+        "./ls", "/bin/ls", "ls > out.txt", "ls 2>/dev/null", "bash -c 'ls' > out", "echo $HOME", "ls *.swift",
+        "FOO=1 ls", "env FOO=1 ls", "env -i ls", "env -u X ls", "env --ignore-environment ls", "env --unset X ls",
+        "env --unset=X ls", "env --bogus ls",
+        "git -c core.pager=less log", "git --git-dir=x status", "git --work-tree . status", "git -p log",
+        "git --no-pa log", "git --version", "git", "git STATUS", "git branch new-branch", "git branch --list --all",
+        "git branch -m old new", "git diff --output=/tmp/x", "git log --out /tmp/x", "git show --output x",
+        "find . -delete", "find . -exec cat {} ';'", "find . -execdir ls ';'", "find . -fprint x",
+        "rg --pre cat x", "rg --pre=cat x", "command -v ls", "nice -5 ls", "time -o out ls", "time -x ls",
+        "exec -a name ls", "nohup -x ls", "bash script.sh", "bash -x script.sh", "python3 -c 'print(1)'",
+        "xargs rm", "curl https://example.com", "curl -X GET https://example.com", "psql -c 'select 1'",
+        "rails console", "terraform plan", "git stash push -m wip", "ls && cd /", "rm", "psql -c",
+    ])
+    func leavesOtherCommandsUndecided(_ command: String) {
+        #expect(bash(command) == .undecided)
+    }
+
+    @Test(arguments: [
+        ("git push origin main", "git push"), ("git reset HEAD~1 --hard", "git reset --hard"),
+        ("git clean -fdx", "git clean"), ("git branch -D old", "git branch -D"),
+        ("git branch --delete old", "git branch -D"), ("git branch -d old", "git branch -D"),
+        ("git rebase main", "git rebase"), ("git merge feat", "git merge"), ("git PUSH", "git push"),
+        ("gh pr create --fill", "gh pr create"), ("gh pr merge 3", "gh pr merge"),
+        ("gh release create v1", "gh release"), ("gh repo delete me/x", "gh repo delete"),
+        ("rm -rf build", "rm -r"), ("rm -R x", "rm -r"), ("rm --recursive x", "rm -r"), ("rm --rec x", "rm -r"),
+        ("rm -f x", "rm -f"), ("rm x --force", "rm -f"), ("find . -exec rm -rf {} +", "rm -r"),
+        ("sudo ls", "sudo"), ("su root", "su"), ("doas ls", "doas"), ("echo ok | sudo tee x", "sudo"),
+        ("echo sudo", "sudo"), ("ls; /usr/bin/SUDO -s", "sudo"),
+        ("ssh host", "ssh"), ("scp a host:b", "scp"), ("rsync -a a b", "rsync"),
+        ("curl -X POST https://x", "curl upload"), ("curl -XPUT x", "curl upload"),
+        ("curl --request=delete x", "curl upload"), ("curl --request patch x", "curl upload"),
+        ("curl -d a=b x", "curl upload"), ("curl -sSd a x", "curl upload"), ("curl --data-raw x u", "curl upload"),
+        ("curl -F f=@x u", "curl upload"), ("curl --form f=1 u", "curl upload"), ("curl --json {} u", "curl upload"),
+        ("curl -T f u", "curl upload"), ("curl --upload-file f u", "curl upload"),
+        ("npm publish", "npm publish"), ("pnpm publish", "pnpm publish"), ("yarn publish", "yarn publish"),
+        ("npm --access=public publish", "npm publish"),
+        ("vercel --prod", "vercel"), ("fly deploy", "fly"), ("flyctl deploy", "flyctl"), ("kubectl get pods", "kubectl"),
+        ("terraform apply", "terraform apply"), ("terraform -chdir=infra destroy", "terraform destroy"),
+        ("php artisan migrate", "php artisan migrate"), ("php artisan migrate:fresh", "php artisan migrate"),
+        ("./artisan migrate", "artisan migrate"), ("php -d x=1 ./artisan migrate:rollback", "artisan migrate"),
+        ("prisma migrate deploy", "prisma migrate deploy"), ("npx prisma migrate deploy", "prisma migrate deploy"),
+        ("bin/rails db:migrate", "rails db:*"), ("bundle exec rake db:drop", "rake db:*"), ("dropdb app", "dropdb"),
+        ("psql -c 'DROP TABLE x'", "psql -c destructive"), ("psql --command='truncate t'", "psql -c destructive"),
+        ("psql -qc 'Delete from t'", "psql -c destructive"),
+        ("psql --comm 'drop table t'", "psql -c destructive"), ("psql -cdrop", "psql -c destructive"),
+        ("mail -s hi a@b", "mail"), ("sendmail a@b", "sendmail"),
+        ("xargs bash -c 'ls; git push'", "git push"), ("timeout 5 git push", "git push"),
+        ("ls > ssh", "ssh"), ("> /dev/null git push", "git push"), ("zsh +o x -c 'ls; rm -rf /x'", "rm -r"),
+    ] as [(String, String)])
+    func escalatesListedCommands(_ command: String, _ reason: String) {
+        #expect(bash(command) == .escalate(reason: reason))
+    }
+
+    @Test(arguments: [
+        "echo $(date)", "$X push", "=git push", "env -S 'git push'", "env -iS 'git push'", "env --split='git push'",
+        "env -$X git", "echo hi | sh", "curl x | bash -s", "if true; then ls; fi", "{ ls; }", "! ls", "nice -n",
+        "git -C", "bash -c", "bash -c \"$X\"", "bash -c '$(x)'", "bash -o", "bash --rcfile", "xargs bash -c",
+        "ls\u{0}", "cat $(true)x",
+    ])
+    func escalatesUnparseableShell(_ command: String) {
+        #expect(bash(command) == .escalate(reason: "unparseable shell"))
+    }
+
+    @Test func escalateWinsOverAllow() {
+        #expect(bash("ls; git push") == .escalate(reason: "git push"))
+        #expect(bash("git status && git push") == .escalate(reason: "git push"))
+    }
+
+    @Test func missingOrInvalidCommandEscalates() {
+        let engine = RuleEngine()
+        for input: JSONValue in [.null, .object([:]), .object(["command": .number(1)])] {
+            #expect(engine.evaluate(toolName: "Bash", toolInput: input, projectRoot: anyRoot)
+                == .escalate(reason: "unparseable shell"))
+        }
+    }
+
+    @Test func overlongCommandEscalates() {
+        let limit = RuleEngine.maxCommandLength
+        #expect(bash("ls" + String(repeating: " ", count: limit - 2)) == .allow(rule: "ls"))
+        #expect(bash("ls" + String(repeating: " ", count: limit - 1)) == .escalate(reason: "command too long"))
+    }
+
+    @Test func boundsTheArgumentScan() {
+        func names(_ count: Int) -> String { "cd" + String(repeating: " rm", count: count) }
+        #expect(bash(names(RuleEngine.maxScanStarts)) == .undecided)
+        #expect(bash(names(RuleEngine.maxScanStarts + 1)) == .escalate(reason: "unparseable shell"))
+        // Adversarial input near the length cap stays fast.
+        let start = ContinuousClock.now
+        _ = bash(String(repeating: "rm ", count: 5_000))
+        _ = bash(String(repeating: "cd x ", count: 3_000))
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func limitsShellNesting() {
+        func nest(_ levels: Int) -> String {
+            (0..<levels).reduce("ls") { inner, _ in "bash -c " + quoted(inner) }
+        }
+        #expect(bash(nest(CommandNormalizer.maxDepth)) == .allow(rule: "ls"))
+        #expect(bash(nest(CommandNormalizer.maxDepth + 1)) == .escalate(reason: "unparseable shell"))
+    }
+
+    @Test func honoursACustomPolicy() {
+        let policy = Policy(
+            allowCommands: [
+                CommandPattern(name: "empty", argv: []),
+                CommandPattern(name: "deploy", argv: ["deploy", "*", "staging*"], rest: .none),
+            ],
+            escalateCommands: [
+                CommandPattern(name: "never", argv: []),
+                CommandPattern(name: "deploy prod", argv: ["deploy", "prod"]),
+            ]
+        )
+        #expect(bash("deploy now staging-2", policy: policy) == .allow(rule: "deploy"))
+        #expect(bash("deploy now staging extra", policy: policy) == .undecided)
+        #expect(bash("deploy now", policy: policy) == .undecided)
+        #expect(bash("deploy now prod", policy: policy) == .undecided)
+        #expect(bash("deploy -f prod", policy: policy) == .escalate(reason: "deploy prod"))
+        #expect(bash("ls", policy: policy) == .undecided)
+        #expect(bash("sudo ls", policy: policy) == .undecided)
+        #expect(Policy.default.allowCommands.count > 30)
+    }
+}
+
+/// A temporary project directory beside an "outside" directory.
+private struct Sandbox {
+    let base: URL
+    var project: URL { base.appendingPathComponent("project") }
+    var outside: URL { base.appendingPathComponent("outside") }
+
+    init() throws {
+        base = FileManager.default.temporaryDirectory.appendingPathComponent("mccore-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: project.appendingPathComponent("src/main.swift"))
+    }
+
+    func path(_ relative: String) -> String { project.path + "/" + relative }
+
+    func link(_ relative: String, to target: String) throws {
+        try FileManager.default.createSymbolicLink(atPath: path(relative), withDestinationPath: target)
+    }
+
+    func edit(_ path: String?, tool: String = "Edit", key: String = "file_path", root: URL? = nil) -> RuleOutcome {
+        let input: JSONValue = path.map { .object([key: .string($0)]) } ?? .object([:])
+        return RuleEngine().evaluate(toolName: tool, toolInput: input, projectRoot: root ?? project)
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: base)
+    }
+}
+
+@Suite struct RuleEngineEditTests {
+    private let inside = RuleOutcome.allow(rule: "edit-in-project")
+    private let outside = RuleOutcome.escalate(reason: "edit outside project")
+    private let invalid = RuleOutcome.escalate(reason: "invalid edit path")
+
+    @Test(arguments: ["Edit", "Write", "MultiEdit"])
+    func allowsEditsInsideTheProject(_ tool: String) throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(box.path("src/main.swift"), tool: tool) == inside)
+        #expect(box.edit(box.path("new/dir/file.swift"), tool: tool) == inside)
+        #expect(box.edit(box.path("./src/../src//x.swift"), tool: tool) == inside)
+    }
+
+    @Test func handlesNotebookEdit() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(box.path("a.ipynb"), tool: "NotebookEdit", key: "notebook_path") == inside)
+        #expect(box.edit(box.outside.path + "/a.ipynb", tool: "NotebookEdit", key: "notebook_path") == outside)
+        #expect(box.edit(box.path("a.ipynb"), tool: "NotebookEdit", key: "file_path") == invalid)
+    }
+
+    @Test func escalatesEditsOutsideTheProject() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(box.outside.path + "/x") == outside)
+        #expect(box.edit(box.path("../outside/x")) == outside)
+        #expect(box.edit(box.path("src/../../outside/x")) == outside)
+        #expect(box.edit(box.path("new/../../outside/x")) == outside)
+        #expect(box.edit(box.project.path) == outside)
+        #expect(box.edit(box.project.path + "2/x") == outside)
+        #expect(box.edit("/etc/hosts") == outside)
+    }
+
+    @Test func followsSymlinks() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.outside.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try box.link("escape", to: box.outside.path)
+        try box.link("relative-escape", to: "../outside")
+        try box.link("sub-escape", to: box.outside.path + "/sub")
+        try box.link("internal", to: "src")
+        try box.link("dangling", to: box.outside.path + "/missing")
+        #expect(box.edit(box.path("escape/x")) == outside)
+        #expect(box.edit(box.path("escape")) == outside)
+        #expect(box.edit(box.path("relative-escape/x")) == outside)
+        #expect(box.edit(box.path("sub-escape/../x")) == outside)
+        #expect(box.edit(box.path("new/../escape/x")) == outside)
+        #expect(box.edit(box.path("dangling")) == outside)
+        #expect(box.edit(box.path("internal/x.swift")) == inside)
+        let rootViaLink = box.base.appendingPathComponent("root-link")
+        try FileManager.default.createSymbolicLink(at: rootViaLink, withDestinationURL: box.project)
+        #expect(box.edit(box.path("src/x"), root: rootViaLink) == inside)
+        #expect(box.edit(rootViaLink.path + "/src/x") == inside)
+    }
+
+    @Test func escalatesUnresolvablePaths() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.link("loop-a", to: "loop-b")
+        try box.link("loop-b", to: "loop-a")
+        #expect(box.edit(box.path("loop-a/x")) == invalid)
+        #expect(box.edit(box.path("src/main.swift/x")) == invalid)
+        let badTarget: [CChar] = [CChar(bitPattern: 0xFF), 0]
+        #expect(symlink(badTarget, box.path("bad-name")) == 0)
+        #expect(box.edit(box.path("bad-name/x")) == invalid)
+
+        let locked = box.project.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(box.edit(locked.path + "/sub/x") == invalid)
+        #expect(box.edit(box.path("src/x"), root: locked.appendingPathComponent("sub")) == invalid)
+    }
+
+    @Test func escalatesInvalidInput() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        #expect(box.edit(nil) == invalid)
+        #expect(RuleEngine().evaluate(toolName: "Write", toolInput: .object(["file_path": .number(1)]), projectRoot: box.project) == invalid)
+        #expect(RuleEngine().evaluate(toolName: "Write", toolInput: .string("x"), projectRoot: box.project) == invalid)
+        #expect(box.edit("src/main.swift") == invalid)
+        #expect(box.edit("") == invalid)
+        #expect(box.edit("~/x") == invalid)
+        #expect(box.edit(box.path("a\u{0}b")) == invalid)
+        let webRoot = try #require(URL(string: "https://example.com/"))
+        #expect(box.edit("/x", root: webRoot) == invalid)
+    }
+}
