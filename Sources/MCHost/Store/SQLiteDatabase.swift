@@ -92,14 +92,13 @@ final class SQLiteDatabase {
             try check(bind(value, at: Int32(offset + 1), in: statement))
         }
         var results: [T] = []
-        while true {
-            let code = sqlite3_step(statement)
-            if code == SQLITE_DONE {
-                return results
-            }
+        var code = sqlite3_step(statement)
+        while code != SQLITE_DONE {
             try check(code == SQLITE_ROW ? SQLITE_OK : code)
             results.append(try row(Row(statement: statement!)))
+            code = sqlite3_step(statement)
         }
+        return results
     }
 
     func execute(_ sql: String, _ binds: [SQLValue] = []) throws {

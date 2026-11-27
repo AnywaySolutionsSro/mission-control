@@ -1,0 +1,181 @@
+import AppKit
+import MCProtocol
+import SnapshotTesting
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// Every view in dark and light, with empty, typical and hostile data.
+@MainActor
+@Suite(.snapshots(record: .missing))
+struct ViewSnapshotTests {
+    static let studio = HostAddress("studio.local")
+
+    // MARK: Root, inbox
+
+    @Test func inboxTypical() {
+        let model = Models.typical()
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox")
+    }
+
+    @Test func inboxEmpty() {
+        let model = Models.empty()
+        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "inbox-empty")
+    }
+
+    @Test func inboxHostile() {
+        let model = Models.hostile()
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-hostile")
+    }
+
+    @Test func inboxNoMatchesWhileReconnecting() {
+        let model = Models.typical(connection: .reconnecting(attempt: 3))
+        model.query = "nothing-matches-this"
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-no-matches")
+    }
+
+    @Test func inboxConflictToast() {
+        let model = Models.typical()
+        model.approveSelected()
+        model.apply(.event(seq: 30, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .denied))))
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-toast")
+    }
+
+    /// Liquid Glass renders blank and nondeterministically offscreen, so this path is
+    /// rendered and laid out, but not compared pixel by pixel.
+    @Test func inboxLiquidGlassRenders() {
+        let model = Models.typical(connection: .failed("ssh: connect to host studio.local port 22: Connection refused"))
+        model.apply(.error("socket closed"))
+        let root = RootView(model: model, terminalHost: Self.studio)
+            .environment(\.glassRendering, .liquid)
+            .environment(\.terminalLauncher, .inert)
+            .environment(\.terminalSystem, .fake())
+        let controller = NSHostingController(rootView: root)
+        controller.view.frame = CGRect(origin: .zero, size: SnapshotSize.window)
+        controller.view.layoutSubtreeIfNeeded()
+        let bitmap = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds)
+        #expect(bitmap != nil)
+    }
+
+    // MARK: Root, other areas
+
+    @Test func sessionsWithLiveView() {
+        let model = Models.typical()
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "sessions")
+    }
+
+    @Test func inboxReplyingWithATasklessSession() {
+        let model = Models.typical()
+        let quiet = SessionInfo(id: "s-q", name: "notes-0001", projectPath: "/p/notes", status: .done, lastActivity: Fixtures.ago(1), task: nil)
+        model.apply(.event(seq: 40, .sessionUpdated(quiet)))
+        model.beginReply()
+        model.replyDraft = "Use a feature branch"
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-replying")
+    }
+
+    @Test func sessionsUnsafeNameAndNoTask() {
+        let model = Models.empty()
+        let odd = SessionInfo(id: "s-x", name: "Bad Name;", projectPath: "/p/odd", status: .idle, lastActivity: Fixtures.ago(30), task: nil)
+        model.apply(.event(seq: 2, .sessionUpdated(odd)))
+        model.show(.sessions)
+        model.select(session: "s-x")
+        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "sessions-unsafe")
+    }
+
+    @Test func sessionsNothingSelected() {
+        let model = Models.typical(connection: .connecting)
+        model.show(.sessions)
+        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "sessions-unselected")
+    }
+
+    @Test func sessionsEmptyAndNoMatches() {
+        let empty = Models.empty()
+        empty.show(.sessions)
+        assertAppearances(of: RootView(model: empty, terminalHost: nil), size: SnapshotSize.window, named: "sessions-empty")
+        let filtered = Models.typical()
+        filtered.show(.sessions)
+        filtered.query = "zzz"
+        assertAppearances(of: RootView(model: filtered, terminalHost: nil), size: SnapshotSize.window, named: "sessions-no-matches")
+    }
+
+    @Test func decidedFeed() {
+        let model = Models.typical()
+        model.show(.decided)
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "decided")
+        let empty = Models.empty()
+        empty.show(.decided)
+        assertAppearances(of: RootView(model: empty, terminalHost: nil), size: SnapshotSize.window, named: "decided-empty")
+    }
+
+    @Test func newSessionComposer() {
+        let model = Models.typical()
+        model.beginNewSession()
+        model.newSessionPrompt = "Polish the gallery grid spacing"
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "new-session")
+        let loading = Models.empty()
+        loading.beginNewSession()
+        assertAppearances(of: RootView(model: loading, terminalHost: nil), size: SnapshotSize.window, named: "new-session-loading")
+    }
+
+    // MARK: Components
+
+    @Test func decisionCardReplying() {
+        let model = Models.typical()
+        model.beginReply()
+        model.replyDraft = "Push to a feature branch and open a PR instead"
+        let card = model.cards[0]
+        let view = Canvas {
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: true, canDecide: true)
+        }
+        assertAppearances(of: view, size: SnapshotSize.card, named: "card-replying")
+    }
+
+    @Test func decisionCardHostileUnselected() {
+        let model = Models.hostile()
+        let card = model.cards[1]
+        let view = Canvas {
+            DecisionCard(model: model, card: card, isSelected: false, isReplying: false, canDecide: true)
+        }
+        assertAppearances(of: view, size: CGSize(width: 860, height: 420), named: "card-hostile")
+    }
+
+    @Test func menuBar() {
+        let model = Models.typical()
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar")
+        let empty = Models.empty()
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: empty, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-empty")
+    }
+
+    @Test func menuBarHostileAndOffline() {
+        let model = Models.hostile()
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-hostile")
+    }
+
+    @Test func decisionCardOffline() {
+        let model = Models.typical(connection: .reconnecting(attempt: 2))
+        let view = Canvas {
+            DecisionCard(model: model, card: model.cards[0], isSelected: true, isReplying: false, canDecide: model.canDecide)
+        }
+        assertAppearances(of: view, size: SnapshotSize.card, named: "card-offline")
+    }
+
+    @Test func statusChips() {
+        let view = Canvas {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    ForEach([SessionStatus.waitingOnMe, .working, .idle, .done, .errored], id: \.self) { status in
+                        StatusChip(status: status)
+                    }
+                }
+                HStack {
+                    ConnectionView(state: .connecting, hostLabel: "studio.local")
+                    ConnectionView(state: .failed("timeout"), hostLabel: "studio.local")
+                }
+            }
+        }
+        assertAppearances(of: view, size: SnapshotSize.gallery, named: "chips")
+    }
+}

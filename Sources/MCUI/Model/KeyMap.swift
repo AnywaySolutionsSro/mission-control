@@ -1,0 +1,70 @@
+import SwiftUI
+
+/// The parts of a key event the key map reads. `KeyPress` conforms; tests use a fake.
+public protocol KeyEventRepresentable {
+    var key: KeyEquivalent { get }
+    var modifiers: EventModifiers { get }
+}
+
+extension KeyPress: KeyEventRepresentable {}
+
+/// A key and its modifiers, without lock and keypad state.
+public struct KeyInput: Equatable, Sendable {
+    public let key: Character
+    public let modifiers: EventModifiers
+
+    private static let ignoredModifiers: EventModifiers = [.capsLock, .numericPad]
+
+    public init(key: Character, modifiers: EventModifiers) {
+        self.key = key
+        self.modifiers = modifiers.subtracting(Self.ignoredModifiers)
+    }
+
+    public init(_ event: some KeyEventRepresentable) {
+        self.init(key: event.key.character, modifiers: event.modifiers)
+    }
+}
+
+/// Everything the keyboard can ask for.
+public enum KeyIntent: Equatable, Sendable {
+    case moveNext, movePrevious
+    case approve, deny, reply
+    case openLiveView
+    case newSession
+    case focusSearch
+    case cancel
+    case showArea(AppArea)
+}
+
+/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`.
+public enum KeyMap {
+    private static let plain: [Character: KeyIntent] = [
+        "j": .moveNext,
+        KeyEquivalent.downArrow.character: .moveNext,
+        "k": .movePrevious,
+        KeyEquivalent.upArrow.character: .movePrevious,
+        "a": .approve,
+        "d": .deny,
+        "r": .reply,
+        "o": .openLiveView,
+        KeyEquivalent.return.character: .openLiveView,
+        "/": .focusSearch,
+        KeyEquivalent.escape.character: .cancel,
+    ]
+
+    private static let command: [Character: KeyIntent] = [
+        "n": .newSession,
+        "f": .focusSearch,
+        "1": .showArea(.inbox),
+        "2": .showArea(.sessions),
+        "3": .showArea(.decided),
+    ]
+
+    public static func intent(for input: KeyInput) -> KeyIntent? {
+        switch input.modifiers {
+        case []: plain[input.key]
+        case .command: command[input.key]
+        default: nil
+        }
+    }
+}

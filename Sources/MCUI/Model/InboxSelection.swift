@@ -1,0 +1,39 @@
+import Foundation
+
+/// The three areas of the main window, in `⌘1`–`⌘3` order.
+public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
+    case inbox = 1
+    case sessions = 2
+    case decided = 3
+
+    public var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .inbox: "Inbox"
+        case .sessions: "Sessions"
+        case .decided: "Decided for you"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray.full"
+        case .sessions: "square.stack.3d.up"
+        case .decided: "checkmark.seal"
+        }
+    }
+}
+
+/// What the user is looking at: an area, plus the selected card and session.
+public struct InboxSelection: Equatable, Sendable {
+    public var area: AppArea
+    public var decisionId: UUID?
+    public var sessionId: String?
+
+    public init(area: AppArea = .inbox, decisionId: UUID? = nil, sessionId: String? = nil) {
+        self.area = area
+        self.decisionId = decisionId
+        self.sessionId = sessionId
+    }
+}
