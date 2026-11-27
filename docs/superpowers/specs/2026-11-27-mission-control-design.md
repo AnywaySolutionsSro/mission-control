@@ -236,6 +236,10 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
   - **Merge gate:** adding the `merge-gate` label to a pull request runs the full 100% coverage check, the bundle build and the end-to-end test. It is a required status check for `main`.
   - **Release (tag `v*`):** check, build, sign, notarise, staple, zip, Sparkle-sign, generate the appcast, then publish the GitHub Release and the appcast.
   - **Runners:** GitHub-hosted macOS runners only. A self-hosted runner on the Studio must never run workflows triggered from forks or pull requests.
+- **Versioning (user requirement):**
+  - Tags have the form `vMAJOR.MINOR.PATCH` with two-digit MINOR and PATCH, e.g. `v1.00.00`.
+  - A feature release bumps MINOR (`v1.01.00`); a hotfix bumps PATCH (`v1.00.01`).
+  - CFBundleShortVersionString is `1.00.00`. CFBundleVersion, which Sparkle uses for ordering, is MAJOR*10000 + MINOR*100 + PATCH.
 - **Host restarts during update:** pending decisions persist in the store, and in-flight hooks reconnect with the same requestId. The update prompt shows how many decisions are pending.
 
 **Step 1.1 — Session artifacts (user requirement; first iteration after the POC install):**
