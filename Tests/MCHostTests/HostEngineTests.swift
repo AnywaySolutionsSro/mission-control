@@ -21,7 +21,8 @@ import Testing
             #expect(record.decidedAt == h.clock.now)
             #expect(record.headline == "demo · Read: /etc/hosts")
             try await Task.sleep(for: .milliseconds(50))
-            #expect(recorder.events.allSatisfy { $0.isSnapshot })
+            // Announced as resolved (F10), never as a decision to make.
+            #expect(recorder.events.allSatisfy { $0.isSnapshot || $0.resolvedDecision?.id == record.id })
             #expect(h.poster.posted.isEmpty)
         }
     }
@@ -71,7 +72,8 @@ import Testing
             let recorder = await h.subscribe()
             let envelope = h.permission(tool: "Edit", input: .object(["file_path": .string("/etc/passwd")]))
             let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
-            #expect(record.detail == #"{"file_path":"/etc/passwd"}"#)
+            #expect(record.detail == "Path: /private/etc/passwd")
+            #expect(record.ruleReason == "edit outside project")
             _ = await h.engine.handle(.decide(id: record.id, verdict: .deny, message: nil))
             #expect(await task.value.verdict == .deny)
         }

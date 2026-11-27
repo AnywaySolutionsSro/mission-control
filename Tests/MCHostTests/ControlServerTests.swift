@@ -264,6 +264,7 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
         #expect(data == (try LineCodec.encode(message)))
+        #expect(!record.detailTruncated)
     }
 
     @Test func detailsAreShortenedWhenTheLineIsTooLarge() throws {
@@ -278,6 +279,8 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         }
         #expect(shrunk.map(\.id) == pending.map(\.id))
         #expect(shrunk.allSatisfy { $0.detail == Headline.truncate(pending[0].detail, maxBytes: ControlServer.shrunkDetailBytes) })
+        // F1: a shortened detail is flagged, so the card never offers Approve for it.
+        #expect(shrunk.allSatisfy { $0.detailTruncated })
     }
 
     @Test func detailsAreDroppedWhenShorteningIsNotEnough() throws {
@@ -291,6 +294,7 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         }
         #expect(dropped.count == 2000)
         #expect(dropped.allSatisfy { $0.detail == ControlServer.droppedDetail })
+        #expect(dropped.allSatisfy { $0.detailTruncated })
     }
 
     @Test(arguments: [HostEvent.decisionCreated, HostEvent.decisionResolved])

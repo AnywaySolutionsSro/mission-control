@@ -298,22 +298,23 @@ private func mode(_ path: String) throws -> Int {
     }
 
     @Test func detailPrefersTheCommandAndIsCapped() {
-        #expect(Headline.maxDetailBytes == 4096)
-        #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string("ls -la")])) == "ls -la")
+        #expect(Headline.maxDetailBytes == 16_384)
+        #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string("ls -la")])).text == "ls -la")
         let edit = Headline.detail(toolName: "Edit", input: .object(["file_path": .string("/a"), "old_string": .string("x")]))
-        #expect(edit == #"{"file_path":"/a","old_string":"x"}"#)
+        #expect(edit.text == "Path: /a\nold_string:\nx")
         let big = Headline.detail(toolName: "Bash", input: .object(["command": .string(String(repeating: "y", count: 100_000))]))
-        #expect(big.utf8.count == Headline.maxDetailBytes)
-        #expect(big.hasSuffix("…"))
+        #expect(big.text.utf8.count == Headline.maxDetailBytes)
+        #expect(big.text.hasSuffix("…"))
+        #expect(big.truncated)
         let exact = String(repeating: "y", count: Headline.maxDetailBytes)
-        #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string(exact)])) == exact)
-        #expect(Headline.detail(toolName: "X", input: .number(.nan)) == "")
+        #expect(Headline.detail(toolName: "Bash", input: .object(["command": .string(exact)])) == .init(text: exact, truncated: false))
+        #expect(Headline.detail(toolName: "X", input: .number(.nan)).text == "")
     }
 
     /// I2: cuts fall on scalar boundaries, so stacked combining marks stay valid text.
     @Test func zalgoDetailIsCutOnAScalarBoundary() {
         let zalgo = "Z" + String(repeating: "\u{0301}\u{0336}\u{20D2}", count: 5000)
-        let detail = Headline.detail(toolName: "Bash", input: .object(["command": .string(zalgo)]))
+        let detail = Headline.detail(toolName: "Bash", input: .object(["command": .string(zalgo)])).text
         #expect(detail.utf8.count <= Headline.maxDetailBytes)
         #expect(detail.hasSuffix("…"))
         #expect(zalgo.unicodeScalars.starts(with: detail.unicodeScalars.dropLast()))

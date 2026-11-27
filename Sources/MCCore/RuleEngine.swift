@@ -56,6 +56,12 @@ public struct RuleEngine: Sendable {
         }
     }
 
+    /// `path` resolved the way edits are judged (symlinks followed, `..` applied to the
+    /// resolved parent), as an absolute path; `nil` when it is relative or cannot be resolved.
+    public static func resolvedPath(_ path: String) -> String? {
+        PathResolver.resolve(path).map { "/" + $0.joined(separator: "/") }
+    }
+
     // MARK: - Edits
 
     private func evaluateEdit(path: String?, projectRoot: URL) -> RuleOutcome {
