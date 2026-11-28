@@ -398,7 +398,7 @@ extension ServiceHarness {
             await h.service.reconfigure(budget: SupervisorBudgetConfig())
             h.http.release()
             await h.service.waitForRuns()
-            #expect(recorder.messages.contains { $0.errorText == "supervisor: no billing day set" })
+            #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: no billing day set" } })
         }
     }
 

@@ -485,7 +485,7 @@ public actor HostEngine {
         var env = Self.agentEnvironment(launcher)
         env["MC_SESSION_ID"] = id
         env["MC_HOOK_SOCKET"] = paths.hookSocket.path
-        env["PATH"] = await sessionPath()
+        env["PATH"] = await sessionPath().map { SessionPath.cleaned($0) }
         do {
             let command = try launchCommand(launcher, sessionId: id, projectPath: project.path, mode: mode, prompt: prompt)
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
