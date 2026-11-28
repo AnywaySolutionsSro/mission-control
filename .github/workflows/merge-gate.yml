@@ -63,6 +63,16 @@ jobs:
       - name: scripts/e2e.sh
         run: scripts/e2e.sh
 
+      # The release's sign job runs this on the built bundle before it touches any secret;
+      # running it here too means a mismatch with the pinned Sparkle fails the PR, not the release.
+      - name: release.sh pin-sparkle (on a copy of the bundle)
+        run: |
+          set -euo pipefail
+          copy="$RUNNER_TEMP/pin-check"
+          mkdir -p "$copy"
+          ditto "build/Mission Control.app" "$copy/Mission Control.app"
+          scripts/release.sh pin-sparkle "$copy/Mission Control.app"
+
   merge-gate:
     name: merge-gate
     needs: gate
