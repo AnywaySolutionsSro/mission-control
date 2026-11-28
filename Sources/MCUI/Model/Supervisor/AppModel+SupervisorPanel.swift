@@ -3,7 +3,8 @@ import MCProtocol
 
 /// The supervisor panel, available in every area (⌘J): the global thread, told what the
 /// user is looking at. Opening subscribes this client to the thread (`openSupervisor`),
-/// closing unsubscribes; the open state is remembered across launches.
+/// closing unsubscribes; the open state is remembered across launches. On Home the panel is
+/// docked instead (`AppModel+HomeDock`).
 extension AppModel {
     /// The longest message the host accepts, in UTF-8 bytes.
     static let supervisorMessageLimit = 16 * 1_024
@@ -20,6 +21,7 @@ extension AppModel {
         case .sessions: return selectedSession.map { .session($0.id) } ?? .sessions
         case .decided: return .decided
         case .dashboard: return .dashboard
+        case .home: return .home
         }
     }
 
@@ -49,6 +51,7 @@ extension AppModel {
         case .decided: (area, item) = (.decided, "last \(min(decided.count, SupervisorContextBuilder.Limits.decided))")
         case .dashboard: (area, item) = (.dashboard, nil)
         case .project(let path): (area, item) = (.project, projectName(path))
+        case .home: return "Home · \(pending.count) waiting"
         }
         return item.map { area.label + " · " + $0 } ?? area.label
     }
@@ -73,6 +76,9 @@ extension AppModel {
             return SupervisorContextBuilder.decided(decided)
         case .dashboard:
             return SupervisorContextBuilder.dashboard(usage: usage, health: dashboardHealth)
+        case .home:
+            return SupervisorContextBuilder.home(
+                usage: usage, health: dashboardHealth, pending: pending, sessions: sessions, projectCount: sidebarProjects.count)
         case .project(let path):
             let page = projectPage?.projectPath == path ? projectPage : nil
             return SupervisorContextBuilder.project(
@@ -98,6 +104,7 @@ extension AppModel {
         case .decided: [.decidedToday]
         case .project: [.projectIdeas]
         case .dashboard: [.dashboardWorry]
+        case .home: [.homeFirst, .dashboardWorry]
         default: []
         }
     }
@@ -133,8 +140,12 @@ extension AppModel {
         }
     }
 
+    /// On Home with the panel docked, ⌘J moves the keyboard to (or out of) the docked panel
+    /// instead of opening a second copy over it.
     public func toggleSupervisorPanel() {
-        if supervisorPanel.isOpen {
+        if isSupervisorDocked {
+            toggleDockedSupervisorFocus()
+        } else if supervisorPanel.isOpen {
             closeSupervisorPanel()
         } else {
             openSupervisorPanel()
@@ -145,9 +156,7 @@ extension AppModel {
     public func openSupervisorPanel() {
         guard !supervisorPanel.isOpen else { return }
         supervisorPanel.setOpen(true)
-        if connection == .connected {
-            onSend(.openSupervisor)
-        }
+        syncSupervisorSubscription()
     }
 
     /// Closes the panel; if its editor had the keyboard, the window takes it back.
@@ -158,14 +167,12 @@ extension AppModel {
             supervisorPanel.isFocused = false
             blurToken += 1
         }
-        if connection == .connected {
-            onSend(.closeSupervisor)
-        }
+        syncSupervisorSubscription()
     }
 
     /// After a reconnect the host has forgotten this client's subscription.
     func resubscribeSupervisorPanel() {
-        if supervisorPanel.isOpen {
+        if wantsSupervisorThread {
             onSend(.openSupervisor)
         }
     }

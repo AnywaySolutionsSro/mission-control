@@ -49,7 +49,12 @@ public struct RootView: View {
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         // The supervisor panel, in every area (⌘J): over the content, never re-laying it out.
-        .overlay(alignment: .trailing) { SupervisorPanelOverlay(model: model) }
+        // Home docks it (or, narrow, draws this same overlay itself): never a second copy.
+        .overlay(alignment: .trailing) {
+            if !model.isShowingHome {
+                SupervisorPanelOverlay(model: model)
+            }
+        }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
@@ -78,6 +83,7 @@ public struct RootView: View {
 
     @ViewBuilder private var areaContent: some View {
         switch model.selection.area {
+        case .home: HomeView(model: model, hostLabel: hostLabel)
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)
         case .decided: DecidedFeed(model: model)

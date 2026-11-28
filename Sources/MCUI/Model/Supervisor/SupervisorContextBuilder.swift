@@ -140,6 +140,20 @@ enum SupervisorContextBuilder {
         return SupervisorContext(area: .dashboard, item: "usage and health", excerpt: lines.joined(separator: "\n"))
     }
 
+    /// Home: the dashboard's numbers, the headlines waiting on the user and each session's
+    /// name, status and project. Sent as the dashboard area (hosts know no "home"), item "home".
+    static func home(
+        usage: SubscriptionUsage?, health: [(label: String, value: String)], pending: [DecisionRecord],
+        sessions: [SessionInfo], projectCount: Int
+    ) -> SupervisorContext {
+        var lines = ["The user is on Home, the app's overview."]
+        lines += dashboard(usage: usage, health: health).excerpt.split(separator: "\n").map(String.init)
+        lines.append("Projects: \(projectCount)")
+        lines += inbox(pending: pending).excerpt.split(separator: "\n").map(String.init)
+        lines += self.sessions(sessions).excerpt.split(separator: "\n").map(String.init)
+        return SupervisorContext(area: .dashboard, item: "home", excerpt: lines.joined(separator: "\n"))
+    }
+
     static func percent(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "unknown" }
         return "\(Int(min(max(value, 0), 100).rounded())) %"

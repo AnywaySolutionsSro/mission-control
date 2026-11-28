@@ -484,6 +484,8 @@ public final class AppShell {
             lockWatch = Task { [lock] in await lock.runIdleWatch() }
         }
         phase = .running(role)
+        // Every launch, and every connection the user sets up, lands on Home.
+        model.show(.home)
         let previous = pendingStop
         running = Task {
             await previous?.value

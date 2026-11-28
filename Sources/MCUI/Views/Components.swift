@@ -164,6 +164,8 @@ struct AreaHeader<Subtitle: View>: View {
             HStack(spacing: Metrics.md) {
                 SearchField(model: model)
                 NewSessionButton(model: model)
+                    // Home's column is narrower: the label never wraps.
+                    .fixedSize()
             }
         }
     }

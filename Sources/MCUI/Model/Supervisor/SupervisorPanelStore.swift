@@ -11,6 +11,8 @@ public enum SupervisorContextTarget: Hashable, Sendable {
     case decided
     case dashboard
     case project(String)
+    /// Home, the landing page, with the panel docked beside it.
+    case home
 }
 
 /// A one-tap question above the panel's composer, chosen by what the panel is about.
@@ -36,6 +38,9 @@ public struct SupervisorQuickAction: Identifiable, Hashable, Sendable {
     static let projectIdeas = SupervisorQuickAction(
         id: "project-ideas", title: "Ideas for this project", symbol: "lightbulb",
         prompt: "What ideas do you have for this project?")
+    static let homeFirst = SupervisorQuickAction(
+        id: "home-first", title: "What needs me first?", symbol: "list.number",
+        prompt: "Looking at everything on Home, what needs me first, and why?")
     static let dashboardWorry = SupervisorQuickAction(
         id: "dashboard-worry", title: "Anything worrying?", symbol: "exclamationmark.triangle",
         prompt: "Is there anything worrying in these numbers?")
@@ -109,6 +114,10 @@ public final class SupervisorPanelStore {
     public internal(set) var isAwaitingReply = false
     public var draft = ""
     public internal(set) var contextMode: ContextMode = .following
+    /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
+    public internal(set) var dockFits = true
+    /// This client asked the host for the thread (`openSupervisor`) and has not closed it.
+    @ObservationIgnored var isSubscribed = false
     @ObservationIgnored var memory: SupervisorPanelMemory?
 
     init() {}

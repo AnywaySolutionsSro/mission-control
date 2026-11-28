@@ -58,27 +58,31 @@ struct SupervisorEdgeTab: View {
 }
 
 /// Header and budget, what the next message is about, the global thread, quick actions and
-/// the composer. Until the supervisor is set up it says where to do that instead.
+/// the composer. Until the supervisor is set up it says where to do that instead. Docked on
+/// Home it has no close button and sits flat beside the content instead of floating over it.
 struct SupervisorPanel: View {
     let model: AppModel
     let panel: SupervisorPanelStore
+    var isDocked = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
-            SupervisorPanelHeader(model: model)
+            SupervisorPanelHeader(model: model, isDocked: isDocked)
             if model.supervisorPanelBudget?.state == .notConfigured {
                 SupervisorPanelNotConfigured()
             } else {
                 SupervisorContextChip(model: model, panel: panel)
                 SupervisorPanelThread(panel: panel)
                 SupervisorQuickActions(model: model)
-                SupervisorPanelComposer(model: model, panel: panel)
+                SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
             }
         }
         .padding(Metrics.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // Opaque: it floats over the content, which must not show through.
-        .flatLayer(RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous), fill: Layers.sheet, floating: true)
+        // Floating, opaque: the content must not show through. Docked, a flat layer like Home's cards.
+        .flatLayer(
+            RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous),
+            fill: isDocked ? Layers.panel : Layers.sheet, floating: !isDocked)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Supervisor")
     }
@@ -86,6 +90,7 @@ struct SupervisorPanel: View {
 
 struct SupervisorPanelHeader: View {
     let model: AppModel
+    var isDocked = false
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
@@ -99,16 +104,21 @@ struct SupervisorPanelHeader: View {
                 Chip(text: budget.label, tone: BudgetPill.tone(budget.tone))
                     .help(budget.reason)
             }
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
+            if isDocked {
+                KeyCap(label: "⌘J")
+                    .help("⌘J types to the supervisor")
+            } else {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.textTertiary)
+                .help("Close the supervisor (⌘J)")
+                .accessibilityLabel("Close the supervisor")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Palette.textTertiary)
-            .help("Close the supervisor (⌘J)")
-            .accessibilityLabel("Close the supervisor")
         }
     }
 

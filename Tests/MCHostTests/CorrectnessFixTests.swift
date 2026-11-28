@@ -135,7 +135,7 @@ import Testing
 
     @Test func theExitOfARelaunchDoesNotEndTheSession() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession()
+            let session = try await h.addSession()
             await h.engine.setBusy(true, session)
             _ = await h.engine.handleHook(HookEnvelope(
                 kind: .sessionEnd, sessionId: session.id, requestId: UUID(),
@@ -151,7 +151,7 @@ import Testing
 
     @Test func aModelChangeAfterClearResumesTheCurrentConversation() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
             let next = "1a2b3c4d-0000-4000-8000-00000000beef"
             _ = await h.engine.handleHook(HookEnvelope(
                 kind: .sessionStart, sessionId: session.id, requestId: UUID(),
