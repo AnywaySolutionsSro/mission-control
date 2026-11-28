@@ -94,6 +94,8 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     /// The host cannot drive what the session shows (an unknown dialog, or Codex before its
     /// first hook): the user has to answer it in the terminal.
     public let needsTerminal: Bool
+    /// What the session runs in the background (Claude), sanitized; empty when none.
+    public let backgroundTasks: [BackgroundTaskRow]
 
     init(_ session: SessionInfo) {
         id = session.id
@@ -109,6 +111,13 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         modelName = Self.modelName(session.model)
         contextUsed = Self.contextUsed(percent: session.contextUsedPercent)
         needsTerminal = session.needsTerminal == true
+        backgroundTasks = (session.backgroundTasks ?? []).map(BackgroundTaskRow.init)
+    }
+
+    /// Idle, with work running in the background the agent continues from: shown as such,
+    /// never as finished.
+    public var showsBackground: Bool {
+        status == .idle && !backgroundTasks.isEmpty
     }
 
     /// The host's model name for display, or nil when nothing printable is left of it.
@@ -134,6 +143,20 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         let prefix = projectName + "-"
         guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
         return String(name.dropFirst(prefix.count))
+    }
+}
+
+/// One background task of a session, sanitized once.
+public struct BackgroundTaskRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: BackgroundTaskInfo.Kind
+    /// The command or the agent's description, single line.
+    public let summary: String
+
+    init(_ task: BackgroundTaskInfo) {
+        id = task.id
+        kind = task.kind
+        summary = CardText.plain(task.summary, maxLength: AppModel.Limits.summary)
     }
 }
 

@@ -71,6 +71,10 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     /// itself. `nil` (omitted on the wire) when there is none, and from a host that
     /// predates it.
     public let trustPrompt: TrustPrompt?
+    /// What the session started in the background and has not heard the end of (Claude
+    /// only). `nil` (omitted on the wire) when there is none, when the host cannot tell,
+    /// and from a host that predates it.
+    public let backgroundTasks: [BackgroundTaskInfo]?
 
     public init(
         id: String,
@@ -85,7 +89,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         model: String? = nil,
         contextUsedPercent: Double? = nil,
         costUSD: Double? = nil,
-        trustPrompt: TrustPrompt? = nil
+        trustPrompt: TrustPrompt? = nil,
+        backgroundTasks: [BackgroundTaskInfo]? = nil
     ) {
         self.id = id
         self.name = name
@@ -100,6 +105,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.contextUsedPercent = contextUsedPercent
         self.costUSD = costUSD
         self.trustPrompt = trustPrompt
+        self.backgroundTasks = backgroundTasks
     }
 
     /// The same session in another status.
@@ -107,7 +113,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks
         )
     }
 
@@ -116,7 +123,18 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks
+        )
+    }
+
+    /// The same session with other background work (`nil`: none, or unknown).
+    public func with(backgroundTasks: [BackgroundTaskInfo]?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks
         )
     }
 
@@ -125,7 +143,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks
         )
     }
 
@@ -134,13 +153,14 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, projectPath, status, lastActivity, task, agent, permissionMode, needsTerminal
-        case model, contextUsedPercent, costUSD, trustPrompt
+        case model, contextUsedPercent, costUSD, trustPrompt, backgroundTasks
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
@@ -166,6 +186,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         // A question this version does not know, or a value that is not text, reads as none.
         trustPrompt = ((try? container.decodeIfPresent(String.self, forKey: .trustPrompt)) ?? nil)
             .flatMap(TrustPrompt.init(rawValue:))
+        backgroundTasks = Self.decodeBackgroundTasks(from: container, forKey: .backgroundTasks)
     }
 }
 

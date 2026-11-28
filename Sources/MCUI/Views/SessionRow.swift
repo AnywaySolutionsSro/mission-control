@@ -28,7 +28,7 @@ struct SessionRow: View {
                         .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 }
-                StatusChip(status: row.status)
+                StatusChip(row: row)
             }
             .padding(Metrics.md)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -73,7 +73,7 @@ struct SessionTile: View {
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
                 HStack(spacing: Metrics.xs + 2) {
-                    StatusChip(status: row.status)
+                    StatusChip(row: row)
                     AgentBadge(agent: row.agent)
                 }
             }

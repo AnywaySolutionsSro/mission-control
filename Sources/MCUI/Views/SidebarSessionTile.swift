@@ -63,7 +63,7 @@ struct SessionRailTile: View {
 
     /// "atelier-7f3a · Claude · waiting on you".
     static func tooltip(for row: SessionRowModel) -> String {
-        [row.name, AgentBadge.style(for: row.agent).label, StatusChip.style(for: row.status).label]
+        [row.name, AgentBadge.style(for: row.agent).label, StatusChip(row: row).label]
             .joined(separator: " · ")
     }
 }

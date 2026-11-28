@@ -155,6 +155,7 @@ extension HostEngine {
         let trust = dialogState.trust[session.id]
         let needsUser = needsTerminal.contains(session.id) || awaitsCodexHook(session) || trust != nil
         return session.with(needsTerminal: needsUser ? true : nil).with(trustPrompt: trust)
+            .with(backgroundTasks: backgroundTasks[session.id])
     }
 
     func isKnown(_ sessionId: String) -> Bool {
