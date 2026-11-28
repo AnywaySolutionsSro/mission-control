@@ -54,7 +54,7 @@ enum CodexCommand {
     static func hookOverrides(hookBinary: URL) throws -> [String] {
         let path = hookBinary.path
         guard path.hasPrefix("/") else { throw CodexCommandError.hookBinaryNotAbsolute(path) }
-        guard !CodexTranscriptPath.hasControlCharacters(path) else { throw CodexCommandError.invalidHookBinary(path) }
+        guard !HookFields.hasControlCharacters(path) else { throw CodexCommandError.invalidHookBinary(path) }
         return hookEvents.flatMap { hook in
             // Codex runs the command through a shell, so the path is single-quoted.
             let command = ShellQuote.quote(path) + " codex " + hook.event

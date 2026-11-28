@@ -4,6 +4,43 @@ import Testing
 @testable import MCUI
 
 @MainActor
+struct CodexTimelineRetryTests {
+    /// A Codex conversation the host could not serve yet is asked for again when the
+    /// session next changes (its first hook brings the rollout's path); Claude's is not.
+    @Test func anUnavailableCodexConversationIsAskedForAgainWhenItsSessionChanges() throws {
+        let sent = SentMessages()
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.onSend = { sent.record($0) }
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.show(.sessions)
+        let codex = try #require(Fixtures.sessions.first { $0.agent == .codex })
+        let claude = try #require(Fixtures.sessions.first { $0.agent == .claude })
+
+        model.select(session: codex.id)
+        // Loading, not unavailable: nothing to retry.
+        model.apply(.event(seq: 2, .sessionUpdated(codex)))
+        #expect(sent.all == [.watchTimeline(sessionId: codex.id, after: nil)])
+        model.apply(.error("timeline not available"))
+        // Another session's update changes nothing.
+        model.apply(.event(seq: 3, .sessionUpdated(claude)))
+        #expect(sent.all.count == 1)
+        model.apply(.event(seq: 4, .sessionUpdated(codex.with(needsTerminal: nil))))
+        #expect(sent.all.suffix(1) == [.watchTimeline(sessionId: codex.id, after: nil)])
+        #expect(sent.all.count == 2)
+        #expect(model.selectedTimeline?.state == .loading)
+        model.apply(.timeline(sessionId: codex.id, items: TimelineFixtures.short, reset: true))
+        #expect(model.selectedTimeline?.state == .ready)
+
+        model.select(session: claude.id)
+        model.apply(.error("timeline not available"))
+        let before = sent.all.count
+        model.apply(.event(seq: 5, .sessionUpdated(claude)))
+        #expect(sent.all.count == before)
+    }
+}
+
+@MainActor
 struct TimelineWatchTests {
     typealias F = TimelineFixtures
     let sent = SentMessages()

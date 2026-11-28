@@ -95,6 +95,12 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
         ],
+        // What the host learned from a session's hooks and must not forget in a restart:
+        // where its agent writes the conversation, and that a Codex session's hooks run.
+        [
+            "ALTER TABLE sessions ADD COLUMN transcript_path TEXT",
+            "ALTER TABLE sessions ADD COLUMN hooks_seen INTEGER",
+        ],
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
     ]

@@ -46,6 +46,11 @@ struct SessionView: View {
             }
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if session.needsTerminal, !isEnded {
+                NeedsTerminalBar(onOpen: model.openTerminalPane)
+                    .frame(maxWidth: Self.columnWidth)
+                    .frame(maxWidth: .infinity)
+            }
             if !model.sessionDecisions(for: session.id).isEmpty {
                 InlineApprovals(model: model, sessionId: session.id)
                     .frame(maxWidth: Self.columnWidth, alignment: .leading)
@@ -203,6 +208,43 @@ struct ConversationSkeleton: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "Loading the conversation"))
+    }
+}
+
+/// Shown over the composer while the host cannot drive the session (`needsTerminal`): what
+/// it shows has to be answered in its terminal.
+struct NeedsTerminalBar: View {
+    static let title = "This session is waiting in its terminal"
+    static let message = "It shows something only you can answer there. The conversation carries on afterwards."
+
+    let onOpen: () -> Void
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Palette.warning)
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                Text(verbatim: Self.title)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: Self.message)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Metrics.md)
+            Button(action: onOpen) {
+                PillLabel(title: "Open terminal", symbol: "terminal", key: "⌘T")
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+        }
+        .padding(.horizontal, Metrics.lg)
+        .padding(.vertical, Metrics.md)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: Self.title))
     }
 }
 

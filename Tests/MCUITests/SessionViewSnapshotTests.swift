@@ -48,6 +48,15 @@ struct SessionViewSnapshotTests {
         assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "session-model-context")
     }
 
+    /// A Codex session before its first hook: no conversation yet, and the terminal offered.
+    @Test func sessionThatNeedsItsTerminal() throws {
+        let model = Self.open("s-9b10", items: nil)
+        let session = try #require(model.sessions.first { $0.id == "s-9b10" })
+        model.apply(.event(seq: 60, .sessionUpdated(session.with(needsTerminal: true))))
+        model.apply(.error("timeline not available"))
+        assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "session-needs-terminal")
+    }
+
     @Test func conversationLoading() {
         let model = Self.open("s-9b10", items: nil)
         assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "session-loading")

@@ -146,6 +146,15 @@ extension AppModel {
         return true
     }
 
+    /// A Codex session has no conversation until its first hook has told the host where
+    /// its rollout is. An update of the watched session is the sign to ask again.
+    func retryUnavailableTimeline(for session: SessionInfo) {
+        guard session.agent == .codex, session.id == watchedSessionId, connection == .connected,
+              let store = timelines[session.id], case .unavailable = store.state else { return }
+        store.state = .loading
+        onSend(.watchTimeline(sessionId: session.id, after: nil))
+    }
+
     // MARK: Composer and pane
 
     /// Sends the selected session's draft and clears it. Refused (draft kept) when it is

@@ -264,6 +264,7 @@ public final class AppModel {
             if isNew {
                 openIfJustStarted(session)
             }
+            retryUnavailableTimeline(for: session)
         case .sessionRemoved(let id):
             sessions.removeAll { $0.id == id }
         case .decisionCreated(let record):

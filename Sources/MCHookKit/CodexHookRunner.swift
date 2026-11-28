@@ -16,14 +16,12 @@ public enum CodexHookRunner {
     public static func runCommand(
         arguments: [String],
         environment: [String: String],
-        input: FileHandle,
-        home: String = FileManager.default.homeDirectoryForCurrentUser.path
+        input: FileHandle
     ) async -> HookOutput {
         await run(
             event: arguments.dropFirst(2).first ?? "",
             stdin: HookRunner.readInput(from: input),
             env: environment,
-            home: home,
             transport: UnixSocketHookTransport(path: environment[HookRunner.socketVariable] ?? "")
         )
     }
@@ -32,7 +30,6 @@ public enum CodexHookRunner {
         event rawEvent: String,
         stdin: Data,
         env: [String: String],
-        home: String,
         transport: any HookTransport,
         retryDelay: Duration = .seconds(2),
         maxAttempts: Int = .max,
@@ -40,7 +37,7 @@ public enum CodexHookRunner {
     ) async -> HookOutput {
         guard let event = CodexHookEvent(rawValue: rawEvent),
               let payload = try? LineCodec.decode(JSONValue.self, from: stdin),
-              let normalized = CodexHookPayload.normalize(event, payload: payload, home: home),
+              let normalized = CodexHookPayload.normalize(event, payload: payload),
               let line = try? LineCodec.encode(normalized)
         else { return .noDecision }
         return await HookRunner.run(

@@ -53,8 +53,9 @@ extension HostEngine {
 
     // MARK: - Needs the terminal
 
-    /// A Codex session none of whose hooks has reached this host run: clients see it as
-    /// `SessionInfo.needsTerminal` (`flagged`), and the host does not type into it.
+    /// A Codex session none of whose hooks has ever reached the host (the store remembers
+    /// across restarts): clients see it as `SessionInfo.needsTerminal` (`flagged`), and the
+    /// host does not type into it.
     func awaitsCodexHook(_ session: SessionInfo) -> Bool {
         session.agent == .codex && !codexHooksSeen.contains(session.id)
     }
@@ -72,10 +73,12 @@ extension HostEngine {
         guard let session = try? session(sessionId), awaitsCodexHook(session) else { return }
         codexHooksSeen.insert(sessionId)
         do {
+            // Kept, so a host restart does not send the user back to the terminal.
+            try store.markHooksSeen(sessionId: sessionId)
             try emit(.sessionUpdated(session))
         } catch {
-            // Clients catch up with the session's next update or their next snapshot.
-            log("host: announcing the first hook of session \(sessionId) failed: \(error)")
+            // It still counts for this run; clients catch up with the session's next update.
+            log("host: recording the first hook of session \(sessionId) failed: \(error)")
         }
     }
 
@@ -108,18 +111,16 @@ extension HostEngine {
         }
     }
 
-    /// `mc-hook` already checked `transcript_path`; the host checks it again against its own
-    /// home directory, because anything on the hook socket could have sent it. The timeline
-    /// service then accepts it only as an existing rollout file of this user
-    /// (`CodexRolloutPath`) and follows it.
+    /// Anything on the hook socket could have sent `transcript_path`, so here it is only
+    /// bounded (and `~/` read as the home directory). `transcriptMoved` hands it to the one
+    /// validator, `CodexRolloutPath`: an existing rollout file of this user under
+    /// `~/.codex/sessions`, or it is ignored.
     private func codexSessionStarted(_ session: SessionInfo, payload: JSONValue) async {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        guard let raw = payload["transcript_path"]?.stringValue,
-              let path = CodexTranscriptPath.validated(raw, home: home)
-        else {
+        guard let raw = HookFields.boundedPath(payload["transcript_path"]) else {
             log("host: Codex session \(session.id) started without a usable transcript path")
             return
         }
+        let path = raw.hasPrefix("~/") ? NSHomeDirectory() + raw.dropFirst() : raw
         await transcriptMoved(sessionId: session.id, path: path)
     }
 }

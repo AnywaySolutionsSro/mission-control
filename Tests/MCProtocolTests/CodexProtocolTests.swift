@@ -45,51 +45,13 @@ struct CodexProtocolTests {
     }
 }
 
-struct CodexTranscriptPathTests {
-    private let home = "/Users/tester"
-    private let good = "/Users/tester/.codex/sessions/2026/11/28/rollout-2026-11-28T11-55-13-0199a1b2.jsonl"
-
-    @Test func aRolloutUnderTheSessionsDirectoryIsAccepted() {
-        #expect(CodexTranscriptPath.validated(good, home: home) == good)
-        #expect(CodexTranscriptPath.validated(good, home: home + "/") == good)
-        #expect(CodexTranscriptPath.validated("~/.codex/sessions/2026/11/28/rollout-x.jsonl", home: home)
-            == "/Users/tester/.codex/sessions/2026/11/28/rollout-x.jsonl")
-        #expect(CodexTranscriptPath.validated("/Users/tester/.codex/sessions/rollout-x.jsonl", home: home) != nil)
-    }
-
-    @Test(arguments: [
-        "",
-        "relative/rollout-x.jsonl",
-        "/Users/tester/.codex/auth.json",
-        "/Users/tester/.codex/sessions/../auth.json",
-        "/Users/tester/.codex/sessions/2026/../../config.toml",
-        "/Users/tester/.codex/sessions/./rollout-x.jsonl",
-        "/Users/tester/.codex/sessions//rollout-x.jsonl",
-        "/Users/tester/.codex/sessions/2026/",
-        "/Users/tester/.codex/sessions/2026/other.jsonl",
-        "/Users/tester/.codex/sessions/2026/rollout-.jsonl",
-        "/Users/tester/.codex/sessions/2026/rollout-x.json",
-        "/Users/tester/.codex/sessions/2026/rollout-x.jsonl/",
-        "/Users/tester/.codex/sessions/2026/rollout-x\n.jsonl",
-        "/Users/tester/.codex/sessions/2026/rollout-x\u{85}.jsonl",
-        "/Users/other/.codex/sessions/2026/rollout-x.jsonl",
-        "/Users/testerx/.codex/sessions/rollout-x.jsonl",
-        "/Users/tester/.codex/sessions-old/rollout-x.jsonl",
-        "~other/.codex/sessions/rollout-x.jsonl",
-    ])
-    func everythingElseIsRefused(_ path: String) {
-        #expect(CodexTranscriptPath.validated(path, home: home) == nil)
-    }
-
-    @Test func oversizeAndBadHomesAreRefused() {
-        let long = "/Users/tester/.codex/sessions/" + String(repeating: "a/", count: 600) + "rollout-x.jsonl"
-        #expect(CodexTranscriptPath.validated(long, home: home) == nil)
-        // A `~/` expansion that grows past the cap.
-        let tilde = "~/.codex/sessions/" + String(repeating: "b", count: 990) + "/rollout-x.jsonl"
-        #expect(tilde.utf8.count <= CodexTranscriptPath.maxBytes)
-        #expect(CodexTranscriptPath.validated(tilde, home: home) == nil)
-        #expect(CodexTranscriptPath.validated(good, home: "relative") == nil)
-        // Canonically equivalent but different bytes is a different directory.
-        #expect(CodexTranscriptPath.validated("/Users/te\u{301}/.codex/sessions/rollout-x.jsonl", home: "/Users/t\u{E9}") == nil)
+struct CodexHookFieldTests {
+    @Test func controlCharactersAreC0DelAndC1() {
+        for bad in ["a\nb", "a\tb", "\u{0}", "a\u{7F}", "a\u{85}b", "\u{1B}[0m"] {
+            #expect(HookFields.hasControlCharacters(bad), "\(bad.unicodeScalars.map(\.value))")
+        }
+        for good in ["", "plain", "/Users/tester/.codex/sessions/rollout-x.jsonl", "é ü 字"] {
+            #expect(!HookFields.hasControlCharacters(good))
+        }
     }
 }

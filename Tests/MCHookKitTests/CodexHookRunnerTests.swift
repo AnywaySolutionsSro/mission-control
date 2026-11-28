@@ -26,7 +26,6 @@ private actor RecordingTransport: HookTransport {
     }
 }
 
-private let home = "/Users/tester"
 private let env = ["MC_SESSION_ID": "mc-1", "MC_HOOK_SOCKET": "/tmp/h.sock"]
 private let rollout = "/Users/tester/.codex/sessions/2026/11/28/rollout-2026-11-28T11-55-13-0199a1b2-0000-7000-8000-000000000001.jsonl"
 private let codexId = "0199A1B2-0000-7000-8000-000000000001"
@@ -43,7 +42,7 @@ private func run(
     _ event: String, _ stdin: Data, transport: RecordingTransport, environment: [String: String] = env
 ) async -> HookOutput {
     await CodexHookRunner.run(
-        event: event, stdin: stdin, env: environment, home: home, transport: transport, maxAttempts: 1)
+        event: event, stdin: stdin, env: environment, transport: transport, maxAttempts: 1)
 }
 
 private func json(_ object: [String: JSONValue]) throws -> Data {
@@ -110,7 +109,8 @@ private func decision(_ output: HookOutput) throws -> JSONValue? {
         #expect(await transport.sent.isEmpty)
     }
 
-    @Test func sessionStartReportsTheCodexIdAndAValidatedTranscript() async throws {
+    /// mc-hook only bounds `transcript_path`: whether it is a rollout is the host's to say.
+    @Test func sessionStartReportsTheCodexIdAndABoundedTranscript() async throws {
         let transport = RecordingTransport()
         let start = try json([
             "hook_event_name": .string("SessionStart"), "session_id": .string(codexId),
@@ -118,12 +118,22 @@ private func decision(_ output: HookOutput) throws -> JSONValue? {
         ])
         #expect(await run("SessionStart", start, transport: transport) == .noDecision)
         let hostile = try json([
-            "session_id": .string(codexId), "transcript_path": .string("/Users/tester/.codex/auth.json"),
+            "session_id": .string(codexId), "transcript_path": .string("/Users/tester/.codex/rollout\n.jsonl"),
             "source": .string(String(repeating: "s", count: 33)),
         ])
         #expect(await run("SessionStart", hostile, transport: transport) == .noDecision)
+        let oversize = try json([
+            "session_id": .string(codexId),
+            "transcript_path": .string("/" + String(repeating: "a", count: HookFields.maxPathBytes)),
+        ])
+        #expect(await run("SessionStart", oversize, transport: transport) == .noDecision)
+        let elsewhere = try json(["session_id": .string(codexId), "transcript_path": .string("/Users/tester/.codex/auth.json")])
+        #expect(await run("SessionStart", elsewhere, transport: transport) == .noDecision)
         let posted = await transport.posted
-        #expect(posted.map(\.kind) == [.sessionStart, .sessionStart])
+        #expect(posted.map(\.kind) == [.sessionStart, .sessionStart, .sessionStart, .sessionStart])
+        #expect(posted[2].payload["transcript_path"] == nil)
+        // Relayed as it came: the host refuses what is not a rollout of its user.
+        #expect(posted[3].payload["transcript_path"] == .string("/Users/tester/.codex/auth.json"))
         #expect(posted[0].payload == .object([
             "hook_event_name": .string("SessionStart"), "agent": .string("codex"),
             "session_id": .string(codexId.lowercased()), "transcript_path": .string(rollout), "source": .string("startup"),

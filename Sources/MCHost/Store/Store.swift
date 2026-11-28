@@ -178,6 +178,36 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    // Host-only session state: never part of `SessionInfo`, and left alone by `upsert`.
+
+    /// Where the session's agent writes its conversation, once a hook reported it.
+    public func setTranscriptPath(_ path: String, sessionId: String) throws {
+        try queue.sync {
+            try database.execute("UPDATE sessions SET transcript_path = ? WHERE id = ?", [.text(path), .text(sessionId)])
+        }
+    }
+
+    public func transcriptPath(sessionId: String) throws -> String? {
+        try queue.sync {
+            try database.query("SELECT transcript_path FROM sessions WHERE id = ?", [.text(sessionId)]) { row in
+                try row.optionalText(0)
+            }.first.flatMap { $0 }
+        }
+    }
+
+    /// A hook of the session has reached the host.
+    public func markHooksSeen(sessionId: String) throws {
+        try queue.sync {
+            try database.execute("UPDATE sessions SET hooks_seen = 1 WHERE id = ?", [.text(sessionId)])
+        }
+    }
+
+    public func sessionsWithHooksSeen() throws -> Set<String> {
+        try queue.sync {
+            Set(try database.query("SELECT id FROM sessions WHERE hooks_seen = 1") { try $0.text(0) })
+        }
+    }
+
     public func removeSession(id: String) throws {
         try queue.sync {
             try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])

@@ -29,7 +29,7 @@ enum CodexHookPayload {
     static let maxCwdBytes = 4_096
     static let maxSourceBytes = 32
 
-    static func normalize(_ event: CodexHookEvent, payload: JSONValue, home: String) -> JSONValue? {
+    static func normalize(_ event: CodexHookEvent, payload: JSONValue) -> JSONValue? {
         guard case .object(let fields) = payload else { return nil }
         // A payload for another event means a confused or hostile caller.
         if let name = fields["hook_event_name"], name != .string(event.rawValue) { return nil }
@@ -51,10 +51,9 @@ enum CodexHookPayload {
             guard let id = fields["session_id"]?.stringValue, UUID(uuidString: id) != nil else { return nil }
             out["session_id"] = .string(id.lowercased())
             out["source"] = bounded(fields["source"], maxBytes: maxSourceBytes)
-            if let raw = fields["transcript_path"]?.stringValue,
-               let path = CodexTranscriptPath.validated(raw, home: home) {
-                out["transcript_path"] = .string(path)
-            }
+            // Only bounded here. Whether it is a rollout this user's Codex wrote is for the
+            // host to say (`CodexRolloutPath`), which also looks at the file.
+            out["transcript_path"] = HookFields.boundedPath(fields["transcript_path"]).map(JSONValue.string)
         }
         return .object(out)
     }
@@ -62,7 +61,7 @@ enum CodexHookPayload {
     /// A non-empty string of at most `maxBytes` without control characters, else `nil`.
     static func bounded(_ value: JSONValue?, maxBytes: Int) -> JSONValue? {
         guard let text = value?.stringValue, (1...maxBytes).contains(text.utf8.count),
-              !CodexTranscriptPath.hasControlCharacters(text)
+              !HookFields.hasControlCharacters(text)
         else { return nil }
         return .string(text)
     }

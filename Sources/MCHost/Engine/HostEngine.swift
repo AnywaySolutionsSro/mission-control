@@ -134,6 +134,7 @@ public actor HostEngine {
     public func start() async throws {
         try rewriteSettings()
         try await reconcileSessions()
+        try await restoreAgentState()
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
