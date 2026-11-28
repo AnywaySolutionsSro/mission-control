@@ -129,7 +129,9 @@ struct EngineHarness {
         gracePeriod: Duration = .seconds(30),
         eventsKept: Int = HostEngine.defaultEventsKept,
         ntfyEnabled: Bool = true,
-        respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }
+        respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
+        log: @escaping @Sendable (String) -> Void = { _ in },
+        sessionPath: @escaping @Sendable () async -> String? = { nil }
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -162,7 +164,9 @@ struct EngineHarness {
             hookBinary: hookBinary,
             clock: { clock.now },
             gracePeriod: gracePeriod,
-            eventsKept: eventsKept
+            eventsKept: eventsKept,
+            log: log,
+            sessionPath: sessionPath
         )
     }
 

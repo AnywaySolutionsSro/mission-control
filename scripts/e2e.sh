@@ -182,6 +182,12 @@ done
 [[ -f "$settings" ]] || complain "no settings file"
 permission_hook="$(jq -er '.hooks.PermissionRequest[0].hooks[0].command' "$settings")" || complain "no PermissionRequest hook"
 stop_hook="$(jq -er '.hooks.Stop[0].hooks[0].command' "$settings")" || complain "no Stop hook"
+# Hooks run the host folder's copy of mc-hook, never the bundle's, so moving or updating
+# the app cannot break a running session. The host root is where the hook socket is.
+expected_hook="'$(dirname "$MC_HOOK_SOCKET")/bin/mc-hook' permissionRequest"
+[[ "$permission_hook" == "$expected_hook" ]] || complain "hook runs '$permission_hook', not '$expected_hook'"
+# The session's PATH is the login shell's (or the fallback), never empty.
+[[ ":${PATH:-}:" == *:/usr/bin:* ]] || complain "PATH '${PATH:-}' lacks /usr/bin"
 case "$prompt" in
     "e2e approve") tool="Bash" input='{"command":"git push --dry-run"}' ;;
     "e2e deny") tool="Bash" input='{"command":"git push --force origin main"}' ;;

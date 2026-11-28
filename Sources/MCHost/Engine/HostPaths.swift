@@ -8,6 +8,11 @@ public enum HostPathsError: Error, Equatable, Sendable {
     case invalidSessionId
     /// The file could not be created (it may already exist) or fully written.
     case writeFailed(String)
+    /// Something other than a regular file of ours is in the way (a symlink, a directory,
+    /// another user's file); it is left alone.
+    case refusedFile(String)
+    /// The helper to install could not be read.
+    case unreadableSource(String)
 }
 
 /// Where the host keeps its sockets, database, config and per-session settings.
@@ -23,6 +28,10 @@ public struct HostPaths: Sendable, Equatable {
     public var database: URL { root.appendingPathComponent("mission-control.sqlite") }
     public var settingsDir: URL { root.appendingPathComponent("settings") }
     public var config: URL { root.appendingPathComponent("config.json") }
+    /// The host's own copy of helper binaries, independent of where the app bundle is.
+    public var binDir: URL { root.appendingPathComponent("bin") }
+    /// The `mc-hook` every session's settings run (`installHook(from:)`).
+    public var installedHook: URL { binDir.appendingPathComponent("mc-hook") }
     /// Locked by the running host (`HostLock`).
     public var lock: URL { root.appendingPathComponent("host.lock") }
 
@@ -53,7 +62,7 @@ public struct HostPaths: Sendable, Equatable {
 
     private static let maxSessionIdBytes = 128
 
-    private func settingsURL(sessionId: String) throws -> URL {
+    func settingsURL(sessionId: String) throws -> URL {
         let allowed = sessionId.utf8.allSatisfy { byte in
             (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
                 || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
