@@ -123,7 +123,8 @@ extension AppModel {
     /// agent (C2 adds it); the agent chosen here is passed on once it does.
     public func startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules, agent: AgentKind = .claude,
-        model: String? = nil, effort: String? = nil, isolation: SessionIsolation = .sameCheckout
+        model: String? = nil, effort: String? = nil, isolation: SessionIsolation = .sameCheckout,
+        origin: StartOrigin? = nil
     ) {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
@@ -133,7 +134,7 @@ extension AppModel {
             projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
             // Claude and the same checkout are what a host that knows neither field does.
             agent: agent == .claude ? nil : agent, model: model, effort: effort,
-            isolation: isolation == .worktree ? .worktree : nil))
+            isolation: isolation == .worktree ? .worktree : nil, origin: origin))
     }
 
     // MARK: Resume

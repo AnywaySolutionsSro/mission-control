@@ -28,6 +28,8 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let createdAt: Date
     /// What "Start session" starts with: the proposed prompt, else the title and rationale.
     public let startPrompt: String
+    /// The session the host recorded as started from this idea: never startable again.
+    public let started: ProposalStart?
 
     init(_ idea: SupervisorIdea) {
         id = idea.id
@@ -40,6 +42,7 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
             .flatMap { $0.isEmpty ? nil : $0 }
         businessLogic = idea.businessLogic
         createdAt = idea.createdAt
+        started = idea.started
         let proposed = idea.proposedPrompt.map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.prompt) }
         startPrompt = proposed.flatMap { $0.isEmpty ? nil : $0 }
             ?? SupervisorText.multiline(idea.title + "\n\n" + idea.rationale, maxLength: SupervisorText.Limits.prompt)
@@ -66,6 +69,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let replyProposal: ReplyProposalModel?
     /// Leftovers it proposes to remove from the Studio's disk, for the user to confirm.
     public let cleanup: CleanupProposalModel?
+    /// The session the host recorded as started from its proposal: never startable again.
+    public let started: ProposalStart?
 
     init(_ message: ThreadMessage) {
         id = message.id
@@ -78,6 +83,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)
         cleanup = action.flatMap(CleanupProposalModel.init)
+        started = proposal == nil ? nil : message.started
     }
 }
 

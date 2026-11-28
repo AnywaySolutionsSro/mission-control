@@ -124,7 +124,12 @@ extension AppModel {
     public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode) {
         guard connection == .connected, let page = projectPage, let request = page.startRequest(target) else { return }
         newSessionPermissionMode = mode
-        startSession(projectPath: page.projectPath, prompt: request.prompt, permissionMode: mode)
+        // The host records which proposal it was, so it is never started again (W4-FIX).
+        let origin = switch target {
+        case .idea(let id): StartOrigin(messageId: nil, ideaId: id)
+        case .message(let id): StartOrigin(messageId: id, ideaId: request.ideaId)
+        }
+        startSession(projectPath: page.projectPath, prompt: request.prompt, permissionMode: mode, origin: origin)
         if let id = request.ideaId, page.idea(id) != nil {
             onSend(.acceptIdea(id: id, startsSession: true))
         }

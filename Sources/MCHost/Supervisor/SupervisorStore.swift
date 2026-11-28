@@ -222,21 +222,23 @@ struct SupervisorStore: Sendable {
         }
     }
 
+    /// With the session each idea started, if any (`SupervisorStore+Starts`).
     private static let ideaColumns =
-        "id, project_path, kind, title, rationale, proposed_prompt, business_logic, status, created_at, dismiss_reason"
+        "i.id, i.project_path, i.kind, i.title, i.rationale, i.proposed_prompt, i.business_logic, i.status, i.created_at, "
+            + "i.dismiss_reason, s.session_id, s.started_at"
 
     func idea(id: UUID) throws -> SupervisorIdea? {
-        try ideas(where: "id = ?", [.text(id.uuidString)]).first?.idea
+        try ideas(where: "i.id = ?", [.text(id.uuidString)]).first?.idea
     }
 
     /// Newest first; dismissed ones left out.
     func openIdeas(projectPath: String) throws -> [SupervisorIdea] {
-        try ideas(where: "project_path = ? AND status != 'dismissed'", [.text(projectPath)]).map(\.idea)
+        try ideas(where: "i.project_path = ? AND i.status != 'dismissed'", [.text(projectPath)]).map(\.idea)
     }
 
     /// Every idea of the project, newest first, with its dismissal reason.
     func allIdeas(projectPath: String) throws -> [(idea: SupervisorIdea, dismissReason: String?)] {
-        try ideas(where: "project_path = ?", [.text(projectPath)])
+        try ideas(where: "i.project_path = ?", [.text(projectPath)])
     }
 
     private func ideas(where condition: String, _ binds: [SQLValue]) throws
@@ -244,17 +246,24 @@ struct SupervisorStore: Sendable {
     {
         try store.withDatabase { db in
             try db.query(
-                "SELECT \(Self.ideaColumns) FROM supervisor_ideas WHERE \(condition) ORDER BY created_at DESC, rowid DESC",
+                """
+                SELECT \(Self.ideaColumns) FROM supervisor_ideas i
+                LEFT JOIN supervisor_proposal_starts s ON s.proposal_id = i.id
+                WHERE \(condition) ORDER BY i.created_at DESC, i.rowid DESC
+                """,
                 binds
             ) { row in
                 guard let id = UUID(uuidString: try row.text(0)),
                       let kind = SupervisorIdea.Kind(rawValue: try row.text(2)),
                       let status = SupervisorIdea.Status(rawValue: try row.text(7))
                 else { throw StoreError.corrupt("bad supervisor idea row") }
+                let started = try row.optionalText(10).map {
+                    ProposalStart(sessionId: $0, at: Date(timeIntervalSince1970: row.real(11)))
+                }
                 let idea = SupervisorIdea(
                     id: id, projectPath: try row.text(1), kind: kind, title: try row.text(3), rationale: try row.text(4),
                     proposedPrompt: try row.optionalText(5), businessLogic: row.int(6) != 0, status: status,
-                    createdAt: Date(timeIntervalSince1970: row.real(8)))
+                    createdAt: Date(timeIntervalSince1970: row.real(8)), started: started)
                 return (idea, try row.optionalText(9))
             }
         }
@@ -288,8 +297,13 @@ struct SupervisorStore: Sendable {
         }
     }
 
-    /// The latest `limit` messages, oldest first.
+    /// The latest `limit` messages, oldest first, each with the session its proposal started.
     func thread(projectPath: String, limit: Int = SupervisorStore.threadLimit) throws -> [ThreadMessage] {
+        let starts = try starts(projectPath: projectPath)
+        return try messages(projectPath: projectPath, limit: limit).map { Self.decorate($0, with: starts) }
+    }
+
+    private func messages(projectPath: String, limit: Int) throws -> [ThreadMessage] {
         try store.withDatabase { db in
             try db.query(
                 """

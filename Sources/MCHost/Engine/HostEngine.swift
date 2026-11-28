@@ -427,13 +427,13 @@ public actor HostEngine {
             return decideChecked(id: id, verdict: verdict, message: text)
         case .answerQuestion(let id, let answers):
             return answerQuestion(id: id, answers: answers)
-        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation):
+        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation, let origin):
             // An older client sends no mode (its sessions ask through the rules) and no
             // agent (it starts Claude Code).
             return await startSession(
                 NewSession(
                     projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude,
-                    model: model, effort: effort, isolation: isolation ?? .sameCheckout))
+                    model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin))
         case .sendText(let sessionId, let raw):
             return await send(raw, to: sessionId, now: false)
         case .sendNow(let sessionId, let raw):
@@ -535,6 +535,8 @@ public actor HostEngine {
         let model: String?
         let effort: String?
         let isolation: SessionIsolation
+        /// The supervisor proposal it starts, if any.
+        var origin: StartOrigin?
     }
 
     private func startSession(_ request: NewSession) async -> [ServerMessage] {
@@ -559,6 +561,7 @@ public actor HostEngine {
         guard let project = projects.first(where: { $0.path == request.projectPath }) else {
             return [.error("unknown project")]
         }
+        if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
         let id = UUID().uuidString.lowercased()
         let name = SessionNaming.name(project: project.name, id: id)
         let session = SessionInfo(
@@ -598,6 +601,7 @@ public actor HostEngine {
                 watchLaunch(of: session)
                 await recordLaunch(of: session, conversationId: conversation, choice: choice)
                 await recordReviewStart(of: session)
+                await recordProposalStart(request.origin, sessionId: id, projectPath: project.path)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)

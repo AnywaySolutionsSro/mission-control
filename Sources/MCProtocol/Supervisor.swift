@@ -41,10 +41,13 @@ public struct SupervisorIdea: Codable, Sendable, Hashable, Identifiable {
     public let businessLogic: Bool
     public let status: Status
     public let createdAt: Date
+    /// The session the user started from this idea, as the host recorded it (W4-FIX).
+    /// Absent from older hosts, and a malformed one reads as none.
+    public let started: ProposalStart?
 
     public init(
         id: UUID, projectPath: String, kind: Kind, title: String, rationale: String,
-        proposedPrompt: String?, businessLogic: Bool, status: Status, createdAt: Date
+        proposedPrompt: String?, businessLogic: Bool, status: Status, createdAt: Date, started: ProposalStart? = nil
     ) {
         self.id = id
         self.projectPath = projectPath
@@ -55,6 +58,25 @@ public struct SupervisorIdea: Codable, Sendable, Hashable, Identifiable {
         self.businessLogic = businessLogic
         self.status = status
         self.createdAt = createdAt
+        self.started = started
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, projectPath, kind, title, rationale, proposedPrompt, businessLogic, status, createdAt, started
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        projectPath = try container.decode(String.self, forKey: .projectPath)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        title = try container.decode(String.self, forKey: .title)
+        rationale = try container.decode(String.self, forKey: .rationale)
+        proposedPrompt = try container.decodeIfPresent(String.self, forKey: .proposedPrompt)
+        businessLogic = try container.decode(Bool.self, forKey: .businessLogic)
+        status = try container.decode(Status.self, forKey: .status)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        started = (try? container.decodeIfPresent(ProposalStart.self, forKey: .started)) ?? nil
     }
 }
 
@@ -78,11 +100,16 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
     /// What the user was looking at when they wrote it (the global thread only; one line,
     /// `SupervisorContext.label`). Absent from older peers.
     public let contextLabel: String?
+    /// The session the user started from this message's proposal (or from the idea it
+    /// carries out), as the host recorded it (W4-FIX). Absent from older hosts, and a
+    /// malformed one reads as none.
+    public let started: ProposalStart?
 
     public init(
         id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?, action: ThreadAction? = nil,
-        contextLabel: String? = nil
+        contextLabel: String? = nil, started: ProposalStart? = nil
     ) {
+        self.started = started
         self.id = id
         self.projectPath = projectPath
         self.role = role
@@ -94,7 +121,7 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectPath, role, body, at, ideaId, action, contextLabel
+        case id, projectPath, role, body, at, ideaId, action, contextLabel, started
     }
 
     /// Tolerant of the action: a malformed or unknown one reads as none, so the message
@@ -110,6 +137,7 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
         let decoded = (try? container.decodeIfPresent(ThreadAction.self, forKey: .action)) ?? nil
         action = decoded == .unknown ? nil : decoded
         contextLabel = try container.decodeIfPresent(String.self, forKey: .contextLabel)
+        started = (try? container.decodeIfPresent(ProposalStart.self, forKey: .started)) ?? nil
     }
 }
 

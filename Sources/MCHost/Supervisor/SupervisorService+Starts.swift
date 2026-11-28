@@ -1,0 +1,66 @@
+import Foundation
+import MCProtocol
+
+/// Sessions started from the supervisor's proposals (W4-FIX). The user's click starts the
+/// session through `startSession` as any other; its `origin` lets the host remember which
+/// proposal it was, so the card is never startable again, on any client.
+extension SupervisorService {
+    static let alreadyStarted = "that proposal already started a session"
+
+    /// Why a start from `origin` is refused (its proposal already started a session), or nil.
+    public func startRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
+        do {
+            let starts = try ledger.starts(projectPath: projectPath)
+            let message = try origin.messageId.flatMap { try ledger.message(id: $0, projectPath: projectPath) }
+            // A message's start includes its idea's (`SupervisorStore.decorate`).
+            let started = message?.started != nil || origin.ideaId.flatMap { starts[$0] } != nil
+            return started ? Self.alreadyStarted : nil
+        } catch {
+            log("supervisor: reading proposal starts failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Records that `origin` started `sessionId` in `projectPath`, and pushes the proposal's
+    /// message and idea to the project's clients with it. Only a session proposal of this
+    /// project's thread and an idea of this project are recorded; anything else is ignored.
+    public func recordStart(_ origin: StartOrigin, sessionId: String, projectPath: String) {
+        do {
+            let message = try origin.messageId
+                .flatMap { try ledger.message(id: $0, projectPath: projectPath) }
+                .flatMap { Self.isSessionProposal($0) ? $0 : nil }
+            let ideas = try [origin.ideaId, message?.proposedIdeaId].compactMap { $0 }
+                .compactMap { try ledger.idea(id: $0) }
+                .filter { $0.projectPath == projectPath }
+            let now = clock()
+            if let message {
+                try ledger.recordStart(message.id, kind: .message, projectPath: projectPath, sessionId: sessionId, at: now)
+            }
+            for idea in ideas {
+                try ledger.recordStart(idea.id, kind: .idea, projectPath: projectPath, sessionId: sessionId, at: now)
+            }
+            try push(messageId: message?.id, ideaIds: ideas.map(\.id), projectPath: projectPath)
+        } catch {
+            log("supervisor: recording a proposal start failed: \(error)")
+        }
+    }
+
+    static func isSessionProposal(_ message: ThreadMessage) -> Bool {
+        guard message.role == .supervisor, case .startSession? = message.action else { return false }
+        return true
+    }
+
+    /// The started message and ideas, as clients now see them; with an idea carried out,
+    /// every thread proposal of it changes too.
+    private func push(messageId: UUID?, ideaIds: [UUID], projectPath: String) throws {
+        let changed = try ledger.thread(projectPath: projectPath).filter { message in
+            message.id == messageId || message.proposedIdeaId.map(ideaIds.contains) == true
+        }
+        for message in changed {
+            broadcast(.threadMessage(message), to: projectPath)
+        }
+        for id in ideaIds {
+            if let idea = try ledger.idea(id: id) { broadcast(.ideaUpdated(idea), to: projectPath) }
+        }
+    }
+}

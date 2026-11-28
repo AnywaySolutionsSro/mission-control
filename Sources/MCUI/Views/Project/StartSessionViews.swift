@@ -74,26 +74,45 @@ struct StartModePill: View {
     }
 }
 
-/// "Start session" (`s`), or "Session started" once it was.
+/// "Start session" (`s`); once started, never again: "Session started · Open session"
+/// while its session runs, "Session ended" once it is gone (W4-FIX).
 struct StartSessionButton: View {
     let model: AppModel
     let target: StartTarget
     let help: String
 
     var body: some View {
-        if model.projectPage?.started.contains(target) == true {
-            Chip(text: "Session started", tone: .success, symbol: "checkmark")
-        } else {
+        switch model.startState(target) {
+        case .startable:
             Button(action: open) {
                 PillLabel(title: "Start session", symbol: "play.fill", key: "s")
             }
             .buttonStyle(PillStyle(kind: .primary))
             .help(help)
+        case .starting:
+            Chip(text: "Session started", tone: .success, symbol: "checkmark")
+        case .running:
+            HStack(spacing: Metrics.sm) {
+                Chip(text: "Session started", tone: .success, symbol: "checkmark")
+                Button(action: openSession) {
+                    PillLabel(title: "Open session", symbol: "arrow.up.right", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .help("Open the session this started")
+            }
+            .fixedSize()
+        case .ended:
+            Chip(text: "Session ended", tone: .neutral, symbol: "stop.circle")
+                .help("The session this started has ended. It is not started again from here.")
         }
     }
 
     func open() {
         model.openStartPicker(target)
+    }
+
+    func openSession() {
+        model.openStartedSession(target)
     }
 }
 
