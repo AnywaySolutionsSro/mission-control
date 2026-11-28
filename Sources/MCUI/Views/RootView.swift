@@ -89,8 +89,15 @@ public struct RootView: View {
         }
     }
 
+    /// Takes the keyboard when it's the window's turn; never actively gives it away. Setting the
+    /// focus state to false cleared the first responder, which knocked the keyboard out of the
+    /// composer (or terminal) that had just asked for it — the composer then reported "not
+    /// focused", the root took the keyboard back, and the composer could never be focused.
+    /// When the root is not focusable, whoever claims the keyboard simply takes it.
     func focusKeyboard() {
-        keyboardFocused = model.rootTakesKeyboard
+        if model.rootTakesKeyboard {
+            keyboardFocused = true
+        }
     }
 }
 

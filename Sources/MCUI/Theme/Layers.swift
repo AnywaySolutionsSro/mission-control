@@ -31,7 +31,9 @@ struct FlatLayer<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(Self.fill(fill, reduceTransparency: reduceTransparency), in: shape)
-            .overlay(shape.strokeBorder(stroke, lineWidth: 1))
+            // Decoration only: the hairline overlay must never take clicks from what the layer
+            // holds (it swallowed every click on the session composer's text view).
+            .overlay(shape.strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
             .shadow(color: Self.shadow(floating: floating), radius: Layers.shadowRadius, y: Layers.shadowY)
     }
 
