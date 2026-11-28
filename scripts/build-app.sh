@@ -143,6 +143,10 @@ if is_dev; then
 else
     cp "$ICON" "$contents/Resources/AppIcon.icns"
 fi
+# The bundle must name its icon and carry it, or Finder and the Dock show a blank app.
+icon_name="$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")"
+[[ -s "$contents/Resources/${icon_name%.icns}.icns" ]] \
+    || die "Info.plist names icon '$icon_name' but the bundle has no Resources/${icon_name%.icns}.icns"
 printf 'APPL????' > "$contents/PkgInfo"
 for binary in "${BINARIES[@]}"; do
     install -m 0755 "$bin_path/$binary" "$contents/MacOS/$binary"

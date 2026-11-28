@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Variation A simplified for 16-64 px: a bigger head, the visor with two eyes, four thick traces. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="430,560 430,820"/>
+    <polyline points="594,560 594,820"/>
+    <polyline points="360,520 360,600 250,710 250,800"/>
+    <polyline points="664,520 664,600 774,710 774,800"/>
+  </g>
+  <path d="M310,600 C230,520 236,190 512,176 C788,190 794,520 714,600 C650,580 374,580 310,600 Z" fill="#3C434E"/>
+  <rect x="300" y="370" width="424" height="140" rx="70" fill="#07090C"/>
+  <circle cx="420" cy="440" r="54" fill="#6AA6FF"/>
+  <circle cx="604" cy="440" r="54" fill="#6AA6FF"/>
+</svg>
