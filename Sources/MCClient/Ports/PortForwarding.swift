@@ -9,7 +9,8 @@ public protocol PortForwarding: AnyObject, Sendable {
     /// The local port of each forward that accepts connections.
     var forwards: [ForwardKey: Int] { get }
     /// Forwards `port` and returns its local port; an existing forward of it is reused.
-    func open(_ port: SessionPort) async throws(PortForwardError) -> Int
+    /// `exactLocalPort` listens on the Studio's port number or fails (`noFreePort`).
+    func open(_ port: SessionPort, exactLocalPort: Bool) async throws(PortForwardError) -> Int
     func stop(_ key: ForwardKey)
     /// Keeps only the forwards of `sessionId` whose Studio port is still in `ports`.
     func retain(sessionId: String, ports: [SessionPort])
@@ -54,7 +55,7 @@ public final class AutoPortForwarder: PortForwarding {
         direct.forwards.merging(relay.forwards) { _, relayed in relayed }
     }
 
-    public func open(_ port: SessionPort) async throws(PortForwardError) -> Int {
+    public func open(_ port: SessionPort, exactLocalPort: Bool = false) async throws(PortForwardError) -> Int {
         let appKey: SSHIdentity?
         do {
             appKey = try identity()
@@ -63,10 +64,10 @@ public final class AutoPortForwarder: PortForwarding {
         }
         guard let appKey else {
             relay.stop(ForwardKey(port))
-            return try await direct.open(port)
+            return try await direct.open(port, exactLocalPort: exactLocalPort)
         }
         direct.stop(ForwardKey(port))
-        return try relay.open(port, identity: appKey)
+        return try relay.open(port, identity: appKey, exactLocalPort: exactLocalPort)
     }
 
     public func stop(_ key: ForwardKey) {

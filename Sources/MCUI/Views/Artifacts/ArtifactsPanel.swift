@@ -177,7 +177,7 @@ struct ArtifactRow: View {
     }
 
     static func detail(_ artifact: ArtifactInfo, now: Date) -> String {
-        [ArtifactText.folder(artifact.relativePath), ArtifactText.size(artifact.sizeBytes), ArtifactText.age(artifact.modifiedAt, now: now)]
+        [ArtifactText.folder(artifact.relativePath, root: artifact.root), ArtifactText.size(artifact.sizeBytes), ArtifactText.age(artifact.modifiedAt, now: now)]
             .joined(separator: " · ")
     }
 
@@ -200,7 +200,10 @@ struct ArtifactRow: View {
             iconButton("eye", help: "Preview", action: preview)
         }
         iconButton(isLocal ? "folder" : "arrow.down.circle", help: isLocal ? "Show in Finder" : "Download to this Mac", action: download)
-        iconButton(artifact.origin == .pinned ? "pin.slash" : "pin", help: artifact.origin == .pinned ? "Unpin" : "Pin", action: togglePin)
+        // Only project paths are pinned.
+        if !artifact.isInScratchpad {
+            iconButton(artifact.origin == .pinned ? "pin.slash" : "pin", help: artifact.origin == .pinned ? "Unpin" : "Pin", action: togglePin)
+        }
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {

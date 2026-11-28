@@ -8,12 +8,14 @@ struct ArtifactPreviewView: View {
     let preview: ArtifactsModel.Preview
     let isLocal: Bool
     let onBack: () -> Void
+    /// What the back button says: the panel's list, or "Close" in the conversation's sheet.
+    var backTitle = "Artifacts"
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             HStack(spacing: Metrics.sm) {
                 Button(action: onBack) {
-                    PillLabel(title: "Artifacts", symbol: "chevron.left", key: nil)
+                    PillLabel(title: backTitle, symbol: "chevron.left", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .quiet))
                 .keyboardShortcut(.cancelAction)

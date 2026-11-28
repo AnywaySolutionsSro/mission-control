@@ -67,10 +67,10 @@ public final class PortForwarder: Sendable {
 
     /// Forwards `port` and returns the local port once it accepts connections; an existing
     /// forward of it is reused. Only one forward per Studio port and session.
-    public func open(_ port: SessionPort) async throws(PortForwardError) -> Int {
+    public func open(_ port: SessionPort, exactLocalPort: Bool = false) async throws(PortForwardError) -> Int {
         let key = ForwardKey(port)
         let (token, localPort): (UUID, Int)
-        switch try reserve(key, preferred: port.port) {
+        switch try reserve(key, preferred: port.port, exact: exactLocalPort) {
         case .existing(let local): return local
         case .reserved(let newToken, let local): (token, localPort) = (newToken, local)
         }
@@ -131,7 +131,7 @@ public final class PortForwarder: Sendable {
         case reserved(UUID, Int)
     }
 
-    private func reserve(_ key: ForwardKey, preferred: Int) throws(PortForwardError) -> Reservation {
+    private func reserve(_ key: ForwardKey, preferred: Int, exact: Bool) throws(PortForwardError) -> Reservation {
         guard SessionPort.isValid(port: preferred) else { throw .invalidPort(preferred) }
         let probe = probe
         return try entries.withLock { entries throws(PortForwardError) -> Reservation in
@@ -141,7 +141,7 @@ public final class PortForwarder: Sendable {
             }
             guard entries.count < Self.maxForwards else { throw .tooManyForwards }
             let taken = Set(entries.values.map(\.localPort))
-            guard let local = PortSelector.choose(preferred: preferred, taken: taken, isFree: probe.isFree) else {
+            guard let local = PortSelector.choose(preferred: preferred, taken: taken, exact: exact, isFree: probe.isFree) else {
                 throw .noFreePort
             }
             let token = UUID()

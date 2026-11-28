@@ -221,6 +221,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
     /// `address.forwardTarget`), or nil when the port may not be reached.
     case forwardAuthorized(port: Int, address: ListenAddress?)
+    /// R1-auth: the sign-in pages a session watched for its ports shows, each waiting on a
+    /// localhost callback the session listens on (empty once there are none). SignIn.swift.
+    case signInLinks(sessionId: String, links: [SignInLink])
     /// The global thread, oldest first, replacing what the client holds (on `openSupervisor`).
     /// Its new messages come as `threadMessage` with `ThreadMessage.globalThread` as project.
     case supervisorThread([ThreadMessage])

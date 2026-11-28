@@ -7,7 +7,8 @@ import MCProtocol
 /// Security: an artifact is named by its id, which must be in the session's listing; its
 /// path is re-checked with `ArtifactScope` on every read (inside the project by path and
 /// identity, no symlink escape, no secrets, regular files or bundles only, ≤ 2 GiB), and the
-/// file read is re-identified by device and inode. Chunks are ≤ 512 KiB and rate-limited per
+/// file read is re-identified by device and inode. The one other root is the session's own
+/// Claude Code scratchpad (A2, `ClaudeScratchpad`), held to the same checks. Chunks are ≤ 512 KiB and rate-limited per
 /// client. Packed bundles live in a private (0700) temporary directory, belong to the client
 /// that asked, and are deleted on release, on disconnect, or after an hour.
 ///
@@ -30,6 +31,9 @@ public actor ArtifactService {
         public var maxPins = 100
         /// The largest file or packed bundle served.
         public var maxBytes = ArtifactLimits.maxDownloadBytes
+        /// Where Claude Code keeps its per-session scratchpads, and who must own them (A2).
+        public var scratchpadBase = ClaudeScratchpad.defaultBase()
+        public var scratchpadOwner = getuid()
 
         public init(
             gitRunner: any ProcessRunning, packRunner: any ProcessRunning, tempRoot: URL, home: String,
@@ -69,8 +73,8 @@ public actor ArtifactService {
     private let lister: ArtifactLister
     private let packer: ArtifactPacker
     private var pins: [String: [String]] = [:]
-    /// Per session, the artifact ids last listed and their relative paths.
-    private var served: [String: [String: String]] = [:]
+    /// Per session, the artifact ids last listed, their roots and relative paths.
+    private var served: [String: [String: (root: ArtifactRoot, path: String)]] = [:]
     private var prepared: [UUID: Prepared] = [:]
     private var preparing: Set<UUID> = []
     private var buckets: [UUID: TokenBucket] = [:]
@@ -83,52 +87,61 @@ public actor ArtifactService {
 
     // MARK: - Listing and pins
 
-    public func list(sessionId: String, projectPath: String) async -> [ServerMessage] {
-        [.artifacts(sessionId: sessionId, items: await relist(sessionId, projectPath))]
+    public func list(sessionId: String, roots: ArtifactRoots) async -> [ServerMessage] {
+        [.artifacts(sessionId: sessionId, items: await relist(sessionId, roots))]
     }
 
-    public func pin(sessionId: String, projectPath: String, relativePath: String) async -> [ServerMessage] {
+    /// Pins are project paths only.
+    public func pin(sessionId: String, roots: ArtifactRoots, relativePath: String) async -> [ServerMessage] {
         let current = pins[sessionId] ?? []
-        guard !current.contains(relativePath) else { return await list(sessionId: sessionId, projectPath: projectPath) }
+        guard !current.contains(relativePath) else { return await list(sessionId: sessionId, roots: roots) }
         guard current.count < config.maxPins else {
             return [.artifactError(id: ArtifactInfo.id(for: relativePath), code: .refused, message: "too many pinned files")]
         }
-        if case .failure(let refusal) = scope(projectPath).check(relativePath) {
+        if case .failure(let refusal) = scope(roots.project).check(relativePath) {
             return [.artifactError(id: ArtifactInfo.id(for: relativePath), code: refusal.code, message: Self.describe(refusal))]
         }
         pins[sessionId] = current + [relativePath]
-        return await list(sessionId: sessionId, projectPath: projectPath)
+        return await list(sessionId: sessionId, roots: roots)
     }
 
-    public func unpin(sessionId: String, projectPath: String, relativePath: String) async -> [ServerMessage] {
+    public func unpin(sessionId: String, roots: ArtifactRoots, relativePath: String) async -> [ServerMessage] {
         pins[sessionId] = pins[sessionId]?.filter { $0 != relativePath }
-        return await list(sessionId: sessionId, projectPath: projectPath)
+        return await list(sessionId: sessionId, roots: roots)
     }
 
-    private func relist(_ sessionId: String, _ projectPath: String) async -> [ArtifactInfo] {
-        let items = await lister.list(project: projectPath, pins: pins[sessionId] ?? [])
-        served[sessionId] = items.reduce(into: [:]) { $0[$1.id] = $1.relativePath }
+    private func relist(_ sessionId: String, _ roots: ArtifactRoots) async -> [ArtifactInfo] {
+        let items = await lister.list(
+            project: roots.project, pins: pins[sessionId] ?? [], scratchpad: scratchpad(roots), mentions: await roots.mentions())
+        served[sessionId] = items.reduce(into: [:]) { $0[$1.id] = ($1.root ?? .project, $1.relativePath) }
         return items
     }
 
     /// The checked target of a listed artifact (listing again once when the id is unknown).
-    private func target(_ sessionId: String, _ projectPath: String, _ artifactId: String) async -> Result<ArtifactScope.Target, ArtifactScope.Refusal> {
-        if served[sessionId]?[artifactId] == nil { _ = await relist(sessionId, projectPath) }
-        guard let relative = served[sessionId]?[artifactId] else { return .failure(.notFound) }
-        return scope(projectPath).check(relative)
+    /// A scratchpad artifact's folder is found and checked again, every time.
+    private func target(_ sessionId: String, _ roots: ArtifactRoots, _ artifactId: String) async -> Result<ArtifactScope.Target, ArtifactScope.Refusal> {
+        if served[sessionId]?[artifactId] == nil { _ = await relist(sessionId, roots) }
+        guard let listed = served[sessionId]?[artifactId],
+              let folder = listed.root == .project ? roots.project : scratchpad(roots)
+        else { return .failure(.notFound) }
+        return scope(folder).check(listed.path)
     }
 
-    private func scope(_ projectPath: String) -> ArtifactScope {
-        ArtifactScope(projectRoot: projectPath, home: config.home, maxBytes: config.maxBytes)
+    private func scope(_ folder: String) -> ArtifactScope {
+        ArtifactScope(projectRoot: folder, home: config.home, maxBytes: config.maxBytes)
+    }
+
+    private func scratchpad(_ roots: ArtifactRoots) -> String? {
+        ClaudeScratchpad.root(transcript: roots.transcript, base: config.scratchpadBase, uid: config.scratchpadOwner)
     }
 
     // MARK: - Reading
 
     public func readChunk(
-        client: UUID, sessionId: String, projectPath: String, artifactId: String, offset: Int64, length: Int
+        client: UUID, sessionId: String, roots: ArtifactRoots, artifactId: String, offset: Int64, length: Int
     ) async -> [ServerMessage] {
         if let refused = admit(client, id: artifactId, offset: offset, length: length) { return [refused] }
-        switch await target(sessionId, projectPath, artifactId) {
+        switch await target(sessionId, roots, artifactId) {
         case .failure(let refusal):
             return [.artifactError(id: artifactId, code: refusal.code, message: Self.describe(refusal))]
         case .success(.bundle):
@@ -171,14 +184,14 @@ public actor ArtifactService {
 
     // MARK: - Packed downloads
 
-    public func prepare(client: UUID, sessionId: String, projectPath: String, artifactId: String) async -> [ServerMessage] {
+    public func prepare(client: UUID, sessionId: String, roots: ArtifactRoots, artifactId: String) async -> [ServerMessage] {
         sweep()
         guard !preparing.contains(client) else {
             return [.artifactError(id: artifactId, code: .busy, message: "already preparing a download")]
         }
         preparing.insert(client)
         defer { preparing.remove(client) }
-        switch await target(sessionId, projectPath, artifactId) {
+        switch await target(sessionId, roots, artifactId) {
         case .failure(let refusal):
             return [.artifactError(id: artifactId, code: refusal.code, message: Self.describe(refusal))]
         case .success(.file):

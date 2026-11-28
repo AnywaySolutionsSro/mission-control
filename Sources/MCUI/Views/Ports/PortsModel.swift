@@ -168,7 +168,7 @@ public final class PortsModel {
         opening.insert(key)
         reconcileWatches()
         do {
-            let local = try await forwarder.open(port)
+            let local = try await forwarder.open(port, exactLocalPort: false)
             openBrowser(local)
         } catch {
             problem = Self.describe(error)

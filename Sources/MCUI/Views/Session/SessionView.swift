@@ -59,6 +59,11 @@ struct SessionView: View {
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, -ConversationList.gutter)
+                .artifactMentions(model.artifacts, sessionId: session.id, isLocal: host == nil)
+            if !isEnded, !model.signIn.cards(for: session.id).isEmpty {
+                SignInCards(model: model.signIn, sessionId: session.id)
+                    .column()
+            }
             if session.needsTerminal, !isEnded {
                 NeedsTerminalBar(onOpen: model.openTerminalPane)
                     .column()

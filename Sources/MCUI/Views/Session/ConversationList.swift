@@ -150,7 +150,10 @@ struct TimelineRowView: View {
         case .user(_, let at, let text):
             UserBubble(text: text, at: at)
         case .assistant(_, let at, let text):
-            AssistantBubble(text: text, at: at, agentName: agentName)
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                AssistantBubble(text: text, at: at, agentName: agentName)
+                MentionedArtifactChips(text: text)
+            }
         case .tools(_, let calls):
             ToolStrip(calls: calls)
         }

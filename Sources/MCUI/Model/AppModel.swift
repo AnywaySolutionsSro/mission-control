@@ -251,6 +251,8 @@ public final class AppModel {
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
     @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
+    /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
+    @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -296,6 +298,7 @@ public final class AppModel {
 
     public func apply(_ message: ServerMessage) {
         ports.apply(message)
+        signIn.apply(message)
         switch message {
         case .event(_, let event):
             apply(event)
@@ -330,7 +333,7 @@ public final class AppModel {
             applyDraft(projectPath: path, prompt: prompt)
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
-        case .pong, .ports, .forwardAuthorized:
+        case .pong, .ports, .forwardAuthorized, .signInLinks:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return

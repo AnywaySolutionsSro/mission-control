@@ -21,10 +21,11 @@ final class RecordingForwarder: PortForwarding {
 
     var forwards: [ForwardKey: Int] { current.withLock { $0 } }
 
-    func open(_ port: SessionPort) async throws(PortForwardError) -> Int {
-        calls.withLock { $0.append("open \(port.port)") }
-        current.withLock { $0[ForwardKey(port)] = port.port + 1 }
-        return port.port + 1
+    func open(_ port: SessionPort, exactLocalPort: Bool = false) async throws(PortForwardError) -> Int {
+        calls.withLock { $0.append("open \(port.port)" + (exactLocalPort ? " exact" : "")) }
+        let local = exactLocalPort ? port.port : port.port + 1
+        current.withLock { $0[ForwardKey(port)] = local }
+        return local
     }
 
     func stop(_ key: ForwardKey) { calls.withLock { $0.append("stop \(key.remotePort)") } }
