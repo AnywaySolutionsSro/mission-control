@@ -119,10 +119,23 @@ discussion thread with the supervisor.
 
 ## 7. Supervisor and usage budget
 
-Read-and-propose only: never acts on a project without the user's approval. Runs on the Claude
-subscription. Monitors **its own usage and the subscription's total** and stays within a
-budget the user sets. **Filled from research (supervisor.md): how usage is metered and read,
-default thresholds, cadence, data model.**
+Read-and-propose only: never acts on a project without the user's approval.
+
+**User's choice: the supervisor alone uses an Anthropic API key** (Ultra-linked Console) and
+spends only the plan's **$200/month "API credit (Ultra)"**, with an in-app hard cap (default
+cap $200, warn $160, hard stop $190, period from the user's billing day). Work sessions stay
+on the subscription.
+
+**It calls the Messages API directly, never Claude Code:** the Console shows the Ultra credit
+applies to "Agent SDK, API, Batch API, Playground, Managed Agents" but not Claude Code, whose
+API-key usage bills purchased credits (the user was charged beyond $200 that way before). The
+host runs its own read-only tool loop (read file, list dir, search) confined to the project
+(realpath, no symlink escapes, sensitive files refused, byte caps), plus pre-gathered context
+(git log, branch, session titles). Cost per request from `usage` × a documented price table
++ 5 % margin, reserved before each request; billing/credit errors stop the supervisor.
+Models: Haiku for summaries, Sonnet for ideas and chat. The API key lives in the Keychain on
+the host and never crosses the control socket. Recommended backstops in the Console: no card,
+auto-reload off, a workspace spend limit.
 
 ## 8. Non-goals (now)
 
