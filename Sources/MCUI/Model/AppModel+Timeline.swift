@@ -116,6 +116,7 @@ extension AppModel {
         if drafts.count != composerDrafts.count {
             composerDrafts = drafts
         }
+        pruneQueuedMessages()
     }
 
     // MARK: Host answers
@@ -124,6 +125,7 @@ extension AppModel {
     /// watched) is dropped, it is fetched again with `after` on the next watch.
     func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
         guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        matchQueued(items, in: sessionId)
         if reset {
             store.replaceAll(items)
             _ = store.follower.jumpToBottom()
