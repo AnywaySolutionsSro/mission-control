@@ -52,24 +52,35 @@ struct BubbleColumn: Layout {
     }
 }
 
-/// The user's message: trailing, accent-tinted, shown literally (never as Markdown).
+/// The user's message: trailing, accent-tinted, shown literally (never as Markdown). Lines
+/// that name an attachment this client sent show as its thumbnail instead.
 struct UserBubble: View {
     let text: String
     let at: Date
+    /// Attachments this client sent, by host path.
+    var known: [String: ComposerAttachment] = [:]
 
     var body: some View {
+        let split = BubbleAttachmentMatch.split(text, known: known)
         BubbleColumn(fraction: BubbleText.userWidthFraction, alignment: .trailing) {
-            Text(verbatim: text)
-                .font(Typography.body)
-                .lineSpacing(BubbleText.lineSpacing)
-                .foregroundStyle(Palette.textPrimary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, BubbleText.horizontalPadding)
-                .padding(.vertical, BubbleText.verticalPadding)
-                .flatLayer(BubbleShape.user(), fill: Palette.accentSoft, stroke: Palette.accent.opacity(0.25))
-                .help(BubbleText.timestamp(at))
-                .modifier(CopyOnHover(text: text, alignment: .topLeading))
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                if !split.attachments.isEmpty {
+                    BubbleAttachments(attachments: split.attachments)
+                }
+                if !split.text.isEmpty {
+                    Text(verbatim: split.text)
+                        .font(Typography.body)
+                        .lineSpacing(BubbleText.lineSpacing)
+                        .foregroundStyle(Palette.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, BubbleText.horizontalPadding)
+            .padding(.vertical, BubbleText.verticalPadding)
+            .flatLayer(BubbleShape.user(), fill: Palette.accentSoft, stroke: Palette.accent.opacity(0.25))
+            .help(BubbleText.timestamp(at))
+            .modifier(CopyOnHover(text: text, alignment: .topLeading))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: BubbleText.userLabel(text)))

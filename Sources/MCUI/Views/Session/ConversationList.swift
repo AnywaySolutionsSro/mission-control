@@ -21,6 +21,8 @@ struct ConversationList: View {
     /// Messages sent but not yet in the conversation, drawn below its rows.
     var queued: [QueuedBubbleModel] = []
     var onOpenTerminal: () -> Void = {}
+    /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
+    var attachments: [String: ComposerAttachment] = [:]
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -62,7 +64,7 @@ struct ConversationList: View {
     }
 
     func row(_ row: TimelineRow) -> TimelineRowView {
-        TimelineRowView(row: row, agentName: agentName)
+        TimelineRowView(row: row, agentName: agentName, attachments: attachments)
     }
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
@@ -144,11 +146,12 @@ struct ConversationList: View {
 struct TimelineRowView: View {
     let row: TimelineRow
     var agentName = "Claude"
+    var attachments: [String: ComposerAttachment] = [:]
 
     var body: some View {
         switch row {
         case .user(_, let at, let text):
-            UserBubble(text: text, at: at)
+            UserBubble(text: text, at: at, known: attachments)
         case .assistant(_, let at, let text):
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 AssistantBubble(text: text, at: at, agentName: agentName)

@@ -1,5 +1,7 @@
+import AppKit
 import MCProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The session view's composer: a flat floating layer with a multi-line editor, a row of
 /// chips (agent, model, permission mode, context used) and the Send pill. Typing `/` lists
@@ -24,8 +26,13 @@ struct Composer: View {
     var disabledReason: String?
     /// A live session's model, effort and restart state: its chips become menus.
     var menus: ComposerMenus?
+    /// Attachments shown as chips above the text (`AttachmentChips`).
+    var attachments: [ComposerAttachment] = []
+    /// Paste, drop and the paperclip add attachments only with these.
+    var attachmentActions: AttachmentActions?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
+    @State var isPickingFiles = false
 
     static let placeholder = "Ask, steer, or type / for a command"
     static let disconnected = "Disconnected"
@@ -34,7 +41,9 @@ struct Composer: View {
     var isEnabled: Bool { disabledReason == nil }
 
     var canSubmit: Bool {
-        isEnabled && canSend && !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let attachmentsReady = !attachments.contains(where: \.isRefused)
+        return isEnabled && canSend && !isSending && (hasText || !attachments.isEmpty) && attachmentsReady
     }
 
     var visibleSuggestions: [SlashCommand] {
@@ -44,8 +53,14 @@ struct Composer: View {
     var body: some View {
         let items = visibleSuggestions
         VStack(alignment: .leading, spacing: Metrics.md) {
+            if !attachments.isEmpty {
+                AttachmentChipRow(attachments: attachments, onRemove: removeAttachment)
+            }
             editor
             HStack(spacing: Metrics.sm) {
+                if attachmentActions != nil, isEnabled {
+                    AttachButton(action: pickFiles)
+                }
                 ComposerChips(
                     agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed,
                     menus: menus)
@@ -78,13 +93,18 @@ struct Composer: View {
                     .frame(height: 0, alignment: .bottom)
             }
         }
+        .onDrop(of: AttachmentDrop.types, isTargeted: nil, perform: drop)
+        .fileImporter(
+            isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true,
+            onCompletion: picked)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message the session")
     }
 
     private var editor: some View {
         ComposerEditor(
-            text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey)
+            text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey,
+            onPasteboard: pasteboardHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)

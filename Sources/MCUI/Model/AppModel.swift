@@ -257,6 +257,8 @@ public final class AppModel {
     @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
     @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
+    /// The composer's attachments and their uploads (`AppModel+Attachments`).
+    @ObservationIgnored public internal(set) lazy var attachments = ComposerAttachmentsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -353,6 +355,8 @@ public final class AppModel {
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)
+        case .attachmentProgress, .attachmentStored, .attachmentError:
+            attachments.apply(message)
         }
     }
 

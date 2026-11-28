@@ -88,6 +88,8 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts = ArtifactService()
+    /// Composer attachments (`HostEngine+Attachments`), made on first use.
+    var attachments: AttachmentService?
 
     public init(
         store: Store,
@@ -166,6 +168,7 @@ public actor HostEngine {
         try await restoreAgentState()
         await sweepWorktrees()
         removeOrphanSettings()
+        await sweepAttachmentsIfDue()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
             startGrace(for: decision.id)
@@ -465,6 +468,8 @@ public actor HostEngine {
              .readDownloadChunk, .releaseArtifactDownload:
             // Downloads and rate limits are per connection; a caller without one shares one.
             return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
+        case .beginAttachment, .attachmentChunk, .endAttachment, .cancelAttachment:
+            return await attachmentReplies(message, client: client?.id ?? ArtifactService.sharedClient)
         }
     }
 
@@ -617,6 +622,7 @@ public actor HostEngine {
             paths.removeSettings(sessionId: session.id)
             endedSessions.remove(session.id)
             reviewStarts.remove(session.id)
+            await removeAttachments(of: session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()
