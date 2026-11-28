@@ -259,7 +259,8 @@ public final class HostRuntime {
             supervisor: supervisor,
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
-                home: home, searchPath: searchPath)
+                home: home, searchPath: searchPath),
+            background: .claude(home: home)
         )
         link.engine = engine
         return (engine, config)

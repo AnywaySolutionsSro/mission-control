@@ -44,7 +44,7 @@ struct SessionHeader: View {
                 if isEnded {
                     EndedChip()
                 } else {
-                    StatusChip(status: session.status).fixedSize()
+                    StatusChip(row: session).fixedSize()
                 }
                 AgentBadge(agent: session.agent).fixedSize()
                 PermissionBadge(mode: session.permissionMode)

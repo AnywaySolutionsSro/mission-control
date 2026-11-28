@@ -58,6 +58,10 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let contextUsedPercent: Double?
     /// The session's cost estimate in US dollars (a list-price estimate on a subscription).
     public let costUSD: Double?
+    /// What the session started in the background and has not heard the end of (Claude
+    /// only). `nil` (omitted on the wire) when there is none, when the host cannot tell,
+    /// and from a host that predates it.
+    public let backgroundTasks: [BackgroundTaskInfo]?
 
     public init(
         id: String,
@@ -71,7 +75,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         needsTerminal: Bool? = nil,
         model: String? = nil,
         contextUsedPercent: Double? = nil,
-        costUSD: Double? = nil
+        costUSD: Double? = nil,
+        backgroundTasks: [BackgroundTaskInfo]? = nil
     ) {
         self.id = id
         self.name = name
@@ -85,6 +90,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.model = model
         self.contextUsedPercent = contextUsedPercent
         self.costUSD = costUSD
+        self.backgroundTasks = backgroundTasks
     }
 
     /// The same session in another status.
@@ -92,7 +98,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, backgroundTasks: backgroundTasks
         )
     }
 
@@ -101,7 +107,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, backgroundTasks: backgroundTasks
         )
     }
 
@@ -110,20 +116,30 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, backgroundTasks: backgroundTasks
+        )
+    }
+
+    /// The same session with other background work (`nil`: none, or unknown).
+    public func with(backgroundTasks: [BackgroundTaskInfo]?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, backgroundTasks: backgroundTasks
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, projectPath, status, lastActivity, task, agent, permissionMode, needsTerminal
-        case model, contextUsedPercent, costUSD
+        case model, contextUsedPercent, costUSD, backgroundTasks
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
     /// this version does not know decodes as `.unknown`. A peer that predates
     /// `permissionMode` omits it; its sessions ask through the rules. `needsTerminal` is
     /// optional and a value that is not a boolean reads as absent. The status line values
-    /// are optional and only informative: missing or malformed ones decode as `nil`.
+    /// are optional and only informative: missing or malformed ones decode as `nil`, and so
+    /// does malformed background work.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -138,6 +154,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         contextUsedPercent = try? container.decodeIfPresent(Double.self, forKey: .contextUsedPercent)
         costUSD = try? container.decodeIfPresent(Double.self, forKey: .costUSD)
+        backgroundTasks = Self.decodeBackgroundTasks(from: container, forKey: .backgroundTasks)
     }
 }
 

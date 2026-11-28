@@ -144,7 +144,8 @@ struct EngineHarness {
         dialogTiming: DialogTiming = EngineHarness.quietDialogs,
         timeline: TimelineService? = nil,
         codexPath: String? = nil,
-        git: ((URL) -> GitService)? = nil
+        git: ((URL) -> GitService)? = nil,
+        background: BackgroundTaskWatch? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -184,7 +185,8 @@ struct EngineHarness {
             sessionPath: sessionPath,
             dialogTiming: dialogTiming,
             timeline: timeline,
-            git: git?(paths.root)
+            git: git?(paths.root),
+            background: background
         )
     }
 

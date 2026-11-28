@@ -72,6 +72,7 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             await checkStalledSessions()
+            await refreshBackgroundTasks()
             lifecycleTick()
             if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
                 await sweepWorktrees()

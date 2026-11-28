@@ -7,6 +7,8 @@ import SwiftUI
 /// step. Without one (Codex in v1, or Claude before its first plan) a status medallion
 /// and a status sentence take their place, so the card still reads as finished.
 /// The header line and the chips sit beside the title when they fit, else below it.
+/// An idle session with work running in the background says so, and that the agent
+/// continues when it ends (`BackgroundWorkView`).
 struct NowCard: View {
     let now: NowModel
     let session: SessionRowModel
@@ -16,11 +18,34 @@ struct NowCard: View {
     var contextUsed: Double?
     let canInterrupt: Bool
     let onInterrupt: () -> Void
+    @State private var backgroundExpanded: Bool
+
+    init(
+        now: NowModel, session: SessionRowModel, modelName: String? = nil, contextUsed: Double? = nil,
+        canInterrupt: Bool, onInterrupt: @escaping () -> Void, backgroundExpanded: Bool = false
+    ) {
+        self.now = now
+        self.session = session
+        self.modelName = modelName
+        self.contextUsed = contextUsed
+        self.canInterrupt = canInterrupt
+        self.onInterrupt = onInterrupt
+        _backgroundExpanded = State(initialValue: backgroundExpanded)
+    }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            oneRow
-            stacked
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            ViewThatFits(in: .horizontal) {
+                oneRow
+                stacked
+            }
+            if session.showsBackground {
+                BackgroundWorkView(
+                    tasks: session.backgroundTasks, agent: session.agent,
+                    isExpanded: backgroundExpanded, onToggle: toggleBackground
+                )
+                .padding(.leading, Self.indicatorSize + Metrics.lg)
+            }
         }
         .padding(.horizontal, Metrics.xl)
         .padding(.vertical, Metrics.lg)
@@ -64,7 +89,9 @@ struct NowCard: View {
     static let indicatorSize: CGFloat = 44
 
     @ViewBuilder private var indicator: some View {
-        if now.steps.isEmpty {
+        if session.showsBackground {
+            BackgroundMedallion(diameter: Self.indicatorSize)
+        } else if now.steps.isEmpty {
             StatusMedallion(status: session.status, diameter: Self.indicatorSize)
         } else {
             ProgressRing(done: now.doneCount, total: now.total, diameter: Self.indicatorSize)
@@ -105,12 +132,16 @@ struct NowCard: View {
         onInterrupt()
     }
 
+    func toggleBackground() {
+        backgroundExpanded.toggle()
+    }
+
     private var caption: String {
         Self.caption(project: session.projectName, agent: session.agent, modelName: modelName, contextUsed: contextUsed)
     }
 
     private var title: String {
-        Self.title(now: now, status: session.status)
+        Self.title(now: now, session: session)
     }
 
     // MARK: Text
@@ -118,6 +149,14 @@ struct NowCard: View {
     /// The active step, or a sentence for the session's status when no step is active.
     static func title(now: NowModel, status: SessionStatus) -> String {
         now.activeTitle ?? sentence(for: status)
+    }
+
+    /// The active step; else, for an idle session with background work, what runs; else
+    /// the status sentence.
+    static func title(now: NowModel, session: SessionRowModel) -> String {
+        if let active = now.activeTitle { return active }
+        guard session.showsBackground else { return sentence(for: session.status) }
+        return BackgroundWorkView.title(kinds: session.backgroundTasks.map(\.kind))
     }
 
     /// What the card says when there is no active step.

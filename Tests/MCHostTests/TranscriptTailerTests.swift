@@ -22,6 +22,38 @@ private func withDir(_ body: (TranscriptDir) throws -> Void) throws {
 }
 
 @Suite struct TranscriptTailerTests {
+    @Test func skippingToTheEndReadsOnlyWhatComesAfter() throws {
+        try withDir { dir in
+            var tailer = TranscriptTailer(path: dir.transcript.path, allowedRoot: dir.root.path)
+            try dir.append("a 1\nb ")
+            #expect(tailer.skipToEnd() == .read(more: false))
+            try dir.append("c 3\n")
+            #expect(poll(&tailer) == (.read(more: false), ["c 3"]))
+        }
+    }
+
+    @Test func skippingAReplacedFileSkipsTheNewOne() throws {
+        try withDir { dir in
+            var tailer = TranscriptTailer(path: dir.transcript.path, allowedRoot: dir.root.path)
+            try dir.append("a 1\n")
+            _ = poll(&tailer)
+            try FileManager.default.removeItem(at: dir.transcript)
+            try dir.append("b 2\n")
+            #expect(tailer.skipToEnd() == .read(more: false))
+            try dir.append("c 3\n")
+            #expect(poll(&tailer) == (.read(more: false), ["c 3"]))
+        }
+    }
+
+    @Test func skippingAnAbsentFileLeavesItToBeReadFromTheStart() throws {
+        try withDir { dir in
+            var tailer = TranscriptTailer(path: dir.transcript.path, allowedRoot: dir.root.path)
+            #expect(tailer.skipToEnd() == .absent)
+            try dir.append("a 1\n")
+            #expect(poll(&tailer) == (.read(more: false), ["a 1"]))
+        }
+    }
+
     @Test func aFileThatAppearsLateIsReadFromTheStart() throws {
         try withDir { dir in
             var tailer = TranscriptTailer(path: dir.transcript.path, allowedRoot: dir.root.path)

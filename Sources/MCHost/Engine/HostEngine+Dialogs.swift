@@ -105,6 +105,7 @@ extension HostEngine {
     /// a stalled session and for a Codex session before its first hook.
     func flagged(_ session: SessionInfo) -> SessionInfo {
         session.with(needsTerminal: needsTerminal.contains(session.id) || awaitsCodexHook(session) ? true : nil)
+            .with(backgroundTasks: backgroundTasks[session.id])
     }
 
     private func isKnown(_ sessionId: String) -> Bool {

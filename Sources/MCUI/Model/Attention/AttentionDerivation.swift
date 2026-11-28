@@ -58,6 +58,8 @@ enum AttentionDerivation {
         switch session.status {
         case .errored: return .errored
         case .waitingOnMe: return .question
+        // Work still running in the background: the agent continues by itself.
+        case .idle where !(session.backgroundTasks ?? []).isEmpty: return nil
         case .idle, .done: return .finished
         case .working: return now.timeIntervalSince(session.lastActivity) >= stuckAfter ? .stuck : nil
         // An interrupted session is offered for resume by the recovery banner.
