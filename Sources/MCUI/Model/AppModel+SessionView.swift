@@ -1,0 +1,137 @@
+import Foundation
+import MCProtocol
+
+/// The session view's keyboard and layout state: the rail or the full list, the composer's
+/// focus, the conversation's turn cursor and follow-tail, and the pane commands.
+extension AppModel {
+    // MARK: Layout
+
+    /// The open session's conversation is on screen (its own pane, the list folded away),
+    /// so `j`/`k` move through its turns instead of through the sessions.
+    var drivesConversation: Bool {
+        selection.area == .sessions && shownSession != nil && sessionPane == .conversation && !isSessionListShown
+    }
+
+    /// The rail's "show all sessions": the full list comes back beside the open session.
+    public func showSessionList() {
+        isSessionListShown = true
+    }
+
+    /// A different area or session drops the composer's focus and the turn cursor.
+    func selectionChanged(from old: InboxSelection) {
+        guard old.area != selection.area || old.sessionId != selection.sessionId else { return }
+        isComposerFocused = false
+        turnCursorId = nil
+    }
+
+    // MARK: Composer
+
+    /// Gives the shown, live session's composer the keyboard (`r` with nothing to decide,
+    /// `⌘L`), switching back from the terminal if needed. Refused while disconnected or with
+    /// no live session, where the composer takes no text.
+    @discardableResult
+    public func focusComposer() -> Bool {
+        guard selection.area == .sessions, selectedSession != nil, connection == .connected else { return false }
+        sessionPane = .conversation
+        isComposerFocused = true
+        return true
+    }
+
+    // MARK: Turn cursor
+
+    /// The ids of the shown conversation's turns (user and assistant rows), oldest first.
+    var turnIds: [String] {
+        (selectedTimeline?.visibleRows ?? []).compactMap { row in
+            switch row {
+            case .user(let id, _, _), .assistant(let id, _, _): id
+            case .tools: nil
+            }
+        }
+    }
+
+    /// The cursor, while its row is still drawn.
+    public var activeTurnCursor: String? {
+        turnCursorId.flatMap { turnIds.contains($0) ? $0 : nil }
+    }
+
+    /// `j`/`k`: through the conversation's turns while it drives the keys, else through the
+    /// sessions (or the inbox's cards).
+    func moveCursor(by offset: Int) {
+        if drivesConversation {
+            moveTurnCursor(by: offset)
+        } else {
+            moveSelection(by: offset)
+        }
+    }
+
+    /// Moves the turn cursor. From the tail, `k` picks the newest turn and `j` stays put;
+    /// moving past the newest turn clears the cursor and follows the tail again. Reading
+    /// history stops follow-tail, so new rows don't pull the list away from the cursor.
+    func moveTurnCursor(by offset: Int) {
+        guard let store = selectedTimeline else { return }
+        let ids = turnIds
+        guard !ids.isEmpty else { return }
+        let next: String?
+        if let current = turnCursorId, let index = ids.firstIndex(of: current) {
+            let target = index + offset
+            next = target < ids.count ? ids[max(0, target)] : nil
+        } else {
+            next = offset < 0 ? ids.last : nil
+        }
+        guard let next else {
+            conversationJumpedToLatest()
+            return
+        }
+        turnCursorId = next
+        store.follower.scrolled(isNearBottom: false, userInteracting: true)
+    }
+
+    // MARK: Follow-tail
+
+    /// The user scrolled the conversation; at rest near the bottom it follows again.
+    public func conversationScrolled(nearBottom: Bool) {
+        selectedTimeline?.follower.scrolled(isNearBottom: nearBottom, userInteracting: true)
+    }
+
+    /// Back to the newest row ("↓ N new", Escape on the cursor, a message sent).
+    public func conversationJumpedToLatest() {
+        turnCursorId = nil
+        _ = selectedTimeline?.follower.jumpToBottom()
+    }
+
+    // MARK: Commands
+
+    /// `⌘L`, `⌘T` and `⌘.`, which work whatever has the keyboard (they are menu commands
+    /// too); nil for every other intent.
+    func performSessionCommand(_ intent: KeyIntent) -> Bool? {
+        switch intent {
+        case .focusComposer: focusComposer()
+        case .toggleTerminal: toggleTerminal()
+        case .interrupt: interruptShown()
+        default: nil
+        }
+    }
+
+    /// Switches the open, live session between its conversation and its terminal.
+    func toggleTerminal() -> Bool {
+        guard selection.area == .sessions, selectedSession != nil else { return false }
+        toggleSessionPane()
+        return true
+    }
+
+    /// Interrupts the open session when it has something to interrupt.
+    func interruptShown() -> Bool {
+        guard selection.area == .sessions, let session = selectedSession, session.canInterrupt else { return false }
+        interrupt(sessionId: session.id)
+        return true
+    }
+
+    /// The unavailable state's "Open terminal".
+    public func openTerminalPane() {
+        sessionPane = .terminal
+    }
+
+    public func selectSessionPane(_ pane: SessionPane) {
+        sessionPane = pane
+    }
+}

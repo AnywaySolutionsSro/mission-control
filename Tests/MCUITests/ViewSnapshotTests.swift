@@ -75,10 +75,12 @@ struct ViewSnapshotTests {
 
     // MARK: Root, other areas
 
+    /// The open session shows its conversation (W7), fed through the store.
     @Test func sessionsWithLiveView() {
         let model = Models.typical()
         model.show(.sessions)
         model.select(session: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.toolHeavy, reset: true))
         assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "sessions")
     }
 
@@ -86,6 +88,7 @@ struct ViewSnapshotTests {
         let model = Models.typical()
         model.show(.sessions)
         model.select(session: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
         model.requestEndSelected()
         assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "sessions-ending")
     }
@@ -105,6 +108,7 @@ struct ViewSnapshotTests {
         model.apply(.event(seq: 2, .sessionUpdated(odd)))
         model.show(.sessions)
         model.select(session: "s-x")
+        model.sessionPane = .terminal
         assertAppearances(of: Self.pinned(model, nil), size: SnapshotSize.window, named: "sessions-unsafe")
     }
 

@@ -349,6 +349,10 @@ struct AppModelTests {
         // No session picked yet: there is no live view to open.
         #expect(!model.handle(KeyInput(key: "o", modifiers: [])))
         model.select(session: "s-9b10")
+        // The conversation pane is the app's: plain keys work, no terminal is live.
+        #expect(!model.showsLiveTerminal)
+        #expect(model.handle(KeyInput(key: "o", modifiers: [])))
+        model.toggleSessionPane()
         #expect(model.showsLiveTerminal)
         // Plain keys are left for the terminal and the input; ⌘-shortcuts still work.
         #expect(!model.handle(KeyInput(key: "j", modifiers: [])))
@@ -422,20 +426,6 @@ struct AppModelTests {
         let model = makeModel()
         let before = model.sessionRows
         model.apply(.newSessionDraft(projectPath: "/p", prompt: "x"))
-        #expect(model.sessionRows == before)
-    }
-
-    @Test func lifecycleMessagesAreIgnoredForNow() {
-        let model = makeModel()
-        let before = model.sessionRows
-        model.apply(.loginCompleted(agent: .claude))
-        #expect(model.sessionRows == before)
-    }
-
-    @Test func timelineMessagesAreIgnoredForNow() {
-        let model = makeModel()
-        let before = model.sessionRows
-        model.apply(.timeline(sessionId: "s-9b10", items: [], reset: true))
         #expect(model.sessionRows == before)
     }
 

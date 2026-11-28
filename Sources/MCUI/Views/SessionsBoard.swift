@@ -1,18 +1,39 @@
 import MCProtocol
 import SwiftUI
 
-/// Sessions grouped by project, with the selected session's live view beside them.
+/// Sessions grouped by project. While a session is open its view fills the area and the
+/// list folds into the session rail; the rail's button brings the full list back beside it.
 struct SessionsBoard: View {
     @Bindable var model: AppModel
     let host: HostAddress?
 
+    /// The inset around an open session (as in the mockup), tighter than a list's.
+    static let sessionInset: CGFloat = Metrics.md + 2
+
     var body: some View {
+        if let session = model.shownSession, !model.isSessionListShown {
+            HStack(alignment: .top, spacing: Self.sessionInset) {
+                SessionRail(
+                    sessions: model.sessionRows,
+                    selectedID: model.selection.sessionId,
+                    onSelect: model.select(session:),
+                    onShowList: model.showSessionList
+                )
+                SessionView(model: model, session: session, host: host)
+            }
+            .padding(Self.sessionInset)
+        } else {
+            board
+        }
+    }
+
+    private var board: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
             AreaHeader(model: model, title: "Sessions") {
                 Text(verbatim: Self.subtitle(total: model.sessions.count, waiting: model.waitingCount))
                     .foregroundStyle(Palette.textSecondary)
             }
-            if model.sessionRows.isEmpty {
+            if model.sessionRows.isEmpty, model.shownSession == nil {
                 if model.query.isEmpty {
                     EmptyStates.noSessions
                 } else {
@@ -21,8 +42,8 @@ struct SessionsBoard: View {
             } else {
                 HStack(alignment: .top, spacing: Metrics.lg) {
                     list.frame(width: Metrics.sessionListWidth)
-                    if let session = model.selectedSession {
-                        SessionDetail(model: model, session: session, host: host)
+                    if let session = model.shownSession {
+                        SessionView(model: model, session: session, host: host)
                     } else {
                         EmptyStates.pickSession
                     }

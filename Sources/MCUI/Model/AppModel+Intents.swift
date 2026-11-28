@@ -113,8 +113,10 @@ extension AppModel {
         settleUntil = nil
     }
 
+    /// Opens a session; picked from the full list, the list folds back into the rail.
     public func select(session id: String) {
         selection.sessionId = id
+        isSessionListShown = false
     }
 
     /// Moves through cards (inbox) or sessions (sessions area), wrapping at both ends.
@@ -216,10 +218,14 @@ extension AppModel {
         if intent == .cancel {
             return cancel()
         }
-        guard !isComposingSession, !isReplying, !isEditingText else { return false }
+        guard !isComposingSession else { return false }
+        if let handled = performSessionCommand(intent) {
+            return handled
+        }
+        guard !isReplying, !isEditingText else { return false }
         switch intent {
-        case .moveNext: moveSelection(by: 1)
-        case .movePrevious: moveSelection(by: -1)
+        case .moveNext: moveCursor(by: 1)
+        case .movePrevious: moveCursor(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
@@ -230,7 +236,11 @@ extension AppModel {
 
     private func performOnSelection(_ intent: KeyIntent) -> Bool {
         if selection.area == .sessions {
-            return intent == .openLiveView ? selection.sessionId != nil : performOnSession(intent)
+            switch intent {
+            case .openLiveView: return selection.sessionId != nil
+            case .reply where decidableCard == nil: return focusComposer()
+            default: return performOnSession(intent)
+            }
         }
         guard selection.area == .inbox, let card = selectedCard else { return false }
         if intent != .openLiveView, decidableCard == nil {
@@ -255,6 +265,8 @@ extension AppModel {
             cancelNewSession()
         } else if isReplying {
             cancelReply()
+        } else if turnCursorId != nil {
+            conversationJumpedToLatest()
         } else if !query.isEmpty {
             query = ""
         } else if !wasEditing {

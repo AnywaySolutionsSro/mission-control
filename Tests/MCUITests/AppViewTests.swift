@@ -138,6 +138,11 @@ struct AppViewTests {
         #expect(running.model.selection.area == .decided)
         actions.showInbox()
         #expect(running.model.selection.area == .inbox)
+        // The session commands need an open session; in the inbox they change nothing.
+        actions.toggleTerminal()
+        actions.focusComposer()
+        actions.interrupt()
+        #expect(running.model.sessionPane == .conversation && !running.model.isComposerFocused)
         actions.newSession()
         #expect(running.model.isComposingSession)
         actions.changeRole()
