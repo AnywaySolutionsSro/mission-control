@@ -39,8 +39,8 @@ public struct TranscriptTailer: Sendable {
     private(set) var offset: off_t = 0
     private var identity: (device: dev_t, inode: ino_t)?
     private var lines: TranscriptLineBuffer
-    /// Set only during `skipToEnd`.
-    private var skipping = false
+    /// Set only during `skipToEnd` and `skipToTail`: how many bytes before the end to keep.
+    private var skipping: off_t?
 
     public init(
         path: String,
@@ -78,8 +78,8 @@ public struct TranscriptTailer: Sendable {
             handle(.reset)
         }
         identity = (info.st_dev, info.st_ino)
-        if skipping {
-            offset = info.st_size
+        if let keep = skipping {
+            offset = max(0, info.st_size - keep)
             lines.clear()
             return .read(more: false)
         }
@@ -89,8 +89,14 @@ public struct TranscriptTailer: Sendable {
     /// Moves past everything the file holds now, without reading it: later polls hand out
     /// only what is appended. A file that does not exist yet is read from its start.
     public mutating func skipToEnd() -> Outcome {
-        skipping = true
-        defer { skipping = false }
+        skipToTail(keeping: 0)
+    }
+
+    /// Moves to `bytes` before the end of the file (its start when it is shorter): the next
+    /// poll hands out only the file's tail, whose first line may start mid-line.
+    public mutating func skipToTail(keeping bytes: Int) -> Outcome {
+        skipping = off_t(max(0, bytes))
+        defer { skipping = nil }
         return poll { _ in }
     }
 

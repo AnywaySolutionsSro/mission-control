@@ -125,6 +125,23 @@ struct HostRuntimeTests {
         #expect(runner.calls.first?.prefix(2) == ["-L", "mc-e2e-test"])
     }
 
+    /// W4-LIVE: the host log says when the host started (and after what) and stopped.
+    @Test func startAndStopAreLogged() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let box = LogBox()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
+            loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions(),
+            log: { line in box.lines.withLock { $0.append(line) } })
+        try await runtime.start()
+        runtime.stop()
+        runtime.stop() // stopping a stopped host logs nothing more
+        let lines = box.lines.withLock { $0 }
+        #expect(lines.contains("host: started (previous run: clean)"))
+        #expect(lines.filter { $0 == "host: stopped" }.count == 1)
+    }
+
     @Test func theDefaultTmuxServerIsTheAppsOwn() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }

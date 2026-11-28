@@ -70,12 +70,17 @@ public actor BackgroundTaskWatch {
 
     var trackedCount: Int { entries.count }
 
+    /// The session's transcript under `root`: the one its hooks reported when valid, else
+    /// where Claude Code writes it. `nil` when neither lies under `root`.
+    nonisolated func transcript(of session: SessionInfo, reportedPath: String?) -> URL? {
+        let reported = reportedPath.flatMap { ClaudeTranscriptPath.validate($0, root: root) }
+        return reported ?? locate(session).flatMap { ClaudeTranscriptPath.validate($0.path, root: root) }
+    }
+
     /// The session's entry, new when its transcript changed; `nil` (and forgotten) when it
     /// has no transcript under `root`.
     private func entry(for session: SessionInfo, reportedPath: String?) -> Entry? {
-        let reported = reportedPath.flatMap { ClaudeTranscriptPath.validate($0, root: root) }
-        guard let transcript = reported ?? locate(session).flatMap({ ClaudeTranscriptPath.validate($0.path, root: root) })
-        else {
+        guard let transcript = transcript(of: session, reportedPath: reportedPath) else {
             entries[session.id] = nil
             return nil
         }

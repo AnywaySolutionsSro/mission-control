@@ -206,6 +206,49 @@ extension Result {
         #expect(!ClaudeEffortSlider.isOpen("◐ medium · /effort"))
         #expect(!ClaudeEffortSlider.isOpen("nothing here"))
     }
+
+    /// The slider as Claude Code 2.1.332 draws it (live capture, 100 columns).
+    static func slider(marker: Int) -> String {
+        let track = String(repeating: "─", count: 41)
+        let marked = String(track.prefix(marker)) + "▲" + String(track.dropFirst(marker + 1))
+        return """
+          Effort
+                           Faster                             Smarter
+                           \(marked)      Ultracode  off
+                           low     medium     high     xhigh      max      Tab to toggle
+                                          The default effort for this model
+          ←/→ to adjust · s to use this session only · Enter to save · Esc to cancel
+        """
+    }
+
+    @Test(arguments: [(0, "low"), (10, "medium"), (20, "high"), (30, "xhigh"), (40, "max"), (14, "medium"), (26, "xhigh")])
+    func readsTheLevelUnderTheSlidersMarker(marker: Int, level: String) {
+        #expect(ClaudeEffortSlider.sliderLevel(in: Self.slider(marker: marker)) == level)
+    }
+
+    @Test func aScreenWithoutTheMarkerOrTheLabelsHasNoSliderLevel() {
+        #expect(ClaudeEffortSlider.sliderLevel(in: "❯ \n ◐ medium · /effort") == nil)
+        // The marker with nothing under it, or a label row without "max": not the slider.
+        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──") == nil)
+        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──\nlow medium high xhigh") == nil)
+        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──\n\nlow medium high xhigh max") == nil)
+    }
+
+    @Test func theConfirmationLineSaysWhichLevelWasSetForThisSession() {
+        let set = "❯ /effort\n  ⎿  Set effort level to high (this session only): Comprehensive implementation\n"
+        #expect(ClaudeEffortSlider.confirms("high", in: set))
+        #expect(!ClaudeEffortSlider.confirms("low", in: set))
+        // Wrapped at a narrow pane.
+        #expect(ClaudeEffortSlider.confirms("max", in: "  ⎿  Set effort level to max\n     (this session only): Maximum"))
+        // Only the latest line counts: an earlier change is still on the screen.
+        #expect(ClaudeEffortSlider.confirms("low", in: set + "❯ /effort\n  ⎿  Set effort level to low (this session only)\n"))
+        #expect(!ClaudeEffortSlider.confirms("high", in: set + "  ⎿  Set effort level to low (this session only)\n"))
+        // Saved as the default (Enter) is not this session only.
+        #expect(!ClaudeEffortSlider.confirms("high", in: "  ⎿  Set effort level to high: Comprehensive"))
+        // Without any such line, the footer (older builds) decides.
+        #expect(ClaudeEffortSlider.confirms("high", in: "● high · /effort"))
+        #expect(!ClaudeEffortSlider.confirms("high", in: "❯ "))
+    }
 }
 
 @Suite struct HostConfigDefaultsTests {

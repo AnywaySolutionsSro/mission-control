@@ -180,6 +180,7 @@ public actor HostEngine {
     public func start(after cause: RestartCause = .clean) async throws {
         try rewriteSettings()
         try await recoverSessions(after: cause)
+        await reconcileWorkingSessions()
         try await restoreAgentState()
         await sweepWorktrees()
         removeOrphanSettings()
@@ -210,6 +211,7 @@ public actor HostEngine {
 
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
+        logHook(envelope)
         noteHook(from: envelope.sessionId)
         noteRun(envelope)
         noteActivity(of: envelope.sessionId)
@@ -596,6 +598,7 @@ public actor HostEngine {
                     command: command
                 )
                 watchLaunch(of: session)
+                log("host: started session \(id) (\(agent.rawValue), \(mode.rawValue)) in \(project.name)")
                 await recordLaunch(of: session, conversationId: conversation, choice: choice)
                 await recordReviewStart(of: session)
             } catch {
@@ -642,6 +645,7 @@ public actor HostEngine {
             endedSessions.remove(session.id)
             reviewStarts.remove(session.id)
             await removeAttachments(of: session.id)
+            log("host: session \(session.id) removed")
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()
@@ -695,6 +699,7 @@ public actor HostEngine {
         guard session.status != status else { return }
         let updated = session.with(status: status, lastActivity: clock())
         try store.upsert(updated)
+        log("host: session \(session.id) \(session.status.rawValue) → \(status.rawValue)")
         try emit(.sessionUpdated(updated))
     }
 
@@ -725,6 +730,7 @@ public actor HostEngine {
             let id = UUID()
             subscribers[id] = continuation
             if remote { remoteSubscribers.insert(id) }
+            logClient(connected: true, remote: remote)
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
             }
@@ -759,7 +765,7 @@ public actor HostEngine {
 
     private func unsubscribe(_ id: UUID) {
         subscribers[id] = nil
-        remoteSubscribers.remove(id)
+        logClient(connected: false, remote: remoteSubscribers.remove(id) != nil)
     }
 
     func emit(_ raw: HostEvent) throws {

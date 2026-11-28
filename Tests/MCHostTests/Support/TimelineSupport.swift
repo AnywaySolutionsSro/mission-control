@@ -129,3 +129,9 @@ final class LogRecorder: Sendable {
     var all: [String] { lines.withLock { $0 } }
     func record(_ line: String) { lines.withLock { $0.append(line) } }
 }
+
+/// The host log's event-flow lines (W4-LIVE): hooks by kind, subscribers, status changes.
+func isFlowLog(_ line: String) -> Bool {
+    line.hasPrefix("host: hook ") || line.hasPrefix("host: a local client ") || line.hasPrefix("host: a remote client ")
+        || line.contains(" → ")
+}

@@ -121,7 +121,8 @@ public final class HostRuntime {
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
             installRelay(nextTo: hookBinary)
             let (engine, config) = try makeEngine(hookBinary: installHook(hookBinary))
-            try await engine.start(after: marker.previousCause())
+            let cause = marker.previousCause()
+            try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
             let health = HealthMonitor.forHost(
                 engine: engine, runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), tmuxServer: tmuxServer,
@@ -142,6 +143,7 @@ public final class HostRuntime {
             await engine.configureHousekeeping(home: home)
             maintenance = Task { await engine.maintain() }
             startResilience(engine, resilience)
+            log("host: started (previous run: \(cause.rawValue))")
         } catch HostLockError.alreadyRunning {
             log("host: another instance holds \(paths.lock.path); not starting")
             throw .alreadyRunning
@@ -328,6 +330,7 @@ public final class HostRuntime {
             } catch {
                 log("host: could not record the clean quit: \(error)")
             }
+            log("host: stopped")
         }
         maintenance?.cancel()
         maintenance = nil
