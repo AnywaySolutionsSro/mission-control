@@ -1,39 +1,5 @@
 import SwiftUI
 
-/// How glass surfaces render. Liquid Glass renders blank offscreen, so snapshot
-/// tests switch to `.material`, a translucent material with the same shape.
-public enum GlassRendering: Sendable {
-    case liquid, material
-}
-
-extension EnvironmentValues {
-    @Entry public var glassRendering: GlassRendering = .liquid
-}
-
-/// A Liquid Glass surface in `shape`, or its material stand-in.
-struct GlassSurface<S: InsettableShape>: ViewModifier {
-    @Environment(\.glassRendering) private var rendering
-    let shape: S
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        switch rendering {
-        case .liquid:
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        case .material:
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
-        }
-    }
-}
-
-extension View {
-    func mcGlass(in shape: some InsettableShape, interactive: Bool = false) -> some View {
-        modifier(GlassSurface(shape: shape, interactive: interactive))
-    }
-}
-
 // MARK: - Keycap
 
 /// A small key hint, such as `A` or `⌘N`.
@@ -194,11 +160,9 @@ struct AreaHeader<Subtitle: View>: View {
                     .font(Typography.bodyEmphasis)
             }
             Spacer(minLength: Metrics.lg)
-            GlassEffectContainer(spacing: Metrics.md) {
-                HStack(spacing: Metrics.md) {
-                    SearchField(model: model)
-                    NewSessionButton(model: model)
-                }
+            HStack(spacing: Metrics.md) {
+                SearchField(model: model)
+                NewSessionButton(model: model)
             }
         }
     }
@@ -224,7 +188,7 @@ struct SearchField: View {
         }
         .padding(.horizontal, Metrics.md)
         .frame(width: Metrics.searchWidth, height: Metrics.pillHeight + 4)
-        .mcGlass(in: Capsule())
+        .flatLayer(Capsule())
         .overlay(Capsule().strokeBorder(Self.focusRing(focused), lineWidth: 1.5))
         .onChange(of: model.searchFocusToken, focus)
     }
@@ -263,7 +227,8 @@ struct NewSessionButton: View {
             .foregroundStyle(Palette.textPrimary)
             .padding(.horizontal, Metrics.md + 2)
             .frame(height: Metrics.pillHeight + 4)
-            .mcGlass(in: Capsule(), interactive: true)
+            .flatLayer(Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

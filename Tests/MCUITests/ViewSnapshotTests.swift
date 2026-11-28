@@ -73,22 +73,6 @@ struct ViewSnapshotTests {
         assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox-toast")
     }
 
-    /// Liquid Glass renders blank and nondeterministically offscreen, so this path is
-    /// rendered and laid out, but not compared pixel by pixel.
-    @Test func inboxLiquidGlassRenders() {
-        let model = Models.typical(connection: .failed("ssh: connect to host studio.local port 22: Connection refused"))
-        model.apply(.error("socket closed"))
-        let root = Self.pinned(model, Self.studio)
-            .environment(\.glassRendering, .liquid)
-            .environment(\.terminalLauncher, .inert)
-            .environment(\.terminalSystem, .fake())
-        let controller = NSHostingController(rootView: root)
-        controller.view.frame = CGRect(origin: .zero, size: SnapshotSize.window)
-        controller.view.layoutSubtreeIfNeeded()
-        let bitmap = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds)
-        #expect(bitmap != nil)
-    }
-
     // MARK: Root, other areas
 
     @Test func sessionsWithLiveView() {

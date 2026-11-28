@@ -6,7 +6,7 @@ import SwiftUI
 /// step and moves to the next; Return in the prompt starts the session.
 ///
 /// Drawn as an in-window overlay rather than a system sheet so it shares the
-/// window's glass and can be snapshot-tested. Its keys reach the model through the
+/// window's flat layers and can be snapshot-tested. Its keys reach the model through the
 /// window's key handler (`AppModel.handleNewSessionKey`), except in the prompt, whose
 /// editor handles its own (`PromptEditor`).
 struct NewSessionSheet: View {
@@ -44,8 +44,7 @@ struct NewSessionSheet: View {
             .padding(Metrics.xl + 4)
             .background(NewSessionKeyCatcher(model: model, step: model.newSessionStep))
             .frame(width: Metrics.sheetWidth)
-            .background(Palette.surface.opacity(0.6), in: panel)
-            .mcGlass(in: panel)
+            .flatLayer(panel, fill: Layers.sheet, stroke: Palette.strokeStrong)
             .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
         }
         .onDisappear(perform: endEditing)

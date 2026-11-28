@@ -68,15 +68,11 @@ func renderPNG(_ controller: NSViewController, size: CGSize) -> Data? {
 
 /// Renders `view` in dark and light appearance and compares it with the
 /// reference images in `__Snapshots__/` (see `SnapshotPolicy`).
-///
-/// Liquid Glass renders blank offscreen, so glass surfaces use the material
-/// fallback unless `glass` is `.liquid`.
 @MainActor
 func assertAppearances(
     of view: some View,
     size: CGSize,
     named name: String,
-    glass: GlassRendering = .material,
     appearances: [NSAppearance.Name] = [.darkAqua, .aqua],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
@@ -87,7 +83,6 @@ func assertAppearances(
     let compare = SnapshotPolicy.shouldCompare()
     for appearance in appearances {
         let root = view
-            .environment(\.glassRendering, glass)
             .environment(\.terminalLauncher, .inert)
             .environment(\.terminalSurface, .preview)
             .environment(\.terminalSystem, .fake())

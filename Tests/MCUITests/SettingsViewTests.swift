@@ -33,7 +33,7 @@ struct SettingsViewTests {
 
     /// Renders without comparing (for states whose content is machine specific).
     func render(_ view: some View) {
-        let root = view.environment(\.glassRendering, .material)
+        let root = view
         let controller = NSHostingController(rootView: root)
         #expect(renderPNG(controller, size: SettingsView.size) != nil)
     }

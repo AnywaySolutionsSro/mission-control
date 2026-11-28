@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// The main window: glass sidebar, the selected area, and overlays.
+/// The main window: flat sidebar, the selected area, and overlays.
 ///
 /// The sidebar floats over a slot of its reserved width, so expanding it on hover overlays
 /// the content instead of re-laying it out; only pinning it widens the slot.
@@ -89,12 +89,22 @@ public struct RootView: View {
 /// Neutral grey canvas, a touch lighter at the top, with a faint amber haze on the
 /// right only while anything waits on you.
 struct Backdrop: View {
+    static let glowCenter = UnitPoint(x: 0.4, y: 0)
+    static let glowRadius: CGFloat = 520
+
     let isWaiting: Bool
 
     var body: some View {
         ZStack(alignment: .top) {
             Palette.canvas
             LinearGradient(colors: [Palette.canvasTop, Palette.canvas], startPoint: .top, endPoint: .center)
+            // The accent glow: a gradient, never a blur (blur does not render offscreen).
+            RadialGradient(
+                colors: [Layers.glow, .clear],
+                center: Self.glowCenter,
+                startRadius: 0,
+                endRadius: Self.glowRadius
+            )
             RadialGradient(
                 colors: [Palette.signalGlow.opacity(0.45), .clear],
                 center: .topTrailing,
@@ -107,7 +117,7 @@ struct Backdrop: View {
     }
 }
 
-/// A short-lived glass capsule, e.g. "already denied elsewhere".
+/// A short-lived flat capsule, e.g. "already denied elsewhere".
 struct ToastView: View {
     let model: AppModel
 
@@ -129,11 +139,8 @@ struct ToastView: View {
             }
             .padding(.horizontal, Metrics.lg)
             .padding(.vertical, Metrics.md)
-            .background(tone.background, in: Capsule())
-            .background(Palette.surface.opacity(0.85), in: Capsule())
-            .mcGlass(in: Capsule())
-            .overlay(Capsule().strokeBorder(tone.foreground.opacity(0.35), lineWidth: 1))
-            .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+            .background(Layers.sheet, in: Capsule())
+            .flatLayer(Capsule(), fill: tone.background, stroke: tone.foreground.opacity(0.35), floating: true)
             .padding(.bottom, Metrics.xxl)
             .transition(Motion.toastTransition)
             .task(id: toast.id) { await model.autoDismissToast() }

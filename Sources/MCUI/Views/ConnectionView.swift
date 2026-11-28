@@ -93,9 +93,8 @@ struct ConnectionBanner: View {
             .lineLimit(1)
             .padding(.horizontal, Metrics.lg)
             .frame(height: Metrics.pillHeight + 4)
-            .background(description.tone.soft, in: Capsule())
-            .mcGlass(in: Capsule())
-            .overlay(Capsule().strokeBorder(description.tone.color.opacity(0.35), lineWidth: 1))
+            .background(Layers.panel, in: Capsule())
+            .flatLayer(Capsule(), fill: description.tone.soft, stroke: description.tone.color.opacity(0.35))
             .padding(.top, Metrics.md)
         }
     }
@@ -157,8 +156,7 @@ public struct RoleSetupView: View {
         }
         .padding(Metrics.xxl)
         .frame(width: 620)
-        .background(Palette.surface.opacity(0.6), in: panel)
-        .mcGlass(in: panel)
+        .flatLayer(panel)
         .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(isWaiting: false) }
