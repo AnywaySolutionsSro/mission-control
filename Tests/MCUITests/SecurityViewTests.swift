@@ -26,7 +26,7 @@ struct SecurityViewTests {
         let access = shell.access!
         await access.generateKey()
         await access.scanHost(rig.access.client.host)
-        access.confirmHostKey()
+        await access.confirmHostKey()
         return shell
     }
 
@@ -90,7 +90,7 @@ struct SecurityViewTests {
     @Test func setupAssistant() async throws {
         let rig = try SecurityRig()
         let shell = await readyLaptop(rig)
-        shell.access?.setUsesAppKey(true)
+        await shell.access?.setUsesAppKey(true)
         // The page itself, at its full height (the Settings window scrolls it).
         let page = SecuritySettingsPage(shell: shell)
             .padding(Metrics.xxl)
@@ -115,7 +115,9 @@ struct SecurityViewTests {
         card.generate()
         #expect(await until { access.appKey != nil })
         card.copyKey()
-        #expect(rig.access.pasteboard.string(forType: .string) == ScriptedTools.appKey.text)
+        // The SSH key and the approval key (W4-SEC2), for the Studio.
+        #expect(rig.access.pasteboard.string(forType: .string) == access.sharedKeyText)
+        #expect(access.sharedKeyText?.hasPrefix(ScriptedTools.appKey.text + " mc-presence:") == true)
         card.scan()
         #expect(await until { access.scanned != nil })
         // The fingerprint to compare, with forwarding on and no networks: both warnings.

@@ -8,24 +8,31 @@ public struct RelayConfig: Equatable, Sendable {
     public let socketPath: String
     /// The fingerprint of the key this line is for, reported to the host.
     public let keyFingerprint: String?
+    /// The laptop's presence key (`PresenceKeyText`), reported to the host (W4-SEC2).
+    public let presenceKey: String?
 
-    /// Parses `--socket <absolute path> [--key SHA256:…]`. Anything else is refused.
+    /// Parses `--socket <absolute path> [--key SHA256:…] [--presence <key>]`. Anything else
+    /// is refused.
     public init?(arguments: [String]) {
         var socket: String?
         var key: String?
+        var presence: String?
         var rest = ArraySlice(arguments)
         while let flag = rest.popFirst() {
             guard let value = rest.popFirst() else { return nil }
             switch flag {
             case "--socket" where socket == nil: socket = value
             case "--key" where key == nil: key = value
+            case "--presence" where presence == nil: presence = value
             default: return nil
             }
         }
         guard let socket, socket.hasPrefix("/") else { return nil }
         if key != nil, ClientDevice.fingerprint(from: key) == nil { return nil }
+        if let presence, PresenceKeyText.decode(presence) == nil { return nil }
         socketPath = socket
         keyFingerprint = key
+        presenceKey = presence
     }
 }
 

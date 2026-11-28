@@ -17,17 +17,16 @@ struct ProjectContext: Equatable, Sendable {
     var timeline: [String] = []
 }
 
-/// Gathers `ProjectContext`: git runs with an argument array (never a shell) and with the
-/// repository's own config defanged where it could run programs (fsmonitor, hooks, signature
-/// checks, pagers).
+/// Gathers `ProjectContext`: git runs with an argument array (never a shell), through `env`
+/// with the whole `GitHardening` (the repository's own config cannot start a hook, fsmonitor,
+/// signature program, pager or lazy fetch).
 struct ProjectContextGatherer: Sendable {
     static let git = URL(fileURLWithPath: "/usr/bin/git")
 
     let runner: any ProcessRunning
 
     static func gitArguments(repo: URL, _ command: [String]) -> [String] {
-        ["-C", repo.path, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-         "-c", "log.showSignature=false", "-c", "core.pager=cat"] + command
+        GitHardening.arguments(git: git, ["-C", repo.path, "--no-pager", "-c", "core.pager=cat"] + command)
     }
 
     func gather(repo: URL, sessions: [SessionInfo], timeline: [String]) async -> ProjectContext {
@@ -50,7 +49,7 @@ struct ProjectContextGatherer: Sendable {
 
     /// The output lines of a successful git command; none on any failure.
     private func git(_ repo: URL, _ command: [String]) async -> [String] {
-        guard let result = try? await runner.run(Self.git, Self.gitArguments(repo: repo, command), stdin: nil),
+        guard let result = try? await runner.run(GitHardening.env, Self.gitArguments(repo: repo, command), stdin: nil),
               result.status == 0
         else { return [] }
         return String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").map(String.init)

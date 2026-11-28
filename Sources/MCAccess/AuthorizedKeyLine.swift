@@ -56,6 +56,9 @@ public struct AuthorizedKeyLine: Equatable, Sendable {
     /// Whether the live terminal view may attach (adds `pty`).
     public let allowsTerminal: Bool
     public let forwarding: ForwardingAccess
+    /// The laptop's presence key (`PresenceKeyText`), passed to `mc-relay --presence`: the
+    /// host then wants a Touch ID proof from this key for sensitive requests (W4-SEC2).
+    public let presenceKey: String?
 
     public init(
         key: SSHPublicKey,
@@ -63,7 +66,8 @@ public struct AuthorizedKeyLine: Equatable, Sendable {
         socketPath: String,
         sources: [String] = AuthorizedKeyLine.tailscaleSources,
         allowsTerminal: Bool = true,
-        forwarding: ForwardingAccess = .none
+        forwarding: ForwardingAccess = .none,
+        presenceKey: String? = nil
     ) throws(AccessError) {
         for path in [relayPath, socketPath] {
             guard path.hasPrefix("/"), ShellQuote.isSafeRemoteArgument(path) else {
@@ -78,6 +82,10 @@ public struct AuthorizedKeyLine: Equatable, Sendable {
                 throw .invalid("Forwarded ports must be 1–65535, at most \(Self.maxPorts) of them.")
             }
         }
+        if let presenceKey, PresenceKeyText.decode(presenceKey) == nil {
+            throw .invalid("The approval key is not valid. Make the app’s key again.")
+        }
+        self.presenceKey = presenceKey
         self.key = key
         self.relayPath = relayPath
         self.socketPath = socketPath
@@ -108,6 +116,7 @@ public struct AuthorizedKeyLine: Equatable, Sendable {
     /// and the result has no `"` or `\` to escape inside the `command="…"` option.
     public var command: String {
         ShellQuote.quote(relayPath) + " --socket " + ShellQuote.quote(socketPath) + " --key " + key.fingerprint
+            + (presenceKey.map { " --presence " + $0 } ?? "")
     }
 
     public var options: [String] {

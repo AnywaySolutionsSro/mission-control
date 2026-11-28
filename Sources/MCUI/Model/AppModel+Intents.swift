@@ -40,12 +40,30 @@ extension AppModel {
     }
 
     static let authenticationRequiredMessage = "Not approved: authentication is required."
+    /// A signed approval is never queued: its proof would be stale when the link is back.
+    static let reconnectToApproveMessage = "Not approved: wait for the Studio to reconnect, then approve."
 
     /// `authorized` is true only on the way back from the approval gate. Until the user
     /// has authenticated nothing is sent and the card stays; a refusal sends nothing.
-    private func decide(id: UUID, verdict: Verdict, message: String?, authorized: Bool) {
+    private func decide(id: UUID, verdict: Verdict, message: String?, authorized: Bool, proof: PresenceProof? = nil) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         guard verdict == .deny || canApprove(id: id) else { return }
+        // A dangerous approval is signed with the approval key (W4-SEC2): the Enclave's
+        // Touch ID prompt is the authentication, and the host checks the proof.
+        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record) {
+            guard !isQueueing else {
+                showToast(.error, Self.reconnectToApproveMessage)
+                return
+            }
+            guard authorizing.insert(id).inserted else { return }
+            Task {
+                let proof = await signer.sign(.approve(record), reason: AppLock.approveReason)
+                authorizing.remove(id)
+                guard let proof else { return showToast(.error, Self.authenticationRequiredMessage) }
+                decide(id: id, verdict: verdict, message: message, authorized: true, proof: proof)
+            }
+            return
+        }
         if verdict == .allow, !authorized, let gate = approvalGate, gate.needsAuthentication(for: record) {
             guard authorizing.insert(id).inserted else { return }
             Task {
@@ -73,7 +91,7 @@ extension AppModel {
             return
         }
         removeOptimistically(record, verdict: verdict, message: text)
-        onSend(.decide(id: id, verdict: verdict, message: text))
+        onSend(.decide(id: id, verdict: verdict, message: text, proof: proof))
     }
 
     // MARK: Full detail

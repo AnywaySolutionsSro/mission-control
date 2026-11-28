@@ -68,7 +68,8 @@ public enum Relay {
     /// The line that tells the host who is connecting, written before any client byte.
     static func hello(config: RelayConfig, connection: String?) -> Data? {
         let message = ClientMessage.relayHello(
-            address: ClientDevice.address(fromConnection: connection), keyFingerprint: config.keyFingerprint)
+            address: ClientDevice.address(fromConnection: connection), keyFingerprint: config.keyFingerprint,
+            presenceKey: config.presenceKey)
         return try? LineCodec.encode(message)
     }
 

@@ -44,23 +44,9 @@ public struct ReviewFileReader: Sendable {
         return !path.split(separator: "/").contains("..")
     }
 
-    private static let sensitiveNames: Set<String> = [
-        ".env", ".envrc", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".htpasswd", "credentials",
-        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "secrets.json", "secrets.yml", "secrets.yaml",
-    ]
-    private static let harmlessEnvFiles: Set<String> = [".env.example", ".env.sample", ".env.template"]
-    private static let sensitiveExtensions: Set<String> = ["pem", "key", "p12", "pfx", "jks", "keystore", "kdbx"]
-    private static let sensitiveDirectories: Set<String> = [".git", ".ssh", ".aws", ".gnupg", ".docker", ".kube"]
-
-    /// Names that commonly hold credentials, matched case-insensitively on every component.
+    /// Names that commonly hold credentials, on every component (`SensitiveNames`).
     static func isSensitive(_ path: String) -> Bool {
-        let components = path.split(separator: "/").map { $0.lowercased() }
-        if components.contains(where: sensitiveDirectories.contains) { return true }
-        guard let name = components.last else { return false }
-        if sensitiveNames.contains(name) { return true }
-        if name.hasPrefix(".env."), !harmlessEnvFiles.contains(name) { return true }
-        let parts = name.split(separator: ".")
-        return parts.count > 1 && sensitiveExtensions.contains(String(parts[parts.count - 1]))
+        SensitiveNames.isSensitive(path: path)
     }
 
     // MARK: - Reading

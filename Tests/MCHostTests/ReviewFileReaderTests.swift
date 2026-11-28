@@ -78,11 +78,13 @@ import Testing
         let sensitive = [
             ".env", ".env.local", "config/.ENV.production", ".git/config", "a/.git/HEAD", ".ssh/id", "id_rsa", "keys/server.pem",
             "cert.P12", ".npmrc", "secrets.yaml", "x/.aws/credentials", "deploy.key",
+            // W4-SEC2: the shared list (`SensitiveNames`) also holds every `id_` name, as the supervisor's did.
+            "id_rsa.pub",
         ]
         for path in sensitive {
             #expect(ReviewFileReader.isSensitive(path), "\(path)")
         }
-        for path in [".env.example", "README.md", "id_rsa.pub", "keyboard.swift", "env.swift", "pem", "", "src/key"] {
+        for path in [".env.example", "README.md", "keyboard.swift", "env.swift", "pem", "", "src/key"] {
             #expect(!ReviewFileReader.isSensitive(path), "\(path)")
         }
     }
@@ -107,13 +109,13 @@ import Testing
 
     @Test func symlinkEscapesAreRefused() throws {
         try withTree { tree in
-            try tree.write("secret.txt", Data("x".utf8), in: tree.outside)
-            try tree.link("escape.txt", to: tree.outside.appendingPathComponent("secret.txt").path)
+            try tree.write("private.txt", Data("x".utf8), in: tree.outside)
+            try tree.link("escape.txt", to: tree.outside.appendingPathComponent("private.txt").path)
             try tree.link("dir", to: tree.outside.path)
             try tree.link("inside.txt", to: "real.txt")
             try tree.write("real.txt", Data("ok\n".utf8))
             #expect(tree.read("escape.txt") == .refused(ReviewFileReader.outside, byteSize: 0))
-            #expect(tree.read("dir/secret.txt") == .refused(ReviewFileReader.outside, byteSize: 0))
+            #expect(tree.read("dir/private.txt") == .refused(ReviewFileReader.outside, byteSize: 0))
             #expect(tree.read("inside.txt") == .text(lines: ["ok"], byteSize: 3))
         }
     }

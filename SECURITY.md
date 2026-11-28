@@ -52,14 +52,24 @@ that already runs as you on the Studio or the laptop is inside that boundary, an
 controls are deliberately client-side. Knowing which is which matters when you decide how
 far to trust a session.
 
-- **Touch ID before Approve, and the app lock, are enforced in the app's window, not by
-  the host.** The host applies an approval from any connection on its control socket,
-  which is open to processes of your user only (mode 0600 in a 0700 folder, peer uid
-  checked). A process running as you on the Studio (which includes a session's agent, if
-  it is tricked into it), or one on the laptop that can use the app's SSH key, can
-  therefore send an approval without the prompt. The lock keeps a person at your unlocked
-  Mac out of the app; it is not a barrier against software running as you. Settings is
-  behind the same lock as the main window.
+- **From a laptop, the host itself wants proof that you were there.** When you set up the
+  app's key, the laptop also makes an approval key in its Secure Enclave, which signs only
+  after Touch ID or your password; its public half goes onto the Studio's
+  `authorized_keys` line with the SSH key (`mc-relay --presence`). On a connection that
+  came through that line, the host applies an approval of a request the rules escalated,
+  a session that accepts edits or runs without asking, and "trust this folder" only with a
+  fresh signature (two minutes, used once) over exactly that request. A copied SSH key, a
+  process riding the laptop's ssh connection, or anyone on a laptop whose line has no
+  approval key cannot make one. Ordinary approvals ("not covered by rules") and denials
+  need no proof; the app lock and "ask again before approving" still guard them in the
+  window.
+- **On the Studio itself the host trusts your account.** Its control socket is open to
+  processes of your user only (mode 0600 in a 0700 folder, peer uid checked), and a
+  connection that did not come through `mc-relay` needs no proof: a process running as you
+  on the Studio (which includes a session's agent, if it is tricked into it) can send an
+  approval. The lock keeps a person at your unlocked Mac out of the app; it is not a
+  barrier against software running as you. Settings is behind the same lock as the main
+  window, and re-pinning the Studio or going back to your own SSH keys asks for Touch ID.
 - **The app's SSH key has no passphrase** (it must work unattended) and is restricted on
   the Studio instead: it can only run `mc-relay`, which bridges to the control socket,
   attaches to one of the app's own tmux sessions, or carries a live session's dev-server
@@ -70,11 +80,13 @@ far to trust a session.
   announcement only from a process whose executable is its own installed `mc-relay`, so
   no other program (for example `nc -U`) can announce or pre-register a device. A process
   that can start `mc-relay` itself with an environment of its choosing already runs as you.
+- **"New device" alerts are rate limited:** at most five new devices are recorded an
+  hour (one push says when more keep trying), and the list keeps the 500 most recent.
 - **Approve from phone** goes through your ntfy server. Whoever runs that server, or
   learns your topic, can read the push and press its buttons. So the phone may only ever
   approve a plain test run (`npm test`, `swift test`, `pytest`, …; no options, no shell
-  syntax), each button is bound to the exact command it was shown for, and everything else
-  is deny-only. Use a private or self-hosted ntfy server.
+  syntax) whose hook ran inside the session's own folder, each button is bound to the exact
+  command it was shown for, and everything else is deny-only. Use a private or self-hosted ntfy server.
 - **An agent's "trust this folder?" is never answered for you.** Trusting lets that
   folder's own hooks and MCP servers run outside Mission Control's approvals; it shows as
   a card and is answered only by your click (Claude Code) or in the terminal (Codex).

@@ -42,6 +42,8 @@ final class AccessRig {
     let tools = ScriptedTools()
     let pasteboard = NSPasteboard.withUniqueName()
     let scratch = ScratchDefaults()
+    /// Answers for the person at the Mac (G5-3 asks before weakening changes).
+    let authenticator = FakeAuthenticator()
 
     init() throws {
         base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mc-acc-" + UUID().uuidString.prefix(8))
@@ -59,11 +61,14 @@ final class AccessRig {
     var preferences: AccessPreferences { AccessPreferences(defaults: scratch.defaults) }
 
     var environment: AccessEnvironment {
-        AccessEnvironment(keyPaths: keyPaths, runner: tools, authorizedKeys: installer, pasteboard: pasteboard)
+        // Never the live key flags in tests: signing must not ask for Touch ID.
+        AccessEnvironment(
+            keyPaths: keyPaths, runner: tools, authorizedKeys: installer, pasteboard: pasteboard,
+            presenceKeys: UIApprovalKey.store(keyPaths))
     }
 
     func setup(devices: [ClientDevice] = []) -> AccessSetup {
-        AccessSetup(environment: environment, preferences: preferences, loadDevices: { devices })
+        AccessSetup(environment: environment, preferences: preferences, loadDevices: { devices }, authenticator: authenticator)
     }
 
     var client: ClientConfig {
@@ -81,7 +86,7 @@ struct AccessSetupTests {
         #expect(!setup.canUseAppKey)
         #expect(setup.laptopLine(client: rig.client) == nil)
         // Not before the key and the pin exist.
-        setup.setUsesAppKey(true)
+        await setup.setUsesAppKey(true)
         #expect(!setup.usesAppKey)
 
         await setup.generateKey()
@@ -93,16 +98,16 @@ struct AccessSetupTests {
         #expect(setup.pinned == nil)
         setup.discardScan()
         #expect(setup.scanned == nil)
-        setup.confirmHostKey() // nothing to confirm
+        await setup.confirmHostKey() // nothing to confirm
         #expect(setup.pinned == nil)
 
         await setup.scanHost(rig.client.host)
-        setup.confirmHostKey()
+        await setup.confirmHostKey()
         #expect(setup.scanned == nil)
         #expect(setup.pinned == ScannedHostKey(pattern: "studio.tail1234.ts.net", key: ScriptedTools.hostKey))
         #expect(setup.canUseAppKey)
 
-        setup.setUsesAppKey(true)
+        await setup.setUsesAppKey(true)
         #expect(setup.usesAppKey)
         #expect(rig.preferences.usesAppKey)
         // A fresh assistant reads it all back from disk.
@@ -110,7 +115,7 @@ struct AccessSetupTests {
         #expect(again.appKey == ScriptedTools.appKey)
         #expect(again.pinned == setup.pinned)
         #expect(again.usesAppKey)
-        again.setUsesAppKey(false)
+        await again.setUsesAppKey(false)
         #expect(!rig.preferences.usesAppKey)
     }
 
@@ -164,7 +169,7 @@ struct AccessSetupTests {
         await setup.scanHost(rig.client.host)
         // The ssh folder is no longer private: the pin cannot be written there.
         chmod(rig.keyPaths.directory.path, 0o755)
-        setup.confirmHostKey()
+        await setup.confirmHostKey()
         #expect(setup.notice == .problem("\(rig.keyPaths.directory.path) must be a private folder owned by you."))
         #expect(setup.pinned == nil)
         setup.refresh()
@@ -220,7 +225,7 @@ struct AccessSetupTests {
         #expect(AccessSetup.revokeGuidance(for: known) == "To revoke: on this Mac, delete the line of ~/.ssh/authorized_keys that contains “--key \(fingerprint)”.")
         #expect(AccessSetup.revokeGuidance(for: other).contains("didn’t set up"))
         // The default loader knows no devices.
-        let plain = AccessSetup(environment: rig.environment, preferences: rig.preferences)
+        let plain = AccessSetup(environment: rig.environment, preferences: rig.preferences, authenticator: FakeAuthenticator())
         await plain.reloadDevices()
         #expect(plain.devices.isEmpty)
     }
@@ -251,7 +256,7 @@ struct AppIdentityTests {
         await setup.generateKey()
         #expect(throws: AppIdentityError.unavailable) { try provider.identity() } // not pinned yet
         await setup.scanHost(rig.client.host)
-        setup.confirmHostKey()
+        await setup.confirmHostKey()
         let identity = try #require(try provider.identity())
         #expect(identity.keyPath == rig.keyPaths.privateKey.path)
         #expect(identity.knownHostsPath == rig.keyPaths.knownHosts.path)
@@ -271,7 +276,7 @@ struct AppIdentityTests {
         let setup = rig.setup()
         await setup.generateKey()
         await setup.scanHost(rig.client.host)
-        setup.confirmHostKey()
+        await setup.confirmHostKey()
         let local = try await forwarder.open(port, exactLocalPort: false)
         #expect(forwarder.forwards == [ForwardKey(port): local])
         forwarder.stopAll()

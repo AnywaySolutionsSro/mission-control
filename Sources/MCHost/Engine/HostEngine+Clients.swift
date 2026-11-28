@@ -12,7 +12,13 @@ extension HostEngine {
         let address = ClientDevice.address(from: rawAddress)
         let fingerprint = ClientDevice.fingerprint(from: rawFingerprint)
         do {
-            let (device, isNew) = try store.recordClient(address: address, keyFingerprint: fingerprint, at: clock())
+            let now = clock()
+            if try !store.isKnownClient(address: address, keyFingerprint: fingerprint),
+               case .refuse(let warn) = newDevices.admit(at: now) {
+                refuseNewDevice(warn: warn)
+                return
+            }
+            let (device, isNew) = try store.recordClient(address: address, keyFingerprint: fingerprint, at: now)
             log("host: client connected from \(address) with key \(fingerprint ?? "unknown")\(isNew ? " (new device)" : "")")
             guard isNew else { return }
             notifyAlways(headline: Self.newClientHeadline)
@@ -20,6 +26,13 @@ extension HostEngine {
         } catch {
             log("host: could not record the client from \(address): \(error)")
         }
+    }
+
+    /// Past `NewDeviceLimiter`'s limit: nothing is recorded or announced per device; the
+    /// first refusal in a window tells the user that devices keep trying.
+    private func refuseNewDevice(warn: Bool) {
+        log("host: a new device was not recorded: too many new devices in the last hour")
+        if warn { notifyAlways(headline: Self.manyNewClientsHeadline) }
     }
 
     /// A process that is not `mc-relay` sent a relay hello on the control socket: nothing
@@ -41,4 +54,6 @@ extension HostEngine {
     /// The phone push. It names no address: ntfy is a third party, and the Studio's
     /// Settings › Security has the details.
     public static let newClientHeadline = "A new device connected to AI Mission Control"
+    /// The push when new devices keep connecting (`NewDeviceLimiter`).
+    public static let manyNewClientsHeadline = "Many new devices tried to connect to AI Mission Control"
 }

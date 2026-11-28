@@ -52,18 +52,37 @@ extension HostEngine {
 
     private func pushToPhone(_ id: UUID, project: String, through service: PhoneApprovals) async {
         guard phone === service, let record = pendingDecision(id) else { return }
-        await service.push(record, project: project)
+        await service.push(record, project: project, hookInProject: hooksInProject.contains(id))
+    }
+
+    /// Remembers that the hook of pending decision `id` ran inside the session's checkout
+    /// (`root`), the first condition of an approve from the phone.
+    func notePhoneScope(of id: UUID, cwd: URL?, root: URL) {
+        if Self.hookRanInside(cwd, root: root) { hooksInProject.insert(id) }
+    }
+
+    /// The hook's working directory is `root` or below it, judged on the path as given:
+    /// `..` is folded first, and no link on the way may lead out (`PathGuard`, which reads
+    /// links without following them, so nothing outside is touched). No cwd is outside.
+    static func hookRanInside(_ cwd: URL?, root: URL) -> Bool {
+        guard let cwd else { return false }
+        let path = cwd.standardizedFileURL.path
+        let rootPath = root.standardizedFileURL.path
+        guard path == rootPath || path.hasPrefix(rootPath + "/") else { return false }
+        return PathGuard.staysInside(root: rootPath, relative: String(path.dropFirst(rootPath.count)))
     }
 
     /// Applies a verdict whose token `PhoneApprovals` has verified. The record is read
     /// again here: only a pending decision can be decided, only when its command is the
-    /// one the button was made for (`commandHash`), and an approve only when `PhoneScope`
-    /// still allows it. Recorded as decided by `.phone`.
+    /// one the button was made for (`commandHash`), and an approve only when its hook ran in
+    /// the session's checkout and `PhoneScope` still allows it. Recorded as decided by `.phone`.
     func decideFromPhone(id: UUID, verdict: Verdict, commandHash: String) -> PhoneApprovals.Outcome {
         guard let record = pendingDecision(id) else { return .notPending }
         guard record.toolName != QuestionLimits.toolName else { return .notApprovable }
         guard PhoneToken.commandHash(of: record.detail) == commandHash else { return .commandChanged }
-        guard verdict == .deny || PhoneScope.mayApprove(record) else { return .notApprovable }
+        guard verdict == .deny || (hooksInProject.contains(id) && PhoneScope.mayApprove(record)) else {
+            return .notApprovable
+        }
         let errors = decide(id: id, verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, by: .phone)
         return errors.isEmpty ? .decided : .failed
     }

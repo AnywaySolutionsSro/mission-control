@@ -28,7 +28,7 @@ struct FinalWaveModelTests {
     }
 
     private var sentVerdicts: [Verdict] {
-        sent.all.compactMap { if case .decide(_, let verdict, _) = $0 { verdict } else { nil } }
+        sent.all.compactMap { if case .decide(_, let verdict, _, _) = $0 { verdict } else { nil } }
     }
 
     // MARK: F1

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import MCCore
 import MCProtocol
 import UniformTypeIdentifiers
 
@@ -66,6 +67,7 @@ enum AttachmentIntake {
         static let image = "This image could not be read"
         static let unsupported = "Unsupported image type"
         static let empty = "The file is empty"
+        static let sensitive = "May hold secrets, not attached"
 
         static func tooLarge(_ name: String) -> String {
             AttachmentLimits.isImageName(name) ? "Too big (images up to 30 MB)" : "Too big (files up to 10 MB)"
@@ -90,6 +92,7 @@ enum AttachmentIntake {
             else if size == 0 { Refusal.empty }
             else if size > AttachmentLimits.maxBytes(forName: name) { Refusal.tooLarge(name) }
             else if AttachmentLimits.isUnsupportedName(name) { Refusal.unsupported }
+            else if SensitiveNames.isSensitive(component: name) { Refusal.sensitive }
             else { nil }
         if let refusal {
             return ComposerAttachment(

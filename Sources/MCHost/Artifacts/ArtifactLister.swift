@@ -28,13 +28,14 @@ struct ArtifactLister: Sendable {
     let maxBytes: Int64
 
     /// `git ls-files` lists untracked (not ignored) and modified files relative to `-C`,
-    /// NUL-separated. No pager, no optional locks, and no fsmonitor (a repository's config
-    /// could name a command to run).
+    /// NUL-separated. Run through `env` with the whole `GitHardening` (no hook, fsmonitor,
+    /// signature program or lazy fetch a repository's config could start), no pager and no
+    /// optional locks.
     static func gitArguments(project: String) -> [String] {
-        [
-            "-C", project, "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false",
+        GitHardening.arguments(git: git, [
+            "-C", project, "--no-pager", "--no-optional-locks",
             "ls-files", "-z", "--others", "--modified", "--exclude-standard", "--deduplicate",
-        ]
+        ])
     }
 
     /// The listing, pinned first, then mentioned by the agent (A2: in the project or the
@@ -100,7 +101,7 @@ struct ArtifactLister: Sendable {
 
     /// Empty when the project is not a git repository or git fails.
     private func changedInGit(_ project: String) async -> [String] {
-        guard let result = try? await runner.run(Self.git, Self.gitArguments(project: project), stdin: nil),
+        guard let result = try? await runner.run(GitHardening.env, Self.gitArguments(project: project), stdin: nil),
               result.status == 0
         else { return [] }
         return Self.parseNulSeparated(result.stdout)

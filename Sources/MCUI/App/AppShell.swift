@@ -388,6 +388,7 @@ public final class AppShell {
         sshMaster = nil
         access = nil
         model.approvalGate = nil
+        model.presenceSigner = nil
         lock.deactivate()
         lockWatch?.cancel()
         lockWatch = nil
@@ -475,12 +476,16 @@ public final class AppShell {
         supervisorKey = role.runsHost ? makeSupervisorKey(coordinator: coordinator) : nil
         resilience = host.map { makeResilience(options.paths, runtime: $0) }
         access = environment.access.map { access in
-            AccessSetup(environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients)
+            AccessSetup(
+                environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients,
+                authenticator: environment.authenticator)
         }
         if role == .client {
             // The laptop: locked from launch, and approvals go through the lock.
             lock.activate()
             model.approvalGate = lock
+            // Sensitive requests are signed with the approval key, when there is one.
+            model.presenceSigner = environment.access.map { EnclavePresenceSigner(store: $0.presenceKeys) }
             lockWatch = Task { [lock] in await lock.runIdleWatch() }
         }
         phase = .running(role)

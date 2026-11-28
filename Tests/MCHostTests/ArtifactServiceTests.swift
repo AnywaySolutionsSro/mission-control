@@ -30,7 +30,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
     /// git lists `paths`; ditto writes `zipBytes` to the zip it is asked for.
     static func standard(paths: [String] = [], zipBytes: Data? = Data("PK-zip".utf8)) -> ArtifactRunner {
         ArtifactRunner { executable, args in
-            if executable.lastPathComponent == "git" {
+            if executable.lastPathComponent == "env", args.contains("ls-files") {
                 return ok(Data(paths.joined(separator: "\0").utf8))
             }
             if let zipBytes, let zip = args.last {
@@ -114,7 +114,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         #expect(app.isDirectory && app.kind == .appBundle && app.origin == .buildOutput && app.sizeBytes == 5)
         #expect(items.first { $0.relativePath == "src/new.txt" }?.sizeBytes == 1_000)
         let (git, args) = try #require(runner.calls.first)
-        #expect(git.path == "/usr/bin/git")
+        #expect(git.path == "/usr/bin/env")
         #expect(args == ArtifactLister.gitArguments(project: box.project))
         #expect(args.contains("core.fsmonitor=false") && args.contains("--no-pager") && args.contains("-z"))
     }
@@ -354,7 +354,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         #expect(Self.error(await service.prepare(client: Self.client, sessionId: "s", projectPath: box.project, artifactId: "nope")) == .notFound)
         // ditto exits non-zero.
         let failing = ArtifactRunner { executable, _ in
-            executable.lastPathComponent == "git" ? ArtifactRunner.ok() : ProcessResult(status: 1, stdout: Data(), stderr: Data())
+            executable.lastPathComponent == "env" ? ArtifactRunner.ok() : ProcessResult(status: 1, stdout: Data(), stderr: Data())
         }
         #expect(Self.error(await box.service(failing).prepare(client: Self.client, sessionId: "s", projectPath: box.project, artifactId: app)) == .failed)
         // ditto "succeeds" without writing the zip.

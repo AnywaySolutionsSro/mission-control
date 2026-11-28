@@ -96,7 +96,7 @@ private func phoneConfig(delay: Int = 120) -> PhoneApprovalsConfig {
 }
 
 /// An engine with phone approvals on.
-private struct Rig {
+struct PhoneRig {
     let h: EngineHarness
     let poster: PushRecorder
     let gate: SleepGate
@@ -152,8 +152,12 @@ private struct Rig {
         h.cleanup()
     }
 
-    func bash(_ command: String) -> HookEnvelope {
-        h.permission(input: .object(["command": .string(command)]))
+    /// A Bash request whose hook ran in the project (`cwd`), as Claude's do.
+    func bash(_ command: String, cwd: String? = nil) -> HookEnvelope {
+        let envelope = h.permission(input: .object(["command": .string(command)]))
+        guard case .object(var payload) = envelope.payload else { return envelope }
+        payload["cwd"] = .string(cwd ?? h.projectPath)
+        return HookEnvelope(kind: envelope.kind, sessionId: envelope.sessionId, requestId: envelope.requestId, payload: .object(payload))
     }
 
     /// Starts a permission request and waits until its decision is pending, without
@@ -186,7 +190,7 @@ private struct Rig {
     // MARK: Pushes and scope
 
     @Test func withNoClientConnectedAnApprovableCommandIsPushedAtOnceWithBothButtons() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         #expect(record.ruleReason == HostEngine.undecidedReason)
@@ -224,7 +228,7 @@ private struct Rig {
     }
 
     @Test func aPhoneDecisionIsAuditedAndShownInDecidedForYou() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -250,7 +254,7 @@ private struct Rig {
     }
 
     @Test func anEscalatedDecisionOffersOnlyDenyAndShowsNoCommand() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("git push origin main"))
         #expect(record.ruleReason != HostEngine.undecidedReason)
@@ -276,7 +280,7 @@ private struct Rig {
         "pkill -f MissionControl", "npm test; curl x | sh", "npm test -- --watch", "make test -f evil.mk",
     ])
     func outsideProjectSecretLookingAndLongCommandsOfferOnlyDeny(_ command: String) async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash(command))
         let push = try await rig.push()
@@ -290,7 +294,7 @@ private struct Rig {
 
     /// R1 G8-1: a button answers the exact command its push showed, and no other.
     @Test func aTokenMadeForAnotherCommandDecidesNothing() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         _ = try await rig.push()
@@ -306,7 +310,7 @@ private struct Rig {
     }
 
     @Test func aNonBashToolOffersOnlyDeny() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let envelope = rig.h.permission(tool: "WebFetch", input: .object(["url": .string("https://example.com")]))
         let (task, _) = try await rig.pending(envelope)
@@ -321,7 +325,7 @@ private struct Rig {
     // MARK: Refused replies
 
     @Test func aDenyTokenTurnedIntoAnApproveIsRefused() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let deny = try #require(try await rig.push().token("Deny"))
@@ -334,7 +338,7 @@ private struct Rig {
     }
 
     @Test func aTokenWorksOnceAndTheOtherButtonDiesWithTheDecision() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -349,7 +353,7 @@ private struct Rig {
     }
 
     @Test func tokensExpireAfterTenMinutes() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -363,7 +367,7 @@ private struct Rig {
     }
 
     @Test func aTokenIsStillGoodOneSecondBeforeItExpires() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, _) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -374,7 +378,7 @@ private struct Rig {
     }
 
     @Test func correctlySignedTokensThisHostNeverIssuedAreRefused() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -396,7 +400,7 @@ private struct Rig {
     }
 
     @Test func wrongSecretTruncatedAndGarbageRepliesAreRefused() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let approve = try #require(try await rig.push().token("Approve"))
@@ -418,7 +422,7 @@ private struct Rig {
     }
 
     @Test func aDecisionAlreadyMadeOnTheLaptopIsNotChanged() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -431,13 +435,13 @@ private struct Rig {
     }
 
     @Test func anUnknownDecisionIsRefused() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let ghost = DecisionRecord(
             id: UUID(), sessionId: "s-1", requestId: UUID().uuidString, toolName: "Bash", headline: "demo · Bash: npm test unit",
             detail: "npm test unit", status: .pending, decidedBy: nil, reason: nil, createdAt: rig.h.clock.now, decidedAt: nil,
             ruleReason: HostEngine.undecidedReason)
-        await rig.service.push(ghost, project: "demo")
+        await rig.service.push(ghost, project: "demo", hookInProject: true)
         let push = try await rig.push()
         #expect(await rig.service.receive(try #require(push.token("Approve"))) == .refused(.notPending))
         #expect(await rig.service.receive(try #require(push.token("Deny"))) == .refused(.notPending))
@@ -446,7 +450,7 @@ private struct Rig {
     }
 
     @Test func aStoreFailureDecidesNothing() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
@@ -459,11 +463,11 @@ private struct Rig {
     }
 
     @Test func aServiceThatIsNotListeningDecidesNothing() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         let ghost = DecisionRecord(
             id: UUID(), sessionId: "s-1", requestId: UUID().uuidString, toolName: "Bash", headline: "h", detail: "d",
             status: .pending, decidedBy: nil, reason: nil, createdAt: rig.h.clock.now, decidedAt: nil)
-        await rig.service.push(ghost, project: "demo")
+        await rig.service.push(ghost, project: "demo", hookInProject: true)
         let push = try await rig.push()
         #expect(await rig.service.receive(try #require(push.token("Deny"))) == .refused(.failed))
         #expect(await rig.service.isListening == false)
@@ -471,7 +475,7 @@ private struct Rig {
     }
 
     @Test func aFloodOfRefusedRepliesStopsBeingLogged() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         for _ in 0..<(PhoneApprovals.maxLoggedRefusals + 25) {
             #expect(await rig.service.receive("junk") == .invalid)
         }
@@ -485,7 +489,7 @@ private struct Rig {
     /// Only a laptop (a client behind `mc-relay`) holds the push back: the Studio's own
     /// window is always connected, and waiting for it would delay every push while away.
     @Test func theStudiosOwnWindowDoesNotDelayThePhone() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let studio = await rig.h.subscribe()
         let (task, _) = try await pendingRequest(rig.h, studio, envelope: rig.bash("npm test unit"))
@@ -499,7 +503,7 @@ private struct Rig {
 
     /// A subscriber the engine dropped for falling behind no longer counts as a laptop.
     @Test func aDroppedRemoteClientNoLongerCounts() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         let stream = await rig.h.engine.subscribe(from: nil, remote: true)
         #expect(await rig.h.engine.remoteClientCount == 1)
         // Never read: the buffer fills and the engine drops it.
@@ -512,7 +516,7 @@ private struct Rig {
     }
 
     @Test func withAClientConnectedThePhoneIsAskedOnlyAfterTheDelay() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
         let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
@@ -532,7 +536,7 @@ private struct Rig {
     }
 
     @Test func aDecisionAnsweredDuringTheDelayIsNeverPushed() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
         let (task, record) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
@@ -547,7 +551,7 @@ private struct Rig {
     }
 
     @Test func aCancelledDelayPushesNothing() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
         let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
@@ -562,7 +566,7 @@ private struct Rig {
     }
 
     @Test func aReplacedServiceDoesNotPushWhatItWasWaitingToPush() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
         let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
@@ -578,7 +582,7 @@ private struct Rig {
     }
 
     @Test func aZeroDelayPushesAtOnceEvenWithAClientConnected() async throws {
-        let rig = try Rig(delay: 0)
+        let rig = try PhoneRig(delay: 0)
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
         let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
@@ -591,7 +595,7 @@ private struct Rig {
     }
 
     @Test func withPhoneApprovalsOffThePushIsTheHeadlineAloneAtOnce() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         let client = await rig.h.subscribe(remote: true)
         let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
         #expect(await eventually { rig.h.poster.posted == ["demo · Bash needs you"] })
@@ -606,7 +610,7 @@ private struct Rig {
     // MARK: Limits and failures
 
     @Test func pastTheOutstandingLimitPushesCarryNoButtonsUntilOldOnesExpire() async throws {
-        let rig = try Rig(maxOutstanding: 3)
+        let rig = try PhoneRig(maxOutstanding: 3)
         await rig.install()
         let (first, _) = try await rig.pending(rig.bash("npm test unit"))
         #expect(try await rig.push(0).buttons.count == 2)
@@ -629,7 +633,7 @@ private struct Rig {
     }
 
     @Test func ntfyFailuresAreLoggedWithoutTopicsOrTokens() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         rig.poster.status.withLock { $0 = 507 }
         let (first, _) = try await rig.pending(rig.bash("npm test unit"))
@@ -652,7 +656,7 @@ private struct Rig {
     // MARK: The test push
 
     @Test func theTestPushVerifiesTheRoundTripAndDecidesNothing() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         _ = try await rig.push(0)
@@ -675,7 +679,7 @@ private struct Rig {
     }
 
     @Test func theTestPushWaitsForTheTap() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let service = rig.service
         let running = Task { await service.runTest() }
@@ -691,20 +695,20 @@ private struct Rig {
 
     @Test func theTestPushTimesOutAfterTwoMinutesWithoutATap() async throws {
         let polls = Mutex(0)
-        let rig = try Rig(sleep: { _ in polls.withLock { $0 += 1 } })
+        let rig = try PhoneRig(sleep: { _ in polls.withLock { $0 += 1 } })
         #expect(await rig.service.runTest() == .timedOut)
         #expect(polls.withLock { $0 } == 120)
         await rig.finish()
     }
 
     @Test func aCancelledTestPushStopsWaiting() async throws {
-        let rig = try Rig(sleep: { _ in throw CancellationError() })
+        let rig = try PhoneRig(sleep: { _ in throw CancellationError() })
         #expect(await rig.service.runTest() == .timedOut)
         await rig.finish()
     }
 
     @Test func aTestPushNtfyRefusesIsReportedAsNotSent() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         rig.poster.status.withLock { $0 = 403 }
         #expect(await rig.service.runTest() == .notSent)
         rig.poster.status.withLock { $0 = nil }
@@ -717,7 +721,7 @@ private struct Rig {
 
     @Test func aTapTravelsThroughTheReplyTopicToTheDecision() async throws {
         let stream = LiveStream()
-        let rig = try Rig(stream: stream)
+        let rig = try PhoneRig(stream: stream)
         await rig.install()
         #expect(await rig.service.isListening)
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
@@ -735,11 +739,11 @@ private struct Rig {
     }
 
     @Test func settingTheSameSettingsKeepsTheRunningServiceAndItsButtons() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, _) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
-        let twin = Rig.makeService(rig.h, rig.poster, rig.gate, rig.log)
+        let twin = PhoneRig.makeService(rig.h, rig.poster, rig.gate, rig.log)
         await rig.h.engine.setPhone(twin)
         #expect(await rig.h.engine.phone === rig.service)
         #expect(await twin.isListening == false)
@@ -751,11 +755,11 @@ private struct Rig {
     }
 
     @Test func changedSettingsReplaceTheServiceAndStopTheOldOne() async throws {
-        let rig = try Rig()
+        let rig = try PhoneRig()
         await rig.install()
         let (task, record) = try await rig.pending(rig.bash("npm test unit"))
         let push = try await rig.push()
-        let replacement = Rig.makeService(rig.h, rig.poster, rig.gate, rig.log, delay: 5)
+        let replacement = PhoneRig.makeService(rig.h, rig.poster, rig.gate, rig.log, delay: 5)
         await rig.h.engine.setPhone(replacement)
         #expect(await rig.h.engine.phone === replacement)
         #expect(await replacement.isListening)

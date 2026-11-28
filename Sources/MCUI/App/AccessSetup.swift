@@ -14,12 +14,18 @@ public struct AccessEnvironment {
     /// The Studio's `authorized_keys`, written only by "Install on this Mac".
     public var authorizedKeys: AuthorizedKeysInstaller
     public var pasteboard: NSPasteboard
+    /// The laptop's approval key in the Secure Enclave (W4-SEC2).
+    public var presenceKeys: PresenceKeyStore
 
-    public init(keyPaths: AppKeyPaths, runner: any ProcessRunning, authorizedKeys: AuthorizedKeysInstaller, pasteboard: NSPasteboard) {
+    public init(
+        keyPaths: AppKeyPaths, runner: any ProcessRunning, authorizedKeys: AuthorizedKeysInstaller, pasteboard: NSPasteboard,
+        presenceKeys: PresenceKeyStore? = nil
+    ) {
         self.keyPaths = keyPaths
         self.runner = runner
         self.authorizedKeys = authorizedKeys
         self.pasteboard = pasteboard
+        self.presenceKeys = presenceKeys ?? PresenceKeyStore(paths: keyPaths)
     }
 
     /// The app's own folder, the real tools, the user's `~/.ssh` and the general pasteboard.
@@ -116,6 +122,10 @@ public final class AccessSetup {
     }
 
     public private(set) var appKey: SSHPublicKey?
+    /// The approval key's public half (`PresenceKeyText`), nil until made or on a Mac
+    /// without a Secure Enclave: the line then names none, and the Studio refuses this
+    /// laptop's sensitive requests.
+    public private(set) var presenceKey: String?
     /// A host key fetched and waiting for the user to confirm its fingerprint.
     public private(set) var scanned: ScannedHostKey?
     public private(set) var pinned: ScannedHostKey?
@@ -135,15 +145,24 @@ public final class AccessSetup {
     @ObservationIgnored private let store: AppKeyStore
     @ObservationIgnored private let pinner: HostKeyPinner
     @ObservationIgnored private let loadDevices: @MainActor () async -> [ClientDevice]
+    /// Asked before a change that weakens the connection (G5-3): re-pinning the Studio, or
+    /// going back to the user's own keys.
+    @ObservationIgnored private let authenticator: any DeviceAuthenticating
+
+    static let repinReason = "pin a different Studio host key"
+    static let personalKeysReason = "stop using the app’s own key"
+    static let notChanged = "Not changed: authentication is required."
 
     public init(
         environment: AccessEnvironment,
         preferences: AccessPreferences,
-        loadDevices: @escaping @MainActor () async -> [ClientDevice] = { [] }
+        loadDevices: @escaping @MainActor () async -> [ClientDevice] = { [] },
+        authenticator: any DeviceAuthenticating
     ) {
         self.environment = environment
         self.preferences = preferences
         self.loadDevices = loadDevices
+        self.authenticator = authenticator
         store = AppKeyStore(paths: environment.keyPaths, runner: environment.runner)
         pinner = HostKeyPinner(paths: environment.keyPaths, runner: environment.runner)
         usesAppKey = preferences.usesAppKey
@@ -152,6 +171,7 @@ public final class AccessSetup {
 
     /// Reads the key and the pinned host key from disk.
     public func refresh() {
+        presenceKey = environment.presenceKeys.publicKeyText()
         do {
             appKey = try store.publicKey()
         } catch {
@@ -164,7 +184,12 @@ public final class AccessSetup {
     // MARK: Laptop
 
     public func generateKey() async {
-        await work { () async throws(AccessError) in self.appKey = try await self.store.generate() }
+        await work { () async throws(AccessError) in
+            self.appKey = try await self.store.generate()
+            // Without a Secure Enclave the line names no approval key (the Studio then refuses
+            // this laptop's sensitive requests); the SSH key still works.
+            self.presenceKey = try? self.environment.presenceKeys.generate()
+        }
     }
 
     /// Fetches the Studio's host key; the user then compares `scanned.fingerprint`.
@@ -172,16 +197,29 @@ public final class AccessSetup {
         await work { () async throws(AccessError) in self.scanned = try await self.pinner.scan(host) }
     }
 
-    /// The user confirmed the fingerprint: pin it.
-    public func confirmHostKey() {
-        guard let scanned else { return }
+    /// "It Matches" (the view's action): pins the scanned key (`confirmHostKey`).
+    public func requestConfirmHostKey() {
+        Task { await confirmHostKey() }
+    }
+
+    /// The user confirmed the fingerprint: pin it. Replacing a pin already there needs the
+    /// person at the Mac first: someone at an unlocked laptop could otherwise pin another host.
+    @discardableResult
+    public func confirmHostKey() async -> Bool {
+        guard let scanned else { return false }
+        if pinned != nil, !(await authenticator.authenticate(reason: Self.repinReason)) {
+            notice = .problem(Self.notChanged)
+            return false
+        }
         do {
             try pinner.pin(scanned)
             pinned = scanned
             self.scanned = nil
             notice = nil
+            return true
         } catch {
             notice = .problem(error.message)
+            return false
         }
     }
 
@@ -192,11 +230,23 @@ public final class AccessSetup {
     /// The key is made and the Studio pinned: the connection may switch to it.
     public var canUseAppKey: Bool { appKey != nil && pinned != nil }
 
-    /// Takes effect on the next (re)connection.
-    public func setUsesAppKey(_ on: Bool) {
-        guard !on || canUseAppKey else { return }
+    /// The switch's setter (the view's binding): `setUsesAppKey`.
+    public func requestUsesAppKey(_ on: Bool) {
+        Task { await setUsesAppKey(on) }
+    }
+
+    /// Takes effect on the next (re)connection. Turning it off (back to the user's own keys,
+    /// agent and `known_hosts`, without the pin or the relay) needs the person at the Mac.
+    @discardableResult
+    public func setUsesAppKey(_ on: Bool) async -> Bool {
+        guard !on || canUseAppKey else { return false }
+        if !on, usesAppKey, !(await authenticator.authenticate(reason: Self.personalKeysReason)) {
+            notice = .problem(Self.notChanged)
+            return false
+        }
         usesAppKey = on
         preferences.usesAppKey = on
+        return true
     }
 
     // MARK: The line
@@ -208,27 +258,48 @@ public final class AccessSetup {
     public func laptopLine(client: ClientConfig?) -> Result<AuthorizedKeyLine, AccessError>? {
         guard let appKey, let client else { return nil }
         let root = URL(fileURLWithPath: client.socketPath).deletingLastPathComponent()
-        return line(key: appKey, relay: root.appendingPathComponent("bin/mc-relay").path, socket: client.socketPath)
+        return line(
+            key: appKey, relay: root.appendingPathComponent("bin/mc-relay").path, socket: client.socketPath,
+            presence: presenceKey)
     }
 
     /// The line for the pasted key, with this Mac's own paths.
     public func studioLine(paths: HostPaths) -> Result<AuthorizedKeyLine, AccessError>? {
-        let text = pastedKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        guard let key = SSHPublicKey(line: text) else {
+        let pasted = Self.splitShared(pastedKey)
+        guard !pasted.key.isEmpty else { return nil }
+        guard let key = SSHPublicKey(line: pasted.key) else {
             return .failure(.invalid("That isn’t an Ed25519 public key (ssh-ed25519 AAAA…)."))
         }
-        return line(key: key, relay: paths.installedRelay.path, socket: paths.controlSocket.path)
+        return line(key: key, relay: paths.installedRelay.path, socket: paths.controlSocket.path, presence: pasted.presence)
     }
 
-    private func line(key: SSHPublicKey, relay: String, socket: String) -> Result<AuthorizedKeyLine, AccessError> {
+    private func line(
+        key: SSHPublicKey, relay: String, socket: String, presence: String?
+    ) -> Result<AuthorizedKeyLine, AccessError> {
         Result { () throws(AccessError) in
             try AuthorizedKeyLine(
                 key: key, relayPath: relay, socketPath: socket,
                 sources: AuthorizedKeyLine.sources(from: sourcesText),
-                allowsTerminal: allowsTerminal, forwarding: forwarding
+                allowsTerminal: allowsTerminal, forwarding: forwarding, presenceKey: presence
             )
         }
+    }
+
+    /// Marks the approval key in what the laptop shares for the Studio.
+    static let presencePrefix = "mc-presence:"
+
+    /// What "Copy Key" gives the Studio: the SSH public key and, when there is one, the
+    /// approval key (`mc-presence:<key>`), which the Studio puts on the line.
+    public var sharedKeyText: String? {
+        guard let appKey else { return nil }
+        return appKey.text + (presenceKey.map { " " + Self.presencePrefix + $0 } ?? "")
+    }
+
+    /// Splits pasted text into the SSH key line and the approval key, if it carries one.
+    static func splitShared(_ text: String) -> (key: String, presence: String?) {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let presence = words.first { $0.hasPrefix(presencePrefix) }.map { String($0.dropFirst(presencePrefix.count)) }
+        return (words.filter { !$0.hasPrefix(presencePrefix) }.joined(separator: " "), presence)
     }
 
     public func copy(_ text: String) {

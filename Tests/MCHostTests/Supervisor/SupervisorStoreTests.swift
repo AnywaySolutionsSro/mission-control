@@ -22,8 +22,9 @@ import Testing
         #expect(context.sessions[1] == "demo-23 [working, claude]")
         #expect(context.timeline.count == 20)
         #expect(context.timeline.allSatisfy { $0.utf8.count <= 500 })
-        let prefix = ["/usr/bin/git", "-C", "/p", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-                      "-c", "log.showSignature=false", "-c", "core.pager=cat"]
+        // W4-SEC2: through env, with the whole hardening every other git the host runs has.
+        let prefix = ["/usr/bin/env"] + GitHardening.environment + ["/usr/bin/git"] + GitHardening.options
+            + ["-C", "/p", "--no-pager", "-c", "core.pager=cat"]
         #expect(git.recorded == [
             prefix + ["rev-parse", "--abbrev-ref", "HEAD"],
             prefix + ["rev-parse", "HEAD"],

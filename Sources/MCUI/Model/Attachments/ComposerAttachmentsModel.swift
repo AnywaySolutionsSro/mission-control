@@ -17,11 +17,16 @@ public final class ComposerAttachmentsModel {
     public internal(set) var sent: [String: ComposerAttachment] = [:]
     /// Sessions whose attachments are uploading.
     public internal(set) var uploading: Set<String> = []
+    /// How many attachments each session is still preparing (read, checked, copied and
+    /// thumbnailed off the main actor: an image can be 30 MB).
+    public internal(set) var preparing: [String: Int] = [:]
 
     @ObservationIgnored let uploader: AttachmentUploader
     /// The client's copies (0700); swept after `retention`.
     @ObservationIgnored let folder: URL
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
+    /// The intakes in progress, per session.
+    @ObservationIgnored var intakes: [String: [Task<Void, Never>]] = [:]
     static let retention: TimeInterval = 7 * 24 * 60 * 60
 
     /// `<temporary directory>/mc-attachments-<uid>`.
@@ -65,20 +70,49 @@ public final class ComposerAttachmentsModel {
         drafts[sessionId] ?? []
     }
 
+    /// Something is in the composer, or on its way there.
     public func hasAttachments(_ sessionId: String) -> Bool {
-        !attachments(for: sessionId).isEmpty
+        !attachments(for: sessionId).isEmpty || preparing[sessionId] != nil
     }
 
-    /// Adds what fits under `AttachmentLimits.maxPerMessage`; returns a notice when some did not.
+    /// Adds what fits under `AttachmentLimits.maxPerMessage`; returns a notice when some did
+    /// not. The files are read and copied off the main actor; their chips appear when ready.
     @discardableResult
     public func add(_ candidates: [AttachmentCandidate], to sessionId: String) -> String? {
-        let current = attachments(for: sessionId)
-        let room = max(AttachmentLimits.maxPerMessage - current.count, 0)
-        let taken = candidates.prefix(room).map { AttachmentIntake.make($0, in: folder) }
+        let waiting = preparing[sessionId] ?? 0
+        let room = max(AttachmentLimits.maxPerMessage - attachments(for: sessionId).count - waiting, 0)
+        let taken = Array(candidates.prefix(room))
         if !taken.isEmpty {
-            drafts[sessionId] = current + taken
+            preparing[sessionId] = waiting + taken.count
+            let folder = folder
+            intakes[sessionId, default: []].append(Task { [weak self] in
+                let made = await Self.intake(taken, in: folder)
+                self?.finishIntake(made, in: sessionId)
+            })
         }
         return candidates.count > room ? Self.limitNotice : nil
+    }
+
+    /// Runs `AttachmentIntake` on the cooperative pool, never on the main actor.
+    @concurrent
+    nonisolated static func intake(_ candidates: [AttachmentCandidate], in folder: URL) async -> [ComposerAttachment] {
+        candidates.map { AttachmentIntake.make($0, in: folder) }
+    }
+
+    /// The prepared attachments join the composer, unless the session went meanwhile.
+    func finishIntake(_ made: [ComposerAttachment], in sessionId: String) {
+        guard let waiting = preparing[sessionId] else { return }
+        let left = waiting - made.count
+        preparing[sessionId] = left > 0 ? left : nil
+        if left <= 0 { intakes[sessionId] = nil }
+        drafts[sessionId] = attachments(for: sessionId) + made
+    }
+
+    /// Waits until every attachment being prepared for `sessionId` is in the composer.
+    public func intakeFinished(_ sessionId: String) async {
+        for task in intakes[sessionId] ?? [] {
+            await task.value
+        }
     }
 
     static let limitNotice = "Up to \(AttachmentLimits.maxPerMessage) attachments per message."
@@ -90,9 +124,10 @@ public final class ComposerAttachmentsModel {
         drafts[sessionId] = kept.isEmpty ? nil : kept
     }
 
-    /// Something in the composer cannot be sent until the user removes it.
+    /// Something in the composer cannot be sent until the user removes it, or is still
+    /// being prepared.
     public func isBlocked(_ sessionId: String) -> Bool {
-        attachments(for: sessionId).contains(where: \.isRefused)
+        preparing[sessionId] != nil || attachments(for: sessionId).contains(where: \.isRefused)
     }
 
     // MARK: Uploading
@@ -123,7 +158,7 @@ public final class ComposerAttachmentsModel {
         update(attachment.id, in: sessionId, to: .uploading(0))
         let state: ComposerAttachment.State
         do {
-            let data = try Data(contentsOf: attachment.localURL)
+            let data = try await Self.read(attachment.localURL)
             let uploader = uploader
             let stored = try await uploader.upload(data, name: attachment.name, sessionId: sessionId) { share in
                 Task { @MainActor [weak self] in self?.progress(attachment.id, in: sessionId, share) }
@@ -134,6 +169,12 @@ public final class ComposerAttachmentsModel {
         }
         update(attachment.id, in: sessionId, to: state)
         return state.isUploaded
+    }
+
+    /// The client's copy, read off the main actor.
+    @concurrent
+    nonisolated static func read(_ url: URL) async throws -> Data {
+        try Data(contentsOf: url)
     }
 
     /// A progress report, unless the upload already finished.
@@ -181,10 +222,12 @@ public final class ComposerAttachmentsModel {
 
     /// Forgets the drafts and uploads of sessions that are gone.
     public func prune(keeping live: Set<String>) {
-        for id in Set(drafts.keys).union(tasks.keys) where !live.contains(id) {
+        for id in Set(drafts.keys).union(tasks.keys).union(preparing.keys) where !live.contains(id) {
             tasks[id]?.cancel()
             tasks[id] = nil
             drafts[id] = nil
+            preparing[id] = nil
+            intakes[id] = nil
             uploading.remove(id)
         }
     }
