@@ -42,6 +42,13 @@ public final class AppModel {
     /// Resolved decisions, newest first, capped at `decidedLimit`.
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
+    /// Actions taken while the host was unreachable, sent when it is back (see `AppModel+Offline`).
+    public internal(set) var queue = OfflineQueue()
+    /// While offline: when the state on screen was last live (the cache's save time, or
+    /// when the link dropped). Nil while live, or when nothing was ever shown.
+    public internal(set) var offlineSince: Date?
+    /// The link's last measured round-trip time, nil while unknown or offline.
+    public internal(set) var latency: Duration?
     public internal(set) var projects: [ProjectInfo] = []
     /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
     public internal(set) var usage: SubscriptionUsage?
@@ -92,8 +99,8 @@ public final class AppModel {
     public var waitingCount: Int { pending.count }
     public var oldestPendingDate: Date? { pending.first?.createdAt }
     public var isEditingText: Bool { !editingFields.isEmpty }
-    /// Verdicts can only be sent while the host is reachable.
-    public var canDecide: Bool { connection == .connected }
+    /// Verdicts are sent while the host is reachable, and queued while it is coming back.
+    public var canDecide: Bool { connection == .connected || isQueueing }
 
     /// True briefly after the selected card was removed by someone else.
     public var isSettling: Bool {
@@ -141,6 +148,8 @@ public final class AppModel {
     /// Verdicts sent and not yet confirmed by `decisionResolved`. They survive
     /// snapshots, so a reconnect never resurrects a card or sends a different verdict.
     @ObservationIgnored var inFlight: [UUID: InFlightVerdict] = [:]
+    /// A snapshot came on the current link, so queued actions can be checked and sent.
+    @ObservationIgnored var hasFreshSnapshot = false
 
     public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
@@ -168,8 +177,9 @@ public final class AppModel {
             }
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
-        case .timeline:
-            // Drawn by the session view (session-view plan); ignored until then.
+        case .timeline, .pong:
+            // Timelines are drawn by the session view (session-view plan); pongs never
+            // leave the connection.
             return
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
@@ -198,7 +208,8 @@ public final class AppModel {
             mergeDecided(resolved)
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
             retryLostVerdicts(newPending)
-            pending = newPending.filter { inFlight[$0.id] == nil }
+            hostSnapshotArrived(sessions: newSessions, pending: newPending)
+            pending = newPending.filter { inFlight[$0.id] == nil && !queue.decisionIds.contains($0.id) }
         case .sessionUpdated(let session):
             let isNew = !sessions.contains { $0.id == session.id }
             sessions.removeAll { $0.id == session.id }
@@ -208,9 +219,10 @@ public final class AppModel {
             }
         case .sessionRemoved(let id):
             sessions.removeAll { $0.id == id }
+            pruneQueue()
         case .decisionCreated(let record):
             pending.removeAll { $0.id == record.id }
-            if inFlight[record.id] == nil {
+            if inFlight[record.id] == nil, !queue.decisionIds.contains(record.id) {
                 pending.append(record)
             }
         case .decisionResolved(let record):
@@ -223,10 +235,16 @@ public final class AppModel {
             return
         }
         rebuild(userInitiated: false)
+        flushQueueIfLive()
     }
 
     public func apply(_ state: ConnectionState) {
         connection = state
+        if state == .connected {
+            flushQueueIfLive()
+        } else {
+            linkLost()
+        }
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.
@@ -240,9 +258,12 @@ public final class AppModel {
         pending.removeAll { $0.id == record.id }
         let sent = inFlight.removeValue(forKey: record.id)
         guard record.status != .pending else {
+            // Still pending: a queued verdict for it stays queued, its card hidden.
+            guard !queue.decisionIds.contains(record.id) else { return }
             pending.append(record)
             return
         }
+        dropQueuedVerdict(for: record)
         decided.removeAll { $0.id == record.id }
         decided.insert(record, at: 0)
         decided = Array(decided.prefix(Self.decidedLimit))
@@ -253,7 +274,7 @@ public final class AppModel {
 
     /// The snapshot's latest resolved decisions plus those already seen, newest first,
     /// so "Decided for you" survives a reconnect. The snapshot's copy of a record wins.
-    private func mergeDecided(_ resolved: [DecisionRecord]) {
+    func mergeDecided(_ resolved: [DecisionRecord]) {
         let ids = Set(resolved.map(\.id))
         let merged = (resolved + decided.filter { !ids.contains($0.id) }).enumerated()
             .sorted { a, b in
@@ -287,7 +308,7 @@ public final class AppModel {
         (status == .allowed && verdict == .allow) || (status == .denied && verdict == .deny)
     }
 
-    private static func conflictMessage(_ record: DecisionRecord) -> String {
+    static func conflictMessage(_ record: DecisionRecord) -> String {
         let headline = "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”"
         return record.status == .expired
             ? headline + " had already expired."
@@ -313,6 +334,7 @@ public final class AppModel {
 
     public func tick() {
         now = clock()
+        pruneQueue()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

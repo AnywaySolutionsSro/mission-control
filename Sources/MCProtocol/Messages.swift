@@ -113,6 +113,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case cancelLogin(agent: AgentKind)
     /// Updates the agent's CLI and restarts its idle sessions on the new version.
     case updateAgent(agent: AgentKind)
+    /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
+    /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
+    case ping(nonce: Int64)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -142,6 +145,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case loginCompleted(agent: AgentKind)
     case loginFailed(agent: AgentKind, reason: String)
     case agentUpdate(agent: AgentKind, phase: AgentUpdatePhase, message: String?)
+    /// The answer to `ClientMessage.ping`.
+    case pong(nonce: Int64)
 }
 
 // MARK: - HostEvent coding
@@ -154,7 +159,7 @@ extension HostEvent {
     }
 
     private enum Fields: String, CodingKey {
-        case sessions, pending, resolved, protocolVersion, id
+        case sessions, pending, resolved, protocolVersion, features, id
         case value = "_0"
     }
 
@@ -194,6 +199,7 @@ extension HostEvent {
             try fields.encode(pending, forKey: .pending)
             try fields.encode(resolved, forKey: .resolved)
             try fields.encode(version, forKey: .protocolVersion)
+            try fields.encode(HostFeature.current.map(\.rawValue).sorted(), forKey: .features)
         case .sessionUpdated(let session):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionUpdated)
             try fields.encode(session, forKey: .value)

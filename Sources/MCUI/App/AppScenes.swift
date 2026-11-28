@@ -11,6 +11,7 @@ public struct ShellView: View {
     public var body: some View {
         content
             .environment(\.terminalFont, shell.settings.terminalFont)
+            .environment(\.sshOptions, shell.sshOptions)
             .modifier(WindowOpenerRegistration(shell: shell))
     }
 

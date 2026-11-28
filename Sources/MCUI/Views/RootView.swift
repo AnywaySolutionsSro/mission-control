@@ -30,8 +30,9 @@ public struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        ConnectionBanner(state: model.connection, hostLabel: hostLabel)
+                        ConnectionBanner(state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince)
                         RecoveryBanner(model: model)
+                        QueuedActionsView(model: model)
                     }
                 }
         }

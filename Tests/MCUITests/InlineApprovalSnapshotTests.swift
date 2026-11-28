@@ -42,7 +42,7 @@ struct InlineApprovalSnapshotTests {
     @Test func replyingOffline() {
         let model = model([SessionApprovalFixtures.hostCut(31), SessionApprovalFixtures.pending[3]])
         model.beginReply()
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         assertAppearances(of: stack(model), size: CGSize(width: 760, height: 360), named: "inline-approval-replying-offline")
     }
 

@@ -27,8 +27,10 @@ extension AppModel {
     }
 
     /// Sends the verdict and removes the card at once. `decisionResolved` reconciles.
-    /// Refused while offline, and at most one verdict is ever sent per decision. Approve is
-    /// refused for a request the user cannot see in full (see `canApprove(id:)`).
+    /// While the link is coming back the verdict is queued instead (`AppModel+Offline`);
+    /// refused after a failed connection, and at most one verdict is ever sent per
+    /// decision. Approve is refused for a request the user cannot see in full (see
+    /// `canApprove(id:)`).
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         guard verdict == .deny || canApprove(id: id) else { return }
@@ -41,6 +43,10 @@ extension AppModel {
             replyDraft = ""
         }
         let text = trimmed.isEmpty ? nil : trimmed
+        guard !isQueueing else {
+            enqueueVerdict(record, verdict: verdict, message: text)
+            return
+        }
         removeOptimistically(record, verdict: verdict, message: text)
         onSend(.decide(id: id, verdict: verdict, message: text))
     }
@@ -159,8 +165,13 @@ extension AppModel {
     }
 
     public func sendText(sessionId: String, text: String) {
-        guard sessions.contains(where: { $0.id == sessionId }),
+        guard let session = sessions.first(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // While the link is coming back, the message waits (`AppModel+Offline`).
+        guard !isQueueing else {
+            enqueueText(session, text: text)
+            return
+        }
         onSend(.sendText(sessionId: sessionId, text: text))
     }
 

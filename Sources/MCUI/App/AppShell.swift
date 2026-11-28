@@ -40,6 +40,12 @@ public struct AppEnvironment {
     /// The LaunchAgent that relaunches the app after a crash; nil where it cannot exist
     /// (tests, `swift run`).
     public var relaunchAgent: RelaunchAgent?
+    /// A client's private directory for shared ssh connections; nil opens one per ssh.
+    public var sshControlDirectory: @MainActor () -> SSHControlDirectory?
+    /// A client's reconnect triggers (wake, network change, return to the app).
+    public var reconnectTriggers: @MainActor () -> AsyncStream<ReconnectTrigger>?
+    /// Where a client keeps the Studio's state for offline reading; nil keeps nothing.
+    public var offlineCache: OfflineCache?
 
     public init(
         store: RoleStore,
@@ -60,9 +66,15 @@ public struct AppEnvironment {
         applyAppearance: @escaping @MainActor (AppearanceChoice) -> Void = { _ in },
         fontFamilies: @escaping @MainActor () -> [String] = TerminalFont.installedFamilies,
         home: String = NSHomeDirectory(),
-        relaunchAgent: RelaunchAgent? = nil
+        relaunchAgent: RelaunchAgent? = nil,
+        sshControlDirectory: @escaping @MainActor () -> SSHControlDirectory? = { nil },
+        reconnectTriggers: @escaping @MainActor () -> AsyncStream<ReconnectTrigger>? = { nil },
+        offlineCache: OfflineCache? = nil
     ) {
         self.relaunchAgent = relaunchAgent
+        self.sshControlDirectory = sshControlDirectory
+        self.reconnectTriggers = reconnectTriggers
+        self.offlineCache = offlineCache
         self.applyAppearance = applyAppearance
         self.fontFamilies = fontFamilies
         self.home = home
@@ -105,8 +117,24 @@ public struct AppEnvironment {
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
             applyAppearance: { NSApplication.shared.appearance = $0.appearance },
-            relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier)
+            relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
+            sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
+            reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
+            offlineCache: .standard()
         )
+    }
+
+    /// The shared-connection directory, or nil (each ssh then connects on its own) when no
+    /// candidate is safe. Either way it is logged.
+    static func controlDirectory(candidates: [String], log: @MainActor (String) -> Void) -> SSHControlDirectory? {
+        do {
+            let directory = try SSHControlDirectory.prepare(candidates: candidates)
+            log("ssh: sharing connections through \(directory.path)")
+            return directory
+        } catch {
+            log("ssh: not sharing connections, no safe control directory (\(error))")
+            return nil
+        }
     }
 
     static func notificationCenter(
@@ -210,6 +238,10 @@ public final class AppShell {
     public private(set) var hostSettings: HostSettings?
     /// Keeping the Studio awake and recovering it, while this Mac runs the host.
     public private(set) var resilience: StudioResilience?
+    /// A client's shared ssh options (live terminals use them too); nil otherwise.
+    public private(set) var sshOptions: SSHOptions?
+    /// A client's shared ssh master, closed when quitting.
+    @ObservationIgnored private(set) var sshMaster: SSHMaster?
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -280,11 +312,15 @@ public final class AppShell {
     public func changeRole() {
         guard case .running = phase else { return }
         environment.store.reset()
+        // The cache belongs to the old role's Studio.
+        environment.offlineCache?.clear()
         let stopping = coordinator
         coordinator = nil
         notifications = nil
         hostSettings = nil
         resilience = nil
+        sshOptions = nil
+        sshMaster = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
@@ -300,6 +336,7 @@ public final class AppShell {
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
         coordinator?.stopHost()
+        sshMaster?.exitBlocking()
         Task { await shutdown() }
     }
 
@@ -332,12 +369,18 @@ public final class AppShell {
             isEnabled: { [settings] in settings!.showsNotifications }
         )
         let launcher = environment.launcher
+        let remote = RemoteParts(endpoint: endpoint, environment: environment)
+        sshOptions = remote?.options
+        sshMaster = remote?.master
+        let shared = remote?.options ?? .standalone
         let coordinator = AppCoordinator(
             role: role,
             model: model,
-            makeConnection: { _ in ConnectionFactory.connection(to: endpoint, launcher: launcher) },
+            makeConnection: { _ in ConnectionFactory.connection(to: endpoint, launcher: launcher, sshOptions: shared) },
             host: host,
-            notifications: router
+            notifications: router,
+            triggers: remote?.triggers,
+            cache: remote?.cache
         )
         self.coordinator = coordinator
         notifications = router

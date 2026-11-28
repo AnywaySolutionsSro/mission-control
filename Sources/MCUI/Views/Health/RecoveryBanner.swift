@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "Recover N sessions": shown at the top of the window while sessions wait to be resumed
 /// after the Studio or its host restarted. Each row resumes one conversation; the button
-/// resumes them all. Nothing is re-sent to the agents.
+/// resumes them all. Nothing is re-sent to the agents. A resume is never queued while
+/// offline, so the buttons need a live connection.
 struct RecoveryBanner: View {
     static let maxRows = 4
 
@@ -61,7 +62,7 @@ struct RecoveryBanner: View {
             }
             .buttonStyle(PillStyle(kind: .primary))
             .fixedSize()
-            .disabled(!model.canDecide)
+            .disabled(model.connection != .connected)
         }
     }
 
@@ -94,7 +95,7 @@ struct RecoveryRow: View {
             }
             .buttonStyle(PillStyle(kind: .outline))
             .fixedSize()
-            .disabled(!model.canDecide)
+            .disabled(model.connection != .connected)
         }
         .padding(.horizontal, Metrics.md)
         .padding(.vertical, Metrics.xs + 2)

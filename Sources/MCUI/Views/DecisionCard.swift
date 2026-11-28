@@ -85,9 +85,7 @@ struct DecisionCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
-            if !canDecide {
-                Chip(text: "offline · decisions paused", tone: .neutral, symbol: "wifi.slash")
-            }
+            OfflineDecisionChip(canDecide: canDecide, isQueueing: model.isQueueing)
             Spacer(minLength: Metrics.sm)
             Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))

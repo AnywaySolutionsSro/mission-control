@@ -95,7 +95,7 @@ struct SessionApprovalTests {
 
     @Test func keysAreRefusedOffline() {
         let model = makeModel()
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         #expect(!model.perform(.approve))
         #expect(!model.perform(.deny))
         #expect(sent.all.isEmpty)

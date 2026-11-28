@@ -25,6 +25,14 @@ enum ConnectionDescription {
 
     static let maxErrorLength = 60
 
+    /// `Offline — showing cached state from 12:40` (24-hour clock, in `timeZone`).
+    static func offlineLine(since date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let time = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
+        return "Offline — showing cached state from " + time
+    }
+
     static func describe(_ state: ConnectionState) -> (status: String, tone: Tone) {
         switch state {
         case .connecting:
@@ -39,13 +47,16 @@ enum ConnectionDescription {
     }
 }
 
-/// The host status at the bottom of the sidebar: `studio.local · connected`.
+/// The host status at the bottom of the sidebar: `studio.local · connected`, with the
+/// link's round-trip time and signal bars once a ping has been answered.
 struct ConnectionView: View {
     let state: ConnectionState
     let hostLabel: String
+    var latency: Duration?
 
     var body: some View {
         let description = ConnectionDescription.describe(state)
+        let quality = latency.map(LinkQuality.init(latency:))
         HStack(spacing: Metrics.sm + 2) {
             Circle()
                 .fill(description.tone.color)
@@ -54,12 +65,18 @@ struct ConnectionView: View {
                 Text(verbatim: hostLabel)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
-                Text(verbatim: description.status)
+                Text(verbatim: description.status + (quality.map { " · " + $0.label } ?? ""))
                     .font(Typography.small)
                     .foregroundStyle(Palette.textSecondary)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
+            if let quality {
+                Image(systemName: "cellularbars", variableValue: quality.strength)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(quality.tone.color)
+                    .help("Round trip to the host: " + quality.label)
+            }
         }
         .padding(Metrics.md)
         .background(description.tone.soft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
@@ -71,10 +88,13 @@ struct ConnectionView: View {
 }
 
 /// A calm banner over the content while the host is unreachable. Nothing is lost:
-/// decisions replay from the cursor when the link returns.
+/// decisions replay from the cursor when the link returns. While it shows a state that is
+/// no longer live (cached, or from before the drop), it says so, and from when.
 struct ConnectionBanner: View {
     let state: ConnectionState
     let hostLabel: String
+    var offlineSince: Date?
+    @Environment(\.timeZone) private var timeZone
 
     var body: some View {
         if state != .connected {
@@ -83,12 +103,21 @@ struct ConnectionBanner: View {
                 Circle()
                     .fill(description.tone.color)
                     .frame(width: 7, height: 7)
-                Text(verbatim: hostLabel + " · " + description.status)
-                    .font(Typography.bodyEmphasis)
-                    .foregroundStyle(Palette.textPrimary)
-                Text("Decisions sync when the link is back.")
-                    .font(Typography.secondary)
-                    .foregroundStyle(Palette.textSecondary)
+                if let offlineSince {
+                    Text(verbatim: ConnectionDescription.offlineLine(since: offlineSince, timeZone: timeZone))
+                        .font(Typography.bodyEmphasis)
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(verbatim: hostLabel + " · " + description.status)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                } else {
+                    Text(verbatim: hostLabel + " · " + description.status)
+                        .font(Typography.bodyEmphasis)
+                        .foregroundStyle(Palette.textPrimary)
+                    Text("Decisions sync when the link is back.")
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                }
             }
             .lineLimit(1)
             .padding(.horizontal, Metrics.lg)
