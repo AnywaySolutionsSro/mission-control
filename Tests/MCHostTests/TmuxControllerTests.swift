@@ -1,0 +1,231 @@
+import Foundation
+import Testing
+@testable import MCHost
+
+final class FakeProcessRunner: ProcessRunning, @unchecked Sendable {
+    struct Call: Equatable {
+        let executable: URL
+        let args: [String]
+        let stdin: Data?
+    }
+
+    private let lock = NSLock()
+    private var queue: [ProcessResult]
+    private var recorded: [Call] = []
+
+    init(results: [ProcessResult] = []) {
+        queue = results
+    }
+
+    var calls: [Call] {
+        lock.withLock { recorded }
+    }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        record(Call(executable: executable, args: args, stdin: stdin))
+    }
+
+    private func record(_ call: Call) -> ProcessResult {
+        lock.withLock {
+            recorded.append(call)
+            return queue.isEmpty ? ProcessResult(status: 0, stdout: Data(), stderr: Data()) : queue.removeFirst()
+        }
+    }
+
+    static func ok(_ stdout: String = "") -> ProcessResult {
+        ProcessResult(status: 0, stdout: Data(stdout.utf8), stderr: Data())
+    }
+
+    static func failure(_ status: Int32, _ stderr: String) -> ProcessResult {
+        ProcessResult(status: status, stdout: Data(), stderr: Data(stderr.utf8))
+    }
+}
+
+private let tmuxURL = URL(fileURLWithPath: "/opt/homebrew/bin/tmux")
+
+private func makeController(_ runner: FakeProcessRunner, server: String = "mission-control") -> TmuxController {
+    TmuxController(runner: runner, tmux: tmuxURL, server: server)
+}
+
+@Test func startBuildsExactArgv() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).start(
+        name: "proj-abc123",
+        cwd: URL(fileURLWithPath: "/work/my proj"),
+        env: ["MC_SESSION_ID": "abc123", "MC_HOOK_SOCKET": "/s/hook.sock"],
+        command: ["claude", "--settings", "/s/set tings.json"]
+    )
+    #expect(runner.calls == [FakeProcessRunner.Call(
+        executable: tmuxURL,
+        args: [
+            "-L", "mission-control", "new-session", "-d", "-s", "proj-abc123", "-c", "/work/my proj",
+            "-e", "MC_HOOK_SOCKET=/s/hook.sock", "-e", "MC_SESSION_ID=abc123",
+            "--", "claude", "--settings", "/s/set tings.json",
+        ],
+        stdin: nil
+    )])
+}
+
+@Test func startWithoutEnvAndCustomServer() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner, server: "other").start(
+        name: "a", cwd: URL(fileURLWithPath: "/w"), env: [:], command: ["cat"]
+    )
+    #expect(runner.calls.map(\.args) == [["-L", "other", "new-session", "-d", "-s", "a", "-c", "/w", "--", "cat"]])
+}
+
+@Test func startPassesHostileCommandWordsLiterally() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).start(
+        name: "a", cwd: URL(fileURLWithPath: "/w"), env: ["K": "v;$(x)"], command: ["-rf", "$(id)", ";"]
+    )
+    #expect(runner.calls[0].args.suffix(4) == ["--", "-rf", "$(id)", ";"])
+    #expect(runner.calls[0].args.contains("K=v;$(x)"))
+}
+
+@Test(arguments: ["", "-x", "a b", "a.b", "a:b", "a;b", "é", "a\nb"])
+func startRejectsBadNames(name: String) async {
+    let runner = FakeProcessRunner()
+    await #expect(throws: TmuxError.invalidSessionName(name)) {
+        try await makeController(runner).start(name: name, cwd: URL(fileURLWithPath: "/w"), env: [:], command: ["cat"])
+    }
+    #expect(runner.calls.isEmpty)
+}
+
+@Test(arguments: ["", "1A", "A-B", "A B", "A=B"])
+func startRejectsBadEnvKeys(key: String) async {
+    let runner = FakeProcessRunner()
+    await #expect(throws: TmuxError.invalidEnvironmentKey(key)) {
+        try await makeController(runner).start(name: "a", cwd: URL(fileURLWithPath: "/w"), env: [key: "v"], command: ["cat"])
+    }
+    #expect(runner.calls.isEmpty)
+}
+
+@Test func startRejectsEmptyCommand() async {
+    let runner = FakeProcessRunner()
+    await #expect(throws: TmuxError.emptyCommand) {
+        try await makeController(runner).start(name: "a", cwd: URL(fileURLWithPath: "/w"), env: [:], command: [])
+    }
+}
+
+@Test(arguments: [
+    "plain text",
+    "a;b",
+    "$(touch /tmp/pwned)",
+    "-rf",
+    "-l",
+    "`id` && echo \"q\" 'x' \\n",
+    "",
+])
+func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).sendText(name: "s1", text: text)
+    #expect(runner.calls.map(\.args) == [
+        ["-L", "mission-control", "send-keys", "-t", "=s1:", "-l", "--", text],
+        ["-L", "mission-control", "send-keys", "-t", "=s1:", "Enter"],
+    ])
+}
+
+@Test func sendTextStopsWhenTextCallFails() async {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(1, "can't find session")])
+    await #expect(throws: TmuxError.commandFailed(status: 1, stderr: "can't find session")) {
+        try await makeController(runner).sendText(name: "s1", text: "hi")
+    }
+    #expect(runner.calls.count == 1)
+}
+
+@Test func sendTextRejectsBadName() async {
+    let runner = FakeProcessRunner()
+    await #expect(throws: TmuxError.invalidSessionName("a b")) {
+        try await makeController(runner).sendText(name: "a b", text: "hi")
+    }
+    #expect(runner.calls.isEmpty)
+}
+
+@Test func interruptSendsEscape() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).interrupt(name: "s1")
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "send-keys", "-t", "=s1:", "Escape"]])
+}
+
+@Test func interruptRejectsBadName() async {
+    await #expect(throws: TmuxError.invalidSessionName("")) {
+        try await makeController(FakeProcessRunner()).interrupt(name: "")
+    }
+}
+
+@Test func killKillsSession() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).kill(name: "s1")
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "kill-session", "-t", "=s1"]])
+}
+
+@Test func killRejectsBadName() async {
+    await #expect(throws: TmuxError.invalidSessionName("x.y")) {
+        try await makeController(FakeProcessRunner()).kill(name: "x.y")
+    }
+}
+
+@Test func listParsesNames() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("a-1\nb-2\n")])
+    let names = try await makeController(runner).list()
+    #expect(names == ["a-1", "b-2"])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "list-sessions", "-F", "#{session_name}"]])
+}
+
+@Test(arguments: [
+    "no server running on /private/tmp/tmux-501/mission-control",
+    "error connecting to /private/tmp/tmux-501/mission-control (No such file or directory)",
+])
+func listWithoutServerIsEmpty(stderr: String) async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(1, stderr)])
+    #expect(try await makeController(runner).list().isEmpty)
+}
+
+@Test func listOtherFailureThrows() async {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
+    await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) {
+        try await makeController(runner).list()
+    }
+}
+
+@Test func listUndecodableOutputThrows() async {
+    let runner = FakeProcessRunner(results: [ProcessResult(status: 0, stdout: Data([0xFF, 0xFE]), stderr: Data())])
+    await #expect(throws: TmuxError.undecodableOutput) {
+        try await makeController(runner).list()
+    }
+}
+
+@Test func captureBuildsArgvAndReturnsText() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("hello\n")])
+    let text = try await makeController(runner).capture(name: "s1", lines: 50)
+    #expect(text == "hello\n")
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "capture-pane", "-t", "=s1:", "-p", "-S", "-50"]])
+}
+
+@Test(arguments: [(0, "-1"), (-3, "-1"), (1, "-1"), (10_000, "-10000"), (10_001, "-10000"), (Int.max, "-10000")])
+func captureClampsLineCount(lines: Int, expected: String) async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("x")])
+    _ = try await makeController(runner).capture(name: "s1", lines: lines)
+    #expect(runner.calls[0].args.suffix(2) == ["-S", expected])
+}
+
+@Test func captureRejectsBadName() async {
+    await #expect(throws: TmuxError.invalidSessionName("-a")) {
+        try await makeController(FakeProcessRunner()).capture(name: "-a", lines: 5)
+    }
+}
+
+@Test func captureUndecodableOutputThrows() async {
+    let runner = FakeProcessRunner(results: [ProcessResult(status: 0, stdout: Data([0xFF]), stderr: Data())])
+    await #expect(throws: TmuxError.undecodableOutput) {
+        try await makeController(runner).capture(name: "s1", lines: 5)
+    }
+}
+
+@Test func captureFailureThrows() async {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(1, "no such session")])
+    await #expect(throws: TmuxError.commandFailed(status: 1, stderr: "no such session")) {
+        try await makeController(runner).capture(name: "s1", lines: 5)
+    }
+}

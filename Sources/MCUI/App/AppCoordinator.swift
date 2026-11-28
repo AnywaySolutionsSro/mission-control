@@ -1,0 +1,136 @@
+import Foundation
+import MCClient
+import MCProtocol
+
+/// Where the window's connection goes: the local control socket (roles `host` and `both`)
+/// or the Studio's, through `ssh … nc -U` (role `client`). Same protocol either way.
+public enum Endpoint: Equatable, Sendable {
+    case local(path: String)
+    case ssh(ClientConfig)
+}
+
+public enum ConnectionFactory {
+    /// Nil for a client that has no Studio configured yet.
+    public static func endpoint(role: AppRole, client: ClientConfig?, localSocket: String) -> Endpoint? {
+        guard role == .client else { return .local(path: localSocket) }
+        return client.map(Endpoint.ssh)
+    }
+
+    /// A connection that (re)opens a channel to `endpoint` with backoff.
+    public static func connection(
+        to endpoint: Endpoint,
+        launcher: any ProcessLauncher = SSHChannel.defaultLauncher
+    ) -> HostConnection {
+        HostConnection(makeChannel: {
+            switch endpoint {
+            case .local(let path):
+                try LocalSocketChannel(path: path)
+            case .ssh(let config):
+                try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher)
+            }
+        })
+    }
+}
+
+/// Runs the app for one role: starts the in-process host when there is one, then pipes
+/// the connection's messages and states into the model (and new decisions into
+/// notifications), and the model's outgoing messages into the connection, in order.
+@MainActor
+public final class AppCoordinator {
+    static let notConnectedMessage = "Not connected to the host — couldn’t send."
+
+    public let role: AppRole
+    private let model: AppModel
+    private let makeConnection: @MainActor (AppRole) -> HostConnection
+    private let host: HostRuntime?
+    private let notifications: NotificationRouter
+    private let outbox: AsyncStream<ClientMessage>
+    private let outboxSink: AsyncStream<ClientMessage>.Continuation
+    private var connection: HostConnection?
+    private var started = false
+    private var stopped = false
+
+    public init(
+        role: AppRole,
+        model: AppModel,
+        makeConnection: @escaping @MainActor (AppRole) -> HostConnection,
+        host: HostRuntime?,
+        notifications: NotificationRouter
+    ) {
+        self.role = role
+        self.model = model
+        self.makeConnection = makeConnection
+        self.host = host
+        self.notifications = notifications
+        (outbox, outboxSink) = AsyncStream.makeStream()
+    }
+
+    /// Runs until `stop()`. A host that cannot start is shown as a failed connection and
+    /// nothing connects. Calling it again, or after `stop()`, does nothing.
+    public func start() async {
+        guard !started else { return }
+        started = true
+        if let host {
+            do {
+                try await host.start()
+            } catch {
+                model.apply(.failed(error.message))
+                return
+            }
+        }
+        // stop() may have run while the host was starting.
+        guard !stopped else {
+            host?.stop()
+            return
+        }
+        let connection = makeConnection(role)
+        self.connection = connection
+        let sink = outboxSink
+        model.onSend = { sink.yield($0) }
+        await connection.start()
+        await withDiscardingTaskGroup { group in
+            group.addTask { await self.notifications.activate() }
+            group.addTask { await self.pumpStates(connection) }
+            group.addTask { await self.pumpMessages(connection) }
+            group.addTask { await self.pumpOutbox(connection) }
+        }
+    }
+
+    /// Stops the host at once (its sockets are removed) and keeps `start()` from starting
+    /// it later. For quitting, where `stop()` could not finish.
+    public func stopHost() {
+        stopped = true
+        host?.stop()
+    }
+
+    /// Ends the connection and the host; `start()` then returns.
+    public func stop() async {
+        stopped = true
+        outboxSink.finish()
+        await connection?.stop()
+        host?.stop()
+    }
+
+    private func pumpStates(_ connection: HostConnection) async {
+        for await state in connection.states {
+            model.apply(state)
+        }
+    }
+
+    private func pumpMessages(_ connection: HostConnection) async {
+        for await message in connection.messages {
+            model.apply(message)
+            await notifications.handle(message)
+        }
+    }
+
+    private func pumpOutbox(_ connection: HostConnection) async {
+        for await message in outbox {
+            do {
+                try await connection.send(message)
+            } catch {
+                model.showToast(.error, Self.notConnectedMessage)
+            }
+        }
+    }
+}

@@ -1,0 +1,145 @@
+# Tags a merge into main by the name of the merged branch, then starts the release.
+#   features/*        MINOR + 1, PATCH = 00   (v1.01.00 -> v1.02.00)
+#   hotfix/*, bug/*   PATCH + 1               (v1.01.00 -> v1.01.01)
+#   major/*           MAJOR + 1, MINOR = PATCH = 00
+#   anything else     no tag, no release
+# The base is the highest existing vMAJOR.MINOR.PATCH tag; with none, the first release is
+# v1.00.00. The logic lives in scripts/release.sh (next-version) and is tested by
+# scripts/release-selftest.sh.
+#
+# Security:
+# - Triggered by `push` to main, so only main's reviewed copy of this file ever runs. (A
+#   pull_request event would run the PR head's copy, which the PR author controls.)
+# - The merged PR and its branch name are looked up through the API from the pushed commit;
+#   only a merged PR from a branch of this repository counts, so fork branch names never
+#   drive a release. The branch name is untrusted: it reaches the shell only through an
+#   environment variable, and release.sh maps any unusual name to "no release".
+# - No secrets. The token can create the tag (contents: write) and dispatch release.yml
+#   on main (actions: write), nothing else; checkout keeps no credentials.
+# - A tag created with GITHUB_TOKEN triggers no workflow, and release.yml only runs by
+#   workflow_dispatch on main anyway: it is dispatched with the tag as input.
+# - Runs are not serialised: concurrent merges create tags optimistically and retry on a
+#   collision, so no run is ever dropped. A re-run reuses a release tag already on the commit.
+name: Version and release
+
+on:
+  push:
+    branches: [main]
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+jobs:
+  version:
+    name: tag the merge and start the release
+    if: github.repository == 'AnywaySolutionsSro/mission-control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Find the merged pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The commit-to-PR index can lag right after a merge: retry an empty answer with backoff.
+          count=0
+          for attempt in 1 2 3 4 5; do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+            # The PR whose merge produced exactly this commit, from a branch of this repository.
+            jq --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+              '[.[] | select(.merged_at != null and .base.ref == "main"
+                             and .merge_commit_sha == $sha
+                             and .head.repo.full_name == $repo)]' \
+              "$RUNNER_TEMP/pulls.json" > "$RUNNER_TEMP/merged.json"
+            count="$(jq 'length' "$RUNNER_TEMP/merged.json")"
+            [[ "$count" == 0 && "$attempt" -lt 5 ]] || break
+            sleep $((attempt * 5))
+          done
+          if [[ "$count" != 1 ]]; then
+            echo "::warning::No release: $GITHUB_SHA is not the merge of exactly one same-repository PR ($count found). If it should release, re-run this job or tag by hand."
+            echo "branch=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Branch names can't hold newlines (git ref rules), so one line is safe for GITHUB_OUTPUT.
+          branch="$(jq -r '.[0].head.ref' "$RUNNER_TEMP/merged.json")"
+          [[ "$branch" != *$'\n'* ]] || { echo "::error::unexpected branch name"; exit 1; }
+          echo "number=$(jq -r '.[0].number' "$RUNNER_TEMP/merged.json")" >> "$GITHUB_OUTPUT"
+          printf 'branch=%s\n' "$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Create the release tag
+        id: tag
+        if: steps.pr.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::bad PR number"; exit 1; }
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet --force --tags origin
+            # A re-run: this commit already carries a release tag, reuse it.
+            existing="$(git tag --points-at "$GITHUB_SHA" --list 'v*' | scripts/release.sh latest-tag)"
+            if [[ -n "$existing" ]]; then
+              echo "Reusing $existing, already on $GITHUB_SHA"
+              echo "tag=$existing" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            latest="$(git tag --list 'v*' | scripts/release.sh latest-tag)"
+            tag="$(scripts/release.sh next-version "$latest" "$BRANCH")"
+            if [[ -z "$tag" ]]; then
+              echo "No release: the merged branch is not features/*, hotfix/*, bug/* or major/*."
+              exit 0
+            fi
+            # Never release a commit that lacks the latest release (for example a merge that
+            # landed before it): its changes ship with the next release instead.
+            if [[ "$(scripts/release.sh descends-from "$latest" "$GITHUB_SHA")" != yes ]]; then
+              echo "::notice::No release: $GITHUB_SHA does not contain the latest release $latest; its changes ship in a later release."
+              exit 0
+            fi
+            echo "Attempt $attempt: latest ${latest:-none}, next $tag"
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$tag" -f object="$GITHUB_SHA" -f type=commit \
+              -f message="Mission Control ${tag#v} (PR #$PR_NUMBER)" --jq .sha)"
+            if gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$tag_sha" >/dev/null; then
+              echo "Tagged $GITHUB_SHA as $tag"
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # Another merge took this version first: refetch the tags and compute again.
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "$tag was taken concurrently, retrying"
+              sleep $((attempt * 3))
+              continue
+            fi
+            echo "::error::could not create tag $tag"
+            exit 1
+          done
+          echo "::error::gave up after 5 attempts"
+          exit 1
+
+      - name: Start the release (release.yml on main)
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+          echo "Release dispatched for $TAG. Check the summary of 'resolve the tag', then approve the 'release' deployment." \
+            | tee -a "$GITHUB_STEP_SUMMARY"

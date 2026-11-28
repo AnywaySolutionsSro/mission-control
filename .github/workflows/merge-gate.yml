@@ -1,0 +1,87 @@
+# The expensive merge gate: the 100% coverage gate (scripts/check.sh), the ad hoc app
+# bundle (scripts/build-app.sh) and the end-to-end test (scripts/e2e.sh). It runs when a
+# maintainer adds the `merge-gate` label to a pull request, and again on every new push
+# while the label is present. Make the `merge-gate` job a required status check on main
+# (docs/RELEASING.md).
+#
+# A skipped job counts as passing for a required check, so the required job is never
+# skipped: `merge-gate` always runs and fails unless the full `gate` job ran and passed.
+#
+# Security: `pull_request` (never pull_request_target), read-only token, no secrets,
+# GitHub-hosted runners, no caches (the gate always builds from scratch).
+name: Merge gate
+
+on:
+  pull_request:
+    # unlabeled: removing the label turns the check red again instead of leaving an
+    # earlier pass in place.
+    types: [labeled, unlabeled, synchronize, reopened]
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: full check (check.sh, build-app.sh, e2e.sh)
+    if: contains(github.event.pull_request.labels.*.name, 'merge-gate')
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        uses: ./.github/actions/xcode
+
+      - name: Install e2e tools
+        run: |
+          command -v tmux >/dev/null || brew install tmux
+          tmux -V
+          jq --version
+          command -v nc
+
+      - name: scripts/check.sh (100% coverage gate)
+        run: scripts/check.sh
+
+      - name: scripts/build-app.sh (ad hoc)
+        env:
+          MC_SIGN_IDENTITY: "-"
+          # check.sh ran in the step above, on this same checkout.
+          MC_SKIP_CHECK: "1"
+        run: scripts/build-app.sh
+
+      - name: scripts/e2e.sh
+        run: scripts/e2e.sh
+
+  merge-gate:
+    name: merge-gate
+    needs: gate
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a passing full check
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+        run: |
+          case "$GATE_RESULT" in
+          success) echo "merge-gate: full check passed" ;;
+          skipped)
+            echo "::error::Add the 'merge-gate' label to run the full check (check.sh, build-app.sh, e2e.sh)."
+            exit 1
+            ;;
+          *)
+            echo "::error::The full check finished with '$GATE_RESULT'."
+            exit 1
+            ;;
+          esac

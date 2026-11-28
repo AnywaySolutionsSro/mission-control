@@ -1,0 +1,11 @@
+# The maintainer who must approve changes to CI, release workflows and scripts. Together
+# with the ruleset's "Require review from Code Owners" (docs/RELEASING.md), no change to
+# these paths can be merged without their review: the required checks and the release
+# pipeline are defined here, so a PR could otherwise weaken its own gate. To hand this to
+# a team later, see "Code owners" in docs/RELEASING.md.
+/.github/       @JakubZak1988
+/scripts/       @JakubZak1988
+/Package.swift  @JakubZak1988
+/Package.resolved @JakubZak1988
+/Resources/     @JakubZak1988
+/SECURITY.md    @JakubZak1988

@@ -1,0 +1,103 @@
+# Cheap checks on every push and pull request: lint the scripts and workflows, then a
+# debug build and the tests without coverage. The full 100% coverage gate, the app bundle
+# and the end-to-end test run in merge-gate.yml when a maintainer labels a PR.
+#
+# Security: read-only token, no secrets, `pull_request` (never pull_request_target),
+# GitHub-hosted runners only, third-party actions pinned by commit SHA.
+name: CI
+
+# Not on main: a merge lands exactly what the PR's checks tested, because the main
+# ruleset requires the branch to be up to date and nobody can bypass the checks.
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck scripts/*.sh
+
+      - name: Release version logic self-test
+        run: scripts/release-selftest.sh
+
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/actionlint"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          "$RUNNER_TEMP/actionlint/actionlint" -color
+
+  build-and-test:
+    name: build-and-test
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        uses: ./.github/actions/xcode
+
+      # Pull-request caches are scoped to the PR and can never be restored by main or by
+      # a release (the release and merge-gate workflows build from scratch).
+      - name: Cache .build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          # Keyed on the dependency set only: the cache mostly saves resolving and building
+          # the pinned packages, and one entry per dependency set keeps the cache small.
+          key: spm-ci-${{ runner.os }}-${{ runner.arch }}-xcode-27.2-${{ hashFiles('Package.resolved', 'Package.swift') }}
+
+      - name: swift build
+        run: swift build
+
+      # The runner renders text and blur slightly differently from the Mac the reference
+      # images were recorded on, so snapshots are rendered here but compared only on that
+      # macOS version (Tests/MCUITests/__Snapshots__/RECORDED_ON). The renders are
+      # uploaded so a reviewer can look at them.
+      - name: swift test (no coverage)
+        env:
+          MC_SNAPSHOT_OUT: ${{ runner.temp }}/snapshots
+        run: swift test --parallel
+
+      - name: Upload rendered snapshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: ${{ runner.temp }}/snapshots
+          if-no-files-found: ignore
+          retention-days: 14

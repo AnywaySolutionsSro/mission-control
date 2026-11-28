@@ -34,7 +34,7 @@ It must be a general tool that friends can install and run for their own project
 
 ## 3. Non-goals
 
-- No cloud service, relay, or account system.
+- No cloud service, relay, or account system. (GitHub Releases is used only to distribute signed updates.)
 - No phone app. The phone only receives push notifications (and later, perhaps, ntfy action buttons).
 - No team/multi-user collaboration on one machine: one person per host.
 - Not a replacement for the terminal; the user can always attach to any session.
@@ -163,7 +163,8 @@ SQLite on the host. Main entities: `projects`, `sessions`, `events` (with sequen
    - context: original task, relevant recent conversation, diff or proposed command, test state
    - options plus a recommendation and reasoning
    - actions: approve / deny / reply in free text / ask supervisor / second opinion / open live view
-3. **Sessions board:** sessions grouped by project with status, last activity, current task. Start a new session. Click into a **live view** with a send-text box and interrupt.
+3. **Agent provider always visible (user requirement):** every session listed in the left sidebar (grouped under its project) shows a provider indicator — Claude or Codex — next to its name; the same badge appears on session tiles, cards and the live view header.
+4. **Sessions board:** sessions grouped by project with status, last activity, current task. Start a new session. Click into a **live view** with a send-text box and interrupt.
 4. **Decided for you:** feed of auto-decisions with reasoning, "should have asked me", and undo where possible.
 5. **Supervisor chat.**
 6. **Projects:** list, policy notes, defaults.
@@ -223,6 +224,31 @@ UI delivery: one fully native Swift app with host and client roles (user's choic
 - Spike: confirm hook timeout behaviour.
 
 **Step 2 — Supervisor:** triage calls on API key, decision cards with context + recommendation, "Decided for you" feed.
+
+**Step 1 (added) — Distribution and self-update (user requirement):**
+- **Public repository:** `AnywaySolutionsSro/mission-control`. The user installs once on each Mac from a GitHub Release; everything after that arrives by update.
+- **Update mechanism:** Sparkle 2.
+  - The app checks the appcast daily and asks "Update available — Install & restart". There is also a manual "Check for Updates…" menu item.
+  - Updates must carry a valid EdDSA signature from the user's Sparkle key; the public key is embedded in Info.plist (SUPublicEDKey + SUVerifyUpdateBeforeExtraction + SURequireSignedFeed). Sparkle also checks that the update's code signature is valid, but not that it comes from the same Developer ID team, so the EdDSA private key is the trust anchor. It lives only in the protected `release` environment and the maintainer's Keychain. The feed URL is pinned in code and cannot be overridden by user defaults.
+- **Signing:** Developer ID Application certificate, hardened runtime, notarised and stapled. Signing secrets live only in GitHub Actions secrets and the user's Keychain, never in the repository.
+- **CI:**
+  - **Every push:** cheap checks only: build, shellcheck, actionlint, and fast tests without coverage.
+  - **Merge gate:** adding the `merge-gate` label to a pull request runs the full 100% coverage check, the bundle build and the end-to-end test. It is a required status check for `main`.
+  - **Release (tag `v*`):** check, build, sign, notarise, staple, zip, Sparkle-sign, generate the appcast, then publish the GitHub Release and the appcast.
+  - **Runners:** GitHub-hosted macOS runners only. A self-hosted runner on the Studio must never run workflows triggered from forks or pull requests.
+- **Versioning (user requirement):**
+  - Tags have the form `vMAJOR.MINOR.PATCH` with two-digit MINOR and PATCH, e.g. `v1.00.00`.
+  - A feature release bumps MINOR (`v1.01.00`); a hotfix bumps PATCH (`v1.00.01`).
+  - CFBundleShortVersionString is `1.00.00`. CFBundleVersion, which Sparkle uses for ordering, is MAJOR*10000 + MINOR*100 + PATCH.
+- **Automatic version bumps (user requirement):** merging a pull request into `main` bumps the version according to the merged branch's name. `features/*` bumps MINOR and `hotfix/*` or `bug/*` bumps PATCH (both user-specified). `major/*` bumps MAJOR (Claude's call). Any other branch makes no release. The workflow tags the merge commit and runs the release.
+- **Host restarts during update:** pending decisions persist in the store, and in-flight hooks reconnect with the same requestId. The update prompt shows how many decisions are pending.
+
+**Step 1.1 — Session artifacts (user requirement; first iteration after the POC install):**
+- Detect files an agent produces: a PostToolUse hook on Write/Edit/MultiEdit/NotebookEdit records written paths; at each Stop, scan the session's project for new or changed files of artifact types (html, pdf, png, jpg, gif, svg, md, csv by default; configurable).
+- UI: an Artifacts tab per session, an artifact count on the session in the sidebar, and the newest artifact linked from the stop/decision card.
+- Preview: PDF via PDFKit and images natively. HTML in a sandboxed WKWebView with no network access, JavaScript off by default, and a per-file "enable scripts" toggle; Markdown rendered as plain text or safe Markdown with no remote content.
+- Download / "Open in default app" on both machines: the file streams over the existing control connection in chunks, capped at 50 MB by default.
+- Security: only paths inside the session's project root (resolved, symlinks checked) can be listed or fetched, and the host re-validates every request; files are never executed; all names are sanitised for display.
 
 **Later, driven by real use:** port forwarding of Studio dev servers to the laptop's localhost (auto-detect listening ports per session, one-click forward over the existing SSH connection, same port number when possible, laptop-only binding; never bind dev servers to 0.0.0.0), supervisor chat, second opinions, turn-end diff review + push/merge gate, per-project policies and learning from corrections, worktrees + snapshots + undo, Codex, adoption of existing tmux sessions, self-hosted ntfy, friend onboarding and signed builds.
 

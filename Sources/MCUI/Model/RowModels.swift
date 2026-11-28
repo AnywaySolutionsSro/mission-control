@@ -1,0 +1,164 @@
+import Foundation
+import MCProtocol
+
+/// A pending decision, sanitized once when it arrives so views only format.
+public struct DecisionCardModel: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let sessionId: String
+    public let headline: String
+    /// "Bash · why it needs you".
+    public let summary: String
+    public let toolLabel: String
+    /// The command or path, every hidden scalar shown as a visible token.
+    public let detail: RevealedText
+    /// The same, cut short for the menu bar.
+    public let inlineDetail: RevealedText
+    /// Every line of the detail, hidden scalars as tokens, for the opened well.
+    public let fullDetail: RevealedText
+    /// The card's well cannot show the whole request (cut or hidden characters): it must be
+    /// opened before Approve is offered.
+    public let needsFullView: Bool
+    /// The host cut the detail: the whole request cannot be seen here, so it is never approved.
+    public let hostTruncated: Bool
+    /// True for shell commands, which get a `$` prompt in the well.
+    public let showsPrompt: Bool
+    public let projectName: String
+    public let sessionName: String
+    public let createdAt: Date
+    let searchKey: String
+
+    /// One-click approval outside the inbox is only offered when the whole command
+    /// fits in the menu bar and nothing in it was hidden.
+    public var canApproveInline: Bool {
+        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated && !fullDetail.truncated
+    }
+}
+
+/// The sanitized, session-independent part of a card, cached per record.
+struct SanitizedDecision: Equatable {
+    let record: DecisionRecord
+    let headline: String
+    let summary: String
+    let toolLabel: String
+    let detail: RevealedText
+    let inlineDetail: RevealedText
+    let fullDetail: RevealedText
+
+    init(_ record: DecisionRecord) {
+        self.record = record
+        let tool = CardText.plain(record.toolName, maxLength: AppModel.Limits.tool)
+        headline = CardText.plain(record.headline, maxLength: AppModel.Limits.headline)
+        let why = record.ruleReason.map { "Why: " + CardText.plain($0, maxLength: AppModel.Limits.summary) }
+        let reason = record.reason.map { CardText.plain($0, maxLength: AppModel.Limits.summary) }
+        summary = ([tool] + [why, reason].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
+        toolLabel = tool.uppercased()
+        detail = CardText.reveal(record.detail, maxLength: AppModel.Limits.detail)
+        inlineDetail = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
+        fullDetail = CardText.revealLines(record.detail, maxLength: AppModel.Limits.fullDetail)
+    }
+
+    /// Approve needs the opened well when the card's own well hides anything.
+    var needsFullView: Bool {
+        detail.truncated || detail.hadHiddenCharacters
+    }
+
+    /// Never approvable here: the host cut the detail, or even the full view is cut.
+    var unapprovable: Bool {
+        record.detailTruncated || fullDetail.truncated
+    }
+}
+
+public struct SessionRowModel: Identifiable, Equatable, Sendable {
+    public let id: String
+    /// Sanitized, for display only.
+    public let name: String
+    /// Exactly as the host sent it: what the live view validates and attaches to,
+    /// so a name that sanitizing would change is refused rather than rewritten.
+    public let rawName: String
+    public let projectName: String
+    public let projectPath: String
+    public let task: String
+    public let status: SessionStatus
+    public let lastActivity: Date
+    public let agent: AgentKind
+
+    init(_ session: SessionInfo) {
+        id = session.id
+        name = CardText.plain(session.name, maxLength: AppModel.Limits.name)
+        rawName = session.name
+        projectName = CardText.projectName(session.projectPath)
+        projectPath = session.projectPath
+        task = session.task.map { CardText.plain($0, maxLength: AppModel.Limits.task) } ?? ""
+        status = session.status
+        lastActivity = session.lastActivity
+        agent = session.agent
+    }
+
+    /// The name without its project's prefix (`atelier-7f3a` → `7f3a`), for lists that
+    /// already sit under the project. Display only.
+    public var shortName: String {
+        let prefix = projectName + "-"
+        guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
+        return String(name.dropFirst(prefix.count))
+    }
+}
+
+/// Sessions of one project, for the board.
+public struct SessionGroup: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let sessions: [SessionRowModel]
+}
+
+/// One entry of the "Decided for you" feed.
+public struct DecidedRowModel: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let headline: String
+    public let summary: String
+    public let status: DecisionStatus
+    public let decidedBy: String
+    public let decidedAt: Date
+
+    init(_ record: DecisionRecord) {
+        let sanitized = SanitizedDecision(record)
+        id = record.id
+        headline = sanitized.headline
+        summary = sanitized.summary
+        status = record.status
+        decidedBy = Self.label(record.decidedBy)
+        decidedAt = record.decidedAt ?? record.createdAt
+    }
+
+    private static func label(_ decidedBy: DecidedBy?) -> String {
+        switch decidedBy {
+        case .rule(let name): "rule · " + CardText.plain(name, maxLength: AppModel.Limits.name)
+        case .user: "you"
+        case nil: "host"
+        }
+    }
+}
+
+public struct SidebarProject: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let isWaiting: Bool
+    /// Its sessions, in the board's order (waiting first), regardless of the search.
+    public let sessions: [SessionRowModel]
+}
+
+/// A project in the New session panel, sanitized for display. `id` is the raw path sent to the host.
+public struct ProjectChoiceModel: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let path: String
+}
+
+public struct Toast: Identifiable, Equatable, Sendable {
+    public enum Kind: Sendable {
+        case conflict, error
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let message: String
+}

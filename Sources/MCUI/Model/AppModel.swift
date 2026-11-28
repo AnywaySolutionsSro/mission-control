@@ -1,0 +1,261 @@
+import Foundation
+import MCProtocol
+import Observation
+
+/// A text field that, while focused, takes the keyboard away from the decision keys.
+public enum TextInput: Hashable, Sendable {
+    case search, reply, sessionDraft, newSessionPrompt
+}
+
+/// The client's state. Every derived list is computed here when data changes,
+/// never in a view's `body` (see `AppModel+Derivation`).
+@MainActor
+@Observable
+public final class AppModel {
+    /// Display limits, in Characters, for sanitized text.
+    public enum Limits {
+        public static let headline = 120
+        public static let summary = 160
+        public static let detail = 480
+        /// The opened well: room for a 16 KiB detail even when every byte becomes a token.
+        public static let fullDetail = 131_072
+        /// The menu bar's one-line command: longer ones must be opened, not approved inline.
+        public static let inlineDetail = 56
+        public static let tool = 24
+        public static let name = 64
+        public static let path = 160
+        public static let task = 120
+        public static let toast = 160
+    }
+
+    public static let decidedLimit = 200
+    /// After a card the user had selected is removed by someone else, decision keys
+    /// pause this long so a keypress meant for it cannot land on its neighbour.
+    public static let settleDuration: TimeInterval = 0.6
+
+    // MARK: Source of truth
+
+    /// Waiting sessions first (longest blocked first), then the most recently active.
+    public internal(set) var sessions: [SessionInfo] = []
+    /// Pending decisions, oldest first, without those whose verdict is in flight.
+    public internal(set) var pending: [DecisionRecord] = []
+    /// Resolved decisions, newest first, capped at `decidedLimit`.
+    public internal(set) var decided: [DecisionRecord] = []
+    public private(set) var connection: ConnectionState = .connecting
+    public internal(set) var projects: [ProjectInfo] = []
+    public var selection = InboxSelection()
+    public private(set) var toast: Toast?
+    public private(set) var now: Date
+
+    // MARK: Drafts and modes
+
+    public var query = "" {
+        didSet { rebuildFiltered() }
+    }
+    public internal(set) var searchFocusToken = 0
+    /// Bumped when Escape should hand focus from a text field back to the window.
+    public internal(set) var blurToken = 0
+    public internal(set) var isReplying = false
+    public var replyDraft = ""
+    public var sessionDraft = ""
+    public internal(set) var isComposingSession = false
+    public var newSessionProjectPath: String?
+    public var newSessionPrompt = ""
+    public internal(set) var editingFields: Set<TextInput> = []
+    /// Cards whose full detail the user opened (only those may need it to be approved).
+    public internal(set) var openedDetails: Set<UUID> = []
+
+    // MARK: Derived
+
+    public internal(set) var cards: [DecisionCardModel] = []
+    /// Every pending card, ignoring the search query (the menu bar shows these).
+    public internal(set) var pendingCards: [DecisionCardModel] = []
+    /// Changes whenever the visible cards' ids change; drives the card animation.
+    public internal(set) var cardsVersion = 0
+    public internal(set) var sessionRows: [SessionRowModel] = []
+    public internal(set) var sessionGroups: [SessionGroup] = []
+    public internal(set) var decidedRows: [DecidedRowModel] = []
+    public internal(set) var sidebarProjects: [SidebarProject] = []
+    public internal(set) var projectChoices: [ProjectChoiceModel] = []
+
+    public var waitingCount: Int { pending.count }
+    public var oldestPendingDate: Date? { pending.first?.createdAt }
+    public var isEditingText: Bool { !editingFields.isEmpty }
+    /// Verdicts can only be sent while the host is reachable.
+    public var canDecide: Bool { connection == .connected }
+
+    /// True briefly after the selected card was removed by someone else.
+    public var isSettling: Bool {
+        settleUntil.map { clock() < $0 } ?? false
+    }
+
+    /// The selected card, or the first card when the selection is stale.
+    public var selectedCard: DecisionCardModel? {
+        cards.first { $0.id == selection.decisionId } ?? cards.first
+    }
+
+    public var selectedSession: SessionRowModel? {
+        sessionRows.first { $0.id == selection.sessionId }
+    }
+
+    // MARK: Plumbing
+
+    public var onSend: (ClientMessage) -> Void = { _ in }
+    @ObservationIgnored let clock: @Sendable () -> Date
+    @ObservationIgnored var settleUntil: Date?
+    @ObservationIgnored var sanitized: [UUID: SanitizedDecision] = [:]
+    @ObservationIgnored var decidedRowCache: [UUID: (record: DecisionRecord, row: DecidedRowModel)] = [:]
+    @ObservationIgnored var allSessionRows: [SessionRowModel] = []
+    /// Verdicts sent and not yet confirmed by `decisionResolved`. They survive
+    /// snapshots, so a reconnect never resurrects a card or sends a different verdict.
+    @ObservationIgnored var inFlight: [UUID: InFlightVerdict] = [:]
+
+    public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
+        self.clock = clock
+    }
+
+    // MARK: Inputs
+
+    public func apply(_ message: ServerMessage) {
+        switch message {
+        case .event(_, let event):
+            apply(event)
+        case .projects(let list):
+            projects = list.sorted { $0.name < $1.name }
+            rebuildProjects()
+        case .error(let text):
+            showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+        }
+    }
+
+    public func apply(_ event: HostEvent) {
+        switch event {
+        case .snapshot(let newSessions, let newPending, let resolved, _):
+            sessions = newSessions
+            mergeDecided(resolved)
+            inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
+            retryLostVerdicts(newPending)
+            pending = newPending.filter { inFlight[$0.id] == nil }
+        case .sessionUpdated(let session):
+            sessions.removeAll { $0.id == session.id }
+            sessions.append(session)
+        case .sessionRemoved(let id):
+            sessions.removeAll { $0.id == id }
+        case .decisionCreated(let record):
+            pending.removeAll { $0.id == record.id }
+            if inFlight[record.id] == nil {
+                pending.append(record)
+            }
+        case .decisionResolved(let record):
+            resolve(record)
+        case .unknown:
+            return
+        }
+        rebuild(userInitiated: false)
+    }
+
+    public func apply(_ state: ConnectionState) {
+        connection = state
+    }
+
+    /// Hides a card the user just decided until the host confirms the verdict.
+    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?) {
+        inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
+        pending.removeAll { $0.id == record.id }
+        rebuild(userInitiated: true)
+    }
+
+    private func resolve(_ record: DecisionRecord) {
+        pending.removeAll { $0.id == record.id }
+        let sent = inFlight.removeValue(forKey: record.id)
+        guard record.status != .pending else {
+            pending.append(record)
+            return
+        }
+        decided.removeAll { $0.id == record.id }
+        decided.insert(record, at: 0)
+        decided = Array(decided.prefix(Self.decidedLimit))
+        if let sent, !Self.matches(record.status, sent.verdict) {
+            showToast(.conflict, Self.conflictMessage(record))
+        }
+    }
+
+    /// The snapshot's latest resolved decisions plus those already seen, newest first,
+    /// so "Decided for you" survives a reconnect. The snapshot's copy of a record wins.
+    private func mergeDecided(_ resolved: [DecisionRecord]) {
+        let ids = Set(resolved.map(\.id))
+        let merged = (resolved + decided.filter { !ids.contains($0.id) }).enumerated()
+            .sorted { a, b in
+                let (dateA, dateB) = (a.element.decidedAt ?? a.element.createdAt, b.element.decidedAt ?? b.element.createdAt)
+                return dateA != dateB ? dateA > dateB : a.offset < b.offset
+            }
+        decided = Array(merged.map(\.element).prefix(Self.decidedLimit))
+    }
+
+    /// A snapshot that still lists a decision whose verdict is in flight means the verdict
+    /// may have been lost with the old connection. It is re-sent once (deciding is idempotent
+    /// on the host); if the next snapshot still lists it, the card comes back with a toast.
+    private func retryLostVerdicts(_ newPending: [DecisionRecord]) {
+        for record in newPending {
+            guard let entry = inFlight[record.id] else { continue }
+            if entry.resent {
+                inFlight[record.id] = nil
+                showToast(.error, Self.lostMessage(record))
+            } else {
+                inFlight[record.id] = InFlightVerdict(verdict: entry.verdict, message: entry.message, resent: true)
+                onSend(.decide(id: record.id, verdict: entry.verdict, message: entry.message))
+            }
+        }
+    }
+
+    private static func lostMessage(_ record: DecisionRecord) -> String {
+        "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”: couldn’t send — try again."
+    }
+
+    private static func matches(_ status: DecisionStatus, _ verdict: Verdict) -> Bool {
+        (status == .allowed && verdict == .allow) || (status == .denied && verdict == .deny)
+    }
+
+    private static func conflictMessage(_ record: DecisionRecord) -> String {
+        let headline = "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”"
+        return record.status == .expired
+            ? headline + " had already expired."
+            : headline + " was already \(record.status.rawValue) elsewhere."
+    }
+
+    // MARK: Toast and clock
+
+    func showToast(_ kind: Toast.Kind, _ message: String) {
+        toast = Toast(id: UUID(), kind: kind, message: message)
+    }
+
+    public func dismissToast() {
+        toast = nil
+    }
+
+    /// Clears the toast after `delay` unless the task is cancelled first (a newer
+    /// toast replaced this one, or the view went away).
+    public func autoDismissToast(after delay: Duration = .seconds(4)) async {
+        guard (try? await Task.sleep(for: delay)) != nil else { return }
+        toast = nil
+    }
+
+    public func tick() {
+        now = clock()
+    }
+
+    /// Advances `now` every `interval` until the task is cancelled.
+    public func runClock(interval: Duration = .seconds(1)) async {
+        while (try? await Task.sleep(for: interval)) != nil {
+            tick()
+        }
+    }
+}
+
+/// A verdict sent to the host and not yet confirmed.
+struct InFlightVerdict: Equatable {
+    let verdict: Verdict
+    let message: String?
+    var resent = false
+}

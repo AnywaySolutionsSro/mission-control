@@ -1,0 +1,271 @@
+import MCProtocol
+import SwiftUI
+
+/// How a connection state reads: a status line and a tone for its dot.
+enum ConnectionDescription {
+    enum Tone {
+        case good, pending, bad
+
+        var color: Color {
+            switch self {
+            case .good: Palette.positive
+            case .pending: Palette.textTertiary
+            case .bad: Palette.danger
+            }
+        }
+    }
+
+    static let maxErrorLength = 60
+
+    static func describe(_ state: ConnectionState) -> (status: String, tone: Tone) {
+        switch state {
+        case .connecting:
+            ("connecting…", .pending)
+        case .connected:
+            ("connected", .good)
+        case .reconnecting(let attempt):
+            ("reconnecting · attempt \(attempt)", .pending)
+        case .failed(let reason):
+            ("failed · " + CardText.plain(reason, maxLength: maxErrorLength), .bad)
+        }
+    }
+}
+
+/// The host status at the bottom of the sidebar: `studio.local · connected`.
+struct ConnectionView: View {
+    let state: ConnectionState
+    let hostLabel: String
+
+    var body: some View {
+        let description = ConnectionDescription.describe(state)
+        HStack(spacing: Metrics.sm + 2) {
+            Circle()
+                .fill(description.tone.color)
+                .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: hostLabel)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: description.status)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(Metrics.md)
+        .background(Palette.neutralSoft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+    }
+}
+
+/// A calm banner over the content while the host is unreachable. Nothing is lost:
+/// decisions replay from the cursor when the link returns.
+struct ConnectionBanner: View {
+    let state: ConnectionState
+    let hostLabel: String
+
+    var body: some View {
+        if state != .connected {
+            let description = ConnectionDescription.describe(state)
+            HStack(spacing: Metrics.sm) {
+                Circle()
+                    .fill(description.tone.color)
+                    .frame(width: 7, height: 7)
+                Text(verbatim: hostLabel + " · " + description.status)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                Text("Decisions sync when the link is back.")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, Metrics.lg)
+            .frame(height: Metrics.pillHeight + 4)
+            .mcGlass(in: Capsule())
+            .padding(.top, Metrics.md)
+        }
+    }
+}
+
+// MARK: - Role picker
+
+/// First launch: how this Mac takes part. The Studio hosts sessions and is the full UI for
+/// them; a laptop connects to the Studio over ssh. Amber stays reserved for "waiting on
+/// you", so the chosen option is marked with a strong rim and a check.
+public struct RoleSetupView: View {
+    let shell: AppShell
+
+    public init(shell: AppShell) {
+        self.shell = shell
+    }
+
+    private var panel: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
+    }
+
+    public var body: some View {
+        let form = shell.setup
+        VStack(alignment: .leading, spacing: Metrics.xl) {
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                HStack(spacing: Metrics.sm) {
+                    Image(systemName: "scope").font(.system(size: 15, weight: .semibold))
+                    Text("Mission Control").font(Typography.title)
+                }
+                .foregroundStyle(Palette.textPrimary)
+                Text("How does this Mac take part?")
+                    .font(Typography.display)
+                    .foregroundStyle(Palette.textPrimary)
+                Text("You can change this later from the Mission Control menu.")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            HStack(spacing: Metrics.md) {
+                ForEach(RoleOption.Choice.all) { choice in
+                    RoleOption(form: form, choice: choice)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if form.role == .client {
+                StudioFields(form: form)
+            }
+            HStack {
+                Text(verbatim: shell.versionLabel)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textTertiary)
+                Spacer()
+                Button(action: shell.choose) {
+                    PillLabel(title: "Continue", symbol: nil, key: "↩")
+                }
+                .buttonStyle(PillStyle(kind: .primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!form.canContinue)
+            }
+        }
+        .padding(Metrics.xxl)
+        .frame(width: 620)
+        .background(Palette.surface.opacity(0.6), in: panel)
+        .mcGlass(in: panel)
+        .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Backdrop(isWaiting: false) }
+    }
+}
+
+/// One role, as a selectable tile.
+struct RoleOption: View {
+    struct Choice: Identifiable, Equatable {
+        let role: AppRole
+        let symbol: String
+        let title: String
+        let detail: String
+
+        var id: AppRole { role }
+
+        static let all = [
+            Choice(
+                role: .both,
+                symbol: "desktopcomputer",
+                title: "This Mac runs the sessions",
+                detail: "The Studio: hosts Claude sessions in tmux, with the inbox, approvals and live terminals right here."
+            ),
+            Choice(
+                role: .client,
+                symbol: "laptopcomputer",
+                title: "Connect to my Studio",
+                detail: "A laptop: approve, reply and watch the Studio’s sessions over ssh."
+            ),
+        ]
+    }
+
+    let form: SetupForm
+    let choice: Choice
+
+    private var isSelected: Bool { form.role == choice.role }
+
+    private var tile: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+    }
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                HStack {
+                    Image(systemName: choice.symbol)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                    Spacer()
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textTertiary)
+                }
+                .frame(height: 26)
+                Text(verbatim: choice.title)
+                    .font(Typography.title)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: choice.detail)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(Metrics.lg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(isSelected ? Palette.surfaceHover : Palette.neutralSoft.opacity(0.4), in: tile)
+            .overlay(tile.strokeBorder(isSelected ? Palette.textSecondary : Palette.stroke, lineWidth: isSelected ? 1.5 : 1))
+            .contentShape(tile)
+        }
+        .buttonStyle(.plain)
+    }
+
+    func select() {
+        form.role = choice.role
+    }
+}
+
+/// The ssh destination and the Studio's control socket, validated as typed.
+struct StudioFields: View {
+    @Bindable var form: SetupForm
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            SectionLabel(title: "Studio (ssh)")
+            SetupField(placeholder: "you@studio.local", text: $form.host, mono: false)
+            SectionLabel(title: "Control socket on the Studio")
+                .padding(.top, Metrics.xs)
+            SetupField(
+                placeholder: "/Users/you/Library/Application Support/MissionControl/control.sock",
+                text: $form.socketPath,
+                mono: true
+            )
+            if let problem = form.problem {
+                Text(verbatim: problem)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.danger)
+            } else {
+                Text("Uses your ssh keys (BatchMode). The path is filled in from the user name.")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+        }
+    }
+}
+
+/// A recessed, well-style text field.
+struct SetupField: View {
+    let placeholder: String
+    @Binding var text: String
+    let mono: Bool
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(mono ? Typography.monoSmall : Typography.body)
+            .autocorrectionDisabled()
+            .padding(.horizontal, Metrics.md)
+            .frame(height: Metrics.controlHeight + 4)
+            .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                    .strokeBorder(Palette.stroke, lineWidth: 1)
+            )
+    }
+}

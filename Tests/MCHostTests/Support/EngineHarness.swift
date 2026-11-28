@@ -1,0 +1,271 @@
+import Foundation
+import MCCore
+import MCProtocol
+import Synchronization
+import Testing
+@testable import MCHost
+
+/// A process runner that answers tmux calls from a closure and records every call.
+final class ScriptedRunner: ProcessRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [[String]] = []
+    private let respond: @Sendable ([String]) -> ProcessResult
+
+    init(respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }) {
+        self.respond = respond
+    }
+
+    /// Arguments of every call, without the leading `-L <server>`.
+    var calls: [[String]] {
+        lock.withLock { recorded }
+    }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        let trimmed = Array(args.dropFirst(2))
+        lock.withLock { recorded.append(trimmed) }
+        return respond(trimmed)
+    }
+}
+
+/// Records ntfy posts.
+final class PostRecorder: HTTPPosting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+
+    var posted: [String] {
+        lock.withLock { bodies }
+    }
+
+    func post(_ url: URL, body: Data, headers: [String: String]) async throws -> Int {
+        lock.withLock { bodies.append(String(decoding: body, as: UTF8.self)) }
+        return 200
+    }
+}
+
+/// A settable clock.
+final class TestDate: Sendable {
+    private let value = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
+
+    var now: Date { value.withLock { $0 } }
+
+    func advance(by seconds: TimeInterval) {
+        value.withLock { $0 = $0.addingTimeInterval(seconds) }
+    }
+}
+
+/// Collects everything a subscription stream yields.
+final class StreamRecorder: Sendable {
+    private final class Storage: Sendable {
+        let state = Mutex<(messages: [ServerMessage], finished: Bool)>(([], false))
+    }
+
+    private let storage = Storage()
+    private let task: Task<Void, Never>
+
+    init(_ stream: AsyncStream<ServerMessage>) {
+        let storage = storage
+        task = Task {
+            for await message in stream {
+                storage.state.withLock { $0.messages.append(message) }
+            }
+            storage.state.withLock { $0.finished = true }
+        }
+    }
+
+    func cancel() { task.cancel() }
+
+    var messages: [ServerMessage] { storage.state.withLock { $0.messages } }
+    var finished: Bool { storage.state.withLock { $0.finished } }
+
+    var events: [HostEvent] {
+        messages.compactMap { message in
+            if case .event(_, let event) = message { return event }
+            return nil
+        }
+    }
+
+    /// Waits until `predicate` holds for the recorded events, up to about 5 s.
+    @discardableResult
+    func waitFor(_ predicate: @Sendable ([HostEvent]) -> Bool) async -> Bool {
+        await eventually { predicate(self.events) }
+    }
+
+    func waitUntilFinished() async -> Bool {
+        await eventually { self.finished }
+    }
+}
+
+/// `NSTemporaryDirectory()` with symlinks resolved by `realpath` (`/private/var/…`).
+func realTemporaryDirectory() -> String {
+    guard let resolved = realpath(NSTemporaryDirectory(), nil) else { return NSTemporaryDirectory() }
+    defer { free(resolved) }
+    return String(cString: resolved)
+}
+
+/// Polls `condition` for up to about 5 s.
+func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
+    for _ in 0..<500 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
+}
+
+/// One engine wired to an in-memory store, a fake tmux, a recording ntfy poster and a
+/// temporary root holding the settings directory and one scanned project, `demo`.
+struct EngineHarness {
+    let engine: HostEngine
+    let store: Store
+    let runner: ScriptedRunner
+    let poster: PostRecorder
+    let clock: TestDate
+    let paths: HostPaths
+    let base: URL
+    let projectPath: String
+    let config: HostConfig
+    let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
+
+    init(
+        gracePeriod: Duration = .seconds(30),
+        eventsKept: Int = HostEngine.defaultEventsKept,
+        ntfyEnabled: Bool = true,
+        respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }
+    ) throws {
+        // Resolved (/private/var/…) because the scanner reports resolved paths.
+        base = URL(fileURLWithPath: realTemporaryDirectory())
+            .appendingPathComponent("mc-eng-" + UUID().uuidString.prefix(8))
+        let projects = base.appendingPathComponent("projects")
+        let demo = projects.appendingPathComponent("demo")
+        try FileManager.default.createDirectory(
+            at: demo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        projectPath = demo.path
+        paths = HostPaths(root: base.appendingPathComponent("root"))
+        try paths.prepare()
+        store = try Store(path: ":memory:")
+        runner = ScriptedRunner(respond: respond)
+        poster = PostRecorder()
+        clock = TestDate()
+        config = HostConfig(
+            projectRoots: [projects.path],
+            ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "mc-topic", enabled: ntfyEnabled),
+            claudePath: "/opt/claude/bin/claude",
+            tmuxPath: "/opt/homebrew/bin/tmux"
+        )
+        let clock = clock
+        engine = HostEngine(
+            store: store,
+            rules: RuleEngine(),
+            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake"),
+            notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
+            paths: paths,
+            config: config,
+            hookBinary: hookBinary,
+            clock: { clock.now },
+            gracePeriod: gracePeriod,
+            eventsKept: eventsKept
+        )
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: base)
+    }
+
+    /// A known session `s-1` in `demo`, stored directly.
+    @discardableResult
+    func addSession(id: String = "s-1", status: SessionStatus = .working) throws -> SessionInfo {
+        let session = SessionInfo(
+            id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath,
+            status: status, lastActivity: clock.now, task: nil)
+        try store.upsert(session)
+        return session
+    }
+
+    func permission(
+        session: String = "s-1",
+        tool: String = "Bash",
+        input: JSONValue = .object(["command": .string("git push origin main")]),
+        requestId: UUID = UUID()
+    ) -> HookEnvelope {
+        HookEnvelope(
+            kind: .permissionRequest, sessionId: session, requestId: requestId,
+            payload: .object(["hook_event_name": .string("PermissionRequest"), "tool_name": .string(tool), "tool_input": input])
+        )
+    }
+
+    func event(_ kind: HookKind, session: String = "s-1", payload: [String: JSONValue] = [:]) -> HookEnvelope {
+        HookEnvelope(kind: kind, sessionId: session, requestId: UUID(), payload: .object(payload))
+    }
+
+    func subscribe() async -> StreamRecorder {
+        StreamRecorder(await engine.subscribe(from: nil))
+    }
+
+    func session(_ id: String = "s-1") throws -> SessionInfo? {
+        try store.sessions().first { $0.id == id }
+    }
+
+    /// Makes every write to `table` fail, to exercise store error paths.
+    func breakTable(_ table: String) throws {
+        try store.rawDatabase.execute(
+            "CREATE TRIGGER fail_\(table) BEFORE INSERT ON \(table) BEGIN SELECT RAISE(ABORT, 'broken'); END")
+    }
+
+    func breakUpdates(_ table: String) throws {
+        try store.rawDatabase.execute(
+            "CREATE TRIGGER fail_update_\(table) BEFORE UPDATE ON \(table) BEGIN SELECT RAISE(ABORT, 'broken'); END")
+    }
+}
+
+extension HostEvent {
+    var createdDecision: DecisionRecord? {
+        if case .decisionCreated(let record) = self { return record }
+        return nil
+    }
+
+    var resolvedDecision: DecisionRecord? {
+        if case .decisionResolved(let record) = self { return record }
+        return nil
+    }
+
+    var updatedSession: SessionInfo? {
+        if case .sessionUpdated(let session) = self { return session }
+        return nil
+    }
+
+    var isSnapshot: Bool {
+        if case .snapshot = self { return true }
+        return false
+    }
+}
+
+// MARK: - Engine test helpers
+
+func withHarness(
+    gracePeriod: Duration = .seconds(30),
+    eventsKept: Int = HostEngine.defaultEventsKept,
+    ntfyEnabled: Bool = true,
+    respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
+    _ body: (EngineHarness) async throws -> Void
+) async throws {
+    let harness = try EngineHarness(
+        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond)
+    defer { harness.cleanup() }
+    try await body(harness)
+}
+
+/// Starts a permission request in its own task and waits until its decision is pending.
+func pendingRequest(
+    _ h: EngineHarness,
+    _ recorder: StreamRecorder,
+    envelope: HookEnvelope? = nil
+) async throws -> (Task<HookReply, Never>, DecisionRecord) {
+    let envelope = envelope ?? h.permission()
+    let task = Task { await h.engine.handleHook(envelope) }
+    #expect(await recorder.waitFor { events in events.contains { $0.createdDecision?.requestId == envelope.requestId.uuidString } })
+    let record = try #require(recorder.events.compactMap(\.createdDecision).last { $0.requestId == envelope.requestId.uuidString })
+    return (task, record)
+}
+
+func storedEventCount(_ store: Store) throws -> Int {
+    try store.events(after: 0).count
+}

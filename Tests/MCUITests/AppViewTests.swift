@@ -1,0 +1,131 @@
+import AppKit
+import MCProtocol
+import SnapshotTesting
+import SwiftUI
+import Testing
+@testable import MCUI
+
+@MainActor
+@Suite(.serialized, .snapshots(record: .missing))
+struct AppViewTests {
+    static let setupSize = CGSize(width: 900, height: 640)
+
+    func shell(_ rig: ShellRig, options: Result<LaunchOptions, LaunchOptionsError>? = nil) -> AppShell {
+        AppShell(environment: rig.environment(options: options))
+    }
+
+    // MARK: Snapshots
+
+    @Test func rolePickerStudio() throws {
+        let rig = try ShellRig()
+        assertAppearances(of: ShellView(shell: shell(rig)), size: Self.setupSize, named: "role-studio")
+    }
+
+    @Test func rolePickerLaptop() throws {
+        let rig = try ShellRig()
+        let shell = shell(rig)
+        shell.setup.role = .client
+        shell.setup.host = "you@studio"
+        assertAppearances(of: ShellView(shell: shell), size: Self.setupSize, named: "role-laptop")
+    }
+
+    @Test func rolePickerLaptopWithAProblem() throws {
+        let rig = try ShellRig()
+        let shell = shell(rig)
+        shell.setup.role = .client
+        shell.setup.host = "studio.local"
+        shell.setup.socketPath = "/tmp/$(reboot)"
+        assertAppearances(of: ShellView(shell: shell), size: Self.setupSize, named: "role-problem")
+    }
+
+    @Test func launchFailure() throws {
+        let rig = try ShellRig()
+        let shell = shell(rig, options: .failure(.invalidHostRoot))
+        assertAppearances(of: ShellView(shell: shell), size: Self.setupSize, named: "launch-failed")
+    }
+
+    @Test func runningShowsTheInbox() async throws {
+        let rig = try ShellRig()
+        rig.store.save(role: .both, clientConfig: nil)
+        let shell = shell(rig)
+        // Rendered and laid out only: live host data is not deterministic.
+        let controller = NSHostingController(rootView: ShellView(shell: shell).environment(\.glassRendering, .material))
+        controller.view.frame = CGRect(origin: .zero, size: SnapshotSize.window)
+        controller.view.layoutSubtreeIfNeeded()
+        #expect(controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) != nil)
+        await shell.shutdown()
+    }
+
+    @Test func menuBarLabel() {
+        let model = Models.typical()
+        let rig = try? ShellRig()
+        let shell = AppShell(environment: rig!.environment(), model: model)
+        assertAppearances(
+            of: Canvas { MenuBarLabel(shell: shell) },
+            size: CGSize(width: 120, height: 60),
+            named: "menubar-label"
+        )
+        let quiet = AppShell(environment: rig!.environment(), model: Models.empty())
+        assertAppearances(
+            of: Canvas { MenuBarLabel(shell: quiet) },
+            size: CGSize(width: 120, height: 60),
+            named: "menubar-label-quiet"
+        )
+    }
+
+    /// Mixed Claude and Codex sessions under their projects, one selected.
+    @Test func sidebarWithAgents() {
+        let model = Models.typical()
+        model.openLiveView(sessionId: "s-21c9")
+        assertAppearances(
+            of: Sidebar(model: model, hostLabel: "studio.local").padding(Metrics.windowInset).background(Palette.canvas),
+            size: CGSize(width: 260, height: 760),
+            named: "sidebar-agents"
+        )
+    }
+
+    // MARK: Actions
+
+    @Test func roleOptionsSelectTheirRole() throws {
+        let form = SetupForm()
+        RoleOption(form: form, choice: RoleOption.Choice.all[1]).select()
+        #expect(form.role == .client)
+        RoleOption(form: form, choice: RoleOption.Choice.all[0]).select()
+        #expect(form.role == .both)
+        #expect(RoleOption.Choice.all.map(\.id) == [.both, .client])
+    }
+
+    @Test func theWindowOpenerIsRegistered() throws {
+        let rig = try ShellRig()
+        let shell = shell(rig)
+        WindowOpenerRegistration(shell: shell).register()
+        #expect(shell.windowOpener != nil)
+        shell.openWindow()
+        #expect(rig.activations == 1)
+    }
+
+    @Test func commandsPerformIntentsOnlyWhileRunning() async throws {
+        let rig = try ShellRig()
+        let picking = shell(rig)
+        let idle = CommandActions(shell: picking)
+        #expect(!idle.isRunning)
+        idle.newSession()
+        #expect(!picking.model.isComposingSession)
+        _ = AppCommands(shell: picking).body
+
+        rig.store.save(role: .both, clientConfig: nil)
+        let running = shell(rig)
+        let actions = CommandActions(shell: running)
+        #expect(actions.isRunning)
+        actions.showSessions()
+        #expect(running.model.selection.area == .sessions)
+        actions.showDecided()
+        #expect(running.model.selection.area == .decided)
+        actions.showInbox()
+        #expect(running.model.selection.area == .inbox)
+        actions.newSession()
+        #expect(running.model.isComposingSession)
+        actions.changeRole()
+        #expect(running.phase == .choosingRole)
+    }
+}

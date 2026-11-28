@@ -1,0 +1,408 @@
+import Darwin
+import Foundation
+import MCClient
+import MCHost
+import MCProtocol
+import ServiceManagement
+import Synchronization
+import Testing
+@testable import MCUI
+
+/// A tmux that has no server running (so no real tmux is ever touched).
+struct NoTmuxRunner: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        ProcessResult(status: 1, stdout: Data(), stderr: Data("no server running on /tmp/x".utf8))
+    }
+}
+
+/// Like `NoTmuxRunner`, and records each call's arguments.
+final class RecordingTmuxRunner: ProcessRunning, Sendable {
+    private let recorded = Mutex<[[String]]>([])
+
+    var calls: [[String]] { recorded.withLock { $0 } }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        recorded.withLock { $0.append(args) }
+        return ProcessResult(status: 1, stdout: Data(), stderr: Data("no server running on /tmp/x".utf8))
+    }
+}
+
+struct NoHTTP: HTTPPosting {
+    func post(_ url: URL, body: Data, headers: [String: String]) async throws -> Int { 200 }
+}
+
+/// A temporary host root with a ready config; removed by `cleanUp()`.
+struct HostRoot {
+    let base: URL
+    let paths: HostPaths
+
+    init(ntfyEnabled: Bool = false, writeConfig: Bool = true) throws {
+        let tmp = String(cString: realpath(NSTemporaryDirectory(), nil))
+        base = URL(fileURLWithPath: tmp).appendingPathComponent("mc-rt-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        paths = HostPaths(root: base.appendingPathComponent("root"))
+        guard writeConfig else { return }
+        try paths.prepare()
+        try HostConfig(
+            projectRoots: [base.appendingPathComponent("projects").path],
+            ntfy: NtfyConfig(topic: "mc-unused-topic", enabled: ntfyEnabled),
+            claudePath: "/usr/bin/true",
+            tmuxPath: "/usr/bin/false"
+        ).save(to: paths.config)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: base)
+    }
+
+    func mode(_ url: URL) -> mode_t {
+        var info = stat()
+        lstat(url.path, &info)
+        return info.st_mode & 0o777
+    }
+}
+
+@MainActor
+func makeRuntime(_ root: HostRoot, hook: URL? = URL(fileURLWithPath: "/usr/bin/true"), loginItem: LoginItem? = nil) -> HostRuntime {
+    HostRuntime(paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem)
+}
+
+@MainActor
+@Suite(.serialized)
+struct HostRuntimeTests {
+    @Test(arguments: [false, true])
+    func startsPrivateSocketsThatServeASnapshot(ntfy: Bool) async throws {
+        let root = try HostRoot(ntfyEnabled: ntfy)
+        defer { root.cleanUp() }
+        let runtime = makeRuntime(root)
+        try await runtime.start()
+        try await runtime.start() // idempotent
+        #expect(root.mode(root.paths.root) == 0o700)
+        #expect(root.mode(root.paths.controlSocket) == 0o600)
+        #expect(root.mode(root.paths.hookSocket) == 0o600)
+        #expect(runtime.controlSocketPath == root.paths.controlSocket.path)
+
+        let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
+        var lines = channel.lines().makeAsyncIterator()
+        try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: nil)))
+        let first = try #require(try await lines.next())
+        let message = try LineCodec.decode(ServerMessage.self, from: first)
+        #expect(message == .event(seq: 1, .snapshot(sessions: [], pending: [])))
+        await channel.close()
+
+        runtime.stop()
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+    }
+
+    @Test func drivesTheNamedTmuxServer() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runner = RecordingTmuxRunner()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), tmuxServer: "mc-e2e-test",
+            runner: runner, http: NoHTTP()
+        )
+        try await runtime.start()
+        runtime.stop()
+        #expect(runner.calls.first?.prefix(2) == ["-L", "mc-e2e-test"])
+    }
+
+    @Test func theDefaultTmuxServerIsTheAppsOwn() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runner = RecordingTmuxRunner()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP()
+        )
+        try await runtime.start()
+        runtime.stop()
+        #expect(runner.calls.first?.prefix(2) == ["-L", TerminalCommand.tmuxServer])
+    }
+
+    @Test func refusesToStartWithoutTheHook() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        await #expect(throws: HostRuntimeError.hookMissing) {
+            try await makeRuntime(root, hook: nil).start()
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+    }
+
+    @Test func anInsecureFolderFailsWithAClearMessage() async throws {
+        let root = try HostRoot(writeConfig: false)
+        defer { root.cleanUp() }
+        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
+        chmod(root.paths.root.path, 0o755)
+        await #expect(throws: HostRuntimeError.failed("Its folder must be a private (0700) directory owned by you.")) {
+            try await makeRuntime(root).start()
+        }
+    }
+
+    @Test func aSocketThatCannotBeBoundStopsTheOtherServer() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        // A directory where the hook socket goes makes binding it fail after control started.
+        try FileManager.default.createDirectory(at: root.paths.hookSocket, withIntermediateDirectories: false)
+        await #expect(throws: HostRuntimeError.self) {
+            try await makeRuntime(root).start()
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+    }
+
+    /// F5: a second instance claims the host folder first and, finding it taken, opens
+    /// neither the store nor tmux, so it can never expire or rewrite the running host's state.
+    @Test func aSecondInstanceTouchesNothing() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let first = makeRuntime(root)
+        try await first.start()
+        let runner = RecordingTmuxRunner()
+        let second = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP()
+        )
+        await #expect(throws: HostRuntimeError.alreadyRunning) {
+            try await second.start()
+        }
+        #expect(runner.calls.isEmpty)
+        #expect(HostRuntimeError.alreadyRunning.message == "Mission Control is already hosting on this Mac.")
+        // The running host's sockets are untouched and still serve.
+        #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        second.stop()
+        #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        first.stop()
+        // Stopping releases the claim, so a new instance can start.
+        try await second.start()
+        second.stop()
+    }
+
+    @Test func startRegistersTheLoginItem() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let service = FakeLoginService(status: .notRegistered)
+        let runtime = makeRuntime(root, loginItem: LoginItem(service: service))
+        try await runtime.start()
+        runtime.stop()
+        #expect(service.registrations == 1)
+    }
+
+    @Test func describesFailures() {
+        #expect(HostRuntime.describe(HostConfigError.executableNotFound("claude")) == "claude isn’t installed on this Mac.")
+        #expect(HostRuntime.describe(HostPathsError.insecureDirectory("/x")) == "Its folder must be a private (0700) directory owned by you.")
+        #expect(HostRuntime.describe(CancellationError()) == "See Console (MissionControl › host) for details.")
+    }
+
+    @Test func defaultDependenciesAreTheRealOnes() throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        _ = HostRuntime(paths: root.paths, hookBinary: nil)
+        AppLog.hostMessage("host runtime test")
+        AppLog.notice("app test")
+    }
+
+    // MARK: Locating mc-hook
+
+    @Test func findsTheHookNextToTheExecutable() {
+        let exe = URL(fileURLWithPath: "/Apps/MC.app/Contents/MacOS/MissionControl")
+        #expect(HostRuntime.locateHook(executable: exe, isExecutable: { $0 == "/Apps/MC.app/Contents/MacOS/mc-hook" })?.path
+            == "/Apps/MC.app/Contents/MacOS/mc-hook")
+        let unbundled = URL(fileURLWithPath: "/repo/.build/debug/MissionControl")
+        #expect(HostRuntime.locateHook(executable: unbundled, isExecutable: { $0 == "/repo/.build/debug/mc-hook" })?.path
+            == "/repo/.build/debug/mc-hook")
+    }
+
+    @Test func aMissingHookIsNil() {
+        #expect(HostRuntime.locateHook(executable: nil) == nil)
+        #expect(HostRuntime.locateHook(executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl")) == nil)
+    }
+}
+
+/// Records login item registrations.
+@MainActor
+final class FakeLoginService: LoginItemService {
+    var status: SMAppService.Status
+    var registrations = 0
+    var unregistrations = 0
+    var fail = false
+
+    struct Refused: Error {}
+
+    init(status: SMAppService.Status) {
+        self.status = status
+    }
+
+    func register() throws {
+        registrations += 1
+        if fail { throw Refused() }
+        status = .enabled
+    }
+
+    func unregister() throws {
+        unregistrations += 1
+        if fail { throw Refused() }
+        status = .notRegistered
+    }
+}
+
+@MainActor
+struct LoginItemTests {
+    @Test func registersOnlyWhenNotRegistered() {
+        for status in [SMAppService.Status.enabled, .requiresApproval, .notFound] {
+            let service = FakeLoginService(status: status)
+            LoginItem(service: service).enable()
+            #expect(service.registrations == 0)
+        }
+        let service = FakeLoginService(status: .notRegistered)
+        let item = LoginItem(service: service)
+        item.enable()
+        item.enable()
+        #expect(service.registrations == 1)
+    }
+
+    @Test func aRefusalWithTheDefaultLogDoesNotThrow() {
+        let service = FakeLoginService(status: .notRegistered)
+        service.fail = true
+        LoginItem(service: service).enable()
+        #expect(service.registrations == 1)
+    }
+
+    @Test func aRefusalIsLogged() {
+        let service = FakeLoginService(status: .notRegistered)
+        service.fail = true
+        var logged: [String] = []
+        LoginItem(service: service, log: { logged.append($0) }).enable()
+        #expect(logged == ["login item: registering failed"])
+    }
+
+    @Test func theMainAppServiceConforms() {
+        let service: any LoginItemService = SMAppService.mainApp
+        _ = LoginItem(service: service)
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct HeadlessHostTests {
+    final class Exit {
+        var code: Int32?
+    }
+
+    @Test func theWindowedAppIsNotHeadless() {
+        let exit = Exit()
+        let launched = HeadlessHost.launch(
+            options: .success(LaunchOptions(hostOnly: false, hostRoot: nil)), executable: nil,
+            until: {}, report: { _ in }, exit: { exit.code = $0 }
+        )
+        #expect(!launched)
+        #expect(exit.code == nil)
+    }
+
+    @Test func anInvalidHostRootExitsWithUsage() {
+        let exit = Exit()
+        var reported: [String] = []
+        let launched = HeadlessHost.launch(
+            options: .failure(.invalidHostRoot), executable: nil,
+            until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
+        )
+        #expect(launched)
+        #expect(exit.code == 2)
+        #expect(reported == ["mission-control: MC_HOST_ROOT must be an absolute path"])
+    }
+
+    @Test func anInvalidTmuxServerExitsWithUsage() {
+        let exit = Exit()
+        var reported: [String] = []
+        let launched = HeadlessHost.launch(
+            options: .failure(.invalidTmuxServer), executable: nil,
+            until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
+        )
+        #expect(launched)
+        #expect(exit.code == 2)
+        #expect(reported == ["mission-control: \(LaunchOptionsError.invalidTmuxServer.message)"])
+    }
+
+    @Test func runsUntilTerminatedThenStops() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runtime = makeRuntime(root)
+        let code = await HeadlessHost.run(runtime, until: {
+            #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        }, report: { _ in })
+        #expect(code == 0)
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+    }
+
+    @Test func aHostThatCannotStartExitsNonZero() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        var reported: [String] = []
+        let code = await HeadlessHost.run(makeRuntime(root, hook: nil), until: {}, report: { reported.append($0) })
+        #expect(code == 1)
+        #expect(reported == ["mission-control: host failed to start: mc-hook is missing next to the app."])
+    }
+
+    @Test func hostOnlyLaunchStartsTheHostAndExitsWhenTerminated() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let exit = Exit()
+        let release = AsyncStream<Void>.makeStream()
+        // The test executable's directory has no mc-hook, so the host refuses to start.
+        let launched = HeadlessHost.launch(
+            options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root)),
+            executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl"),
+            until: { for await _ in release.stream {} },
+            report: { _ in },
+            exit: { exit.code = $0 }
+        )
+        #expect(launched)
+        for _ in 0..<500 where exit.code == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        release.continuation.finish()
+        #expect(exit.code == 1)
+    }
+
+    @Test func reportWritesToStandardError() {
+        HeadlessHost.standardError("mission-control: headless report test")
+    }
+
+    @Test func aSecondSignalResumesNothing() async {
+        let box = TerminationSignals.SourceBox()
+        await withCheckedContinuation { continuation in
+            box.fire(continuation)
+            box.fire(continuation)
+        }
+    }
+
+    /// SIGTERM is ignored before the first one is sent, so it never ends the test runner;
+    /// its default action is restored afterwards.
+    @Test func terminationSignalsEndTheWait() async throws {
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGINT, SIG_IGN)
+        defer {
+            signal(SIGTERM, SIG_DFL)
+            signal(SIGINT, SIG_DFL)
+        }
+        let finished = Flag()
+        let waiter = Task { @MainActor in
+            await TerminationSignals.waitForTermination()
+            finished.set()
+        }
+        for _ in 0..<500 where !finished.value {
+            kill(getpid(), SIGTERM)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await waiter.value
+        #expect(finished.value)
+    }
+}
+
+final class Flag: Sendable {
+    private let state = Mutex(false)
+
+    var value: Bool { state.withLock { $0 } }
+
+    func set() {
+        state.withLock { $0 = true }
+    }
+}

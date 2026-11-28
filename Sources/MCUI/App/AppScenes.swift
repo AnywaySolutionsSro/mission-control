@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// The main window's content for the shell's phase.
+public struct ShellView: View {
+    let shell: AppShell
+
+    public init(shell: AppShell) {
+        self.shell = shell
+    }
+
+    public var body: some View {
+        content.modifier(WindowOpenerRegistration(shell: shell))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch shell.phase {
+        case .choosingRole:
+            RoleSetupView(shell: shell)
+                .frame(minWidth: 760, minHeight: 560)
+        case .running:
+            RootView(model: shell.model, terminalHost: shell.terminalHost)
+        case .failed(let message):
+            EmptyStateView(symbol: "exclamationmark.triangle", title: "Mission Control can’t start", message: message)
+                .frame(minWidth: 760, minHeight: 560)
+                .background { Backdrop(isWaiting: false) }
+        }
+    }
+}
+
+/// The menu bar icon, with the pending count in the signal colour.
+public struct MenuBarLabel: View {
+    let shell: AppShell
+
+    public init(shell: AppShell) {
+        self.shell = shell
+    }
+
+    public var body: some View {
+        HStack(spacing: Metrics.xs) {
+            Image(systemName: "scope")
+            if shell.model.waitingCount > 0 {
+                Text(verbatim: "\(shell.model.waitingCount)")
+                    .foregroundStyle(Palette.signal)
+            }
+        }
+        .modifier(WindowOpenerRegistration(shell: shell))
+    }
+}
+
+/// Hands the shell a way to open the main window (notifications and the menu bar need it).
+struct WindowOpenerRegistration: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    let shell: AppShell
+
+    func body(content: Content) -> some View {
+        content.onAppear(perform: register)
+    }
+
+    func register() {
+        let open = openWindow
+        shell.windowOpener = { open(id: AppShell.windowID) }
+    }
+}
+
+/// App menu commands, so ⌘N and ⌘1–⌘3 work even while the terminal has focus.
+public struct AppCommands: Commands {
+    let actions: CommandActions
+
+    public init(shell: AppShell) {
+        actions = CommandActions(shell: shell)
+    }
+
+    public var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…", action: actions.checkForUpdates)
+                .disabled(!actions.canCheckForUpdates)
+            if actions.hasPostponedUpdate {
+                Button("Install Update & Restart Now", action: actions.installPostponedUpdate)
+            }
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("New Session", action: actions.newSession)
+                .keyboardShortcut("n")
+                .disabled(!actions.isRunning)
+        }
+        CommandMenu("Go") {
+            Button("Inbox", action: actions.showInbox)
+                .keyboardShortcut("1")
+            Button("Sessions", action: actions.showSessions)
+                .keyboardShortcut("2")
+            Button("Decided for You", action: actions.showDecided)
+                .keyboardShortcut("3")
+        }
+        CommandGroup(after: .appSettings) {
+            Button("Change Role…", action: actions.changeRole)
+                .disabled(!actions.isRunning)
+        }
+    }
+}
+
+/// What the commands do: the same intents as the keyboard map, only while a role runs.
+@MainActor
+struct CommandActions {
+    let shell: AppShell
+
+    var isRunning: Bool {
+        if case .running = shell.phase { return true }
+        return false
+    }
+
+    func newSession() { perform(.newSession) }
+    func showInbox() { perform(.showArea(.inbox)) }
+    func showSessions() { perform(.showArea(.sessions)) }
+    func showDecided() { perform(.showArea(.decided)) }
+
+    func changeRole() {
+        shell.changeRole()
+    }
+
+    var canCheckForUpdates: Bool {
+        shell.updater?.canCheckForUpdates ?? false
+    }
+
+    func checkForUpdates() {
+        shell.updater?.checkForUpdates()
+    }
+
+    var hasPostponedUpdate: Bool {
+        shell.updater?.hasPostponedUpdate ?? false
+    }
+
+    func installPostponedUpdate() {
+        shell.updater?.installPostponedUpdate()
+    }
+
+    private func perform(_ intent: KeyIntent) {
+        guard isRunning else { return }
+        _ = shell.model.perform(intent)
+    }
+}
