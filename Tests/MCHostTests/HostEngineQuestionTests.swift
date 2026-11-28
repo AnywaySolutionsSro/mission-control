@@ -198,8 +198,9 @@ enum QuestionInputs {
             try h.addSession()
             let recorder = await h.subscribe()
             let (task, record, _) = try await ask(h, recorder)
-            #expect(await h.engine.decideFromPhone(id: record.id, verdict: .deny) == .notApprovable)
-            #expect(await h.engine.decideFromPhone(id: record.id, verdict: .allow) == .notApprovable)
+            let hash = PhoneToken.commandHash(of: record.detail)
+            #expect(await h.engine.decideFromPhone(id: record.id, verdict: .deny, commandHash: hash) == .notApprovable)
+            #expect(await h.engine.decideFromPhone(id: record.id, verdict: .allow, commandHash: hash) == .notApprovable)
             #expect(try h.store.pendingDecisions().map(\.id) == [record.id])
             task.cancel()
         }
