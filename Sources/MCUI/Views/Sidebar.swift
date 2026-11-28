@@ -279,6 +279,7 @@ struct SidebarSessionRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: Metrics.xs)
+                    PermissionBadge(mode: row.permissionMode)
                     AgentBadge(agent: row.agent)
                 }
                 .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)

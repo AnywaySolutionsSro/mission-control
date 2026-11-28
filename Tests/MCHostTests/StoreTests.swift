@@ -428,7 +428,7 @@ private func expectStoreError(_ body: () throws -> Void) {
             let store = try Store(path: path)
             try store.rawDatabase.execute("PRAGMA user_version = 99")
         }
-        #expect(throws: StoreError.invalid("database schema version 99 is newer than 2")) {
+        #expect(throws: StoreError.invalid("database schema version 99 is newer than \(Migrations.all.count)")) {
             try Store(path: path)
         }
     }

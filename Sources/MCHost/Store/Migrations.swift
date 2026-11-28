@@ -71,6 +71,10 @@ enum Migrations {
             "ALTER TABLE decisions ADD COLUMN rule_reason TEXT",
             "ALTER TABLE decisions ADD COLUMN detail_truncated INTEGER NOT NULL DEFAULT 0",
         ],
+        // How each session asks for permission; sessions started before it used the rules.
+        [
+            "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

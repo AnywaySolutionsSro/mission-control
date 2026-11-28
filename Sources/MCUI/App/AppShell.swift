@@ -29,6 +29,8 @@ public struct AppEnvironment {
     public var versionLabel: String
     /// Where "Keep sidebar open" is saved.
     public var sidebarPreferences: SidebarPreferences
+    /// Where the New session panel's permission mode is remembered.
+    public var sessionDefaults: SessionDefaults
 
     public init(
         store: RoleStore,
@@ -44,7 +46,8 @@ public struct AppEnvironment {
         log: @escaping @MainActor (String) -> Void = AppLog.notice,
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
         versionLabel: String = AppVersion.label(info: nil),
-        sidebarPreferences: SidebarPreferences = SidebarPreferences(defaults: .standard)
+        sidebarPreferences: SidebarPreferences = SidebarPreferences(defaults: .standard),
+        sessionDefaults: SessionDefaults = SessionDefaults(defaults: .standard)
     ) {
         self.store = store
         self.options = options
@@ -60,6 +63,7 @@ public struct AppEnvironment {
         self.makeUpdater = makeUpdater
         self.versionLabel = versionLabel
         self.sidebarPreferences = sidebarPreferences
+        self.sessionDefaults = sessionDefaults
     }
 
     /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
@@ -185,6 +189,7 @@ public final class AppShell {
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
         self.model = model
+        model.useSessionDefaults(environment.sessionDefaults)
         let store = environment.store
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)
