@@ -6,7 +6,8 @@ import MCProtocol
 /// by the Anthropic Messages API under a hard monthly budget. Read-and-propose only: it
 /// never edits files, runs commands or starts sessions. Accepting an idea hands the client
 /// a New Session draft, or (`startsSession`) only records that the user started it; in the
-/// thread it may propose a session (`propose_session`), which the user starts, or not.
+/// thread its mutating tools (`ProposalTools`) only propose: a session, a logo, a message
+/// to a session, each of which the user acts on, or not.
 ///
 /// One run per project at a time, on demand (a daily digest hook exists, nothing calls it
 /// by default). Clients subscribe per project with `openProject`; later updates reach them
@@ -27,6 +28,8 @@ public actor SupervisorService {
     let gatherer: ProjectContextGatherer
     let projects: @Sendable () async -> [ProjectInfo]?
     let timeline: @Sendable (String) async -> [String]
+    /// What the app's read tools may ask the engine (`SupervisorTools`).
+    let app: SupervisorAppAccess
     let clock: @Sendable () -> Date
     let calendar: Calendar
     let log: @Sendable (String) -> Void
@@ -48,20 +51,22 @@ public actor SupervisorService {
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
         timeline: @escaping @Sendable (String) async -> [String] = { _ in [] },
+        app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning = SystemProcessRunner(),
         clock: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.init(
-            store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, runner: runner,
+            store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
             http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log)
     }
 
     init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
-        timeline: @escaping @Sendable (String) async -> [String], runner: any ProcessRunning,
+        timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
+        runner: any ProcessRunning,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
         log: @escaping @Sendable (String) -> Void
     ) {
@@ -72,6 +77,7 @@ public actor SupervisorService {
         gatherer = ProjectContextGatherer(runner: runner)
         self.projects = projects
         self.timeline = timeline
+        self.app = app
         self.clock = clock
         self.calendar = calendar
         self.log = log
@@ -157,8 +163,24 @@ public actor SupervisorService {
 
     /// The bytes an action adds to a message in the state.
     static func actionBytes(_ action: ThreadAction?) -> Int {
-        guard case .startSession(_, let prompt)? = action else { return 0 }
-        return prompt.utf8.count
+        switch action {
+        case .startSession(_, let prompt): prompt.utf8.count
+        // Thumbnails travel as base64.
+        case .chooseProjectLogo(_, let candidates): candidates.reduce(0) { $0 + $1.relativePath.utf8.count + $1.thumbnail.count * 4 / 3 }
+        case .replyToSession(_, let text): text.utf8.count
+        case .cleanUp(let items): items.reduce(0) { $0 + $1.path.utf8.count * 2 + $1.note.utf8.count + 96 }
+        case .unknown, nil: 0
+        }
+    }
+
+    /// The projects the host lists; none when it cannot list them.
+    func listedProjects() async -> [ProjectInfo] {
+        await projects() ?? []
+    }
+
+    /// The decisions the app's read tools list: those waiting, then the latest decided.
+    func recentDecisions() -> [DecisionRecord] {
+        (try? sessions.pendingDecisions() + sessions.recentResolved(limit: Self.contextDecisionLookup)) ?? []
     }
 
     private func accept(_ id: UUID, startsSession: Bool) -> [ServerMessage] {

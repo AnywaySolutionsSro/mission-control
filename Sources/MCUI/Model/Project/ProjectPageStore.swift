@@ -76,6 +76,14 @@ public final class ProjectPageStore {
         }
     }
 
+    func logoProposal(_ messageId: UUID) -> LogoProposalModel? {
+        thread.first { $0.id == messageId }?.logoProposal
+    }
+
+    func replyProposal(_ messageId: UUID) -> ReplyProposalModel? {
+        thread.first { $0.id == messageId }?.replyProposal
+    }
+
     // MARK: Reducers
 
     func apply(_ state: ProjectSupervisorState) {

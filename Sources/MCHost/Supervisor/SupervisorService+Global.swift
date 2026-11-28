@@ -32,7 +32,7 @@ extension SupervisorService {
     func globalState() throws -> [ThreadMessage] {
         var budget = Self.maxStateThreadBytes
         let thread = try ledger.globalThread().reversed().prefix { message in
-            budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0)
+            budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0) + Self.actionBytes(message.action)
             return budget >= 0
         }
         return thread.reversed()
@@ -44,8 +44,9 @@ extension SupervisorService {
         guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
         let checked: SupervisorContextCheck.Checked
         let running: [SessionInfo]
+        let decisions: [DecisionRecord]
         do {
-            let decisions = try sessions.pendingDecisions() + sessions.recentResolved(limit: Self.contextDecisionLookup)
+            decisions = try sessions.pendingDecisions() + sessions.recentResolved(limit: Self.contextDecisionLookup)
             running = try sessions.sessions()
             checked = SupervisorContextCheck.validate(
                 raw, projects: await projects() ?? [], sessions: running, decisions: decisions)
@@ -68,7 +69,7 @@ extension SupervisorService {
         broadcast(.threadMessage(message), to: Self.globalKey)
         let turn = GlobalTurn(
             message: message, context: checked.context, project: checked.project, earlier: earlier,
-            projectSessions: running.filter { $0.projectPath == checked.project?.path })
+            sessions: running, decisions: decisions)
         return launchGlobal(turn, client: client)
     }
 
@@ -79,8 +80,13 @@ extension SupervisorService {
         let context: SupervisorContext?
         let project: ProjectInfo?
         let earlier: [ThreadMessage]
-        /// The attached project's sessions, as the host knew them when the message came.
-        let projectSessions: [SessionInfo]
+        /// Every session and the recent decisions, as the host knew them when the message came.
+        let sessions: [SessionInfo]
+        let decisions: [DecisionRecord]
+
+        var projectSessions: [SessionInfo] {
+            sessions.filter { $0.projectPath == project?.path }
+        }
     }
 
     private func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
@@ -113,12 +119,15 @@ extension SupervisorService {
     private func performGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn) async -> String? {
         let fence = UntrustedFence()
         let files = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let listed = await listedProjects()
         let prompt = SupervisorPrompts.global(
-            turn.message, context: turn.context, thread: turn.earlier, projects: await projects() ?? [],
+            turn.message, context: turn.context, thread: turn.earlier, projects: listed,
             project: await projectPart(turn, readable: files != nil), fence: fence)
+        // The panel shows only the clean-up card: nothing else may be proposed from it.
         let task = SupervisorTask(
             kind: .chat, system: SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil), user: prompt,
-            files: files, fence: fence)
+            files: files, fence: fence, projectPath: turn.project?.path ?? "", allowsProposals: false, allowsPanelProposals: true, projects: listed,
+            sessions: turn.sessions, decisions: turn.decisions, app: app)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
@@ -129,7 +138,8 @@ extension SupervisorService {
             backoff = 0
             let reply = ThreadMessage(
                 id: UUID(), projectPath: Self.globalKey, role: .supervisor,
-                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil)
+                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil,
+                action: answer.action)
             do {
                 try ledger.insertGlobal(reply, context: nil, runId: run.id)
             } catch {
@@ -157,5 +167,11 @@ extension SupervisorAnswer {
     var text: String {
         if case .text(let value, _) = self { return value }
         return ""
+    }
+
+    /// What a chat run's reply proposes, if anything.
+    var action: ThreadAction? {
+        if case .text(_, let action) = self { return action }
+        return nil
     }
 }

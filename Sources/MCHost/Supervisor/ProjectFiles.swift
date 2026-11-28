@@ -23,7 +23,7 @@ struct ProjectFiles: Sendable {
     static let skippedDirectories: Set<String> = ["node_modules", ".build", "deriveddata", "pods", ".swiftpm"]
 
     enum Failure: Error, Equatable {
-        case outside, sensitive, notFound, notAFile, notADirectory, binary, network
+        case outside, sensitive, notFound, notAFile, notADirectory, binary, network, tooLarge
         case invalid(String)
 
         var message: String {
@@ -35,6 +35,7 @@ struct ProjectFiles: Sendable {
             case .notADirectory: "not a directory"
             case .binary: "binary file, not shown"
             case .network: "refused: the path is on a network volume"
+            case .tooLarge: "the file is too large"
             case .invalid(let reason): "invalid request: \(reason)"
             }
         }
@@ -160,7 +161,7 @@ struct ProjectFiles: Sendable {
         return inside.contains(where: { Self.isSensitive(String($0)) }) ? .failure(.sensitive) : .success(resolved)
     }
 
-    private func relative(_ path: String) -> String {
+    func relative(_ path: String) -> String {
         String(path.dropFirst(root.count + 1))
     }
 
@@ -193,7 +194,7 @@ struct ProjectFiles: Sendable {
     }
 
     /// The `lstat` file type (`S_IFDIR`, `S_IFREG`, `S_IFLNK`, ...), 0 when it cannot be read.
-    private static func kind(of path: String) -> mode_t {
+    static func kind(of path: String) -> mode_t {
         var info = stat()
         // On failure `info` stays zeroed: type 0, which matches nothing.
         _ = lstat(path, &info)
@@ -201,13 +202,19 @@ struct ProjectFiles: Sendable {
     }
 
     /// At most `maxFileBytes` of a regular file, opened without following a symlink.
-    private static func readRegularFile(_ path: String) -> Result<Data, Failure> {
+    static func readRegularFile(_ path: String) -> Result<Data, Failure> {
+        readRegularFile(path, refusingOver: nil)
+    }
+
+    /// With `limit`, a file larger than it is refused rather than cut.
+    static func readRegularFile(_ path: String, refusingOver limit: Int?) -> Result<Data, Failure> {
         let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return .failure(.notFound) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .failure(.notAFile) }
-        return .success((try? handle.read(upToCount: maxFileBytes)) ?? Data())
+        if let limit, info.st_size > off_t(limit) { return .failure(.tooLarge) }
+        return .success((try? handle.read(upToCount: limit ?? maxFileBytes)) ?? Data())
     }
 
     // MARK: - Secrets

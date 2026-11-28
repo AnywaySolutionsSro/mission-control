@@ -167,9 +167,11 @@ public final class AppCoordinator {
             if wasConnected, state != .connected {
                 await cache?.save(model)
             }
-            // Each connection asks for the agents (New session, Settings → Agents).
+            // Each connection asks for the agents (New session, Settings → Agents) and the
+            // projects (the sidebar lists them all, each with its logo).
             if state == .connected {
                 outboxSink.yield(.listAgents)
+                outboxSink.yield(.listProjects)
             }
         }
     }

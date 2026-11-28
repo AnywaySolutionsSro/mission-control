@@ -32,6 +32,24 @@ struct SignInHostTests {
         #expect(links.first?.sessionId == "s-1")
     }
 
+    @Test func aLinkTheAgentWrappedIsJoinedAtThePanesWidth() async throws {
+        let url = Self.url(54321) + "&state=abcdef"
+        let width = 60
+        let lines = stride(from: 0, to: url.count, by: width).map { start -> String in
+            let from = url.index(url.startIndex, offsetBy: start)
+            return String(url[from..<(url.index(from, offsetBy: width, limitedBy: url.endIndex) ?? url.endIndex)])
+        }
+        let screen = "  Use the URL below\n" + lines.joined(separator: "\n") + "\n  Esc to go back"
+        let harness = try EngineHarness(respond: { args in
+            let text = args.contains("display-message") ? "\(width)\n" : args.contains("capture-pane") ? screen : ""
+            return ProcessResult(status: 0, stdout: Data(text.utf8), stderr: Data())
+        })
+        defer { harness.cleanup() }
+        try harness.addSession()
+        let links = await harness.engine.signInLinks(sessionId: "s-1", tmuxName: "mc-demo", ports: [Self.port(54321)])
+        #expect(links.map(\.url) == [url])
+    }
+
     @Test func aScreenThatCannotBeReadFindsNothing() async throws {
         let harness = try EngineHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("no".utf8)) })
         defer { harness.cleanup() }

@@ -124,7 +124,8 @@ public struct TmuxController: Sendable {
     static func isLeakedVariable(_ name: String) -> Bool {
         let upper = name.uppercased()
         if upper.hasPrefix("MC_") { return false }
-        let prefixes = ["CLAUDE", "CODEX", "ANTHROPIC", "OPENAI"]
+        // `AI_AGENT` names the agent the host was started from (Claude Code 2.1.332 sets it).
+        let prefixes = ["CLAUDE", "CODEX", "ANTHROPIC", "OPENAI", "AI_AGENT"]
         let markers = ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY"]
         return prefixes.contains { upper.hasPrefix($0) } || markers.contains { upper.contains($0) }
     }
@@ -259,6 +260,13 @@ public struct TmuxController: Sendable {
         let result = try await execute(
             ["capture-pane", "-t", Self.paneTarget(name), "-p"] + (joined ? ["-J"] : []) + ["-S", "-\(clamped)"])
         return try Self.decode(result.stdout)
+    }
+
+    /// The pane's width in columns, nil when tmux answers something else.
+    public func paneWidth(name: String) async throws -> Int? {
+        try Self.validate(name: name)
+        let result = try await execute(["display-message", "-p", "-t", Self.paneTarget(name), "#{pane_width}"])
+        return Int(try Self.decode(result.stdout).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The PID of each pane's process in the session (ports: the roots of its process tree).

@@ -87,13 +87,31 @@ struct AgentBadge: View {
 }
 
 /// A session's status: blue while working, amber while it waits on you, red when it
-/// failed, green when done, quiet when idle.
+/// failed, green when done, quiet when idle (also when idle with background work, which
+/// says so: the agent continues by itself, nothing waits on you).
 struct StatusChip: View {
     let status: SessionStatus
+    /// Tasks running in the background of an idle session; 0 otherwise.
+    var background = 0
+
+    init(status: SessionStatus, background: Int = 0) {
+        self.status = status
+        self.background = background
+    }
+
+    init(row: SessionRowModel) {
+        self.init(status: row.status, background: row.showsBackground ? row.backgroundTasks.count : 0)
+    }
 
     var body: some View {
-        let style = Self.style(for: status)
+        let style = Self.style(for: status, background: background)
         Chip(text: style.label, tone: style.tone, symbol: style.symbol)
+    }
+
+    /// The background variant only for an idle session with something running.
+    static func style(for status: SessionStatus, background: Int) -> (label: String, tone: ChipTone, symbol: String?) {
+        guard status == .idle, background > 0 else { return style(for: status) }
+        return ("\(background) in background", .neutral, "ellipsis")
     }
 
     static func style(for status: SessionStatus) -> (label: String, tone: ChipTone, symbol: String?) {

@@ -98,6 +98,14 @@ public actor HostEngine {
     var artifacts = ArtifactService()
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
     var attachments: AttachmentService?
+    /// Reads Claude sessions' background work (`HostEngine+Background`); nil tracks none.
+    let background: BackgroundTaskWatch?
+    /// Each session's background work as last read; absent means none or unknown.
+    var backgroundTasks: [String: [BackgroundTaskInfo]] = [:]
+    /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
+    var housekeeping = HousekeepingState()
+    /// Project logos (`HostEngine+Logos`).
+    lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
     public init(
         store: Store,
@@ -116,9 +124,11 @@ public actor HostEngine {
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
         lifecycle: AgentLifecycle? = nil,
-        git: GitService? = nil
+        git: GitService? = nil,
+        background: BackgroundTaskWatch? = nil
     ) {
         self.lifecycle = lifecycle
+        self.background = background
         self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
@@ -146,6 +156,7 @@ public actor HostEngine {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
+        config.housekeeping = edited.housekeeping
         config.defaultAgent = edited.defaultAgent
         config.claudeDefaults = edited.claudeDefaults
         config.codexDefaults = edited.codexDefaults
@@ -213,7 +224,9 @@ public actor HostEngine {
         case .notification:
             notification(envelope)
         case .stop:
-            if let session = setStatus(of: envelope.sessionId, to: .idle) {
+            await refreshBackground(of: envelope.sessionId)
+            // With work still running in the background Claude continues by itself: not finished.
+            if let session = setStatus(of: envelope.sessionId, to: .idle), !hasBackgroundWork(session.id) {
                 notify(.finished, session: session)
             }
         case .stopFailure:
@@ -228,6 +241,7 @@ public actor HostEngine {
             markWorking(envelope.sessionId)
         case .postToolUse, .postToolUseFailure:
             toolFinished(envelope)
+            await refreshBackground(of: envelope.sessionId)
         case .subagentStart, .subagentStop:
             // Not activity of the session itself: Claude runs a prompt-suggestion subagent after
             // every Stop, which would flip an idle session back to working (live test, B1/M1).
@@ -236,7 +250,7 @@ public actor HostEngine {
             // Compaction is over; the turn goes on and its next hook says what happens.
             break
         case .sessionEnd:
-            sessionEnded(envelope)
+            await sessionEnded(envelope)
         case .statusLine:
             statusLine(envelope)
         }
@@ -445,6 +459,10 @@ public actor HostEngine {
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
+        case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
+            return await handleLogos(message)
+        case .scanLeftovers, .cleanUpLeftovers:
+            return await handleHousekeeping(message)
         case .watchTimeline(let sessionId, let after):
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
@@ -620,6 +638,7 @@ public actor HostEngine {
         needsTerminal.remove(session.id)
         dialogState.forget(session.id)
         codexHooksSeen.remove(session.id)
+        await forgetBackground(of: session.id)
         forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil
         do {
@@ -658,16 +677,6 @@ public actor HostEngine {
         } catch {
             log("host: tmux failed: \(error)")
             return [.error("tmux failed")]
-        }
-    }
-
-    func scanProjects() -> [ProjectInfo]? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        do {
-            return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()
-        } catch {
-            log("host: project scan failed: \(error)")
-            return nil
         }
     }
 

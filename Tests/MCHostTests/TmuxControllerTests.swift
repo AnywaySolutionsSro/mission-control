@@ -215,6 +215,15 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
     #expect(runner.calls[0].args.suffix(2) == ["-S", expected])
 }
 
+@Test func paneWidthReadsTheColumns() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("80\n"), FakeProcessRunner.ok("wide\n")])
+    let controller = makeController(runner)
+    #expect(try await controller.paneWidth(name: "s1") == 80)
+    #expect(runner.calls[0].args == ["-L", "mission-control", "display-message", "-p", "-t", "=s1:", "#{pane_width}"])
+    #expect(try await controller.paneWidth(name: "s1") == nil)
+    await #expect(throws: TmuxError.invalidSessionName("-a")) { try await controller.paneWidth(name: "-a") }
+}
+
 @Test func captureRejectsBadName() async {
     await #expect(throws: TmuxError.invalidSessionName("-a")) {
         try await makeController(FakeProcessRunner()).capture(name: "-a", lines: 5)

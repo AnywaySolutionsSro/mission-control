@@ -37,6 +37,17 @@ extension AppModel {
         panelTarget.map(contextLabel(for:)) ?? ""
     }
 
+    /// The project the next message is about (its own, or its session's), for the chip's logo.
+    public var panelContextProject: (path: String, name: String)? {
+        let path: String? = switch panelTarget {
+        case .project(let path): path
+        case .session(let id): projectPath(ofSession: id)
+        case .decision(let id): decisionRecord(id).flatMap { projectPath(ofSession: $0.sessionId) }
+        default: nil
+        }
+        return path.flatMap { $0.isEmpty ? nil : ($0, projectName($0)) }
+    }
+
     /// The chip's text, cheap enough for every redraw (the excerpt is built only to send).
     public func contextLabel(for target: SupervisorContextTarget) -> String {
         let area: SupervisorContext.Area

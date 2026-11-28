@@ -90,6 +90,9 @@ struct AttentionCard: View {
                 .font(Typography.chip)
                 .tracking(Typography.chipTracking)
                 .foregroundStyle(AttentionStyle.color(item.kind))
+            ProjectBadge(
+                logos: model.logos, projectPath: model.projectPath(ofSession: item.sessionId), name: item.projectName,
+                size: 16)
             Text(verbatim: item.projectName)
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)

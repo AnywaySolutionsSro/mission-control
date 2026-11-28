@@ -45,6 +45,8 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var codexDefaults: AgentDefaults?
     /// "Approve from phone"; nil until the user first turns it on.
     public var phone: PhoneApprovalsConfig?
+    /// Housekeeping's automatic clean-up; nil (off) until the user turns it on.
+    public var housekeeping: HousekeepingConfig?
 
     public init(
         projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String, codexPath: String? = nil,
@@ -79,6 +81,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
         claudeDefaults = try container.decodeIfPresent(AgentDefaults.self, forKey: .claudeDefaults)
         codexDefaults = try container.decodeIfPresent(AgentDefaults.self, forKey: .codexDefaults)
         phone = try container.decodeIfPresent(PhoneApprovalsConfig.self, forKey: .phone)
+        housekeeping = try container.decodeIfPresent(HousekeepingConfig.self, forKey: .housekeeping)
     }
 
     /// The defaults for `agent`'s new sessions.

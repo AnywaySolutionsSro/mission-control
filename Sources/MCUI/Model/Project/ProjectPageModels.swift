@@ -60,6 +60,12 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let ideaId: UUID?
     /// A session the supervisor proposes from this message; only its own messages carry one.
     public let proposal: SessionProposalModel?
+    /// Images it proposes as the project's logo, for the user to pick from.
+    public let logoProposal: LogoProposalModel?
+    /// A message it proposes to send to a session, for the user to confirm.
+    public let replyProposal: ReplyProposalModel?
+    /// Leftovers it proposes to remove from the Studio's disk, for the user to confirm.
+    public let cleanup: CleanupProposalModel?
 
     init(_ message: ThreadMessage) {
         id = message.id
@@ -67,7 +73,40 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
         at = message.at
         ideaId = message.ideaId
-        proposal = message.role == .supervisor ? message.action.flatMap(SessionProposalModel.init) : nil
+        let action = message.role == .supervisor ? message.action : nil
+        proposal = action.flatMap(SessionProposalModel.init)
+        logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
+        replyProposal = action.flatMap(ReplyProposalModel.init)
+        cleanup = action.flatMap(CleanupProposalModel.init)
+    }
+}
+
+/// Images the supervisor proposes as the project's logo, checked and decoded once. Only a
+/// proposal: the user's click on one sets it.
+public struct LogoProposalModel: Equatable, Sendable {
+    public let choices: [LogoChoiceModel]
+
+    /// Nil for another action, another project's, or one without a usable image.
+    init?(_ action: ThreadAction, projectPath: String) {
+        guard case .chooseProjectLogo(projectPath, let candidates) = action else { return nil }
+        choices = LogoChoiceModel.choices(candidates, limit: ProjectLogoLimits.maxProposed)
+        guard !choices.isEmpty else { return nil }
+    }
+}
+
+/// A message the supervisor proposes to send to a session, sanitized once: what is shown is
+/// exactly what the user's confirmation sends.
+public struct ReplyProposalModel: Equatable, Sendable {
+    public let sessionId: String
+    public let text: String
+
+    /// Nil for another action, or one with nothing to send.
+    init?(_ action: ThreadAction) {
+        guard case .replyToSession(let sessionId, let raw) = action else { return nil }
+        let text = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !text.isEmpty else { return nil }
+        self.sessionId = sessionId
+        self.text = text
     }
 }
 

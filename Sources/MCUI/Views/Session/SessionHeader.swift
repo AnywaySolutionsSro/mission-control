@@ -44,7 +44,7 @@ struct SessionHeader: View {
                 if isEnded {
                     EndedChip()
                 } else {
-                    StatusChip(status: session.status).fixedSize()
+                    StatusChip(row: session).fixedSize()
                 }
                 AgentBadge(agent: session.agent).fixedSize()
                 PermissionBadge(mode: session.permissionMode)
@@ -57,6 +57,14 @@ struct SessionHeader: View {
         .layoutPriority(-1)
     }
 
+    /// The project's logo and name.
+    private var project: some View {
+        HStack(spacing: Metrics.xs + 1) {
+            ProjectBadge(logos: model.logos, projectPath: session.projectPath, name: session.projectName, size: 14)
+            Text(verbatim: session.projectName)
+        }
+    }
+
     /// Under the name: the project, its branch (a live session's Git chip) and the task.
     /// When room is short the task goes first, then the project (the name starts with it).
     @ViewBuilder private var context: some View {
@@ -66,12 +74,12 @@ struct SessionHeader: View {
             let chip = SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Metrics.sm) {
-                    Text(verbatim: session.projectName)
+                    project
                     chip
                     Text(verbatim: session.task)
                 }
                 HStack(spacing: Metrics.sm) {
-                    Text(verbatim: session.projectName)
+                    project
                     chip
                 }
                 chip

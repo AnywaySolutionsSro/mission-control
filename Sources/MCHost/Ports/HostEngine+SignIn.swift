@@ -14,14 +14,16 @@ extension HostEngine {
     func signInLinks(sessionId: String, tmuxName: String, ports: [SessionPort]) async -> [SignInLink] {
         let listening = Set(ports.map(\.port))
         guard !listening.isEmpty else { return [] }
-        var texts: [String] = []
+        var links: [SignInLink] = []
         if let screen = try? await tmux.capture(name: tmuxName, lines: Self.signInScreenLines, joined: true) {
-            texts.append(screen)
+            // The agent breaks a long URL into lines at the pane's width (V3, Claude Code 2.1.332).
+            let width = (try? await tmux.paneWidth(name: tmuxName)) ?? nil
+            links = SignInLinks.find(in: screen, sessionId: sessionId, width: width)
         }
         if let timeline, let session = try? session(sessionId) {
-            texts += await timeline.excerpts(of: session, limit: Self.signInExcerpts)
+            let excerpts = await timeline.excerpts(of: session, limit: Self.signInExcerpts)
+            links += SignInLinks.find(in: excerpts.joined(separator: "\n"), sessionId: sessionId).filter { !links.contains($0) }
         }
-        return SignInLinks.find(in: texts.joined(separator: "\n"), sessionId: sessionId)
-            .filter { listening.contains($0.port) }
+        return Array(links.filter { listening.contains($0.port) }.prefix(SignInLinks.maxPerText))
     }
 }

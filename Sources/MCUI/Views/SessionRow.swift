@@ -11,6 +11,7 @@ struct SessionRow: View {
         Button(action: select) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     Text(verbatim: row.name)
                         .font(Typography.monoSmall.weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
@@ -28,7 +29,7 @@ struct SessionRow: View {
                         .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 }
-                StatusChip(status: row.status)
+                StatusChip(row: row)
             }
             .padding(Metrics.md)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,6 +62,7 @@ struct SessionTile: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     Text(verbatim: row.projectName)
                         .font(Typography.bodyEmphasis)
                         .foregroundStyle(Palette.textPrimary)
@@ -73,7 +75,7 @@ struct SessionTile: View {
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
                 HStack(spacing: Metrics.xs + 2) {
-                    StatusChip(status: row.status)
+                    StatusChip(row: row)
                     AgentBadge(agent: row.agent)
                 }
             }

@@ -17,6 +17,7 @@ struct ProjectPage: View {
             HStack(alignment: .top, spacing: Metrics.lg) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.lg) {
+                        ProjectLogoCard(model: model, page: page)
                         ProjectGitCard(model: model.git, projectPath: page.projectPath)
                         ProjectSessionsSection(model: model, isLocal: isLocal)
                         ProjectSummaryCard(model: model, page: page)
@@ -39,6 +40,7 @@ struct ProjectHeader: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Metrics.lg) {
+            ProjectBadge(logos: model.logos, projectPath: page.projectPath, name: page.name, size: 48)
             VStack(alignment: .leading, spacing: Metrics.xs) {
                 Text(verbatim: page.name)
                     .font(Typography.display)
