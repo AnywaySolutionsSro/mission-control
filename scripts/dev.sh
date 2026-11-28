@@ -27,15 +27,18 @@ esac
 MC_DEV=1 MC_SKIP_CHECK=1 MC_SIGN_IDENTITY=- scripts/build-app.sh 2>&1 | grep -v '^# ' || exit 1
 ((run)) || exit 0
 
-if pgrep -x "$PROCESS" >/dev/null; then
+# Only this bundle's app: headless hosts of tests, e2e runs and agents' worktrees share
+# the process name and must keep running.
+APP_BINARY="$(pwd)/$APP/Contents/MacOS/$PROCESS"
+if pgrep -f -x "$APP_BINARY" >/dev/null; then
     osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
     for _ in $(seq 1 50); do
-        pgrep -x "$PROCESS" >/dev/null || break
+        pgrep -f -x "$APP_BINARY" >/dev/null || break
         sleep 0.2
     done
-    if pgrep -x "$PROCESS" >/dev/null; then
+    if pgrep -f -x "$APP_BINARY" >/dev/null; then
         echo "dev: the app did not quit in 10 s, sending SIGTERM" >&2
-        pkill -TERM -x "$PROCESS" || true
+        pkill -TERM -f -x "$APP_BINARY" || true
         sleep 1
     fi
 fi
