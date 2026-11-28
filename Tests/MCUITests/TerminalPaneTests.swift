@@ -62,6 +62,39 @@ struct TerminalPaneTests {
         TerminalHostView.dismantleNSView(view, coordinator: ())
     }
 
+    @Test func theTerminalTakesTheKeyboardWhenShownAndWhenClicked() async throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        let other = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
+        window.contentView?.addSubview(other)
+        window.contentView?.addSubview(terminal)
+        try await settle()
+        #expect(window.firstResponder === terminal)
+
+        // Something else takes the keyboard, then a click on the terminal takes it back.
+        window.makeFirstResponder(other)
+        #expect(window.firstResponder !== terminal)
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: CGPoint(x: 50, y: 100), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        terminal.mouseDown(with: click)
+        try await settle()
+        #expect(window.firstResponder === terminal)
+
+        // Already focused: nothing changes. Without a window: nothing happens.
+        terminal.takeKeyboard()
+        try await settle()
+        #expect(window.firstResponder === terminal)
+        terminal.removeFromSuperview()
+        terminal.takeKeyboard()
+        try await settle()
+    }
+
+    private func settle() async throws {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
     @Test func themesDifferPerScheme() {
         #expect(TerminalTheme.forScheme(.dark) != TerminalTheme.forScheme(.light))
     }
