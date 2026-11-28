@@ -6,7 +6,7 @@ extension AppModel {
     /// - Parameter userInitiated: false when the change came from the host. If it
     ///   removed the card the user was looking at, decision keys settle briefly.
     func rebuild(userInitiated: Bool) {
-        let focusedCard = selectedCard?.id
+        let focusedCard = focusedDecisionId
         sessions.sort(by: Self.sessionOrder)
         pending.sort { $0.createdAt < $1.createdAt }
         let previousRecords = sanitized.mapValues(\.record)
@@ -31,7 +31,7 @@ extension AppModel {
         }
         rebuildFiltered()
         rebuildProjects()
-        if !userInitiated, let focusedCard, !cards.contains(where: { $0.id == focusedCard }), !cards.isEmpty {
+        if !userInitiated, settlesAfterHostChange(from: focusedCard) {
             settleUntil = clock().addingTimeInterval(Self.settleDuration)
         }
     }
