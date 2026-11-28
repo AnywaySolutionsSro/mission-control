@@ -71,7 +71,7 @@ extension AppModel {
 
     /// The session's store, created if needed, marked most recently used; evicts the least
     /// recently watched beyond `timelineCacheSize`.
-    private func timeline(for id: String) -> TimelineStore {
+    func timeline(for id: String) -> TimelineStore {
         timelineOrder.removeAll { $0 == id }
         timelineOrder.append(id)
         if let store = timelines[id] {
@@ -133,6 +133,15 @@ extension AppModel {
         }
     }
 
+    /// A conversation kept from the last time the host was reachable, shown while it is away
+    /// (`restore`). The next watch asks for what came after its newest item.
+    func restoreTimeline(sessionId: String, items: [TimelineItem]) {
+        let store = timeline(for: sessionId)
+        store.replaceAll(items)
+        store.state = .ready
+        _ = store.follower.jumpToBottom()
+    }
+
     /// The host answers a watch it cannot serve with `.error("timeline …")`, which names no
     /// session. It is matched to the watched session while that one still waits for its
     /// first answer (only one watch is ever outstanding); then the store is unavailable.
@@ -157,10 +166,11 @@ extension AppModel {
 
     // MARK: Composer and pane
 
-    /// Sends the selected session's draft and clears it. Refused (draft kept) when it is
-    /// blank, the session is gone, or the host is unreachable.
+    /// Sends the selected session's draft and clears it; while the link is coming back it
+    /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
+    /// the session is gone, or the host is unreachable for good.
     public func sendComposer() {
-        guard connection == .connected, let id = selection.sessionId,
+        guard canWriteToSession, let id = selection.sessionId,
               sessions.contains(where: { $0.id == id }) else { return }
         let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }

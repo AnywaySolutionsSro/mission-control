@@ -1,8 +1,9 @@
 import MCProtocol
 import SwiftUI
 
-/// The open session's header: name, status, agent and permission mode, the Conversation /
-/// Terminal switch (⌘T), and End session with its inline confirmation. Interrupt sits here
+/// The open session's header: name, status, agent, permission mode and Git, the Conversation /
+/// Terminal switch (⌘T), the secondary tools behind "…" (Review changes, Ports, Artifacts),
+/// and End session with its inline confirmation. Interrupt sits here
 /// only beside the terminal; in the conversation the Now card carries it.
 struct SessionHeader: View {
     @Bindable var model: AppModel
@@ -10,6 +11,8 @@ struct SessionHeader: View {
     /// The session is gone: its conversation is read-only and nothing can be sent to it.
     let isEnded: Bool
     let pane: SessionPane
+    /// The host runs on this Mac (artifacts are revealed, not downloaded).
+    var isLocal = true
 
     var body: some View {
         HStack(alignment: .center, spacing: Metrics.md) {
@@ -45,17 +48,35 @@ struct SessionHeader: View {
                 }
                 AgentBadge(agent: session.agent).fixedSize()
                 PermissionBadge(mode: session.permissionMode)
-                if !isEnded {
-                    SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)
-                }
             }
-            Text(verbatim: Self.subtitle(for: session))
+            context
                 .font(Typography.secondary)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
-                .truncationMode(.tail)
         }
         .layoutPriority(-1)
+    }
+
+    /// Under the name: the project, its branch (a live session's Git chip) and the task.
+    /// When room is short the task goes first, then the project (the name starts with it).
+    @ViewBuilder private var context: some View {
+        if isEnded {
+            Text(verbatim: Self.subtitle(for: session)).truncationMode(.tail)
+        } else {
+            let chip = SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Metrics.sm) {
+                    Text(verbatim: session.projectName)
+                    chip
+                    Text(verbatim: session.task)
+                }
+                HStack(spacing: Metrics.sm) {
+                    Text(verbatim: session.projectName)
+                    chip
+                }
+                chip
+            }
+        }
     }
 
     @ViewBuilder private var actions: some View {
@@ -88,6 +109,9 @@ struct SessionHeader: View {
                 .help("Stop the agent's current task (⌘.); the session stays")
             }
             RestartAction(lifecycle: model.lifecycle(for: session), onRestart: restart)
+            // Review changes, Ports and Artifacts; a new one per session, so its watches follow.
+            SessionMoreButton(model: model, session: session, isLocal: isLocal)
+                .id(session.id)
             Button(action: model.requestEndSelected) {
                 PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
             }

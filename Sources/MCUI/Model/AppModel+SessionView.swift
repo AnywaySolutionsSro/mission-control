@@ -75,7 +75,7 @@ extension AppModel {
     /// no live session, where the composer takes no text.
     @discardableResult
     public func focusComposer() -> Bool {
-        guard isShowingSession, selectedSession != nil, connection == .connected else { return false }
+        guard isShowingSession, selectedSession != nil, canWriteToSession else { return false }
         sessionPane = .conversation
         isComposerFocused = true
         return true

@@ -7,6 +7,7 @@ enum SidebarHoverTarget: Hashable {
     case project(String)
     case session(String)
     case pin
+    case theme
     case connection
 }
 

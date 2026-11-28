@@ -9,13 +9,18 @@ public struct RootView: View {
     @Bindable var model: AppModel
     let terminalHost: HostAddress?
     let sidebar: SidebarLayout
+    /// The app's settings, for the sidebar's theme switch; nil leaves the switch out.
+    let settings: AppSettings?
     @FocusState private var keyboardFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(model: AppModel, terminalHost: HostAddress?, sidebar: SidebarLayout = SidebarLayout()) {
+    public init(
+        model: AppModel, terminalHost: HostAddress?, sidebar: SidebarLayout = SidebarLayout(), settings: AppSettings? = nil
+    ) {
         self.model = model
         self.terminalHost = terminalHost
         self.sidebar = sidebar
+        self.settings = settings
     }
 
     var hostLabel: String {
@@ -38,7 +43,7 @@ public struct RootView: View {
                 }
         }
         .overlay(alignment: .leading) {
-            Sidebar(model: model, hostLabel: hostLabel, layout: sidebar)
+            Sidebar(model: model, hostLabel: hostLabel, layout: sidebar, settings: settings)
                 .padding(Metrics.windowInset)
         }
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
@@ -63,7 +68,7 @@ public struct RootView: View {
 
     @ViewBuilder private var content: some View {
         if let page = model.projectPage {
-            ProjectPage(model: model, page: page)
+            ProjectPage(model: model, page: page, isLocal: terminalHost == nil)
         } else {
             areaContent
         }

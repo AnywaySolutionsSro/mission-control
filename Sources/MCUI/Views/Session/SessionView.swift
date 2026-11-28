@@ -24,7 +24,7 @@ struct SessionView: View {
     var body: some View {
         let pane = isEnded ? SessionPane.conversation : model.sessionPane
         VStack(spacing: Self.spacing) {
-            SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane)
+            SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane, isLocal: host == nil)
                 .column()
             switch pane {
             case .conversation: conversation
@@ -73,7 +73,7 @@ struct SessionView: View {
     }
 
     @ViewBuilder private var composer: some View {
-        switch ConversationPhase.composerState(isEnded: isEnded, isConnected: model.connection == .connected) {
+        switch ConversationPhase.composerState(isEnded: isEnded, isConnected: model.canWriteToSession) {
         case .ended:
             SessionEndedBar(onResume: resume)
         case .live:

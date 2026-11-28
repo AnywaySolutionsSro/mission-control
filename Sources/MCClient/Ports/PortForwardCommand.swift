@@ -29,6 +29,10 @@ public enum PortForwardCommand {
 
     /// What keeps this ssh off the shared master, whatever `~/.ssh/config` says.
     static let ownConnection = ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+    /// What makes this ssh a forward and nothing more, right before its `-L`.
+    static let forwardOnly = [
+        "-o", "ExitOnForwardFailure=yes", "-o", "GatewayPorts=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+    ]
 
     /// The local end is always bound to 127.0.0.1, never to every address, and the Studio
     /// end is always its loopback. No command runs on the Studio (`-N`), a forward that cannot
@@ -49,9 +53,7 @@ public enum PortForwardCommand {
         let spec = "127.0.0.1:\(localPort):\(remoteAddress.forwardTarget):\(remotePort)"
         // First value wins in ssh, so `ownConnection` goes in front of the common options.
         let connection = SSHOptions(controlDirectory: nil, identity: options.identity)
-        return ["-N"] + ownConnection + connection.arguments(host: host, remoteCommand: nil, extra: [
-            "-o", "ExitOnForwardFailure=yes", "-o", "GatewayPorts=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-            "-L", spec,
-        ])
+        return ["-N"] + ownConnection
+            + connection.arguments(host: host, remoteCommand: nil, extra: forwardOnly + ["-L", spec])
     }
 }

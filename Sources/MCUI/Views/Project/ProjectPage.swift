@@ -6,6 +6,8 @@ import SwiftUI
 struct ProjectPage: View {
     let model: AppModel
     let page: ProjectPageStore
+    /// The host runs on this Mac (artifacts are revealed, not downloaded).
+    var isLocal = true
 
     static let leftWidth: CGFloat = 380
 
@@ -15,7 +17,8 @@ struct ProjectPage: View {
             HStack(alignment: .top, spacing: Metrics.lg) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.lg) {
-                        ProjectSessionsSection(model: model)
+                        ProjectGitCard(model: model.git, projectPath: page.projectPath)
+                        ProjectSessionsSection(model: model, isLocal: isLocal)
                         ProjectSummaryCard(model: model, page: page)
                     }
                 }
@@ -51,6 +54,7 @@ struct ProjectHeader: View {
             if let budget = page.budget {
                 BudgetPill(budget: budget)
             }
+            ProjectPortsButton(ports: model.ports, sessionIds: model.projectPageSessions.map(\.id))
             Button(action: close) {
                 PillLabel(title: "Back", symbol: "chevron.left", key: "esc")
             }
@@ -94,9 +98,25 @@ struct BudgetPill: View {
     }
 }
 
+/// The dev servers of the project's sessions, once it has any session.
+struct ProjectPortsButton: View {
+    let ports: PortsModel
+    let sessionIds: [String]
+
+    var body: some View {
+        if !sessionIds.isEmpty {
+            // A new button per set of sessions, so what it watches follows them.
+            PortsButton(ports: ports, sessionIds: sessionIds)
+                .id(sessionIds)
+                .fixedSize()
+        }
+    }
+}
+
 /// The project's sessions: the board's rows, `j`/`k` to move, Open (or `o`) to watch one.
 struct ProjectSessionsSection: View {
     let model: AppModel
+    var isLocal = true
 
     var body: some View {
         let rows = model.projectPageSessions
@@ -112,7 +132,7 @@ struct ProjectSessionsSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(rows) { row in
-                ProjectSessionRow(model: model, row: row, isSelected: row.id == model.selection.sessionId)
+                ProjectSessionRow(model: model, row: row, isSelected: row.id == model.selection.sessionId, isLocal: isLocal)
             }
         }
         .padding(Metrics.sm)
@@ -120,20 +140,29 @@ struct ProjectSessionsSection: View {
     }
 }
 
-/// A session row with an Open button beside it.
+/// A session row with an Open button beside it, and its changes and artifacts below.
 struct ProjectSessionRow: View {
     let model: AppModel
     let row: SessionRowModel
     let isSelected: Bool
+    var isLocal = true
 
     var body: some View {
-        HStack(spacing: Metrics.xs) {
-            SessionRow(model: model, row: row, isSelected: isSelected)
-            Button(action: open) {
-                Text("Open")
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            HStack(spacing: Metrics.xs) {
+                SessionRow(model: model, row: row, isSelected: isSelected)
+                Button(action: open) {
+                    Text("Open")
+                }
+                .buttonStyle(PillStyle(kind: .quiet))
+                .help("Watch this session live")
             }
-            .buttonStyle(PillStyle(kind: .quiet))
-            .help("Watch this session live")
+            HStack(spacing: Metrics.sm) {
+                ReviewChangesButton(model: model, sessionId: row.id)
+                ArtifactsButton(model: model, sessionId: row.id, projectName: row.projectName, isLocal: isLocal)
+            }
+            .padding(.leading, Metrics.md)
+            .padding(.bottom, Metrics.xs)
         }
     }
 

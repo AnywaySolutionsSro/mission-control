@@ -44,6 +44,8 @@ public struct AppEnvironment {
     public var relaunchAgent: RelaunchAgent?
     /// A client's private directory for shared ssh connections; nil opens one per ssh.
     public var sshControlDirectory: @MainActor () -> SSHControlDirectory?
+    /// Ends the port forwards a crashed run of the app left behind (a client's launch).
+    public var sweepOrphanedForwards: @MainActor () -> Void
     /// A client's reconnect triggers (wake, network change, return to the app).
     public var reconnectTriggers: @MainActor () -> AsyncStream<ReconnectTrigger>?
     /// Where a client keeps the Studio's state for offline reading; nil keeps nothing.
@@ -79,6 +81,7 @@ public struct AppEnvironment {
         home: String = NSHomeDirectory(),
         relaunchAgent: RelaunchAgent? = nil,
         sshControlDirectory: @escaping @MainActor () -> SSHControlDirectory? = { nil },
+        sweepOrphanedForwards: @escaping @MainActor () -> Void = {},
         reconnectTriggers: @escaping @MainActor () -> AsyncStream<ReconnectTrigger>? = { nil },
         offlineCache: OfflineCache? = nil,
         authenticator: any DeviceAuthenticating = LocalDeviceAuthenticator(),
@@ -88,6 +91,7 @@ public struct AppEnvironment {
     ) {
         self.relaunchAgent = relaunchAgent
         self.sshControlDirectory = sshControlDirectory
+        self.sweepOrphanedForwards = sweepOrphanedForwards
         self.reconnectTriggers = reconnectTriggers
         self.offlineCache = offlineCache
         self.authenticator = authenticator
@@ -140,12 +144,23 @@ public struct AppEnvironment {
             applyAppearance: { NSApplication.shared.appearance = $0.appearance },
             relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
             sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
+            sweepOrphanedForwards: { sweepForwards(log: AppLog.notice) },
             reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
             offlineCache: .standard(),
             workspaceEvents: NSWorkspace.shared.notificationCenter,
             observeActivity: { ActivityMonitor.install($0) },
             access: .live()
         )
+    }
+
+    /// Asks forwards a crashed run left behind to exit, and says how many there were.
+    static func sweepForwards(
+        sweep: () -> Int = { OrphanedForwards.sweep() }, log: @MainActor (String) -> Void
+    ) {
+        let ended = sweep()
+        if ended > 0 {
+            log("ports: ended \(ended) forwarded port(s) left over from an earlier run")
+        }
     }
 
     /// The shared-connection directory, or nil (each ssh then connects on its own) when no
@@ -440,6 +455,10 @@ public final class AppShell {
         sshMaster = remote?.master
         let shared = remote?.options ?? .standalone
         let identity = identityProvider
+        if role == .client {
+            // Before any forward of this run exists: what is found is left over.
+            environment.sweepOrphanedForwards()
+        }
         model.ports.use(PortsModel.forwarder(role: role, client: client, identity: identity))
         let coordinator = AppCoordinator(
             role: role,

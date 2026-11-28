@@ -273,8 +273,9 @@ struct TimelineWatchTests {
         model.composerDraft = " \n\t"
         model.sendComposer()
         #expect(model.composerDraft == " \n\t")
+        // Unreachable for good: the draft stays. (While reconnecting it is queued instead.)
         model.composerDraft = "hello"
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("no route"))
         model.sendComposer()
         #expect(model.composerDraft == "hello")
         model.apply(.connected)

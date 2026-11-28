@@ -18,6 +18,11 @@ extension AppModel {
         }
     }
 
+    /// Text can go to a session: now, or (queued) once the link is back.
+    public var canWriteToSession: Bool {
+        connection == .connected || isQueueing
+    }
+
     /// The queued chips, oldest first.
     public var queuedActions: [QueuedAction] { queue.items }
 
@@ -128,8 +133,9 @@ extension AppModel {
         mergeDecided(cached.resolved)
         offlineSince = cached.savedAt
         rebuild(userInitiated: false)
+        // Least recently viewed first, so the most recent ones stay when the cache is full.
         for timeline in cached.timelines.reversed() {
-            apply(.timeline(sessionId: timeline.sessionId, items: timeline.items, reset: true))
+            restoreTimeline(sessionId: timeline.sessionId, items: timeline.items)
         }
     }
 

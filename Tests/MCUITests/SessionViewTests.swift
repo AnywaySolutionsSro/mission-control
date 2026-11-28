@@ -174,8 +174,9 @@ struct SessionViewTests {
     }
 
     @Test func theComposerTakesNoFocusOfflineOrWithoutALiveSession() {
+        // Unreachable for good; while the link is coming back the composer writes to the queue.
         let offline = makeModel()
-        offline.apply(.reconnecting(attempt: 1))
+        offline.apply(.failed("no route"))
         #expect(!offline.focusComposer())
         let none = makeModel(open: nil)
         #expect(!none.focusComposer())

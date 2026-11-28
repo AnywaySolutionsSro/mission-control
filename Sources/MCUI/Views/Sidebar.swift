@@ -9,6 +9,8 @@ struct Sidebar: View {
     let model: AppModel
     let hostLabel: String
     let layout: SidebarLayout
+    /// The app's settings, for the theme switch; nil (a bare model, as in most tests) has none.
+    var settings: AppSettings?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -48,6 +50,9 @@ struct Sidebar: View {
             .scrollIndicators(.never)
             Spacer(minLength: Metrics.md)
             SidebarUsageMeter(model: model, isExpanded: expanded)
+            if let settings {
+                SidebarThemeSwitch(settings: settings, isExpanded: expanded)
+            }
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
             SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded, latency: model.latency)
