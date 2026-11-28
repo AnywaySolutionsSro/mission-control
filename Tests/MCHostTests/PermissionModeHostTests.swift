@@ -14,11 +14,12 @@ import Testing
     func eachModeMapsToClaudesFlag(_ mode: PermissionMode, _ value: String) {
         #expect(ClaudeCommand.permissionModeValue(for: mode) == value)
         let settings = URL(fileURLWithPath: "/s/x.json")
-        #expect(ClaudeCommand.arguments(claudePath: "/c", settings: settings, mode: mode, prompt: "-rf now") == [
-            "/c", "--settings", "/s/x.json", "--permission-mode", value, "--", "-rf now",
+        let id = "0f8e2c1a-6b1d-4c4e-9a37-5d2f1e8b7c90"
+        #expect(ClaudeCommand.arguments(claudePath: "/c", sessionId: id, settings: settings, mode: mode, prompt: "-rf now") == [
+            "/c", "--settings", "/s/x.json", "--permission-mode", value, "--session-id", id, "--", "-rf now",
         ])
-        #expect(ClaudeCommand.arguments(claudePath: "/c", settings: settings, mode: mode, prompt: nil) == [
-            "/c", "--settings", "/s/x.json", "--permission-mode", value,
+        #expect(ClaudeCommand.arguments(claudePath: "/c", sessionId: id, settings: settings, mode: mode, prompt: nil) == [
+            "/c", "--settings", "/s/x.json", "--permission-mode", value, "--session-id", id,
         ])
     }
 
@@ -40,8 +41,9 @@ import Testing
             #expect(session.permissionMode == stored)
             let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json")
             let call = try #require(h.runner.calls.first)
-            #expect(Array(call.suffix(7)) == [
-                "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", flag, "--", "fix the bug",
+            #expect(Array(call.suffix(9)) == [
+                "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", flag,
+                "--session-id", session.id, "--", "fix the bug",
             ])
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.permissionMode == stored } })
         }

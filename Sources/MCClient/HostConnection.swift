@@ -169,13 +169,17 @@ public actor HostConnection {
     }
 
     /// A snapshot is the host's full state, so it is always delivered and resets the seq
-    /// (a restarted host may start over below it). Other events at or below `lastSeq`
-    /// are replays already delivered.
+    /// (a restarted host may start over below it). Usage is host state too and always
+    /// delivered. Other events at or below `lastSeq` are replays already delivered.
     private func deliver(_ message: ServerMessage) {
         if case .event(let seq, let event) = message {
-            if case .snapshot = event {
+            switch event {
+            case .snapshot:
                 lastSeq = seq
-            } else {
+            case .usage:
+                // Host state, like a snapshot: a new subscription gets it at the snapshot's seq.
+                lastSeq = max(lastSeq ?? seq, seq)
+            default:
                 if let lastSeq, seq <= lastSeq { return }
                 lastSeq = seq
             }

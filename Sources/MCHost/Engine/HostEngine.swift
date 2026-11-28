@@ -48,6 +48,11 @@ public actor HostEngine {
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
+    /// Sessions whose agent reported `SessionEnd`: reconciled away as soon as tmux has
+    /// no session for them, without waiting out `sessionStartGrace`.
+    var endedSessions: Set<String> = []
+    /// The subscription limits the status line last reported, shared by every session.
+    var usage: SubscriptionUsage?
 
     public init(
         store: Store,
@@ -129,6 +134,18 @@ public actor HostEngine {
             _ = setStatus(of: envelope.sessionId, to: .idle)
         case .stopFailure:
             _ = setStatus(of: envelope.sessionId, to: .errored)
+        case .sessionStart:
+            sessionStarted(envelope)
+        case .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .subagentStart, .subagentStop,
+             .preCompact:
+            markWorking(envelope.sessionId)
+        case .postCompact:
+            // Compaction is over; the turn goes on and its next hook says what happens.
+            break
+        case .sessionEnd:
+            sessionEnded(envelope)
+        case .statusLine:
+            statusLine(envelope)
         }
         return none
     }
@@ -390,7 +407,9 @@ public actor HostEngine {
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
             agent: .claude, permissionMode: mode
         )
-        var env = ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path]
+        var env = ClaudeCommand.environment
+        env["MC_SESSION_ID"] = id
+        env["MC_HOOK_SOCKET"] = paths.hookSocket.path
         env["PATH"] = await sessionPath()
         do {
             let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
@@ -403,7 +422,7 @@ public actor HostEngine {
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
                     command: ClaudeCommand.arguments(
-                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
+                        claudePath: config.claudePath, sessionId: id, settings: settings, mode: mode, prompt: prompt)
                 )
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
@@ -435,6 +454,7 @@ public actor HostEngine {
         do {
             try store.removeSession(id: session.id)
             paths.removeSettings(sessionId: session.id)
+            endedSessions.remove(session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()
@@ -478,12 +498,12 @@ public actor HostEngine {
 
     // MARK: - Sessions
 
-    private func session(_ id: String) throws -> SessionInfo? {
+    func session(_ id: String) throws -> SessionInfo? {
         try store.sessions().first { $0.id == id }
     }
 
     /// The session, after moving it to `status`; `nil` for an unknown session or a store error.
-    private func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
+    func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
         do {
             guard let session = try session(sessionId) else { return nil }
             try transition(session, to: status)
@@ -494,7 +514,7 @@ public actor HostEngine {
         }
     }
 
-    private func transition(_ session: SessionInfo, to status: SessionStatus) throws {
+    func transition(_ session: SessionInfo, to status: SessionStatus) throws {
         guard session.status != status else { return }
         let updated = session.with(status: status, lastActivity: clock())
         try store.upsert(updated)
@@ -518,6 +538,10 @@ public actor HostEngine {
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
             continuation.yield(try snapshot())
+            // The limits are host state, not in the snapshot: a new subscriber gets them at once.
+            if let usage {
+                continuation.yield(.event(seq: lastSeq, .usage(usage)))
+            }
             let id = UUID()
             subscribers[id] = continuation
             continuation.onTermination = { _ in

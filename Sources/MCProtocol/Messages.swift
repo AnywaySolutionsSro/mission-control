@@ -1,7 +1,13 @@
 import Foundation
 
-public enum HookKind: String, Codable, Sendable {
+/// One Claude Code hook (or the status line) that `mc-hook` relays. The raw value is both
+/// the wire value and `mc-hook`'s command-line argument.
+public enum HookKind: String, Codable, Sendable, CaseIterable {
     case permissionRequest, notification, stop, stopFailure
+    case sessionStart, userPromptSubmit, preToolUse, postToolUse, postToolUseFailure
+    case subagentStart, subagentStop, preCompact, postCompact, sessionEnd
+    /// Claude Code's `statusLine` command: model, context, cost and subscription limits.
+    case statusLine = "statusline"
 }
 
 /// What `mc-hook` sends to the host for one hook invocation.
@@ -52,6 +58,8 @@ public enum HostEvent: Codable, Sendable, Hashable {
     case sessionRemoved(id: String)
     case decisionCreated(DecisionRecord)
     case decisionResolved(DecisionRecord)
+    /// The Claude subscription's 5-hour and 7-day limits changed (or a client just subscribed).
+    case usage(SubscriptionUsage)
     /// An event from a newer host. Decoded so the stream goes on; skipped, never sent.
     case unknown
 }
@@ -89,7 +97,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 /// newer host's extra snapshot fields default and its unknown events decode as `.unknown`.
 extension HostEvent {
     private enum Case: String, CodingKey {
-        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved
+        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved, usage
     }
 
     private enum Fields: String, CodingKey {
@@ -120,6 +128,7 @@ extension HostEvent {
         case .sessionRemoved: self = .sessionRemoved(id: try fields.decode(String.self, forKey: .id))
         case .decisionCreated: self = .decisionCreated(try fields.decode(DecisionRecord.self, forKey: .value))
         case .decisionResolved: self = .decisionResolved(try fields.decode(DecisionRecord.self, forKey: .value))
+        case .usage: self = .usage(try fields.decode(SubscriptionUsage.self, forKey: .value))
         }
     }
 
@@ -144,6 +153,9 @@ extension HostEvent {
         case .decisionResolved(let record):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .decisionResolved)
             try fields.encode(record, forKey: .value)
+        case .usage(let usage):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .usage)
+            try fields.encode(usage, forKey: .value)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "unknown events are never sent"))

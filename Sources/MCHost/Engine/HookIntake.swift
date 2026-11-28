@@ -4,7 +4,7 @@ import MCSocket
 
 /// The hook socket: one `HookEnvelope` line per connection from `mc-hook`.
 ///
-/// Notification, stop and stopFailure are fire-and-forget and get no reply. A permission
+/// Every kind but a permission request is fire-and-forget and gets no reply. A permission
 /// request waits for its decision while also watching the connection: if the hook goes away
 /// first (the user answered in the terminal, pressed Esc, or the session ended), the engine
 /// detaches it and starts the grace period. Otherwise the `HookReply`, which names the

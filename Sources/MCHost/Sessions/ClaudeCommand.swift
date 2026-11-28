@@ -13,10 +13,18 @@ enum ClaudeCommand {
         }
     }
 
-    /// An argument array (never a shell string). `--` keeps the prompt from ever being
-    /// read as an option.
-    static func arguments(claudePath: String, settings: URL, mode: PermissionMode, prompt: String?) -> [String] {
-        [claudePath, "--settings", settings.path, "--permission-mode", permissionModeValue(for: mode)]
-            + (prompt.map { ["--", $0] } ?? [])
+    /// Environment for Claude Code itself: the todo tools give the session its plan.
+    static let environment = ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"]
+
+    /// An argument array (never a shell string). `--session-id` makes Claude's own session
+    /// id (and so its transcript's name) ours, a lowercased UUID; `--` keeps the prompt from
+    /// ever being read as an option.
+    static func arguments(
+        claudePath: String, sessionId: String, settings: URL, mode: PermissionMode, prompt: String?
+    ) -> [String] {
+        [
+            claudePath, "--settings", settings.path, "--permission-mode", permissionModeValue(for: mode),
+            "--session-id", sessionId,
+        ] + (prompt.map { ["--", $0] } ?? [])
     }
 }

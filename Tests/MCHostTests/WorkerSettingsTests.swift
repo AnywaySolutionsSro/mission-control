@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import MCProtocol
 @testable import MCHost
 
 private func decode(_ data: Data) throws -> [String: [[String: Any]]] {
@@ -9,24 +10,57 @@ private func decode(_ data: Data) throws -> [String: [[String: Any]]] {
 
 @Test func goldenSettings() throws {
     let data = try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/opt/mc/mc-hook"))
-    let command = { (kind: String) in
-        "{\"hooks\":[{\"command\":\"'/opt/mc/mc-hook' \(kind)\",\"timeout\":86400,\"type\":\"command\"}],\"matcher\":\"\"}"
+    let command = { (kind: String, timeout: Int) in
+        "{\"hooks\":[{\"command\":\"'/opt/mc/mc-hook' \(kind)\",\"timeout\":\(timeout),\"type\":\"command\"}],\"matcher\":\"\"}"
     }
     let expected = "{\"hooks\":{"
-        + "\"Notification\":[\(command("notification"))],"
-        + "\"PermissionRequest\":[\(command("permissionRequest"))],"
-        + "\"Stop\":[\(command("stop"))],"
-        + "\"StopFailure\":[\(command("stopFailure"))]}}"
+        + "\"Notification\":[\(command("notification", 86400))],"
+        + "\"PermissionRequest\":[\(command("permissionRequest", 86400))],"
+        + "\"PostCompact\":[\(command("postCompact", 10))],"
+        + "\"PostToolUse\":[\(command("postToolUse", 10))],"
+        + "\"PostToolUseFailure\":[\(command("postToolUseFailure", 10))],"
+        + "\"PreCompact\":[\(command("preCompact", 10))],"
+        + "\"PreToolUse\":[\(command("preToolUse", 10))],"
+        + "\"SessionEnd\":[\(command("sessionEnd", 10))],"
+        + "\"SessionStart\":[\(command("sessionStart", 10))],"
+        + "\"Stop\":[\(command("stop", 86400))],"
+        + "\"StopFailure\":[\(command("stopFailure", 86400))],"
+        + "\"SubagentStart\":[\(command("subagentStart", 10))],"
+        + "\"SubagentStop\":[\(command("subagentStop", 10))],"
+        + "\"UserPromptSubmit\":[\(command("userPromptSubmit", 10))]},"
+        + "\"statusLine\":{\"command\":\"'/opt/mc/mc-hook' statusline\",\"padding\":0,\"refreshInterval\":30,\"type\":\"command\"}}"
     #expect(String(decoding: data, as: UTF8.self) == expected)
 }
 
-@Test func customTimeout() throws {
+/// Every hook kind except the status line has exactly one hook entry, and every kind
+/// `mc-hook` understands is wired.
+@Test func everyHookKindIsRegisteredOnce() throws {
+    let hooks = try decode(try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/b/h")))
+    let commands = hooks.values.compactMap { ($0[0]["hooks"] as? [[String: Any]])?[0]["command"] as? String }
+    let kinds = Set(commands.map { String($0.split(separator: " ").last ?? "") })
+    #expect(kinds == Set(HookKind.allCases.filter { $0 != .statusLine }.map(\.rawValue)))
+    #expect(commands.count == HookKind.allCases.count - 1)
+}
+
+@Test func customTimeoutAppliesToTheWaitingHooksOnly() throws {
     let data = try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/b/h"), timeoutSeconds: 30)
     let hooks = try decode(data)
-    for entry in hooks.values {
+    let waiting: Set<String> = ["PermissionRequest", "Notification", "Stop", "StopFailure"]
+    for (event, entry) in hooks {
         #expect(entry[0]["matcher"] as? String == "")
-        #expect((entry[0]["hooks"] as? [[String: Any]])?[0]["timeout"] as? Int == 30)
+        let timeout = (entry[0]["hooks"] as? [[String: Any]])?[0]["timeout"] as? Int
+        #expect(timeout == (waiting.contains(event) ? 30 : WorkerSettings.lifecycleTimeoutSeconds))
     }
+}
+
+@Test func statusLineRunsTheHookBinary() throws {
+    let data = try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/Applications/it's/mc-hook"))
+    let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let statusLine = try #require(object["statusLine"] as? [String: Any])
+    #expect(statusLine["type"] as? String == "command")
+    #expect(statusLine["command"] as? String == "'/Applications/it'\\''s/mc-hook' statusline")
+    #expect(statusLine["refreshInterval"] as? Int == WorkerSettings.statusLineRefreshSeconds)
+    #expect(statusLine["padding"] as? Int == 0)
 }
 
 @Test func pathWithSpacesIsQuoted() throws {
