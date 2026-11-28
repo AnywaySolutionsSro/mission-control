@@ -169,6 +169,9 @@ public final class AppModel {
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return
+        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
+            // Drawn by the project page (supervisor plan); ignored until then.
+            return
         }
     }
 

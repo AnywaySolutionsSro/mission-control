@@ -297,6 +297,10 @@ public actor HostEngine {
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
+        case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
+             .sendThreadMessage:
+            // The supervisor is not served yet (supervisor plan).
+            return [.error("supervisor not available")]
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]

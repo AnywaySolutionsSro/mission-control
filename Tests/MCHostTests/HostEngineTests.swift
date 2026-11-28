@@ -641,6 +641,20 @@ import Testing
         }
     }
 
+    @Test func supervisorIsNotServedYet() async throws {
+        try await withHarness { h in
+            let id = UUID()
+            let messages: [ClientMessage] = [
+                .openProject(projectPath: "/p"), .closeProject(projectPath: "/p"), .refreshProjectSummary(projectPath: "/p"),
+                .requestIdeas(projectPath: "/p"), .acceptIdea(id: id), .dismissIdea(id: id, reason: nil),
+                .sendThreadMessage(projectPath: "/p", text: "x", ideaId: nil),
+            ]
+            for message in messages {
+                #expect(await h.engine.handle(message) == [.error("supervisor not available")])
+            }
+        }
+    }
+
     @Test func timelineIsNotServedYet() async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil)) == [.error("timeline not available")])

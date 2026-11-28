@@ -71,6 +71,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// item `after` (all of it when nil), then each new or updated item as it happens.
     case watchTimeline(sessionId: String, after: String?)
     case unwatchTimeline(sessionId: String)
+    /// Project page: subscribes this client to the project's supervisor state.
+    case openProject(projectPath: String)
+    case closeProject(projectPath: String)
+    case refreshProjectSummary(projectPath: String)
+    case requestIdeas(projectPath: String)
+    /// The host answers with `newSessionDraft` for the idea's proposed prompt.
+    case acceptIdea(id: UUID)
+    case dismissIdea(id: UUID, reason: String?)
+    case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -81,6 +90,14 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// (first answer to a watch, or the transcript was rewritten); otherwise items are
     /// appended, or replace an earlier item with the same id.
     case timeline(sessionId: String, items: [TimelineItem], reset: Bool)
+    /// The whole supervisor state of an opened project (on open, and after big changes).
+    case projectState(ProjectSupervisorState)
+    case ideaUpdated(SupervisorIdea)
+    case threadMessage(ThreadMessage)
+    case projectSummary(ProjectSummary)
+    case supervisorBudget(SupervisorBudget)
+    /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
+    case newSessionDraft(projectPath: String, prompt: String)
 }
 
 // MARK: - HostEvent coding

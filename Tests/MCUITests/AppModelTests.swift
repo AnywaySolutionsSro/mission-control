@@ -418,6 +418,13 @@ struct AppModelTests {
         #expect(model.selection.area == .inbox)
     }
 
+    @Test func supervisorMessagesAreIgnoredForNow() {
+        let model = makeModel()
+        let before = model.sessionRows
+        model.apply(.newSessionDraft(projectPath: "/p", prompt: "x"))
+        #expect(model.sessionRows == before)
+    }
+
     @Test func timelineMessagesAreIgnoredForNow() {
         let model = makeModel()
         let before = model.sessionRows
