@@ -144,7 +144,7 @@ public struct AppEnvironment {
             applyAppearance: { NSApplication.shared.appearance = $0.appearance },
             relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
             sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
-            sweepOrphanedForwards: { sweepForwards(log: AppLog.notice) },
+            sweepOrphanedForwards: { AppLog.notice(forwardsNotice(ended: OrphanedForwards.sweep())) },
             reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
             offlineCache: .standard(),
             workspaceEvents: NSWorkspace.shared.notificationCenter,
@@ -153,14 +153,11 @@ public struct AppEnvironment {
         )
     }
 
-    /// Asks forwards a crashed run left behind to exit, and says how many there were.
-    static func sweepForwards(
-        sweep: () -> Int = { OrphanedForwards.sweep() }, log: @MainActor (String) -> Void
-    ) {
-        let ended = sweep()
-        if ended > 0 {
-            log("ports: ended \(ended) forwarded port(s) left over from an earlier run")
-        }
+    /// The log line for the launch sweep of forwards a crashed run left behind.
+    static func forwardsNotice(ended: Int) -> String {
+        ended == 0
+            ? "ports: no forwarded ports were left over from an earlier run"
+            : "ports: ended \(ended) forwarded port(s) left over from an earlier run"
     }
 
     /// The shared-connection directory, or nil (each ssh then connects on its own) when no

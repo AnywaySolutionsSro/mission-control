@@ -52,6 +52,11 @@ extension HostEngine {
         return excerpts
     }
 
+    /// The excerpts as the supervisor asks for them (through its own wiring); none without one.
+    public func supervisorExcerpts(projectPath: String) async -> [String] {
+        await supervisor?.timeline(projectPath) ?? []
+    }
+
     /// The session's agent moved to another transcript (Claude Code's SessionStart hook
     /// reports `transcript_path` after `/clear`, a fork or a resume; a Codex session reports
     /// its rollout). Accepted only for a known session and a path its agent may write:

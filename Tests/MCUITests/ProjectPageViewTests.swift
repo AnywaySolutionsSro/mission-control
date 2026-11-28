@@ -30,7 +30,7 @@ struct ProjectPageActionTests {
         let row = model.projectPageSessions[0]
         ProjectSummaryCard(model: model, page: page).refresh()
         #expect(sent.all == [.refreshProjectSummary(projectPath: F.path)])
-        ProjectSessionRow(model: model, row: row, isSelected: false).open()
+        ProjectSessionRow(model: model, row: row, isSelected: false, isLocal: true).open()
         #expect(model.selection == InboxSelection(area: .sessions, sessionId: row.id))
         let (other, otherPage) = opened()
         ProjectHeader(model: other, page: otherPage).close()

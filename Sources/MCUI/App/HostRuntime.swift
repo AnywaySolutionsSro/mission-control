@@ -206,6 +206,12 @@ public final class HostRuntime {
         }
     }
 
+    /// What the running host's supervisor is shown of a project's conversations; nothing
+    /// while the host is stopped.
+    func supervisorExcerpts(projectPath: String) async -> [String] {
+        await servers?.engine.supervisorExcerpts(projectPath: projectPath) ?? []
+    }
+
     /// The devices that have connected through `mc-relay`; empty while the host is stopped.
     public func clients() async -> [ClientDevice] {
         await servers?.engine.clients() ?? []
@@ -231,7 +237,7 @@ public final class HostRuntime {
             projects: { (await link.engine?.knownProjects()).flatMap { $0 } },
             // What its sessions recently said, through the timeline service (bounded,
             // cleaned and fenced before it reaches the model).
-            timeline: { await link.engine?.timelineExcerpts(projectPath: $0) ?? [] },
+            timeline: { await link.excerpts(projectPath: $0) },
             runner: runner,
             log: log
         )
@@ -329,5 +335,10 @@ private final class EngineLink: @unchecked Sendable {
     var engine: HostEngine? {
         get { lock.withLock { linked } }
         set { lock.withLock { linked = newValue } }
+    }
+
+    /// Recent conversation excerpts of a project's sessions; none once the engine is gone.
+    func excerpts(projectPath: String) async -> [String] {
+        Array([await engine?.timelineExcerpts(projectPath: projectPath)].compactMap { $0 }.joined())
     }
 }

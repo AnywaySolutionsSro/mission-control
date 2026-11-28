@@ -62,7 +62,7 @@ public struct AgentLifecycle: Sendable {
         inventory: AgentInventory, login: LoginCoordinator, conversations: ConversationIndex,
         updateRunner: any ProcessRunning, home: String, timing: LifecycleTiming = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = { _ in nil }
+        codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]?
     ) {
         self.inventory = inventory
         self.login = login

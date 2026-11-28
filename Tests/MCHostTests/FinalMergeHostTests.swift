@@ -91,6 +91,14 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
         let recent = await h.engine.timelineExcerpts(projectPath: h.projectPath)
         #expect(recent.count == HostEngine.excerptsPerSession)
         #expect(recent.last == "User: text#13")
+
+        // A second session of the project: the most recently active one comes first.
+        h.clock.advance(by: 60)
+        try h.addSession(id: "s-2")
+        let both = await h.engine.timelineExcerpts(projectPath: h.projectPath)
+        #expect(both.count == 2 * HostEngine.excerptsPerSession)
+        // No supervisor on this engine: it is shown nothing.
+        #expect(await h.engine.supervisorExcerpts(projectPath: h.projectPath).isEmpty)
     }
 
     @Test func withoutATimelineTheSupervisorReadsNothing() async throws {

@@ -159,6 +159,25 @@ import Testing
         }
     }
 
+    @Test func theComposerSaysWhenTheHostIsUnreachableForGood() throws {
+        let model = liveModel()
+        model.apply(.failed("no route"))
+        let row = try #require(model.selectedSession)
+        let view = SessionView(model: model, session: row, host: nil)
+        #expect(renderPNG(NSHostingController(rootView: view), size: SnapshotSize.window) != nil)
+    }
+
+    @Test func theRunningHostsSupervisorReadsThroughTheEngine() async throws {
+        let root = try HostRoot(ntfyEnabled: false)
+        defer { root.cleanUp() }
+        let runtime = makeRuntime(root)
+        #expect(await runtime.supervisorExcerpts(projectPath: "/nowhere").isEmpty)
+        try await runtime.start()
+        // No session there: the supervisor's own wiring reaches the engine and finds nothing.
+        #expect(await runtime.supervisorExcerpts(projectPath: "/nowhere").isEmpty)
+        runtime.stop()
+    }
+
     // MARK: Project page
 
     @Test func theProjectPageListsPortsOnlyOnceItHasSessions() {
@@ -196,7 +215,7 @@ import Testing
         #expect(settings.appearance == .light)
         control.cycle()
         #expect(settings.appearance == .system)
-        #expect(SidebarThemeSwitch.next(after: .system) == .dark)
+        #expect(AppearanceChoice.allCases.map(SidebarThemeSwitch.next(after:)) == [.dark, .light, .system])
         #expect(SidebarThemeSwitch.help(.light) == "Theme: Light")
 
         var picked: AppearanceChoice?
@@ -242,11 +261,8 @@ import Testing
     // MARK: Orphaned forwards
 
     @Test func leftoverForwardsAreEndedAndCounted() {
-        var lines: [String] = []
-        AppEnvironment.sweepForwards(sweep: { 2 }, log: { lines.append($0) })
-        #expect(lines == ["ports: ended 2 forwarded port(s) left over from an earlier run"])
-        AppEnvironment.sweepForwards(sweep: { 0 }, log: { lines.append($0) })
-        #expect(lines.count == 1)
+        #expect(AppEnvironment.forwardsNotice(ended: 2) == "ports: ended 2 forwarded port(s) left over from an earlier run")
+        #expect(AppEnvironment.forwardsNotice(ended: 0) == "ports: no forwarded ports were left over from an earlier run")
         // The live environment's sweep runs for real: the test runner has no orphans of its own.
         AppEnvironment.live(notifications: { FakeNotificationCenter() }).sweepOrphanedForwards()
     }

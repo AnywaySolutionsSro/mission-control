@@ -62,9 +62,11 @@ struct SidebarThemeSwitch: View {
     }
 
     static func next(after choice: AppearanceChoice) -> AppearanceChoice {
-        let all = AppearanceChoice.allCases
-        let index = all.firstIndex(of: choice) ?? 0
-        return all[(index + 1) % all.count]
+        switch choice {
+        case .system: .dark
+        case .dark: .light
+        case .light: .system
+        }
     }
 
     static func help(_ choice: AppearanceChoice) -> String {

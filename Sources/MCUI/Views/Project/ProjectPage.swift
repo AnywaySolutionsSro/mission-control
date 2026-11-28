@@ -7,7 +7,7 @@ struct ProjectPage: View {
     let model: AppModel
     let page: ProjectPageStore
     /// The host runs on this Mac (artifacts are revealed, not downloaded).
-    var isLocal = true
+    let isLocal: Bool
 
     static let leftWidth: CGFloat = 380
 
@@ -116,7 +116,7 @@ struct ProjectPortsButton: View {
 /// The project's sessions: the board's rows, `j`/`k` to move, Open (or `o`) to watch one.
 struct ProjectSessionsSection: View {
     let model: AppModel
-    var isLocal = true
+    let isLocal: Bool
 
     var body: some View {
         let rows = model.projectPageSessions
@@ -145,7 +145,7 @@ struct ProjectSessionRow: View {
     let model: AppModel
     let row: SessionRowModel
     let isSelected: Bool
-    var isLocal = true
+    let isLocal: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xs) {

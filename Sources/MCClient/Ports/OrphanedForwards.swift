@@ -70,14 +70,20 @@ public enum OrphanedForwards {
         _ = kill(pid, SIGTERM)
     }
 
-    /// Asks every orphaned forward to exit. Returns how many there were.
+    /// Asks every orphaned forward among this user's processes to exit. Returns how many
+    /// there were.
     @discardableResult
-    public static func sweep(
-        listing: () -> String? = { OrphanedForwards.listing() },
-        terminate: (pid_t) -> Void = OrphanedForwards.terminate
-    ) -> Int {
-        let orphans = listing().map(orphans(in:)) ?? []
-        orphans.forEach(terminate)
-        return orphans.count
+    public static func sweep() -> Int {
+        sweep(listing: listing())
+    }
+
+    /// The same for a given `ps` listing (nil: it could not be read, nothing is touched).
+    @discardableResult
+    static func sweep(listing: String?) -> Int {
+        let found = listing.map(orphans(in:)) ?? []
+        for pid in found {
+            terminate(pid)
+        }
+        return found.count
     }
 }

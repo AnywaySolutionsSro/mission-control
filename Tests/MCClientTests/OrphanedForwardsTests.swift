@@ -58,13 +58,18 @@ struct OrphanedForwardsTests {
     }
 
     @Test func theSweepAsksEachOrphanToExit() throws {
-        let asked = Mutex<[pid_t]>([])
-        let listing = "  70 1 \(try Self.command())\n  71 1 \(try Self.command(local: 6000))\n"
-        let count = OrphanedForwards.sweep(listing: { listing }, terminate: { pid in asked.withLock { $0.append(pid) } })
-        #expect(count == 2)
-        #expect(asked.withLock { $0 } == [70, 71])
-        // No listing: nothing is touched.
-        #expect(OrphanedForwards.sweep(listing: { nil }, terminate: { _ in Issue.record("nothing to end") }) == 0)
+        // A process of this test stands in for the orphan: the listing says it is one.
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        let listing = "  \(sleeper.processIdentifier) 1 \(try Self.command())\n  999999999 77 \(try Self.command())\n"
+        #expect(OrphanedForwards.sweep(listing: listing) == 1)
+        sleeper.waitUntilExit()
+        #expect(sleeper.terminationReason == .uncaughtSignal && sleeper.terminationStatus == SIGTERM)
+        // No listing, or no orphan in it: nothing is touched.
+        #expect(OrphanedForwards.sweep(listing: nil) == 0)
+        #expect(OrphanedForwards.sweep(listing: "  70 900 /bin/zsh\n") == 0)
     }
 
     @Test func theRealListingNamesThisProcess() throws {
