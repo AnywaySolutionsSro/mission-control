@@ -29,12 +29,15 @@ public struct RootView: View {
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
-        .focusable()
+        // While a live terminal shows, the root takes no focus: it would take the keyboard
+        // back from the terminal, and keys typed into the session would never arrive.
+        .focusable(!model.showsLiveTerminal)
         .focusEffectDisabled()
         .focused($keyboardFocused)
         .onKeyPress(phases: .down, action: handle)
         .onAppear(perform: focusKeyboard)
         .onChange(of: model.blurToken, focusKeyboard)
+        .onChange(of: model.showsLiveTerminal, focusKeyboard)
         .task { await model.runClock() }
         .frame(minWidth: 960, minHeight: 620)
     }
@@ -59,7 +62,7 @@ public struct RootView: View {
     }
 
     func focusKeyboard() {
-        keyboardFocused = true
+        keyboardFocused = !model.showsLiveTerminal
     }
 }
 

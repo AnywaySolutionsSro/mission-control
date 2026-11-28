@@ -34,9 +34,12 @@ public struct TmuxController: Sendable {
     }
 
     /// Sends `text` literally, then `Enter` in a separate call (a combined call does not submit).
+    /// Empty text presses only `Enter`, for answering a prompt in the session.
     public func sendText(name: String, text: String) async throws {
         try Self.validate(name: name)
-        try await execute(["send-keys", "-t", Self.paneTarget(name), "-l", "--", text])
+        if !text.isEmpty {
+            try await execute(["send-keys", "-t", Self.paneTarget(name), "-l", "--", text])
+        }
         try await execute(["send-keys", "-t", Self.paneTarget(name), "Enter"])
     }
 

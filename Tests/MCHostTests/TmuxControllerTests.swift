@@ -115,7 +115,6 @@ func startRejectsBadEnvKeys(key: String) async {
     "-rf",
     "-l",
     "`id` && echo \"q\" 'x' \\n",
-    "",
 ])
 func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
     let runner = FakeProcessRunner()
@@ -124,6 +123,12 @@ func sendTextSendsLiteralTextThenSeparateEnter(text: String) async throws {
         ["-L", "mission-control", "send-keys", "-t", "=s1:", "-l", "--", text],
         ["-L", "mission-control", "send-keys", "-t", "=s1:", "Enter"],
     ])
+}
+
+@Test func emptyTextPressesOnlyEnter() async throws {
+    let runner = FakeProcessRunner()
+    try await makeController(runner).sendText(name: "s1", text: "")
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "send-keys", "-t", "=s1:", "Enter"]])
 }
 
 @Test func sendTextStopsWhenTextCallFails() async {

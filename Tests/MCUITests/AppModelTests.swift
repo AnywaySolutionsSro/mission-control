@@ -345,6 +345,30 @@ struct AppModelTests {
         #expect(model.sessionDraft.isEmpty)
     }
 
+    @Test func pressEnterSendsAnEmptyLineToTheSelectedSession() {
+        let model = makeModel()
+        model.pressEnterInSelected()
+        model.select(session: "s-9b10")
+        model.pressEnterInSelected()
+        #expect(sent.all == [.sendText(sessionId: "s-9b10", text: "")])
+    }
+
+    @Test func aLiveTerminalTakesThePlainKeys() {
+        let model = makeModel()
+        #expect(!model.showsLiveTerminal)
+        model.show(.sessions)
+        #expect(!model.showsLiveTerminal)
+        // No session picked yet: there is no live view to open.
+        #expect(!model.handle(KeyInput(key: "o", modifiers: [])))
+        model.select(session: "s-9b10")
+        #expect(model.showsLiveTerminal)
+        // Plain keys are left for the terminal and the input; ⌘-shortcuts still work.
+        #expect(!model.handle(KeyInput(key: "j", modifiers: [])))
+        #expect(model.handle(KeyInput(key: "1", modifiers: .command)))
+        #expect(model.selection.area == .inbox)
+        #expect(!model.showsLiveTerminal)
+    }
+
     @Test func interruptSelectedNeedsASession() {
         let model = makeModel()
         model.interruptSelected()

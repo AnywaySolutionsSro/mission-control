@@ -191,17 +191,9 @@ struct TerminalPane: View {
     }
 }
 
-/// SwiftTerm's view, taking the keyboard when it appears and whenever it is clicked.
-///
-/// The root view is one SwiftUI focus area for the app's shortcuts, and a click inside
-/// the terminal otherwise hands focus back to it: keys typed "into" the terminal went to
-/// the shortcuts (Return opened the live view again) and never reached the session.
+/// SwiftTerm's view, taking the keyboard whenever it is clicked. (The session's input box
+/// has it otherwise: Enter sends the typed text, ⌘↩ presses Enter in the session.)
 final class FocusingTerminalView: LocalProcessTerminalView {
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        takeKeyboard()
-    }
-
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
         takeKeyboard()

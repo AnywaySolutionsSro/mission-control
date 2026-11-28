@@ -65,7 +65,22 @@ struct SessionDetail: View {
                 PillLabel(title: "Send", symbol: "arrow.up", key: "↩")
             }
             .buttonStyle(PillStyle(kind: .primary))
+            Button(action: model.pressEnterInSelected) {
+                PillLabel(title: "Enter", symbol: "return", key: "⌘↩")
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .help("Press Enter in the session, for example to accept a prompt")
+            // The new-session sheet uses ⌘↩ too; it wins while it is open.
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(model.isComposingSession)
         }
+        .onAppear(perform: focusDraft)
+        .onChange(of: session.id, focusDraft)
+    }
+
+    /// Typing goes to the input; a click in the terminal gives it the keyboard instead.
+    func focusDraft() {
+        draftFocused = true
     }
 
     func reportFocus() {

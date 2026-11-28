@@ -169,6 +169,12 @@ extension AppModel {
         sessionDraft = ""
     }
 
+    /// Presses Enter in the selected session (⌘↩): answers a prompt without typing into it.
+    public func pressEnterInSelected() {
+        guard let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return }
+        onSend(.sendText(sessionId: id, text: ""))
+    }
+
     public func interruptSelected() {
         guard let id = selection.sessionId else { return }
         interrupt(sessionId: id)
@@ -202,6 +208,7 @@ extension AppModel {
 
     /// Performs the intent for a key. Returns false when the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
+        guard !(showsLiveTerminal && input.modifiers.isEmpty) else { return false }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)
     }

@@ -98,6 +98,12 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
+    /// A session's live terminal is on screen. Plain keys then belong to the terminal, so
+    /// the window's shortcut focus steps aside; ⌘-shortcuts (menu commands) still work.
+    public var showsLiveTerminal: Bool {
+        selection.area == .sessions && selectedSession != nil
+    }
+
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
