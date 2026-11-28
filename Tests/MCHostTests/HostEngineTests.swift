@@ -444,7 +444,7 @@ import Testing
 // MARK: - Notifications and stops
 
 @Suite struct HostEngineEventTests {
-    @Test(arguments: ["idle_prompt", "agent_needs_input", "elicitation_dialog"])
+    @Test(arguments: ["agent_needs_input", "elicitation_dialog"])
     func attentionNotificationsWaitOnMe(_ type: String) async throws {
         try await withHarness { h in
             try h.addSession()
@@ -456,7 +456,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [JSONValue.string("permission_prompt"), .string("auth_success"), .number(1)])
+    @Test(arguments: [JSONValue.string("permission_prompt"), .string("auth_success"), .string("idle_prompt"), .number(1)])
     func otherNotificationsChangeNothing(_ type: JSONValue) async throws {
         try await withHarness { h in
             try h.addSession()

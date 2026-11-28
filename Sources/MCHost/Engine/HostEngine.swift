@@ -28,7 +28,10 @@ public actor HostEngine {
     public static let undecidedReason = "not covered by rules"
     /// Snapshots carry at most this many resolved decisions, the newest first.
     public static let maxSnapshotResolved = 50
-    static let attentionTypes: Set<String> = ["idle_prompt", "agent_needs_input", "elicitation_dialog"]
+    /// Notifications that really ask the user for something. Not `idle_prompt`: Claude Code
+    /// sends it about a minute after any turn ends, even while a background shell it will
+    /// continue from is still running, so it said "waiting on you" when nothing was asked.
+    static let attentionTypes: Set<String> = ["agent_needs_input", "elicitation_dialog"]
 
     let store: Store
     private let rules: RuleEngine
