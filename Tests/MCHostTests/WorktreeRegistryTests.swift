@@ -113,3 +113,43 @@ struct WorktreeRegistryTests {
         #expect(loaded.record(for: "s-0")?.ended == true)
     }
 }
+
+/// After the folder's move to `Octopod`, records made under `MissionControl` still load.
+@Suite struct WorktreeRegistryMigrationTests {
+    @Test func recordsUnderTheOldFolderSurviveTheMove() throws {
+        let support = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-regmv-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: support) }
+        let old = DataFolderMigration.legacyFolder(in: support)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try HostPaths(root: old).prepare()
+        let path = old.appendingPathComponent("worktrees/\(WorktreeRegistry.repoKey("/r/demo"))/s-1").path
+        let record = WorktreeRecord(
+            sessionId: "s-1", repoPath: "/r/demo", path: path, branch: "mc/s-1-x",
+            base: String(repeating: "a", count: 40), createdAt: Date(timeIntervalSince1970: 1), ended: false)
+        try WorktreeRegistry(hostRoot: old).insert(record)
+
+        let moved = DataFolderMigration.run(support: support)
+        #expect(moved.outcome == .moved)
+        let registry = WorktreeRegistry(hostRoot: moved.root)
+        #expect(registry.record(for: "s-1")?.path == path)
+        // New worktrees go under the new folder.
+        let fresh = try registry.preparePath(repoPath: "/r/demo", sessionId: "s-2")
+        #expect(fresh.hasPrefix(moved.root.appendingPathComponent("worktrees").path + "/"))
+    }
+
+    @Test func withoutTheMoveOldPathsAreStillRefused() throws {
+        let support = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-regmv-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: support) }
+        let new = DataFolderMigration.currentFolder(in: support)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try HostPaths(root: new).prepare()
+        let registry = WorktreeRegistry(hostRoot: new)
+        #expect(registry.legacyRoot == nil)
+        let path = DataFolderMigration.legacyFolder(in: support)
+            .appendingPathComponent("worktrees/\(WorktreeRegistry.repoKey("/r/demo"))/s-1").path
+        let record = WorktreeRecord(
+            sessionId: "s-1", repoPath: "/r/demo", path: path, branch: "mc/s-1-x",
+            base: String(repeating: "a", count: 40), createdAt: Date(timeIntervalSince1970: 1), ended: false)
+        #expect(!registry.isValid(record))
+    }
+}

@@ -56,7 +56,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
 
 @MainActor
 @Suite(.serialized) struct StudioResilienceTests {
-    static let executable = URL(fileURLWithPath: "/Applications/AI Mission Control.app/Contents/MacOS/MissionControl")
+    static let executable = URL(fileURLWithPath: "/Applications/Octopod.app/Contents/MacOS/Octopod")
 
     @MainActor struct Rig {
         let root: HostRoot
@@ -143,6 +143,41 @@ final class ReadinessRunner: ProcessRunning, Sendable {
         model.relaunchAfterCrash = false
         #expect(model.relaunchAfterCrash)
         #expect(model.problem == "Couldn’t remove the relaunch agent from ~/Library/LaunchAgents.")
+    }
+
+    @Test func anInstalledAgentFollowsTheRenamedExecutable() throws {
+        let rig = try Rig()
+        defer { rig.root.cleanUp() }
+        let old = URL(fileURLWithPath: "/Applications/AI Mission Control.app/Contents/MacOS/MissionControl")
+        try rig.agent.install(executable: old)
+        try ResilienceConfig(relaunchAfterCrash: true).save(to: rig.root.paths.resilienceConfig)
+        let model = rig.model()
+        #expect(model.problem == nil)
+        let plist = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: rig.agent.url), format: nil) as? [String: Any]
+        #expect(plist?["ProgramArguments"] as? [String] == [Self.executable.path])
+    }
+
+    @Test func anAgentThatCannotBeRefreshedSaysSo() throws {
+        let rig = try Rig()
+        defer {
+            chmod(rig.agents.path, 0o755)
+            rig.root.cleanUp()
+        }
+        try rig.agent.install(executable: URL(fileURLWithPath: "/Applications/Old.app/Contents/MacOS/Old"))
+        try ResilienceConfig(relaunchAfterCrash: true).save(to: rig.root.paths.resilienceConfig)
+        chmod(rig.agents.path, 0o555)
+        let model = rig.model()
+        #expect(model.relaunchAfterCrash)
+        #expect(model.problem == "Couldn’t update the relaunch agent in ~/Library/LaunchAgents.")
+    }
+
+    @Test func noAgentIsWrittenWhenNoneWasInstalled() throws {
+        let rig = try Rig()
+        defer { rig.root.cleanUp() }
+        try ResilienceConfig(relaunchAfterCrash: true).save(to: rig.root.paths.resilienceConfig)
+        _ = rig.model()
+        #expect(!rig.agent.isInstalled)
     }
 
     @Test func checksReadinessOnTheHostAndHowTheAppStarts() async throws {

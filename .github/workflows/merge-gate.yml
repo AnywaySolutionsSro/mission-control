@@ -70,8 +70,8 @@ jobs:
           set -euo pipefail
           copy="$RUNNER_TEMP/pin-check"
           mkdir -p "$copy"
-          ditto "build/AI Mission Control.app" "$copy/AI Mission Control.app"
-          scripts/release.sh pin-sparkle "$copy/AI Mission Control.app"
+          ditto "build/Octopod.app" "$copy/Octopod.app"
+          scripts/release.sh pin-sparkle "$copy/Octopod.app"
 
   merge-gate:
     name: merge-gate

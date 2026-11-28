@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/AI Mission Control.app from the SwiftPM release products, with Sparkle.framework
+# Builds build/Octopod.app from the SwiftPM release products, with Sparkle.framework
 # embedded, and signs it inside-out.
 #
 # Environment (the contract with the release workflow):
@@ -12,7 +12,7 @@
 #                          and PATCH (e.g. 1.00.00); default 0.00.00 (development).
 #   MC_BUILD               CFBundleVersion, MAJOR*10000+MINOR*100+PATCH (e.g. 10000); default 0.
 #   MC_DEV                 1 marks a local development build (scripts/dev.sh): it is named
-#                          "AI Mission Control Dev" and has the DEV-ribboned icon, so it cannot
+#                          "Octopod Dev" and has the DEV-ribboned icon, so it cannot
 #                          be mistaken for the released app. The bundle identifier stays the
 #                          same, so it shares the released app's data and settings. Ad hoc only.
 #
@@ -23,16 +23,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_NAME="AI Mission Control.app"
+readonly APP_NAME="Octopod.app"
 readonly BUILD_DIR="build"
 readonly APP="$BUILD_DIR/$APP_NAME"
 readonly INFO_PLIST="Resources/Info.plist"
-readonly ENTITLEMENTS="Resources/MissionControl.entitlements"
+readonly ENTITLEMENTS="Resources/Octopod.entitlements"
 readonly ICON="Resources/AppIcon.icns"
 readonly DEV_ICON="Resources/AppIcon-Dev.icns"
-readonly DEV_NAME="AI Mission Control Dev"
+readonly DEV_NAME="Octopod Dev"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
-readonly BINARIES=(MissionControl mc-hook mc-relay)
+readonly BINARIES=(Octopod mc-hook mc-relay)
 readonly KEY_PLACEHOLDER="__SPARKLE_PUBLIC_ED_KEY__"
 readonly FRAMEWORKS_RPATH="@executable_path/../Frameworks"
 readonly LAUNCH_CHECK_SECONDS=2
@@ -119,7 +119,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Assemble in a private staging directory, then swap it into place, so a failed build
-# never leaves a half-built bundle at build/AI Mission Control.app.
+# never leaves a half-built bundle at build/Octopod.app.
 mkdir -p "$BUILD_DIR"
 staging="$(mktemp -d "$BUILD_DIR/.staging.XXXXXX")"
 staged_app="$staging/$APP_NAME"
@@ -158,7 +158,7 @@ rm -rf "$framework/Headers" "$framework/PrivateHeaders" "$framework/Modules" "$f
     "$framework/Versions/B/XPCServices"
 
 # The app finds Sparkle only in its own Frameworks directory.
-main_binary="$contents/MacOS/MissionControl"
+main_binary="$contents/MacOS/Octopod"
 while read -r rpath; do
     install_name_tool -delete_rpath "$rpath" "$main_binary"
 done < <(otool -l "$main_binary" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }')

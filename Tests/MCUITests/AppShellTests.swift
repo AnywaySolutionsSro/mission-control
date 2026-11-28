@@ -158,7 +158,7 @@ struct AppShellTests {
         shell.setup.host = "me@studio.local"
         shell.choose()
         #expect(shell.phase == .running(.client))
-        #expect(rig.store.clientConfig?.socketPath == "/Users/me/Library/Application Support/MissionControl/control.sock")
+        #expect(rig.store.clientConfig?.socketPath == "/Users/me/Library/Application Support/Octopod/control.sock")
     }
 
     @Test func changingTheRoleStopsAndAsksAgain() async throws {
@@ -220,12 +220,12 @@ struct AppShellTests {
         #expect(live.executable != nil)
         // The test runner's Info.plist has no update keys, so updates stay off.
         #expect(live.makeUpdater({ nil }) == nil)
-        #expect(live.versionLabel == "AI Mission Control (development build)")
+        #expect(live.versionLabel == "Octopod (development build)")
         // A client shares ssh connections through a private directory in its caches,
         // checks the link on wake and network changes, and keeps an offline cache.
         #expect(live.sshControlDirectory()?.path.hasSuffix("/Library/Caches/mc-ssh") == true)
         #expect(live.reconnectTriggers() != nil)
-        #expect(live.offlineCache?.directory.path.hasSuffix("/Library/Caches/AI Mission Control") == true)
+        #expect(live.offlineCache?.directory.path.hasSuffix("/Library/Caches/Octopod") == true)
         let root = try? HostRoot()
         let runtime = live.makeRuntime(root!.paths, nil, nil)
         #expect(runtime.paths == root!.paths)
@@ -250,9 +250,9 @@ struct SetupFormTests {
     @Test func theSocketPathFollowsTheHostUntilEdited() {
         let form = SetupForm()
         form.host = "you@studio"
-        #expect(form.socketPath == "/Users/you/Library/Application Support/MissionControl/control.sock")
+        #expect(form.socketPath == "/Users/you/Library/Application Support/Octopod/control.sock")
         form.host = "anna@studio.local"
-        #expect(form.socketPath == "/Users/anna/Library/Application Support/MissionControl/control.sock")
+        #expect(form.socketPath == "/Users/anna/Library/Application Support/Octopod/control.sock")
         form.socketPath = "/custom/control.sock"
         form.host = "you@studio"
         #expect(form.socketPath == "/custom/control.sock")

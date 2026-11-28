@@ -68,7 +68,7 @@ extension HostEngine {
         let (found, totals, complete) = await Task.detached {
             let scanned = await scanner.scan(projects: scope.projects)
             let totals = [("Claude transcripts", home + "/.claude/projects"), ("Codex sessions", home + "/.codex/sessions"),
-                          ("Mission Control’s own data", scope.appSupport)].map { label, path in
+                          ("Octopod’s own data", scope.appSupport)].map { label, path in
                 HousekeepingTotal(label: label, path: path, bytes: DiskMeter.size(of: path, until: scanner.deadline).bytes)
             }
             return (scanned.found, totals, scanned.complete)

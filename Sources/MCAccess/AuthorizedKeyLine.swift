@@ -96,7 +96,7 @@ public struct AuthorizedKeyLine: Equatable, Sendable {
 
     /// The relay and socket of the Studio account `user`, where the host installs them.
     public static func standardPaths(user: String) -> (relay: String, socket: String) {
-        let root = "/Users/\(user)/Library/Application Support/MissionControl"
+        let root = "/Users/\(user)/Library/Application Support/Octopod"
         return (root + "/bin/mc-relay", root + "/control.sock")
     }
 

@@ -3,7 +3,7 @@ import MCProtocol
 
 /// Trust questions (R1 H4-1, V1 M5). An agent asks before it works in a folder it has not
 /// seen: accepting lets that folder's own hooks, MCP servers and permission rules run,
-/// outside Mission Control's approvals. The host never answers such a question by itself.
+/// outside Octopod's approvals. The host never answers such a question by itself.
 /// It tells clients (`SessionInfo.trustPrompt`, a "Trust this folder?" card) and, for Claude
 /// Code, presses the dialog's own answer only when the user clicks. A Codex dialog is never
 /// given a key at all: accepting it writes the user's global Codex configuration, and its

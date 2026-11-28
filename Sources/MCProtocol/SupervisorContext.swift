@@ -128,7 +128,7 @@ extension SupervisorContext {
         ".ssh", ".aws", ".gnupg", "keychain", ".env", "id_rsa", "id_ed25519", "id_ecdsa", ".netrc", ".npmrc",
         ".pypirc", "credential", "secret", "password", "passwd", "token", "api_key", "apikey", "api-key",
         "private_key", "private-key", ".pem", ".p12", "bearer", "authorization", "sk-ant", "ghp_", "xox",
-        "application support/missioncontrol",
+        "application support/missioncontrol", "application support/octopod",
     ]
 
     /// Whether the decision's command must never leave the machine for the supervisor: the

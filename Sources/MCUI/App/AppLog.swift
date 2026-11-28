@@ -4,8 +4,8 @@ import os
 
 /// The app's unified-log channel (there is no console output in Sources).
 public enum AppLog {
-    static let app = Logger(subsystem: "MissionControl", category: "app")
-    static let host = Logger(subsystem: "MissionControl", category: "host")
+    static let app = Logger(subsystem: "Octopod", category: "app")
+    static let host = Logger(subsystem: "Octopod", category: "host")
 
     /// Fixed messages written by the app itself.
     public static func notice(_ message: String) {

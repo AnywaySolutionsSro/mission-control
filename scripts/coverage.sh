@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 # Files excluded from the gate: build products, tests, and the @main wiring file.
 # Anchored on path separators so a source path merely containing "Tests" is still measured.
-IGNORE_REGEX='(/\.build/|/Tests/|/MissionControlApp\.swift$)'
+IGNORE_REGEX='(/\.build/|/Tests/|/OctopodApp\.swift$)'
 
 # Swift Testing runs tests concurrently inside one process, and by default the profile
 # counters are bumped with plain load/add/store. Racing increments are lost, and because

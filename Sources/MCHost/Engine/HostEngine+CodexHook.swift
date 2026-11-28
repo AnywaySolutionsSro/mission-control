@@ -4,7 +4,7 @@ import MCProtocol
 /// Starting Codex sessions and the hooks only they report (C2).
 ///
 /// Codex's first-run dialogs (trust this folder, hooks need review) write the user's global
-/// `~/.codex/config.toml` when accepted, so Mission Control never answers them and never
+/// `~/.codex/config.toml` when accepted, so Octopod never answers them and never
 /// sends approvals as keystrokes. Until a Codex session's first hook arrives, one of them
 /// may be on screen (or the user declined our hooks, and Codex asks in its own prompt), so
 /// the session needs the user in the terminal and the host refuses to type into it.

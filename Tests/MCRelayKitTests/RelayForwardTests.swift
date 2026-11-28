@@ -151,7 +151,7 @@ struct RelayForwardModeTests {
             host.hangUp()
         }
         #expect(rig.run(socket: host.path, command: "forward \(server.port)") == Relay.failedStatus)
-        #expect(rig.errors.drain() == "mc-relay: AI Mission Control stopped\n")
+        #expect(rig.errors.drain() == "mc-relay: Octopod stopped\n")
     }
 
     @Test func anIdleForwardEnds() throws {

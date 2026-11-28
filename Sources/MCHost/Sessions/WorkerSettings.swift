@@ -6,7 +6,7 @@ public enum WorkerSettingsError: Error, Equatable, Sendable {
     case invalidTimeout(Int)
 }
 
-/// The per-session Claude Code settings that register the Mission Control hooks.
+/// The per-session Claude Code settings that register the Octopod hooks.
 public enum WorkerSettings {
     private struct Command: Encodable {
         let type: String

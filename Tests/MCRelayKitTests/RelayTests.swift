@@ -236,7 +236,7 @@ struct RelayTests {
         #expect(!host.didAccept)
         #expect(rig.executed.isEmpty)
         #expect(rig.output.drain().isEmpty)
-        #expect(rig.errors.drain() == String(repeating: "mc-relay: this key only opens AI Mission Control\n", count: 2))
+        #expect(rig.errors.drain() == String(repeating: "mc-relay: this key only opens Octopod\n", count: 2))
     }
 
     @Test func badArgumentsRefuseEvenTheControlChannel() {
@@ -250,7 +250,7 @@ struct RelayTests {
         let rig = RelayRig()
         let missing = NSTemporaryDirectory() + "mcr-missing-" + UUID().uuidString.prefix(8) + ".sock"
         #expect(rig.run(["--socket", missing], command: nil) == Relay.failedStatus)
-        #expect(rig.errors.drain() == "mc-relay: AI Mission Control is not running on the host\n")
+        #expect(rig.errors.drain() == "mc-relay: Octopod is not running on the host\n")
     }
 
     @Test func attachReplacesTheRelayWithTmuxAndNothingElse() {

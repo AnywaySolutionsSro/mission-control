@@ -53,7 +53,7 @@ private final class LogLines: Sendable {
         let lines = LogLines()
         let harness = try EngineHarness(log: lines.append)
         defer { harness.cleanup() }
-        let moved = URL(fileURLWithPath: "/Applications/Mission Control.app/Contents/MacOS/mc-hook")
+        let moved = URL(fileURLWithPath: "/Applications/Octopod.app/Contents/MacOS/mc-hook")
         let current = try WorkerSettings.make(hookBinary: harness.hookBinary)
         // s-1 ran from the old bundle, s-2 is already current, s-3 never got settings, and
         // s-4 has a symlink where its settings should be.

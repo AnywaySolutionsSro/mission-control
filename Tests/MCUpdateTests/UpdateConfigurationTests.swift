@@ -33,7 +33,7 @@ struct UpdateConfigurationTests {
     @Test func theFeedIsTheProjectsLatestReleaseAppcast() {
         #expect(
             UpdateConfiguration.feedURL.absoluteString
-                == "https://github.com/AnywaySolutionsSro/mission-control/releases/latest/download/appcast.xml"
+                == "https://github.com/AnywaySolutionsSro/octopod/releases/latest/download/appcast.xml"
         )
         #expect(UpdateConfiguration.checkInterval == 86400)
         #expect(UpdateConfiguration.publicKeyPlaceholder == "__SPARKLE_PUBLIC_ED_KEY__")
@@ -54,7 +54,7 @@ struct UpdateConfigurationTests {
         ("SUFeedURL", "file:///tmp/appcast.xml", .insecureFeedURL),
         ("SUFeedURL", "https:///appcast.xml", .insecureFeedURL),
         ("SUFeedURL", "https://attacker.example/appcast.xml", .unexpectedFeedURL),
-        ("SUFeedURL", "https://github.com/AnywaySolutionsSro/mission-control/releases/download/appcast.xml", .unexpectedFeedURL),
+        ("SUFeedURL", "https://github.com/AnywaySolutionsSro/octopod/releases/download/appcast.xml", .unexpectedFeedURL),
         ("SUEnableAutomaticChecks", false, .unsafeSetting("SUEnableAutomaticChecks")),
         ("SUEnableAutomaticChecks", nil, .unsafeSetting("SUEnableAutomaticChecks")),
         ("SUAutomaticallyUpdate", true, .unsafeSetting("SUAutomaticallyUpdate")),

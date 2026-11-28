@@ -353,7 +353,7 @@ struct AuthorizeLaptopCard: View {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 SectionLabel(title: "The laptop’s public key")
                 SetupField(placeholder: "ssh-ed25519 AAAA…", text: $access.pastedKey, mono: true)
-                Text("From Settings › Security on the laptop. It may reach AI Mission Control with this key, and nothing else on this Mac.")
+                Text("From Settings › Security on the laptop. It may reach Octopod with this key, and nothing else on this Mac.")
                     .font(Typography.small)
                     .foregroundStyle(Palette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -55,7 +55,7 @@ struct PortsPopover: View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             SectionLabel(title: "Ports")
             if !ports.hostSupportsPorts {
-                note("Update AI Mission Control on the Studio to see its ports.")
+                note("Update Octopod on the Studio to see its ports.")
             } else if list.isEmpty {
                 note("No dev servers are listening in this session yet.")
             } else {

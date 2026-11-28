@@ -54,7 +54,7 @@ final class AccessRig {
         try? FileManager.default.removeItem(at: base)
     }
 
-    var keyPaths: AppKeyPaths { AppKeyPaths(appDirectory: base.appendingPathComponent("AI Mission Control")) }
+    var keyPaths: AppKeyPaths { AppKeyPaths(appDirectory: base.appendingPathComponent("Octopod")) }
     var installer: AuthorizedKeysInstaller {
         AuthorizedKeysInstaller(directory: base.appendingPathComponent(".ssh"), clock: { Date(timeIntervalSince1970: 1_800_000_000) })
     }

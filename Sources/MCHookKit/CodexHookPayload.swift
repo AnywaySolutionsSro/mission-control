@@ -1,7 +1,7 @@
 import Foundation
 import MCProtocol
 
-/// The Codex hook events Mission Control registers (`mc-hook codex <Event>`).
+/// The Codex hook events Octopod registers (`mc-hook codex <Event>`).
 public enum CodexHookEvent: String, CaseIterable, Sendable {
     case permissionRequest = "PermissionRequest"
     case preToolUse = "PreToolUse"

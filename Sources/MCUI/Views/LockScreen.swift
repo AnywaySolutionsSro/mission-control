@@ -14,7 +14,7 @@ struct LockScreen: View {
                 .background(Palette.accentSoft, in: Circle())
                 .overlay(Circle().strokeBorder(Palette.accent.opacity(0.3), lineWidth: 1))
             VStack(spacing: Metrics.xs + 2) {
-                Text("AI Mission Control is locked")
+                Text("Octopod is locked")
                     .font(Typography.headline)
                     .foregroundStyle(Palette.textPrimary)
                 Text("Your sessions keep running on the Studio. Unlock to see them and to approve.")

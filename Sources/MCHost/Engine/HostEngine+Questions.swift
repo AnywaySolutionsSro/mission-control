@@ -14,7 +14,7 @@ extension HostEngine {
     public static let questionReason = "Claude asks you"
     /// The reason of a question whose input this app cannot show.
     public static let unreadableQuestionReason = "a question the app cannot show · answer in the terminal"
-    static let answerInAppError = "a question is answered, not approved: update AI Mission Control"
+    static let answerInAppError = "a question is answered, not approved: update Octopod"
     static let notAQuestionError = "not a pending question"
     static let invalidAnswerError = "that answer does not fit the question"
 

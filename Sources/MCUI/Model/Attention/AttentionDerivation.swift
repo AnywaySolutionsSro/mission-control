@@ -113,7 +113,7 @@ enum AttentionDerivation {
         case .errored: "Stopped with an error"
         case .loginRequired: "The agent’s login expired"
         case .limitReached: "Usage limit reached"
-        case .needsTerminal: "Stuck on a screen Mission Control doesn’t recognise"
+        case .needsTerminal: "Stuck on a screen Octopod doesn’t recognise"
         case .finished: "Finished its turn"
         case .stuck: "No update for over \(max(1, Int(stuckAfter / 60))) min"
         }

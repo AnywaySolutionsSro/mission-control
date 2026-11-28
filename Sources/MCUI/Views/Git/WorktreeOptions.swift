@@ -24,7 +24,7 @@ struct WorktreeDefaultCard: View {
             SettingsRow(
                 title: "Separate worktree by default",
                 detail: "Each session gets its own git worktree and mc/… branch, kept in the host’s folder "
-                    + "(Application Support › MissionControl › worktrees). Ended sessions’ worktrees are removed "
+                    + "(Application Support › Octopod › worktrees). Ended sessions’ worktrees are removed "
                     + "when they hold no work, and kept otherwise."
             ) {
                 SettingsSwitch(isOn: $git.worktreeByDefault)

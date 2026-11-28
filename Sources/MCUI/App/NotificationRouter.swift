@@ -27,7 +27,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     public static let approveAction = "APPROVE"
     public static let denyAction = "DENY"
     public static let openAction = "OPEN"
-    static let title = "AI Mission Control"
+    static let title = "Octopod"
     static let thread = "decisions"
 
     let center: (any UserNotificationCentering)?
@@ -41,7 +41,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     var coalescer = AttentionCoalescer()
     let log: @MainActor (String) -> Void
     /// Where a notification's logo is written before the system takes it.
-    var logoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("MissionControl-notification-logos")
+    var logoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Octopod-notification-logos")
 
     /// `center` is nil where notifications are unavailable (an unbundled executable).
     public init(

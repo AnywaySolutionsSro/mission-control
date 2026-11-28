@@ -24,7 +24,7 @@ struct StudioCard: View {
             }
             Divider().overlay(Palette.stroke)
             SettingsRow(
-                title: "Restart AI Mission Control if it quits unexpectedly",
+                title: "Restart Octopod if it quits unexpectedly",
                 detail: "Adds a LaunchAgent for your account (no admin rights) that opens the app at login, in place of the login item, and again after a crash. From your next login."
             ) {
                 SettingsSwitch(isOn: $resilience.relaunchAfterCrash)

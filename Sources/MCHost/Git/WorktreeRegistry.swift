@@ -21,20 +21,25 @@ struct WorktreeRecord: Codable, Equatable, Sendable {
 ///
 /// Worktrees are made outside every repository so they never show up in one's
 /// `git status`: `<host folder>/worktrees/<16 hex of SHA-256(repo path)>/<session id>`,
-/// i.e. `~/Library/Application Support/MissionControl/worktrees/…`. Both directory levels
+/// i.e. `~/Library/Application Support/Octopod/worktrees/…`. Both directory levels
 /// are private (0700, ours, not symlinks). The list is kept in `worktrees/registry.json`
-/// (0600, written atomically); records that do not check out on load are dropped.
+/// (0600, written atomically); records that do not check out on load are dropped. Records
+/// made before the folder's move from `MissionControl` keep their old paths, which the link
+/// left at the old path still leads to (`DataFolderMigration`).
 final class WorktreeRegistry: Sendable {
     static let repoKeyLength = 16
     static let maxRecords = 1_000
     static let maxFileBytes = 1 << 20
 
     let root: URL
+    /// `worktrees` under the pre-rename folder, when that is a link to this one.
+    let legacyRoot: URL?
     private let file: URL
     private let records: Mutex<[String: WorktreeRecord]>
 
     init(hostRoot: URL) {
         root = hostRoot.appendingPathComponent("worktrees")
+        legacyRoot = DataFolderMigration.legacyAlias(of: hostRoot)?.appendingPathComponent("worktrees")
         file = root.appendingPathComponent("registry.json")
         records = Mutex([:])
         let loaded = Self.load(file).filter { isValid($0) }
@@ -63,12 +68,15 @@ final class WorktreeRegistry: Sendable {
             && id.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
     }
 
-    /// Directly inside `<root>/<repo key>/`, named by the session.
+    /// Directly inside `<root>/<repo key>/` (or the same place under the pre-rename
+    /// folder's link), named by the session.
     func isValid(_ record: WorktreeRecord) -> Bool {
         Self.isSafeSessionId(record.sessionId)
             && record.repoPath.hasPrefix("/")
-            && record.path == root.appendingPathComponent(Self.repoKey(record.repoPath))
-                .appendingPathComponent(record.sessionId).path
+            && ([root] + [legacyRoot].compactMap { $0 }).contains { place in
+                record.path == place.appendingPathComponent(Self.repoKey(record.repoPath))
+                    .appendingPathComponent(record.sessionId).path
+            }
             && BranchName.isSafe(record.branch)
             && CommitHash.isValid(record.base)
     }

@@ -48,7 +48,7 @@ struct OfflineViewTests {
     }
 
     @Test func theMenuBarAfterAFailedConnection() {
-        let model = Models.typical(connection: .failed("Update AI Mission Control on this Mac"))
+        let model = Models.typical(connection: .failed("Update Octopod on this Mac"))
         assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar-failed")
     }
 

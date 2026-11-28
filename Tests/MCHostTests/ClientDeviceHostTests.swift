@@ -44,7 +44,7 @@ struct ClientEngineTests {
 
         await h.engine.noteClient(address: "100.64.0.9", keyFingerprint: fingerprint)
         #expect(await recorder.waitFor { $0.contains { if case .clientConnected = $0 { true } else { false } } })
-        #expect(await eventually { h.poster.posted == ["A new device connected to AI Mission Control"] })
+        #expect(await eventually { h.poster.posted == ["A new device connected to Octopod"] })
 
         h.clock.advance(by: 60)
         await h.engine.noteClient(address: "100.64.0.9", keyFingerprint: fingerprint)

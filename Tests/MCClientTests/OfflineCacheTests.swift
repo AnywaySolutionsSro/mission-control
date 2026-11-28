@@ -39,7 +39,7 @@ enum CacheFixtures {
 @Suite struct OfflineCacheTests {
     private func scratchCache() -> (OfflineCache, URL) {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("mc-cache-" + UUID().uuidString)
-        return (OfflineCache(directory: base.appendingPathComponent("AI Mission Control")), base)
+        return (OfflineCache(directory: base.appendingPathComponent("Octopod")), base)
     }
 
     private func mode(_ url: URL) -> Int {
@@ -123,7 +123,7 @@ enum CacheFixtures {
 
     @Test func theStandardPlaceIsTheUsersCaches() {
         #expect(OfflineCache.standard(home: "/Users/me").file.path
-            == "/Users/me/Library/Caches/AI Mission Control/offline-state.json")
+            == "/Users/me/Library/Caches/Octopod/offline-state.json")
         #expect(OfflineCache.maxBytes == 20 * 1024 * 1024)
     }
 

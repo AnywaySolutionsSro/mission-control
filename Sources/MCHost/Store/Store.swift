@@ -3,7 +3,7 @@ import MCProtocol
 
 /// Sessions, decisions and the append-only event log, persisted in SQLite.
 public final class Store: @unchecked Sendable {
-    let queue = DispatchQueue(label: "mission-control.store")
+    let queue = DispatchQueue(label: "octopod.store")
     let database: SQLiteDatabase
 
     /// Test-only access to the raw connection, on the store's queue.

@@ -199,7 +199,7 @@ struct HostRuntimeTests {
             try await second.start()
         }
         #expect(runner.calls.isEmpty)
-        #expect(HostRuntimeError.alreadyRunning.message == "AI Mission Control is already hosting on this Mac.")
+        #expect(HostRuntimeError.alreadyRunning.message == "Octopod is already hosting on this Mac.")
         // The running host's sockets are untouched and still serve.
         #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
         second.stop()
@@ -223,7 +223,7 @@ struct HostRuntimeTests {
     @Test func describesFailures() {
         #expect(HostRuntime.describe(HostConfigError.executableNotFound("claude")) == "claude isn’t installed on this Mac.")
         #expect(HostRuntime.describe(HostPathsError.insecureDirectory("/x")) == "Its folder must be a private (0700) directory owned by you.")
-        #expect(HostRuntime.describe(CancellationError()) == "See Console (MissionControl › host) for details.")
+        #expect(HostRuntime.describe(CancellationError()) == "See Console (Octopod › host) for details.")
     }
 
     @Test func defaultDependenciesAreTheRealOnes() throws {
@@ -349,7 +349,7 @@ struct HeadlessHostTests {
         )
         #expect(launched)
         #expect(exit.code == 2)
-        #expect(reported == ["mission-control: MC_HOST_ROOT must be an absolute path"])
+        #expect(reported == ["octopod: MC_HOST_ROOT must be an absolute path"])
     }
 
     @Test func anInvalidTmuxServerExitsWithUsage() {
@@ -361,7 +361,7 @@ struct HeadlessHostTests {
         )
         #expect(launched)
         #expect(exit.code == 2)
-        #expect(reported == ["mission-control: \(LaunchOptionsError.invalidTmuxServer.message)"])
+        #expect(reported == ["octopod: \(LaunchOptionsError.invalidTmuxServer.message)"])
     }
 
     @Test func runsUntilTerminatedThenStops() async throws {
@@ -381,7 +381,7 @@ struct HeadlessHostTests {
         var reported: [String] = []
         let code = await HeadlessHost.run(makeRuntime(root, hook: nil), until: {}, report: { reported.append($0) })
         #expect(code == 1)
-        #expect(reported == ["mission-control: host failed to start: mc-hook is missing next to the app."])
+        #expect(reported == ["octopod: host failed to start: mc-hook is missing next to the app."])
     }
 
     @Test func hostOnlyLaunchStartsTheHostAndExitsWhenTerminated() async throws {
@@ -406,7 +406,7 @@ struct HeadlessHostTests {
     }
 
     @Test func reportWritesToStandardError() {
-        HeadlessHost.standardError("mission-control: headless report test")
+        HeadlessHost.standardError("octopod: headless report test")
     }
 
     @Test func aSecondSignalResumesNothing() async {

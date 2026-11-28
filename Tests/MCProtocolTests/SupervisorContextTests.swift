@@ -64,6 +64,9 @@ struct SupervisorContextTests {
         #expect(SupervisorContext.isSecretRelated(Self.record("cat ~/.SSH/config")))
         #expect(SupervisorContext.isSecretRelated(Self.record("curl -H 'Authorization: Bearer abc'")))
         #expect(SupervisorContext.isSecretRelated(Self.record("x", headline: "p · Read: /app/.env")))
+        // The app's own folder, under its name from before the rename and after it.
+        #expect(SupervisorContext.isSecretRelated(Self.record("cat ~/Library/Application Support/MissionControl/config.json")))
+        #expect(SupervisorContext.isSecretRelated(Self.record("cat ~/Library/Application Support/Octopod/config.json")))
         #expect(!SupervisorContext.isSecretRelated(Self.record("swift test", rule: "not covered by rules")))
     }
 

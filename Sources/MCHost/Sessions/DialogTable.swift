@@ -44,7 +44,7 @@ public enum DialogTable {
     static let trustNo = "No, exit"
 
     /// First run in a folder. Trusting it lets the folder's own `.claude/settings.json`
-    /// hooks, `.mcp.json` servers and permission rules run, outside Mission Control's
+    /// hooks, `.mcp.json` servers and permission rules run, outside Octopod's
     /// approvals: the host never answers it. "No, exit" is listed first and focused.
     public static let trustFolder = DialogPattern(
         id: "trust-folder", markers: ["Accessing workspace:", trustYes], action: .choose(trustYes), answeredBy: .user)

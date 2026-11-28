@@ -5,7 +5,7 @@ import MCProtocol
 /// topic or full URL, only the server host and the HTTP status.
 public struct NtfyNotifier: Sendable {
     private static let maxHeadlineLength = 120
-    private static let title = "AI Mission Control"
+    private static let title = "Octopod"
 
     let config: NtfyConfig
     private let http: any HTTPPosting

@@ -134,7 +134,7 @@ private func json(_ value: JSONValue) -> Data {
     func unusableInputStillPrintsALine(_ stdin: Data) async throws {
         let transport = PostRecorder()
         let output = await run("statusline", stdin, transport: transport)
-        #expect(output.stdout == Data("AI Mission Control\n".utf8))
+        #expect(output.stdout == Data("Octopod\n".utf8))
         #expect(output.exitCode == 0)
         #expect(await transport.posted.map(\.payload) == [.object([:])])
     }

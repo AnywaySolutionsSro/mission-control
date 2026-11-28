@@ -197,7 +197,7 @@ struct PhoneRig {
         let push = try await rig.push()
         #expect(push.url.absoluteString == "https://ntfy.example.com/\(pushTopic)")
         #expect(push.body == "demo · Bash: npm test unit")
-        #expect(push.headers["Title"] == "AI Mission Control")
+        #expect(push.headers["Title"] == "Octopod")
         #expect(push.buttons.map(\.label) == ["Approve", "Deny"])
         let action = /http, (Approve|Deny), https:\/\/ntfy\.example\.com\/mc-reply, method=POST, body=mc2\.[0-9a-f-]{36}\.[ad]\.\d+\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}, clear=true/
         let actions = try #require(push.headers["Actions"]).components(separatedBy: "; ")

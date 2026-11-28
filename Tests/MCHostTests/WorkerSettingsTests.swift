@@ -64,8 +64,8 @@ private func decode(_ data: Data) throws -> [String: [[String: Any]]] {
 }
 
 @Test func pathWithSpacesIsQuoted() throws {
-    let hooks = try decode(try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/Applications/Mission Control/mc hook")))
-    #expect(hooks["Stop"]?[0]["hooks"].flatMap { $0 as? [[String: Any]] }?[0]["command"] as? String == "'/Applications/Mission Control/mc hook' stop")
+    let hooks = try decode(try WorkerSettings.make(hookBinary: URL(fileURLWithPath: "/Applications/Octopod/mc hook")))
+    #expect(hooks["Stop"]?[0]["hooks"].flatMap { $0 as? [[String: Any]] }?[0]["command"] as? String == "'/Applications/Octopod/mc hook' stop")
 }
 
 @Test func pathWithSingleQuoteIsEscaped() throws {

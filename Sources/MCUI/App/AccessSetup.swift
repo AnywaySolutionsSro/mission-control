@@ -326,7 +326,7 @@ public final class AccessSetup {
     /// How to cut a device off: its key's line in `authorized_keys` on the Studio.
     public static func revokeGuidance(for device: ClientDevice) -> String {
         guard let fingerprint = device.keyFingerprint else {
-            return "This device used a key AI Mission Control didn’t set up. Check ~/.ssh/authorized_keys on this Mac for keys you don’t recognise."
+            return "This device used a key Octopod didn’t set up. Check ~/.ssh/authorized_keys on this Mac for keys you don’t recognise."
         }
         return "To revoke: on this Mac, delete the line of ~/.ssh/authorized_keys that contains “--key \(fingerprint)”."
     }

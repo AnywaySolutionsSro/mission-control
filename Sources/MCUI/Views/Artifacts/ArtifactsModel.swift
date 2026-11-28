@@ -147,7 +147,7 @@ public final class ArtifactsModel {
         URL(fileURLWithPath: artifact.projectPath).appendingPathComponent(artifact.relativePath)
     }
 
-    /// Downloads to `~/Downloads/AI Mission Control/…`; on the Studio, reveals it instead.
+    /// Downloads to `~/Downloads/Octopod/…`; on the Studio, reveals it instead.
     public func download(_ artifact: ArtifactInfo, sessionId: String, isLocal: Bool) {
         guard !isLocal else {
             revealer.activateFileViewerSelecting([Self.localURL(of: artifact)])

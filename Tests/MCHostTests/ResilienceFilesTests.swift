@@ -132,7 +132,7 @@ final class BootClock: Sendable {
 }
 
 @Suite struct RelaunchAgentTests {
-    static let executable = URL(fileURLWithPath: "/Applications/AI Mission Control.app/Contents/MacOS/MissionControl")
+    static let executable = URL(fileURLWithPath: "/Applications/Octopod.app/Contents/MacOS/Octopod")
 
     @Test(arguments: ["com.anyway.mission-control", "a.b"])
     func plainBundleIdentifiersMakeALabel(_ id: String) throws {

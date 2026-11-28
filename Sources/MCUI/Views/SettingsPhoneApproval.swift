@@ -56,7 +56,7 @@ struct PhoneApprovalCard: View {
         case .finished(.notSent):
             return ("xmark.octagon.fill", "The ntfy server didn’t accept the test push.", Palette.danger)
         case .finished(.unavailable):
-            return ("xmark.octagon.fill", "Phone approvals aren’t running. See Console (MissionControl › host).", Palette.danger)
+            return ("xmark.octagon.fill", "Phone approvals aren’t running. See Console (Octopod › host).", Palette.danger)
         case nil:
             let text = canTest
                 ? "The test approves nothing: it only checks the round trip."
