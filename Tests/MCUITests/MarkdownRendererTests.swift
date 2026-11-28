@@ -35,6 +35,10 @@ enum MD {
         return (language, text)
     }
 
+    static func links(_ blocks: [MarkdownBlock]) -> [String] {
+        blocks.flatMap { block in inlines(block).flatMap { string in string.runs.compactMap { $0.link?.absoluteString } } }
+    }
+
     static func hasLink(_ blocks: [MarkdownBlock]) -> Bool {
         blocks.contains { block in
             inlines(block).contains { string in string.runs.contains { $0.link != nil || $0.imageURL != nil } }
@@ -270,7 +274,7 @@ struct MarkdownBlockTests {
 struct MarkdownInlineSafetyTests {
     @Test func linksLoseTheirTargetAndShowItWhenItDiffers() {
         let blocks = MD.render("[docs.apple.com](javascript:alert(1)) and [https://ok.example](https://ok.example) <https://auto.example> https://bare.example [me](mailto:me) [a@b.c](mailto:a@b.c)")
-        #expect(!MD.hasLink(blocks))
+        #expect(MD.links(blocks) == ["https://ok.example", "https://auto.example", "https://bare.example"])
         #expect(MD.paragraph(blocks.first) == "docs.apple.com [javascript:alert(1)] and https://ok.example https://auto.example https://bare.example me a@b.c")
         guard case .paragraph(let text) = blocks.first else { return }
         let accent = text.runs.filter { $0.foregroundColor == Palette.accent }
@@ -287,6 +291,16 @@ struct MarkdownInlineSafetyTests {
         #expect(text.contains("x [mc://approve]"))
     }
 
+    /// Live: links in Claude's replies were not clickable. Web links are; bare ones too, without
+    /// trailing punctuation; a misleading label still shows the real target.
+    @Test func webLinksAreClickable() {
+        let blocks = MD.render("See https://dash.cloudflare.com/?to=/:account/x. Or (https://q.example/a), [docs.apple.com](https://evil.example) http://h and https:// alone")
+        #expect(MD.links(blocks) == ["https://dash.cloudflare.com/?to=/:account/x", "https://q.example/a", "https://evil.example", "http://h"])
+        #expect(MD.paragraph(blocks.first)?.contains("docs.apple.com [https://evil.example]") == true)
+        #expect(MarkdownInline.openable(URL(string: "https:///nohost")!) == nil)
+        #expect(MarkdownInline.openable(URL(string: "ftp://h")!) == nil)
+    }
+
     @Test func linkTextSpanningStylesIsOneLink() {
         let text = MD.paragraph(MD.render("[**bold** rest](https://x.example)").first)
         #expect(text == "bold rest [https://x.example]")
@@ -301,7 +315,8 @@ struct MarkdownInlineSafetyTests {
 
     @Test func imagesBecomeLabelsAndAreNeverLinks() {
         let blocks = MD.render("![tracker](https://evil.example/p.gif) ![](x.png) [a ![im](z) b](https://q.example)")
-        #expect(!MD.hasLink(blocks))
+        // The image is never a link or fetched; only the web link around it opens.
+        #expect(MD.links(blocks) == ["https://q.example"])
         #expect(MD.paragraph(blocks.first)?.hasPrefix("[image: tracker] [image]") == true)
         #expect(MarkdownInline.imageLabel("  ") == "[image]")
         #expect(MarkdownInline.imageLabel("\u{FFFC}") == "[image]")

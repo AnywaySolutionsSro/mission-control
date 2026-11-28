@@ -23,10 +23,11 @@ enum MarkdownListMarkerKey: AttributedStringKey {
 ///
 /// Parsed with `.inlineOnlyPreservingWhitespace` and no extended attributes, then rebuilt
 /// run by run from plain text, so only what is set here survives: bold, italic, inline
-/// code and strikethrough, plus colours. Every link loses its `.link` (nothing is
-/// clickable): its text stays, accent-coloured and underlined, followed by the URL in
-/// brackets when the text differs from it, so `[docs.apple.com](javascript:…)` shows
-/// where it really points. Images become `[image: alt]` (nothing is ever fetched), raw
+/// code and strikethrough, plus colours. Links are accent-coloured and underlined, followed
+/// by the URL in brackets when the text differs from it, so `[docs.apple.com](javascript:…)`
+/// shows where it really points. Only web links (`http`/`https` with a host) stay
+/// clickable, opening in the browser of the Mac in use; every other scheme (`javascript:`,
+/// `file:`, `data:`, app schemes) loses its `.link`. Bare web URLs (the parser links them) are clickable too. Images become `[image: alt]` (nothing is ever fetched), raw
 /// HTML stays literal text, and each run is sanitized again because character
 /// references (`&#x202E;`) are decoded by the parser.
 enum MarkdownInline {
@@ -101,10 +102,18 @@ enum MarkdownInline {
         return trimmed.isEmpty ? "[image]" : "[image: \(trimmed)]"
     }
 
+    /// A web URL the user may open: `http`/`https` with a host, nothing else.
+    static func openable(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
     private static func linked(_ piece: AttributedString, to url: URL) -> AttributedString {
         var text = piece
         text.foregroundColor = Palette.accent
         text.underlineStyle = .single
+        text.link = openable(url)
         let shown = urlLabel(url)
         guard !matches(String(piece.characters), shown) else { return text }
         return text + muted(" [\(shown)]")
