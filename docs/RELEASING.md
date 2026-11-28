@@ -423,7 +423,11 @@ Use this when GitHub Actions is unavailable. It runs the same scripts. You need:
 - notary credentials, as in step 6;
 - the tag already pushed, for the publish step.
 
+`MC_EXPECTED_SHA` must be the commit you actually built (recorded before building), never a fresh lookup of the tag: publish compares the two, so a tag moved in between is caught. In the release workflow it is the `Commit` shown in the `resolve` summary.
+
 ```sh
+git switch --detach v1.00.00                # build exactly the tagged commit
+built="$(git rev-parse HEAD)"               # the commit you build: publish checks the tag still points here
 eval "$(scripts/release.sh version v1.00.00)"; export MC_VERSION MC_BUILD
 export MC_SPARKLE_PUBLIC_KEY="<public key>" APPLE_TEAM_ID=ABCDE12345 MC_NOTARY_PROFILE=mc-notary
 MC_SIGN_IDENTITY="-" scripts/build-app.sh
@@ -431,8 +435,8 @@ scripts/release.sh pin-sparkle "build/Mission Control.app"
 MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/Mission Control.app"
 scripts/release.sh package                  # Sparkle-signs (archive and appcast) with the key in your login Keychain
 MC_SPARKLE_PUBLIC_KEY="<public key>" scripts/release.sh verify
-# Uploads a draft; publishes it only with MC_AUTO_PUBLISH=true and while the tag is still this commit.
-MC_EXPECTED_SHA="$(git rev-parse 'v1.00.00^{commit}')" scripts/release.sh publish v1.00.00   # needs gh with write access
+# Uploads a draft; publishes it only with MC_AUTO_PUBLISH=true and while the tag still points at the built commit.
+MC_EXPECTED_SHA="$built" scripts/release.sh publish v1.00.00   # needs gh with write access
 ```
 
 ### Dry run (no Apple, no GitHub)

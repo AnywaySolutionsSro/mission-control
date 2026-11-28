@@ -137,6 +137,9 @@ security-critical software (spec §11a):
   read-only toolchain folders (`/usr`, `/opt/homebrew`, Xcode, `~/.cargo/registry`, …).
   Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/Library/Keychains` and Mission Control's own
   folder always ask. Paths are resolved (symlinks followed) and checked by file identity.
+  Options that follow symlinks while recursing ask, and `grep` takes only a closed set of
+  options. `git diff`, `git show` and `git log` are allowed only at the repository root,
+  with revisions or paths inside the project (never `--no-index`, absolute paths or `..`).
 - **Untrusted input everywhere.** Hook payloads, socket lines and config are decoded with
   strict `Codable` and capped at 1 MiB per line. Commands, paths and diffs are shown as plain
   text with every hidden or control character made visible, never as Markdown or HTML.

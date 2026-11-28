@@ -63,6 +63,8 @@ set -euo pipefail
 set +x
 umask 077
 
+# Paths given on the command line are relative to where the script was started.
+readonly CALLER_DIR="$PWD"
 cd "$(dirname "$0")/.."
 
 readonly APP="build/Mission Control.app"
@@ -463,7 +465,9 @@ cmd_verify_appcast() {
     [[ $# -eq 1 ]] || fail "usage: release.sh verify-appcast <appcast.xml>"
     [[ "${MC_SPARKLE_PUBLIC_KEY:-}" =~ $PUBLIC_KEY_RE ]] || fail "MC_SPARKLE_PUBLIC_KEY is unset or not an Ed25519 key"
     work="$(mktemp -d "${TMPDIR:-/tmp}/mc-release.XXXXXX")"
-    verify_appcast_signature "$MC_SPARKLE_PUBLIC_KEY" "$1"
+    local appcast="$1"
+    [[ "$appcast" == /* ]] || appcast="$CALLER_DIR/$appcast"
+    verify_appcast_signature "$MC_SPARKLE_PUBLIC_KEY" "$appcast"
     log "verified the appcast signature of $1"
 }
 

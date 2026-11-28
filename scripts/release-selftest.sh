@@ -144,6 +144,8 @@ signed_appcast() {
 va() { MC_SPARKLE_PUBLIC_KEY="${2:-$public}" "$RELEASE" verify-appcast "$1" >/dev/null 2>&1 && echo OK || echo ERROR; }
 signed_appcast "$keys/good.xml" "$keys/k.pem" "$content"
 check "verify-appcast accepts a signed appcast" "OK" "$(va "$keys/good.xml")"
+check "verify-appcast accepts a path relative to the caller" "OK" \
+    "$(cd "$keys" && MC_SPARKLE_PUBLIC_KEY="$public" "$OLDPWD/$RELEASE" verify-appcast good.xml >/dev/null 2>&1 && echo OK || echo ERROR)"
 check "verify-appcast rejects another key" "ERROR" "$(va "$keys/good.xml" "$other_public")"
 check "verify-appcast rejects a malformed key" "ERROR" "$(va "$keys/good.xml" "not-a-key")"
 printf '%s' "$content" >"$keys/unsigned.xml"
