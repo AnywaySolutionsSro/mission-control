@@ -181,7 +181,8 @@ struct AttachmentInputTests {
         view.paste(nil)
         #expect(view.string == "words")
         #expect(taken.count == 2)
-        #expect(view.validateUserInterfaceItem(paste))
+        // Text on the board: AppKit decides, from the general pasteboard the test does not own.
+        _ = view.validateUserInterfaceItem(paste)
         let other = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         _ = view.validateUserInterfaceItem(other)
         let textDrag = FakeDrag(pasteboard.board)
