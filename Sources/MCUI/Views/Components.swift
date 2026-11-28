@@ -52,10 +52,11 @@ struct KeyCap: View {
 
 // MARK: - Pill buttons
 
-/// Large pill buttons: `primary` is filled, `outline` is stroked, `quiet` is bare text.
+/// Large pill buttons: `primary` is filled blue, `approve` filled green, `deny` a red tint,
+/// `outline` is stroked, `quiet` is bare text.
 struct PillStyle: ButtonStyle {
-    enum Kind {
-        case primary, outline, quiet
+    enum Kind: CaseIterable {
+        case primary, approve, deny, outline, quiet
     }
 
     let kind: Kind
@@ -75,18 +76,28 @@ struct PillStyle: ButtonStyle {
 
     static func foreground(_ kind: Kind) -> Color {
         switch kind {
-        case .primary: Palette.primaryText
+        case .primary, .approve: Palette.primaryText
+        case .deny: Palette.danger
         case .outline: Palette.textPrimary
         case .quiet: Palette.textSecondary
         }
     }
 
     static func fill(_ kind: Kind) -> Color {
-        kind == .primary ? Palette.primaryFill : .clear
+        switch kind {
+        case .primary: Palette.primaryFill
+        case .approve: Palette.approveFill
+        case .deny: Palette.dangerSoft
+        case .outline, .quiet: .clear
+        }
     }
 
     static func border(_ kind: Kind) -> Color {
-        kind == .outline ? Palette.strokeStrong : .clear
+        switch kind {
+        case .deny: Palette.danger.opacity(0.35)
+        case .outline: Palette.strokeStrong
+        case .primary, .approve, .quiet: .clear
+        }
     }
 }
 
@@ -214,7 +225,13 @@ struct SearchField: View {
         .padding(.horizontal, Metrics.md)
         .frame(width: Metrics.searchWidth, height: Metrics.pillHeight + 4)
         .mcGlass(in: Capsule())
+        .overlay(Capsule().strokeBorder(Self.focusRing(focused), lineWidth: 1.5))
         .onChange(of: model.searchFocusToken, focus)
+    }
+
+    /// A blue ring while the field has the keyboard.
+    static func focusRing(_ focused: Bool) -> Color {
+        focused ? Palette.accent.opacity(0.7) : .clear
     }
 
     func focus() {

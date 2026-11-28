@@ -49,10 +49,11 @@ struct Sidebar: View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "scope")
                 .font(.system(size: 15, weight: .semibold))
-            Text("Mission Control")
+                .foregroundStyle(Palette.accent)
+            Text("AI Mission Control")
                 .font(Typography.title)
+                .foregroundStyle(Palette.textPrimary)
         }
-        .foregroundStyle(Palette.textPrimary)
         .padding(.horizontal, Metrics.md)
     }
 
@@ -84,7 +85,7 @@ struct SidebarItem: View {
                 Image(systemName: area.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
-                    .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                    .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
                 Text(verbatim: area.title)
                     .font(isSelected ? Typography.bodyEmphasis : Typography.body)
                     .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
@@ -94,7 +95,7 @@ struct SidebarItem: View {
             .padding(.horizontal, Metrics.md)
             .frame(height: 34)
             .background(
-                isSelected ? Palette.neutralSoft : .clear,
+                isSelected ? Palette.accentSoft : .clear,
                 in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
             )
             .contentShape(Rectangle())
@@ -109,11 +110,11 @@ struct SidebarItem: View {
                 .foregroundStyle(Palette.primaryText)
                 .padding(.horizontal, 7)
                 .frame(minWidth: 20, minHeight: 20)
-                .background(Palette.signal, in: Capsule())
+                .background(Palette.warning, in: Capsule())
         } else if count > 0 {
             Text(verbatim: "\(count)")
                 .font(Typography.numeric)
-                .foregroundStyle(Palette.textTertiary)
+                .foregroundStyle(isSelected ? Palette.accent : Palette.textTertiary)
         }
     }
 
@@ -165,7 +166,7 @@ struct SidebarSessionRow: View {
             .padding(.trailing, Metrics.sm)
             .frame(height: 26)
             .background(
-                isSelected ? Palette.neutralSoft : .clear,
+                isSelected ? Palette.accentSoft : .clear,
                 in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
             )
             .contentShape(Rectangle())
@@ -173,13 +174,15 @@ struct SidebarSessionRow: View {
         .buttonStyle(.plain)
     }
 
-    /// Amber only while it waits on you; errors in muted red.
+    /// The status chip's colour as a dot: amber waits on you, blue works, red failed,
+    /// green is done, idle stays quiet.
     static func dotColor(for status: SessionStatus) -> Color {
         switch status {
         case .waitingOnMe: Palette.signal
         case .errored: Palette.danger
-        case .working: Palette.textSecondary
-        case .idle, .done, .unknown: Palette.textTertiary.opacity(0.5)
+        case .working: Palette.accent
+        case .done: Palette.success
+        case .idle, .unknown: Palette.textTertiary.opacity(0.5)
         }
     }
 

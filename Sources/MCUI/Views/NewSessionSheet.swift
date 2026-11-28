@@ -106,7 +106,7 @@ struct ProjectChoice: View {
         Button(action: choose) {
             HStack(spacing: Metrics.sm + 2) {
                 Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textTertiary)
+                    .foregroundStyle(isSelected ? Palette.accent : Palette.textTertiary)
                 Text(verbatim: project.name)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
@@ -120,7 +120,7 @@ struct ProjectChoice: View {
             .padding(.horizontal, Metrics.md)
             .frame(height: 34)
             .background(
-                isSelected ? Palette.neutralSoft : .clear,
+                isSelected ? Palette.accentSoft : .clear,
                 in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
             )
             .contentShape(Rectangle())

@@ -18,7 +18,7 @@ struct MissionControlApp: App {
     @State private var shell = AppShell(environment: .live(notifications: UNUserNotificationCenter.current))
 
     var body: some Scene {
-        Window("Mission Control", id: AppShell.windowID) { ShellView(shell: shell) }
+        Window("AI Mission Control", id: AppShell.windowID) { ShellView(shell: shell) }
             .commands { AppCommands(shell: shell) }
         MenuBarExtra {
             MenuBarView(model: shell.model, onOpen: shell.openWindow)

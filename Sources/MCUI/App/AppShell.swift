@@ -25,7 +25,7 @@ public struct AppEnvironment {
     /// Makes the self-updater, given the pending-decisions notice for its prompt; nil when
     /// updates are off (tests, development builds).
     public var makeUpdater: @MainActor (@escaping @MainActor () -> String?) -> (any Updater)?
-    /// "Mission Control 1.00.00", shown in the role picker.
+    /// "AI Mission Control 1.00.00", shown in the role picker.
     public var versionLabel: String
 
     public init(

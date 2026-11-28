@@ -128,7 +128,7 @@ private func makeConfig(
         let request = poster.posted.first
         #expect(poster.posted.count == 1)
         #expect(request?.url.absoluteString == "https://ntfy.example.com/\(topic)")
-        #expect(request?.headers == ["Title": "Mission Control"])
+        #expect(request?.headers == ["Title": "AI Mission Control"])
         #expect(request.map { String(decoding: $0.body, as: UTF8.self) } == "Approve needed")
         #expect(log.lines.isEmpty)
     }

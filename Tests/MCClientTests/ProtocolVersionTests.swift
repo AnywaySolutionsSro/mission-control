@@ -31,7 +31,7 @@ import Testing
         await connection.start()
         try channel.serve(.event(seq: 1, .snapshot(sessions: [], pending: [], resolved: [], protocolVersion: newer)))
         #expect(await states.next(2) == [.connecting, .failed(HostConnection.updateMessage)])
-        #expect(HostConnection.updateMessage == "Update Mission Control on this Mac")
+        #expect(HostConnection.updateMessage == "Update AI Mission Control on this Mac")
         await connection.stop()
         #expect(await states.next() == nil)
         #expect(await script.calls == 1)

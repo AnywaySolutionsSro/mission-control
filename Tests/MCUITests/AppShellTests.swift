@@ -212,7 +212,7 @@ struct AppShellTests {
         #expect(live.executable != nil)
         // The test runner's Info.plist has no update keys, so updates stay off.
         #expect(live.makeUpdater({ nil }) == nil)
-        #expect(live.versionLabel == "Mission Control (development build)")
+        #expect(live.versionLabel == "AI Mission Control (development build)")
         let root = try? HostRoot()
         let runtime = live.makeRuntime(root!.paths, nil, nil)
         #expect(runtime.paths == root!.paths)

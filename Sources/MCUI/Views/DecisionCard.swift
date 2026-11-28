@@ -80,7 +80,7 @@ struct DecisionCard: View {
             Group {
                 approveOrOpen
                 Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
-                    .buttonStyle(PillStyle(kind: .outline))
+                    .buttonStyle(PillStyle(kind: .deny))
                 Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
                     .buttonStyle(PillStyle(kind: .quiet))
             }
@@ -99,7 +99,7 @@ struct DecisionCard: View {
     @ViewBuilder private var approveOrOpen: some View {
         if model.canApprove(card) {
             Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
-                .buttonStyle(PillStyle(kind: .primary))
+                .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
@@ -243,7 +243,7 @@ struct ReplyField: View {
         .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
-                .strokeBorder(Palette.strokeStrong, lineWidth: 1)
+                .strokeBorder(Palette.accent.opacity(0.55), lineWidth: 1.5)
         )
         .onAppear(perform: focus)
     }

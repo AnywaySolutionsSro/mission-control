@@ -20,7 +20,7 @@ public struct ShellView: View {
         case .running:
             RootView(model: shell.model, terminalHost: shell.terminalHost)
         case .failed(let message):
-            EmptyStateView(symbol: "exclamationmark.triangle", title: "Mission Control can’t start", message: message)
+            EmptyStateView(symbol: "exclamationmark.triangle", title: "AI Mission Control can’t start", message: message)
                 .frame(minWidth: 760, minHeight: 560)
                 .background { Backdrop(isWaiting: false) }
         }
@@ -40,7 +40,7 @@ public struct MenuBarLabel: View {
             Image(systemName: "scope")
             if shell.model.waitingCount > 0 {
                 Text(verbatim: "\(shell.model.waitingCount)")
-                    .foregroundStyle(Palette.signal)
+                    .foregroundStyle(Palette.warning)
             }
         }
         .modifier(WindowOpenerRegistration(shell: shell))

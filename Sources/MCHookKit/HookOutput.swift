@@ -15,7 +15,7 @@ public struct HookOutput: Equatable, Sendable {
     public static let noDecision = HookOutput(stdout: Data(), exitCode: 0)
 
     /// Used when a deny arrives with no message, or one that sanitises to nothing.
-    static let defaultDenyMessage = "Denied in Mission Control"
+    static let defaultDenyMessage = "Denied in AI Mission Control"
     static let maxMessageLength = 500
 
     /// The verified `PermissionRequest` decision JSON (docs/notes/hook-behaviour.md).
