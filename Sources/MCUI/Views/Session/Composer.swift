@@ -57,6 +57,11 @@ struct Composer: View {
         }
         .padding(.horizontal, Metrics.lg)
         .padding(.vertical, Metrics.md)
+        // A click anywhere on the card focuses the editor: SwiftUI's hit-testing does not
+        // always hand clicks to the AppKit text view inside a stack (the user could not click
+        // into the composer at all); the model's focus request moves the keyboard directly.
+        .contentShape(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous))
+        .simultaneousGesture(TapGesture().onEnded(focusEditor))
         .flatLayer(
             RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
             stroke: Interaction.focusRing(isFocused: isFocused && isEnabled, rest: Palette.strokeStrong), floating: true)
@@ -90,6 +95,12 @@ struct Composer: View {
             }
             .opacity(isEnabled ? 1 : 0.55)
             .help(disabledReason ?? "")
+    }
+
+    /// A click on the card: the editor takes the keyboard (when it takes text at all).
+    func focusEditor() {
+        guard isEnabled else { return }
+        isFocused = true
     }
 
     /// Sends the draft when there is one and the session takes it.

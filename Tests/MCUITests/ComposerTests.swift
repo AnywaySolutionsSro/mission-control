@@ -272,3 +272,5 @@ struct ComposerActionTests {
         #expect(coordinator.textView.accessibilityLabel() == "Message")
     }
 }
+
+
