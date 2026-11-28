@@ -30,6 +30,7 @@ struct ViewActionTests {
         let first = model.cards[0]
         DecisionCard(model: model, card: first, isSelected: true, isReplying: false, canDecide: true).deny()
         #expect(sent.all == [
+            .watchTimeline(sessionId: "s-21c9", after: nil),
             .decide(id: second.id, verdict: .allow, message: nil),
             .decide(id: first.id, verdict: .deny, message: nil),
         ])

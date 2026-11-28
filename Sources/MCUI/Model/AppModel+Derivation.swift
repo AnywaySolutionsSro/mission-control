@@ -26,7 +26,8 @@ extension AppModel {
             pending.contains { $0.id == id && previousRecords[id] == $0 }
         }
         rebuildDecided()
-        if let id = selection.sessionId, rowsById[id] == nil {
+        // A removed session stays selected while its ended conversation is shown.
+        if let id = selection.sessionId, rowsById[id] == nil, endedSessions[id] == nil {
             selection.sessionId = nil
         }
         rebuildFiltered()
