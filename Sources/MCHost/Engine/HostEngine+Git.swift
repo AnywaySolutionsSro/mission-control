@@ -64,8 +64,7 @@ extension HostEngine {
             guard let live else { return .failure(.refused("unknown session")) }
             return .success(.init(directory: live.projectPath, worktree: nil, isLive: true))
         case .project(let path):
-            guard let projects = scanProjects() else { return .failure(.refused("cannot scan projects")) }
-            guard projects.contains(where: { $0.path == path }) else { return .failure(.refused("unknown project")) }
+            guard scanProjects().contains(where: { $0.path == path }) else { return .failure(.refused("unknown project")) }
             return .success(.init(directory: path, worktree: nil, isLive: false))
         }
     }

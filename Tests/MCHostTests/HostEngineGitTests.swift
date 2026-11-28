@@ -220,7 +220,7 @@ struct HostEngineGitTests {
             }
             #expect(info.problem != nil && info.worktreePath == nil)
             try FileManager.default.removeItem(at: r.h.base.appendingPathComponent("projects"))
-            #expect(await engine.handle(.gitStatus(target: .project(path: r.repo))) == [.error("cannot scan projects")])
+            #expect(await engine.handle(.gitStatus(target: .project(path: r.repo))) == [.error("unknown project")])
             try r.h.store.rawDatabase.execute("DROP TABLE sessions")
             #expect(await engine.handle(.gitStatus(target: .session(id: "s-1"))) == [.error("store failure")])
             await engine.sweepWorktrees()

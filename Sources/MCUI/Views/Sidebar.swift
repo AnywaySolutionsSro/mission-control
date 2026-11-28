@@ -108,9 +108,15 @@ struct Sidebar: View {
     /// "Projects", or a short rule in the rail.
     private func projectsHeader(expanded: Bool) -> some View {
         ZStack(alignment: .leading) {
-            SectionLabel(title: "Projects")
-                .padding(.horizontal, Metrics.md)
-                .opacity(expanded ? 1 : 0)
+            HStack(spacing: 0) {
+                SectionLabel(title: "Projects")
+                Spacer(minLength: Metrics.sm)
+                AddProjectSourceButton(model: model, style: .icon)
+            }
+            .padding(.leading, Metrics.md)
+            .padding(.trailing, Metrics.xs)
+            .opacity(expanded ? 1 : 0)
+            .allowsHitTesting(expanded)
             Capsule()
                 .fill(Palette.strokeStrong)
                 .frame(width: Metrics.lg + Metrics.xs, height: 1)

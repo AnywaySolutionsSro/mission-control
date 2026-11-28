@@ -636,11 +636,11 @@ import Testing
         }
     }
 
-    @Test func unreadableProjectRootsAreAnError() async throws {
+    @Test func aMissingProjectSourceYieldsNoProjects() async throws {
         try await withHarness { h in
             try FileManager.default.removeItem(at: h.base.appendingPathComponent("projects"))
-            #expect(await h.engine.handle(.listProjects) == [.error("cannot scan projects")])
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)) == [.error("cannot scan projects")])
+            #expect(await h.engine.handle(.listProjects) == [.projects([])])
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)) == [.error("unknown project")])
         }
     }
 

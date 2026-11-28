@@ -106,6 +106,8 @@ public actor HostEngine {
     var backgroundTasks: [String: [BackgroundTaskInfo]] = [:]
     /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
     var housekeeping = HousekeepingState()
+    /// The home folder `~` in project sources means (tests point it elsewhere).
+    var projectHome = FileManager.default.homeDirectoryForCurrentUser.path
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
@@ -155,7 +157,8 @@ public actor HostEngine {
     /// Every client then hears the supervisor's budget again: it also changes when only
     /// the stored API key did.
     public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) async {
-        config.projectRoots = edited.projectRoots
+        let sourcesChanged = edited.projectSources != config.projectSources
+        config.setProjectSources(edited.projectSources)
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
         config.housekeeping = edited.housekeeping
@@ -163,9 +166,15 @@ public actor HostEngine {
         config.claudeDefaults = edited.claudeDefaults
         config.codexDefaults = edited.codexDefaults
         self.notifier = notifier
+        if sourcesChanged { announceSources() }
         guard let supervisor else { return }
         await supervisor.reconfigure(budget: SupervisorBudgetConfig(edited.supervisor))
         broadcast(.supervisorBudget(await supervisor.budgetSnapshot()))
+    }
+
+    /// Applies project sources already written to the config file (`HostEngine+ProjectSources`).
+    func useProjectSources(_ sources: [ProjectSource]) {
+        config.setProjectSources(sources)
     }
 
     /// The projects under the configured roots (`nil` when they cannot be scanned): the
@@ -216,6 +225,10 @@ public actor HostEngine {
     // MARK: - Test hooks
 
     var subscriberCount: Int { subscribers.count }
+
+    func useProjectHome(_ home: String) {
+        projectHome = home
+    }
 
     func waiterCount(for decision: UUID) -> Int {
         waiters.count(for: decision)

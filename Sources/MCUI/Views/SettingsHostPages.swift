@@ -71,21 +71,21 @@ struct NtfyCard: View {
 
 // MARK: - Projects
 
-/// The folders whose git repositories can start sessions.
+/// Where projects come from (both Macs), housekeeping (the Studio only) and worktrees.
 struct ProjectSettingsPage: View {
     let host: HostSettings?
-    let git: GitPanelModel
+    let model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
-            SettingsHeader(title: "Projects", subtitle: "Folders whose git repositories you can start sessions in.")
+            SettingsHeader(title: "Projects", subtitle: "Where the Studio finds the projects you can start sessions in.")
+            ProjectSourcesCard(model: model, host: host)
             if let host {
                 HostSettingsGate(host: host) { draft in
-                    ProjectRootsCard(host: host, roots: draft.wrappedValue.projectRoots)
                     HousekeepingSettingsCard(draft: draft)
                 }
             }
-            WorktreeDefaultCard(git: git)
+            WorktreeDefaultCard(git: model.git)
         }
     }
 }
@@ -106,77 +106,6 @@ struct HousekeepingSettingsCard: View {
                 symbol: "hand.raised.fill",
                 text: "Never touched: anything with uncommitted work, unmerged commits, a session using it, or outside your projects. Build folders go to the Trash.")
         }
-    }
-}
-
-struct ProjectRootsCard: View {
-    let host: HostSettings
-    let roots: [String]
-    @State private var picking = false
-
-    var body: some View {
-        SettingsCard(title: "Project folders") {
-            VStack(spacing: Metrics.xxs) {
-                ForEach(roots, id: \.self) { root in
-                    ProjectRootRow(host: host, root: root)
-                }
-                if roots.isEmpty {
-                    SettingsNote(symbol: "folder.badge.questionmark", text: "No folders yet: New Session will have no projects to offer.")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Metrics.md)
-                }
-            }
-            HStack {
-                Text("Each folder’s direct children that are git repositories become projects.")
-                    .font(Typography.small)
-                    .foregroundStyle(Palette.textTertiary)
-                Spacer(minLength: Metrics.md)
-                Button(action: pick) {
-                    PillLabel(title: "Add Folder…", symbol: "plus", key: nil)
-                }
-                .buttonStyle(PillStyle(kind: .outline))
-                .fixedSize()
-            }
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder], onCompletion: host.addFolder)
-    }
-
-    func pick() {
-        picking = true
-    }
-}
-
-struct ProjectRootRow: View {
-    let host: HostSettings
-    let root: String
-
-    var body: some View {
-        HStack(spacing: Metrics.md) {
-            Image(systemName: "folder.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.accent)
-            Text(verbatim: root)
-                .font(Typography.mono)
-                .foregroundStyle(Palette.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: Metrics.md)
-            Button(action: remove) {
-                Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Palette.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .help("Remove this folder")
-        }
-        .padding(.horizontal, Metrics.md)
-        .frame(height: 38)
-        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
-    }
-
-    func remove() {
-        host.removeRoot(root)
     }
 }
 

@@ -17,7 +17,7 @@ private func makeDir(_ url: URL, git: Bool) throws {
     }
 }
 
-@Test func findsGitDirectChildrenSortedAndSkipsTheRest() throws {
+@Test func findsEveryChildFolderSortedAndSkipsTheRest() throws {
     let root = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: root) }
     try makeDir(root.appendingPathComponent("zeta"), git: true)
@@ -32,8 +32,11 @@ private func makeDir(_ url: URL, git: Bool) throws {
     try "gitdir: /x".write(to: worktree.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
 
     let projects = try ProjectScanner(roots: [root]).scan()
+    // Folders without git are projects too (W4-ROOTS), marked so.
     #expect(projects == [
         ProjectInfo(name: "alpha", path: root.appendingPathComponent("alpha").path),
+        ProjectInfo(name: "nested", path: root.appendingPathComponent("nested").path, hasGit: false),
+        ProjectInfo(name: "no-git", path: root.appendingPathComponent("no-git").path, hasGit: false),
         ProjectInfo(name: "wt", path: worktree.path),
         ProjectInfo(name: "zeta", path: root.appendingPathComponent("zeta").path),
     ])

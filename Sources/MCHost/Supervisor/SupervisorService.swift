@@ -121,6 +121,8 @@ public actor SupervisorService {
             return accept(id, startsSession: startsSession == true)
         case .dismissIdea(let id, let reason):
             return dismiss(id, reason: reason)
+        case .dismissProposal(let id, let path):
+            return dismissProposal(id, projectPath: path)
         case .sendThreadMessage(let path, let text, let ideaId):
             return await send(text, path: path, ideaId: ideaId, client: client)
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:

@@ -6,8 +6,8 @@ import MCProtocol
 extension HostEngine {
     /// The statement `message` must be proven for, or nil when it needs no proof: approving
     /// a pending request the rules escalated (not one merely "not covered"), starting or
-    /// resuming a session that accepts edits or runs everything without asking, and trusting
-    /// a folder.
+    /// resuming a session that accepts edits or runs everything without asking, trusting
+    /// a folder, and adding or removing a project source.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof):
@@ -21,6 +21,10 @@ extension HostEngine {
             return Self.startStatement(path, mode, proof)
         case .answerTrustPrompt(let sessionId, true, let proof):
             return (.trust(sessionId: sessionId), proof)
+        case .addProjectSource(let path, let kind, let depth, _, let proof):
+            return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
+        case .removeProjectSource(let path, let proof):
+            return (.removeSource(path: path), proof)
         default:
             return nil
         }

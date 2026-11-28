@@ -299,12 +299,20 @@ public struct ProjectInfo: Codable, Sendable, Hashable {
     /// The SHA-256 of the project's logo (`ProjectLogo.hash`), when it has one. Absent from
     /// a host that predates logos.
     public let logoHash: String?
+    /// False for a project folder that is not a git repository (W4-ROOTS): it runs sessions,
+    /// but the git features (Git panel, review, worktrees) are not offered. Absent (nil)
+    /// from a host that predates it, whose projects are all repositories.
+    public let hasGit: Bool?
 
-    public init(name: String, path: String, logoHash: String? = nil) {
+    public init(name: String, path: String, logoHash: String? = nil, hasGit: Bool? = nil) {
         self.name = name
         self.path = path
         self.logoHash = logoHash
+        self.hasGit = hasGit
     }
+
+    /// Whether the git features apply: true unless the host says it is not a repository.
+    public var isGitRepository: Bool { hasGit != false }
 }
 
 /// The client's view of its link to the host.

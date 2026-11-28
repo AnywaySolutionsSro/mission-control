@@ -85,7 +85,8 @@ extension AppModel {
             ProjectChoiceModel(
                 id: $0.path,
                 name: CardText.plain($0.name, maxLength: Limits.name),
-                path: CardText.plain($0.path, maxLength: Limits.path)
+                path: CardText.plain($0.path, maxLength: Limits.path),
+                hasGit: $0.isGitRepository
             )
         }
     }

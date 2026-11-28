@@ -45,6 +45,23 @@ extension SupervisorService {
         }
     }
 
+    /// Dismisses a session proposal of this project's thread that has not started one: it
+    /// is recorded like a start (with no session), so it is never startable again.
+    func dismissProposal(_ messageId: UUID, projectPath: String) -> [ServerMessage] {
+        do {
+            guard let message = try ledger.message(id: messageId, projectPath: projectPath),
+                  Self.isSessionProposal(message)
+            else { return [.error("unknown proposal")] }
+            guard message.started == nil else { return [.error(Self.alreadyStarted)] }
+            try ledger.recordStart(message.id, kind: .dismissed, projectPath: projectPath, sessionId: "", at: clock())
+            try push(messageId: message.id, ideaIds: [], projectPath: projectPath)
+            return []
+        } catch {
+            log("supervisor: dismissing a proposal failed: \(error)")
+            return [.error("store failure")]
+        }
+    }
+
     static func isSessionProposal(_ message: ThreadMessage) -> Bool {
         guard message.role == .supervisor, case .startSession? = message.action else { return false }
         return true

@@ -81,7 +81,9 @@ struct SettingsViewTests {
         let host = try #require(shell.hostSettings)
         await settle(shell)
         host.load()
-        host.draft?.projectRoots = ["~/code", "~/clients/atelier", "/Volumes/Work/src"]
+        // What the Studio would answer, fixed (its real sources are temporary folders).
+        shell.model.projectSources.send = { _ in }
+        _ = shell.model.projectSources.apply(.projectSources(ProjectSourcesUITests.statuses))
         assertAppearances(of: SettingsView(shell: shell, section: .projects), size: SettingsView.size, named: "settings-projects")
         await shell.shutdown()
     }
@@ -100,10 +102,7 @@ struct SettingsViewTests {
         // A laptop starts locked, and Settings is behind the lock.
         await shell.lock.unlock()
         #expect(!shell.lock.isLocked)
-        #expect(SettingsSection.available(hostsHere: false) == [
-            .general, .agents, .security, .terminal, .notifications, .supervisor, .updates,
-        ])
-        render(SettingsView(shell: shell, section: .projects)) // falls back to General
+        render(SettingsView(shell: shell, section: .projects)) // the Studio's sources, managed from here
         render(SettingsView(shell: shell, section: .notifications))
         render(SettingsView(shell: shell, section: .updates)) // no updater
     }
@@ -113,7 +112,7 @@ struct SettingsViewTests {
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
         // Not loaded yet, then a missing file.
-        render(ProjectSettingsPage(host: host, git: shell.model.git))
+        render(ProjectSettingsPage(host: host, model: shell.model))
         try FileManager.default.removeItem(at: rig.root.paths.config)
         render(NotificationSettingsPage(settings: shell.settings, host: host))
         #expect(host.loadProblem != nil)
@@ -126,8 +125,8 @@ struct SettingsViewTests {
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
         host.load()
-        host.draft?.projectRoots = []
-        render(ProjectSettingsPage(host: host, git: shell.model.git))
+        _ = shell.model.projectSources.apply(.projectSources([]))
+        render(ProjectSettingsPage(host: host, model: shell.model))
         #expect(!shell.settings.isFontFamilyInstalled)
         render(TerminalSettingsPage(settings: shell.settings))
         await shell.shutdown()
@@ -180,10 +179,7 @@ struct SettingsViewTests {
 
         let host = try #require(shell.hostSettings)
         host.load()
-        host.draft?.projectRoots = ["~/a", "~/b"]
-        ProjectRootRow(host: host, root: "~/a").remove()
-        #expect(host.draft?.projectRoots == ["~/b"])
-        ProjectRootsCard(host: host, roots: ["~/b"]).pick()
+        host.draft?.cleansAutomatically.toggle()
 
         #expect(await eventually { shell.model.connection == .connected })
         HostSaveBar(host: host).save()

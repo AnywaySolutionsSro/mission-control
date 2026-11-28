@@ -13,6 +13,8 @@ public enum ProposalStartState: Equatable, Sendable {
     case running(sessionId: String)
     /// Its session is gone: "Session ended".
     case ended
+    /// The user dismissed it: "Dismissed", never startable.
+    case dismissed
 }
 
 extension AppModel {
@@ -20,9 +22,16 @@ extension AppModel {
     public func startState(_ target: StartTarget) -> ProposalStartState {
         guard let page = projectPage else { return .startable }
         if let start = page.hostStart(target) {
+            if start.dismissed == true { return .dismissed }
             return sessions.contains { $0.id == start.sessionId } ? .running(sessionId: start.sessionId) : .ended
         }
         return page.started.contains(target) ? .starting : .startable
+    }
+
+    /// "Dismiss" on a thread's proposal card: the host records it, and the card collapses.
+    public func dismissProposal(_ messageId: UUID) {
+        guard connection == .connected, let page = projectPage else { return }
+        onSend(.dismissProposal(messageId: messageId, projectPath: page.projectPath))
     }
 
     /// "Open session" on a started proposal: its session, while it runs.

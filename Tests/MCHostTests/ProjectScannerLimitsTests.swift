@@ -32,7 +32,9 @@ private func readValues(_ url: URL) throws -> URLResourceValues {
         counter.increment()
         return try readValues(url)
     }
-    #expect(try scanner.scan().isEmpty)
+    // Every folder is a project now (W4-ROOTS): the list stops at its own cap.
+    let found = try scanner.scan()
+    #expect(found.count == ProjectScanner.maxProjects)
     #expect(counter.value == ProjectScanner.maxScanned)
 }
 

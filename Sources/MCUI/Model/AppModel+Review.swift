@@ -4,9 +4,21 @@ import MCProtocol
 /// The Review sheet: opening it for a session, routing the host's answers to it, the
 /// "Review changes (N)" count, and sending "Ask the session to…".
 extension AppModel {
+    static let reviewNeedsGit = "Review needs a git repository: this project folder has none."
+
+    /// Whether the project at `path` is a git repository, as far as this client knows (W4-ROOTS):
+    /// only a project the host lists without git is not.
+    public func isGitProject(_ path: String) -> Bool {
+        projects.first { $0.path == path }?.isGitRepository ?? true
+    }
+
     /// Opens the review of a known session (changes against HEAD).
     public func openReview(sessionId: String) {
         guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
+        guard isGitProject(session.projectPath) else {
+            showToast(.info, Self.reviewNeedsGit)
+            return
+        }
         let name = SessionRowModel(session).name
         review = ReviewModel(sessionId: sessionId, sessionName: name) { [weak self] message in
             self?.sendScoped(message)

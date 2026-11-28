@@ -10,9 +10,8 @@ extension AppModel {
     static let typeaheadWindow: TimeInterval = 1
 
     public func beginNewSession() {
-        if projects.isEmpty {
-            onSend(.listProjects)
-        }
+        // Always fresh: a source added since the last list adds projects (W4-ROOTS).
+        onSend(.listProjects)
         newSessionMode = .start
         resetNewSessionSteps()
         resetNewSessionChoices()
@@ -46,7 +45,8 @@ extension AppModel {
         let choice = newSessionLaunchChoice
         startSession(
             projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode,
-            agent: newSessionAgent, model: choice.model, effort: choice.effort, isolation: git.newSessionIsolation)
+            agent: newSessionAgent, model: choice.model, effort: choice.effort,
+            isolation: isGitProject(path) ? git.newSessionIsolation : .sameCheckout)
         newSessionPrompt = ""
         endComposing()
     }

@@ -134,7 +134,10 @@ struct NewSessionOptionsRow: View {
                 OptionLine(
                     title: "Effort", choices: model.newSessionEfforts.map { ($0, $0.capitalized) },
                     selected: model.newSessionEffort, onChoose: model.chooseNewSessionEffort)
-                WorktreeOptionRow(git: model.git)
+                // A worktree needs git: a project folder without it has no such option.
+                if model.newSessionProjectPath.map(model.isGitProject) != false {
+                    WorktreeOptionRow(git: model.git)
+                }
             }
         }
         .padding(Metrics.md)

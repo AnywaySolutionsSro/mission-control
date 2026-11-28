@@ -3,15 +3,13 @@ import MCHost
 import MCProtocol
 import Observation
 
-/// The host settings a user may edit, validated before anything is written.
+/// The host settings a user may edit, validated before anything is written. Project
+/// sources are not part of it: they are added and removed through the host at once
+/// (`ProjectSourcesModel`), from either Mac.
 public struct HostSettingsDraft: Equatable, Sendable {
-    static let maxProjectRoots = 32
-    static let maxPathLength = 1_024
-
     public var ntfyEnabled: Bool
     public var ntfyServer: String
     public var ntfyTopic: String
-    public var projectRoots: [String]
     public var supervisor: SupervisorConfig
     /// The attention kinds pushed to the phone.
     public var ntfyKinds: Set<AttentionKind>
@@ -21,14 +19,13 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var cleansAutomatically = false
 
     public init(
-        ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String],
+        ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String,
         supervisor: SupervisorConfig = .standard,
         ntfyKinds: Set<AttentionKind> = NtfyConfig.defaultPushKinds, phoneApprovals: Bool = false
     ) {
         self.ntfyEnabled = ntfyEnabled
         self.ntfyServer = ntfyServer
         self.ntfyTopic = ntfyTopic
-        self.projectRoots = projectRoots
         self.supervisor = supervisor
         self.ntfyKinds = ntfyKinds
         self.phoneApprovals = phoneApprovals
@@ -39,7 +36,6 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyEnabled: config.ntfy.enabled,
             ntfyServer: config.ntfy.server.absoluteString,
             ntfyTopic: config.ntfy.topic,
-            projectRoots: config.projectRoots,
             supervisor: config.supervisor,
             ntfyKinds: config.ntfy.pushKinds,
             phoneApprovals: config.phone?.enabled ?? false
@@ -68,26 +64,13 @@ public struct HostSettingsDraft: Equatable, Sendable {
         if !ntfy.hasSafeTopic {
             return "The topic may use letters, digits, “-” and “_”, up to 64 characters."
         }
-        if projectRoots.count > Self.maxProjectRoots {
-            return "Keep it to \(Self.maxProjectRoots) project folders or fewer."
-        }
-        if let bad = projectRoots.first(where: { !Self.isValidRoot($0) }) {
-            return "“\(bad)” isn’t a usable folder path."
-        }
         return supervisor.problem
-    }
-
-    static func isValidRoot(_ root: String) -> Bool {
-        (root.hasPrefix("/") || root == "~" || root.hasPrefix("~/"))
-            && root.utf8.count <= maxPathLength
-            && !root.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
     /// `current` with this draft applied (check `problem` first).
     func applied(to current: HostConfig) -> HostConfig {
         var config = current
         config.ntfy = ntfy
-        config.projectRoots = projectRoots
         config.supervisor = supervisor
         // Written only once the user has touched it, so an untouched config stays as it was.
         if cleansAutomatically || current.housekeeping != nil {
@@ -188,10 +171,13 @@ public final class HostSettings {
         hasChanges && draft?.problem == nil
     }
 
-    /// Validates, writes the file and asks the host to apply it.
+    /// Validates, writes the file and asks the host to apply it. The draft is applied to
+    /// the file as it is now, so a project source the host added meanwhile is kept.
     public func save() async {
-        guard canSave, let saved, let config = draft?.applied(to: saved) else { return }
+        guard canSave, let saved, let edited = draft else { return }
+        let config: HostConfig
         do {
+            config = edited.applied(to: (try? HostConfig.load(from: url)) ?? saved)
             try config.validate()
             try config.save(to: url)
         } catch {
@@ -208,15 +194,9 @@ public final class HostSettings {
         draft?.ntfyTopic = NtfyConfig.generate().topic
     }
 
-    /// Adds the folder the open panel returned; duplicates are ignored.
-    public func addFolder(_ result: Result<URL, any Error>) {
-        guard case .success(let folder) = result, folder.isFileURL else { return }
-        let path = HostSettingsDraft.storedPath(folder, home: home)
-        guard draft?.projectRoots.contains(path) == false else { return }
-        draft?.projectRoots.append(path)
-    }
-
-    public func removeRoot(_ root: String) {
-        draft?.projectRoots.removeAll { $0 == root }
+    /// The path the Studio's folder picker returned, as a source is typed (`~/…` inside home).
+    public func pickedPath(_ result: Result<URL, any Error>) -> String? {
+        guard case .success(let folder) = result, folder.isFileURL else { return nil }
+        return HostSettingsDraft.storedPath(folder, home: home) + "/"
     }
 }

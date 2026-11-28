@@ -175,7 +175,7 @@ struct AppSettingsTests {
 
 @MainActor
 struct HostSettingsDraftTests {
-    static let valid = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-abc", projectRoots: ["~/code", "/srv/work"])
+    static let valid = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-abc")
 
     @Test func aValidDraftHasNoProblem() {
         #expect(Self.valid.problem == nil)
@@ -196,21 +196,6 @@ struct HostSettingsDraftTests {
         var draft = Self.valid
         draft.ntfyTopic = topic
         #expect(draft.problem?.hasPrefix("The topic") == true)
-    }
-
-    @Test(arguments: ["relative/path", "~user", "/tmp/a\nb", "/" + String(repeating: "a", count: 1_024)])
-    func badRootsAreRefused(root: String) {
-        var draft = Self.valid
-        draft.projectRoots.append(root)
-        #expect(draft.problem?.hasSuffix("isn’t a usable folder path.") == true)
-    }
-
-    @Test func tooManyRootsAreRefused() {
-        var draft = Self.valid
-        draft.projectRoots = (0...32).map { "/r/\($0)" }
-        #expect(draft.problem == "Keep it to 32 project folders or fewer.")
-        draft.projectRoots = ["~"]
-        #expect(draft.problem == nil)
     }
 
     @Test func foldersInsideHomeAreStoredWithATilde() {
@@ -287,7 +272,10 @@ struct HostSettingsTests {
         settings.draft?.ntfyEnabled = true
         settings.draft?.ntfyServer = " https://push.example.com "
         settings.generateTopic()
-        settings.addFolder(.success(URL(fileURLWithPath: "/Users/me/src", isDirectory: true)))
+        // Meanwhile the host adds a project source to the file (W4-ROOTS): saving keeps it.
+        var meanwhile = try rig.stored
+        meanwhile.setProjectSources(meanwhile.projectSources + [ProjectSource(path: "~/src", kind: .project)])
+        try meanwhile.save(to: rig.root.paths.config)
         #expect(settings.canSave)
         await settings.save()
         #expect(settings.status == .applied)
@@ -296,7 +284,7 @@ struct HostSettingsTests {
         #expect(stored.ntfy.enabled)
         #expect(stored.ntfy.server.absoluteString == "https://push.example.com")
         #expect(stored.ntfy.topic.hasPrefix("mc-") && stored.ntfy.topic != "mc-unused-topic")
-        #expect(stored.projectRoots.last == "~/src")
+        #expect(stored.projectSources.last == ProjectSource(path: "~/src", kind: .project))
         #expect(stored.claudePath == "/usr/bin/true")
         #expect(rig.root.mode(rig.root.paths.config) == 0o600)
         #expect(!settings.hasChanges)
@@ -335,18 +323,14 @@ struct HostSettingsTests {
         #expect(rig.reloads == 0)
     }
 
-    @Test func foldersAreAddedOnceAndRemoved() throws {
+    @Test func theStudiosPickerFillsTheSourcePath() throws {
         let rig = try HostSettingsRig()
         let settings = rig.settings!
-        settings.load()
-        let before = settings.draft?.projectRoots ?? []
-        settings.addFolder(.success(URL(fileURLWithPath: "/Users/me/code")))
-        settings.addFolder(.success(URL(fileURLWithPath: "/Users/me/code")))
-        settings.addFolder(.success(URL(string: "https://example.com/x")!))
-        settings.addFolder(.failure(CocoaError(.userCancelled)))
-        #expect(settings.draft?.projectRoots == before + ["~/code"])
-        settings.removeRoot("~/code")
-        #expect(settings.draft?.projectRoots == before)
+        let home = settings.home
+        #expect(settings.pickedPath(.success(URL(fileURLWithPath: home + "/code"))) == "~/code/")
+        #expect(settings.pickedPath(.success(URL(fileURLWithPath: "/Volumes/Work"))) == "/Volumes/Work/")
+        #expect(settings.pickedPath(.success(URL(string: "https://example.com/x")!)) == nil)
+        #expect(settings.pickedPath(.failure(CocoaError(.userCancelled))) == nil)
     }
 }
 

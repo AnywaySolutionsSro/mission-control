@@ -43,9 +43,8 @@ extension HostEngine {
         case .resumeSession(let sessionId):
             return await resumeInterrupted(sessionId)
         case .listProjects:
-            guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
-            return [.projects(projects)]
-        case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
+            return [.projects(scanProjects())]
+        case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
@@ -53,6 +52,8 @@ extension HostEngine {
             return await handleLogos(message)
         case .scanLeftovers, .cleanUpLeftovers:
             return await handleHousekeeping(message)
+        case .listProjectSources, .previewProjectSource, .browseDirectory, .addProjectSource, .removeProjectSource:
+            return await handleSources(message)
         case .watchTimeline(let sessionId, let after):
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
