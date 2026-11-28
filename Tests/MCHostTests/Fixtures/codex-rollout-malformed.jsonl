@@ -1,0 +1,14 @@
+{"timestamp": "2026-11-28T10:00:00.000Z", "type": "session_meta", "payload": {"id": "thread-1", "session_id": "thread-1", "cwd": "/private/tmp/project", "originator": "codex-tui", "cli_version": "0.172.0", "source": "cli", "model_provider": "openai", "base_instructions": {"text": "You are a coding agent."}, "history_mode": "paginated"}}
+
+not json at all
+{"type":"event_msg","payload":{"type":"item_completed","item":
+["item_completed"]
+{"type":"event_msg"}
+{"type":"event_msg","payload":{"type":"item_completed"}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"id":"no-type"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"bad-exit","exit_code":"zero"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"huge-exit","exit_code":1e300}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":42}}}
+{"timestamp":12,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}
+{"timestamp":"not a date","type":"event_msg","payload":{"type":"item_completed","completed_at_ms":1764324000000,"started_at_ms":1764324000500,"item":{"type":"AgentMessage","id":"ok-after-junk","content":[{"type":"Text","text":"still \u001b[2Jhere\u0007"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"weird-duration","command":["/bin/zsh","-lc","sleep 1"],"exit_code":0,"duration":{"secs":1e300}}}}
