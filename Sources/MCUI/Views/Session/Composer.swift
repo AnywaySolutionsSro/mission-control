@@ -1,0 +1,241 @@
+import MCProtocol
+import SwiftUI
+
+/// The session view's composer: a flat floating layer with a multi-line editor, a row of
+/// chips (agent, model, permission mode, context used) and the Send pill. Typing `/` lists
+/// the agent's slash commands above it (↑/↓ move, Tab or Return accept, Escape closes).
+///
+/// The view owns no session state: the draft, focus and sending come in as bindings and
+/// values, and Send calls `onSend` (the model sends the draft and clears it).
+struct Composer: View {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let agent: AgentKind
+    let permissionMode: PermissionMode
+    /// The model's short name ("Opus"); its chip is hidden while nil.
+    var modelName: String?
+    /// The share of the context window used, 0...1; its chip is hidden while nil.
+    var contextUsed: Double?
+    /// False while the host would not take the message (for example mid-reconnect).
+    var canSend = true
+    /// True from Send until the host has the message.
+    var isSending = false
+    /// Why the composer is off ("Disconnected", "Session ended"); nil while it works.
+    var disabledReason: String?
+    let onSend: () -> Void
+    @State var suggestions = SlashSuggestions()
+
+    static let placeholder = "Ask, steer, or type / for a command"
+    static let disconnected = "Disconnected"
+    static let ended = "Session ended"
+
+    var isEnabled: Bool { disabledReason == nil }
+
+    var canSubmit: Bool {
+        isEnabled && canSend && !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var visibleSuggestions: [SlashCommand] {
+        isEnabled ? suggestions.items(for: text, agent: agent) : []
+    }
+
+    var body: some View {
+        let items = visibleSuggestions
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            editor
+            HStack(spacing: Metrics.sm) {
+                ComposerChips(agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed)
+                Spacer(minLength: Metrics.sm)
+                SendPill(isSending: isSending, action: send)
+                    // Sending stays at full strength (Send itself ignores it).
+                    .disabled(!canSubmit && !isSending)
+            }
+        }
+        .padding(.horizontal, Metrics.lg)
+        .padding(.vertical, 14)
+        .flatLayer(
+            RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
+            stroke: Palette.strokeStrong, floating: true)
+        .overlay(alignment: .topLeading) {
+            if !items.isEmpty {
+                SlashSuggestionList(
+                    items: items, highlighted: suggestions.highlighted(in: items, text: text), onAccept: accept)
+                    .padding(.bottom, Metrics.sm)
+                    // A zero-height frame on the composer's top edge, bottom-aligned: the list grows upward.
+                    .frame(height: 0, alignment: .bottom)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Message the session")
+    }
+
+    private var editor: some View {
+        ComposerEditor(
+            text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(verbatim: disabledReason ?? Self.placeholder)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.textTertiary)
+                        .allowsHitTesting(false)
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.55)
+            .help(disabledReason ?? "")
+    }
+
+    /// Sends the draft when there is one and the session takes it.
+    func send() {
+        guard canSubmit else { return }
+        onSend()
+    }
+
+    /// The editor's keys, for the suggestion list while it is open.
+    func handleKey(_ command: EditorCommand) -> Bool {
+        guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else { return false }
+        suggestions = outcome.state
+        if let replacement = outcome.text {
+            text = replacement
+        }
+        return true
+    }
+
+    /// A clicked suggestion: its command goes into the editor, which keeps the keyboard.
+    func accept(_ command: SlashCommand) {
+        text = command.insertion
+        suggestions = SlashSuggestions()
+        isFocused = true
+    }
+}
+
+/// The composer's chips: agent (Claude violet, Codex teal), model, permission mode and
+/// context used. Model and context only when known.
+struct ComposerChips: View {
+    let agent: AgentKind
+    let permissionMode: PermissionMode
+    let modelName: String?
+    let contextUsed: Double?
+
+    var body: some View {
+        let agentStyle = AgentBadge.style(for: agent)
+        let mode = PermissionModeStyle.of(permissionMode)
+        HStack(spacing: Metrics.sm) {
+            ComposerChip(text: agentStyle.label, tone: agentStyle.tone, symbol: agentStyle.symbol)
+            if let modelName {
+                ComposerChip(text: modelName, tone: agentStyle.tone, symbol: nil)
+            }
+            ComposerChip(text: mode.title, tone: Self.tone(for: permissionMode), symbol: mode.symbol)
+                .help(mode.title + ": " + mode.explanation)
+            if let contextUsed {
+                ComposerChip(text: Self.contextLabel(contextUsed), tone: .neutral, symbol: nil)
+            }
+        }
+    }
+
+    /// Only "Allow everything" stands out; the others read as plain settings.
+    static func tone(for mode: PermissionMode) -> ChipTone {
+        mode == .bypass ? .danger : .neutral
+    }
+
+    static func contextLabel(_ used: Double) -> String {
+        let percent = Int((min(max(used, 0), 1) * 100).rounded())
+        return "\(percent)% context"
+    }
+}
+
+/// One capsule in the composer's chip row.
+struct ComposerChip: View {
+    let text: String
+    let tone: ChipTone
+    let symbol: String?
+
+    var body: some View {
+        HStack(spacing: Metrics.xs) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 9, weight: .bold))
+            }
+            Text(verbatim: text).font(.system(size: 12, weight: .medium))
+        }
+        .foregroundStyle(tone.foreground)
+        .padding(.horizontal, 10)
+        .padding(.vertical, Metrics.xs)
+        .background(tone.background, in: Capsule())
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
+/// "Send ↩", or a spinner and "Sending" while the host takes the message.
+struct SendPill: View {
+    let isSending: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Metrics.xs + 2) {
+                if isSending {
+                    ProgressView().controlSize(.mini)
+                    Text(verbatim: "Sending")
+                } else {
+                    Text(verbatim: "Send ↩")
+                }
+            }
+        }
+        .buttonStyle(PillStyle(kind: .primary))
+        .accessibilityLabel(isSending ? "Sending" : "Send")
+    }
+}
+
+/// The slash command list above the composer; the highlighted row is accent-tinted.
+struct SlashSuggestionList: View {
+    let items: [SlashCommand]
+    let highlighted: Int
+    let onAccept: (SlashCommand) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xxs) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, command in
+                SlashSuggestionRow(command: command, isHighlighted: index == highlighted, onAccept: onAccept)
+            }
+        }
+        .padding(Metrics.xs + 2)
+        .frame(width: 400, alignment: .leading)
+        .flatLayer(
+            RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous),
+            fill: Palette.surface, stroke: Palette.strokeStrong, floating: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Commands")
+    }
+}
+
+struct SlashSuggestionRow: View {
+    let command: SlashCommand
+    let isHighlighted: Bool
+    let onAccept: (SlashCommand) -> Void
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: Metrics.md) {
+                Text(verbatim: command.text)
+                    .font(Typography.mono.weight(.semibold))
+                    .foregroundStyle(isHighlighted ? Palette.accent : Palette.textPrimary)
+                Text(verbatim: command.summary)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Metrics.sm + 2)
+            .padding(.vertical, 6)
+            .background(isHighlighted ? Palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(command.text + ", " + command.summary)
+        .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+    }
+
+    func pick() {
+        onAccept(command)
+    }
+}

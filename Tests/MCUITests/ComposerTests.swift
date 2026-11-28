@@ -1,0 +1,257 @@
+import AppKit
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// The draft, focus and sends a hosted composer works on.
+@MainActor
+@Observable
+final class ComposerBox {
+    var text = ""
+    var focused = true
+    var sent: [String] = []
+}
+
+/// A composer bound to a box; Send records the draft and clears it, as the model will.
+struct ComposerHarness: View {
+    @Bindable var box: ComposerBox
+    var agent: AgentKind = .claude
+    var disabledReason: String?
+
+    var body: some View {
+        Composer(
+            text: $box.text, isFocused: $box.focused, agent: agent, permissionMode: .rules,
+            disabledReason: disabledReason
+        ) {
+            box.sent.append(box.text)
+            box.text = ""
+        }
+        .padding(.top, 260)
+        .padding(.horizontal, 20)
+    }
+}
+
+/// The composer hosted in a real window: keys go through AppKit's key bindings to the
+/// editor, and from there to the suggestion list, the draft and Send.
+@MainActor
+struct ComposerWindowTests {
+    func makeWindow() -> NSWindow {
+        NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered,
+            defer: true)
+    }
+
+    func host(_ harness: ComposerHarness) async throws -> (NSWindow, ComposerTextView) {
+        let window = makeWindow()
+        window.contentView = NSHostingView(rootView: harness)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await settle()
+        let textView = try #require(find(ComposerTextView.self, in: window.contentView))
+        return (window, textView)
+    }
+
+    func key(
+        _ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+            keyCode: code))
+    }
+
+    func type(_ text: String, in window: NSWindow) async throws {
+        for character in text {
+            window.sendEvent(try key(String(character), code: 0, in: window))
+        }
+        try await settle()
+    }
+
+    func press(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) async throws {
+        window.sendEvent(try key(characters, code: code, flags, in: window))
+        try await settle()
+    }
+
+    func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
+        guard let view else { return nil }
+        return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+
+    func settle() async throws {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    static let up = String(KeyEquivalent.upArrow.character)
+    static let down = String(KeyEquivalent.downArrow.character)
+    static let enter = "\r"
+    static let escape = "\u{1B}"
+
+    @Test func slashSuggestionsTakeArrowsReturnTabAndEscape() async throws {
+        let box = ComposerBox()
+        let (window, textView) = try await host(ComposerHarness(box: box))
+        #expect(window.firstResponder === textView)
+
+        // "/c" opens the list; ↓ moves to the second command, Return accepts it.
+        try await type("/c", in: window)
+        #expect(box.text == "/c")
+        try await press(Self.down, code: 125, in: window)
+        try await press(Self.down, code: 125, in: window)
+        try await press(Self.up, code: 126, in: window)
+        try await press(Self.enter, code: 36, in: window)
+        #expect(box.text == "/compact ")
+        #expect(box.sent.isEmpty)
+
+        // Tab accepts too.
+        textView.selectAll(nil)
+        try await type("/mo", in: window)
+        try await press("\t", code: 48, in: window)
+        #expect(box.text == "/model ")
+
+        // Escape closes the list; Return then sends what is typed.
+        textView.selectAll(nil)
+        try await type("/co", in: window)
+        try await press(Self.escape, code: 53, in: window)
+        #expect(window.firstResponder === textView)
+        try await press(Self.enter, code: 36, in: window)
+        #expect(box.sent == ["/co"])
+        #expect(box.text.isEmpty)
+        #expect(textView.string.isEmpty)
+
+        // A fully typed command sends on Return rather than being accepted again.
+        try await type("/clear", in: window)
+        try await press(Self.enter, code: 36, in: window)
+        #expect(box.sent == ["/co", "/clear"])
+    }
+
+    @Test func returnSendsShiftAndOptionReturnBreakLinesEscapeLetsGo() async throws {
+        let box = ComposerBox()
+        let (window, textView) = try await host(ComposerHarness(box: box, agent: .codex))
+
+        // Return on an empty draft sends nothing.
+        try await press(Self.enter, code: 36, in: window)
+        #expect(box.sent.isEmpty)
+
+        try await type("Fix the build", in: window)
+        try await press(Self.enter, code: 36, .shift, in: window)
+        try await type("then test", in: window)
+        try await press(Self.enter, code: 36, .option, in: window)
+        try await type("and push", in: window)
+        #expect(box.text == "Fix the build\nthen test\nand push")
+        // ↑ with no list open moves the caret, as in any text view.
+        try await press(Self.up, code: 126, in: window)
+        #expect(box.text == "Fix the build\nthen test\nand push")
+
+        try await press(Self.enter, code: 36, in: window)
+        #expect(box.sent == ["Fix the build\nthen test\nand push"])
+        #expect(box.text.isEmpty)
+
+        // Tab and Shift-Tab leave for the next key view; Escape gives the keyboard back.
+        try await press("\t", code: 48, in: window)
+        try await press("\u{19}", code: 48, .shift, in: window)
+        window.makeFirstResponder(textView)
+        try await settle()
+        #expect(box.focused)
+        try await press(Self.escape, code: 53, in: window)
+        #expect(!box.focused)
+        #expect(window.firstResponder !== textView)
+
+        // Focusing again from the model takes the keyboard back.
+        box.focused = true
+        try await settle()
+        #expect(window.firstResponder === textView)
+    }
+
+    @Test func aDisabledComposerTakesNoKeyboardAndSendsNothing() async throws {
+        let box = ComposerBox()
+        box.text = "/co"
+        let (window, textView) = try await host(ComposerHarness(box: box, disabledReason: Composer.disconnected))
+        #expect(window.firstResponder !== textView)
+        #expect(!textView.isEditable)
+    }
+
+    @Test func theEditorGrowsFromOneToEightLines() {
+        let textView = ComposerTextView.make(font: ComposerEditor.font, width: 400, height: 20)
+        let line = textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
+        let height = { (text: String) in
+            textView.string = text
+            return ComposerTextView.fittingHeight(of: textView, width: 400, lines: ComposerEditor.lines)
+        }
+        #expect(height("") == line.rounded(.up))
+        #expect(height("one") == line.rounded(.up))
+        #expect(abs(height("1\n2\n3") - 3 * line) < 1)
+        #expect(abs(height(Array(repeating: "x", count: 20).joined(separator: "\n")) - 8 * line) < 1)
+        #expect(ComposerTextView.fittingHeight(of: textView, width: 0, lines: 1...8) >= line)
+    }
+}
+
+/// The composer's actions, called directly.
+@MainActor
+struct ComposerActionTests {
+    func composer(_ box: ComposerBox, canSend: Bool = true, isSending: Bool = false, disabledReason: String? = nil) -> Composer {
+        Composer(
+            text: Binding(get: { box.text }, set: { box.text = $0 }),
+            isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+            agent: .claude, permissionMode: .rules, canSend: canSend, isSending: isSending,
+            disabledReason: disabledReason
+        ) {
+            box.sent.append(box.text)
+        }
+    }
+
+    @Test func sendNeedsADraftAndASessionThatTakesIt() {
+        let box = ComposerBox()
+        box.text = "  \n "
+        composer(box).send()
+        #expect(box.sent.isEmpty)
+        box.text = "hi"
+        composer(box, canSend: false).send()
+        composer(box, isSending: true).send()
+        composer(box, disabledReason: Composer.ended).send()
+        #expect(box.sent.isEmpty)
+        #expect(!composer(box, disabledReason: Composer.ended).isEnabled)
+        composer(box).send()
+        #expect(box.sent == ["hi"])
+    }
+
+    @Test func aDisabledComposerListsNoCommands() {
+        let box = ComposerBox()
+        box.text = "/co"
+        #expect(!composer(box).visibleSuggestions.isEmpty)
+        #expect(composer(box, disabledReason: Composer.disconnected).visibleSuggestions.isEmpty)
+        #expect(!composer(box, disabledReason: Composer.disconnected).handleKey(.down))
+    }
+
+    @Test func clickingASuggestionPutsItInTheEditor() {
+        let box = ComposerBox()
+        box.text = "/co"
+        box.focused = false
+        let command = SlashCommand("compact", "Summarise")
+        SlashSuggestionRow(command: command, isHighlighted: false, onAccept: composer(box).accept).pick()
+        #expect(box.text == "/compact ")
+        #expect(box.focused)
+    }
+
+    @Test func chipsLabelContextAndToneTheRiskyMode() {
+        #expect(ComposerChips.contextLabel(0.344) == "34% context")
+        #expect(ComposerChips.contextLabel(1.7) == "100% context")
+        #expect(ComposerChips.contextLabel(-1) == "0% context")
+        #expect(ComposerChips.tone(for: .bypass) == .danger)
+        #expect(ComposerChips.tone(for: .acceptEdits) == .neutral)
+    }
+
+    @Test func theEditorCoordinatorIsSafeOutsideAWindow() {
+        let box = ComposerBox()
+        let editor = ComposerEditor(
+            text: Binding(get: { box.text }, set: { box.text = $0 }),
+            isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+            onSubmit: {}, onCommand: { _ in false })
+        let coordinator = ComposerEditorCoordinator(parent: editor)
+        #expect(coordinator.handle(.next))
+        #expect(coordinator.handle(.previous))
+        #expect(!coordinator.handle(.down))
+        #expect(coordinator.handle(.cancel))
+        #expect(!box.focused)
+        #expect(!coordinator.perform(#selector(NSResponder.moveLeft(_:))))
+        #expect(coordinator.textView.accessibilityLabel() == "Message")
+    }
+}

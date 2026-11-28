@@ -1,0 +1,252 @@
+import AppKit
+import SwiftUI
+
+/// What a key in a text editor asks for, independent of who handles it. AppKit turns keys
+/// into selectors (`insertNewline:`, `moveUp:`, …); this names the few an editor cares
+/// about. Return submits; Shift-Return and Option-Return insert a line.
+enum EditorCommand: Equatable, Sendable {
+    case submit, newline, next, previous, up, down, cancel
+
+    init?(_ selector: Selector, shift: Bool, option: Bool) {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            self = shift || option ? .newline : .submit
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            self = .newline
+        case #selector(NSResponder.insertTab(_:)):
+            self = .next
+        case #selector(NSResponder.insertBacktab(_:)):
+            self = .previous
+        case #selector(NSResponder.moveUp(_:)):
+            self = .up
+        case #selector(NSResponder.moveDown(_:)):
+            self = .down
+        case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)):
+            self = .cancel
+        default:
+            return nil
+        }
+    }
+}
+
+/// The editors' text view (New session prompt and composer). It reports when it gains or
+/// loses the keyboard, and remembers the modifiers of the key it is handling, so Shift-Return
+/// is told from Return even for events that did not come through the app's event queue.
+final class ComposerTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+    private(set) var keyFlags: NSEvent.ModifierFlags?
+    /// Whether the editor should have the keyboard: taken as soon as the view is in a
+    /// window (the first update runs before it is).
+    var wantsKeyboard = false
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        onFocusChange?(became)
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        onFocusChange?(!resigned)
+        return resigned
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if wantsKeyboard, let window, window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        keyFlags = event.modifierFlags
+        super.keyDown(with: event)
+        keyFlags = nil
+    }
+
+    /// A plain-text, TextKit 1 view (so its height can be measured), sized by its scroll view.
+    static func make(font: NSFont, width: CGFloat, height: CGFloat) -> ComposerTextView {
+        let textView = ComposerTextView(usingTextLayoutManager: false)
+        textView.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        textView.font = font
+        textView.textColor = NSColor(Palette.textPrimary)
+        textView.insertionPointColor = NSColor(Palette.accent)
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        return textView
+    }
+
+    /// A borderless, transparent scroll view around `textView` (it scrolls past the cap).
+    static func scrollView(around textView: NSTextView) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    /// The height `textView` needs at `width`, between `lines` lines of its font.
+    static func fittingHeight(of textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
+        let layout = textView.layoutManager!
+        let container = textView.textContainer!
+        container.containerSize = CGSize(width: max(width, 1), height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        let line = layout.defaultLineHeight(for: textView.font!)
+        let used = layout.usedRect(for: container).height
+        let low = line * CGFloat(lines.lowerBound)
+        let high = line * CGFloat(lines.upperBound)
+        return min(max(used, low), high).rounded(.up)
+    }
+}
+
+/// The shared half of an editor's coordinator: turns the text view's commands into
+/// `EditorCommand`s, inserts new lines itself, and hands the rest to `handle(_:)`.
+@MainActor
+protocol EditorCommandHandling: AnyObject {
+    var textView: ComposerTextView { get }
+    /// Handles a command other than `.newline`; false lets the text view do its default.
+    func handle(_ command: EditorCommand) -> Bool
+}
+
+extension EditorCommandHandling {
+    /// For `NSTextViewDelegate.textView(_:doCommandBy:)`: reads the key's modifiers.
+    func perform(_ selector: Selector) -> Bool {
+        let flags = textView.keyFlags ?? NSApp?.currentEvent?.modifierFlags ?? []
+        return perform(selector, shift: flags.contains(.shift), option: flags.contains(.option))
+    }
+
+    func perform(_ selector: Selector, shift: Bool, option: Bool = false) -> Bool {
+        guard let command = EditorCommand(selector, shift: shift, option: option) else { return false }
+        if command == .newline {
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
+        }
+        return handle(command)
+    }
+
+    /// Shows `text` unless the view already does (keeps the caret while typing).
+    func show(_ text: String) {
+        if textView.string != text {
+            textView.string = text
+        }
+    }
+
+    /// Gives `textView` the keyboard when `isActive`, and takes it back when not.
+    static func syncFocus(_ textView: NSTextView, isActive: Bool) {
+        guard let window = textView.window else { return }
+        let focused = window.firstResponder === textView
+        if isActive, !focused {
+            window.makeFirstResponder(textView)
+        } else if !isActive, focused {
+            window.makeFirstResponder(nil)
+        }
+    }
+}
+
+/// A multi-line text editor that knows Return from Shift-Return, which SwiftUI's text fields
+/// cannot tell apart. It grows from one to eight lines, then scrolls.
+///
+/// Keys: Return calls `onSubmit`; Shift-Return and Option-Return insert a line; Escape gives
+/// the keyboard back (`isFocused` turns false); Tab and Shift-Tab move to the next and
+/// previous key view. `onCommand` sees every command first (↑/↓/Tab/Return/Escape for a
+/// suggestion list) and returns true when it used it.
+struct ComposerEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    var isEnabled = true
+    let onSubmit: () -> Void
+    let onCommand: (EditorCommand) -> Bool
+
+    static let font = NSFont.systemFont(ofSize: 14)
+    static let lines = 1...8
+
+    func makeCoordinator() -> ComposerEditorCoordinator {
+        ComposerEditorCoordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        ComposerTextView.scrollView(around: context.coordinator.textView)
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.show(text)
+        coordinator.textView.isEditable = isEnabled
+        coordinator.textView.wantsKeyboard = isFocused && isEnabled
+        ComposerEditorCoordinator.syncFocus(coordinator.textView, isActive: isFocused && isEnabled)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let height = ComposerTextView.fittingHeight(of: context.coordinator.textView, width: width, lines: Self.lines)
+        return CGSize(width: width, height: height)
+    }
+}
+
+/// Keeps a `ComposerEditor`'s text view and bindings in step.
+@MainActor
+final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommandHandling {
+    var parent: ComposerEditor
+    let textView: ComposerTextView
+
+    init(parent: ComposerEditor) {
+        self.parent = parent
+        textView = ComposerTextView.make(font: ComposerEditor.font, width: 480, height: 20)
+        super.init()
+        textView.string = parent.text
+        textView.delegate = self
+        textView.setAccessibilityLabel("Message")
+        textView.onFocusChange = { [unowned self] focused in
+            self.focusChanged(focused)
+        }
+    }
+
+    /// After the current update: the change may come from `updateNSView` itself.
+    func focusChanged(_ focused: Bool) {
+        let binding = parent.$isFocused
+        DispatchQueue.main.async {
+            binding.wrappedValue = focused
+        }
+    }
+
+    func textDidChange(_ notification: Notification) {
+        parent.text = textView.string
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        perform(selector)
+    }
+
+    func handle(_ command: EditorCommand) -> Bool {
+        if parent.onCommand(command) {
+            return true
+        }
+        switch command {
+        case .submit:
+            parent.onSubmit()
+        case .cancel:
+            parent.isFocused = false
+            textView.window?.makeFirstResponder(nil)
+        case .next:
+            textView.window?.selectNextKeyView(nil)
+        case .previous:
+            textView.window?.selectPreviousKeyView(nil)
+        case .up, .down, .newline:
+            return false
+        }
+        return true
+    }
+}
