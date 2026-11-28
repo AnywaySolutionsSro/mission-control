@@ -91,6 +91,11 @@ final class ComposerTextView: NSTextView {
     /// would otherwise grey it out, and ⌘V would do nothing).
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)), takesAttachments(from: pasteboard) { return true }
+        // Plain text is judged on the pasteboard `paste` reads (AppKit's own check reads the
+        // general one, so a test's private pasteboard depended on the user's clipboard).
+        if item.action == #selector(paste(_:)) {
+            return isEditable && pasteboard.canReadObject(forClasses: [NSString.self], options: nil)
+        }
         return super.validateUserInterfaceItem(item)
     }
 
