@@ -114,11 +114,6 @@ struct StatusChip: View {
         return ("\(background) in background", .neutral, "ellipsis")
     }
 
-    /// What the chip says.
-    var label: String {
-        Self.style(for: status, background: background).label
-    }
-
     static func style(for status: SessionStatus) -> (label: String, tone: ChipTone, symbol: String?) {
         switch status {
         case .waitingOnMe: ("waiting on you", .signal, nil)
