@@ -60,12 +60,6 @@ struct PermissionModeSnapshotTests {
                 ForEach(rows) { row in
                     SessionRow(model: model, row: row, isSelected: false)
                 }
-                VStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        SidebarSessionRow(model: model, row: row, isSelected: false, isExpanded: true)
-                    }
-                }
-                .frame(width: 280)
             }
         }
         assertAppearances(of: view, size: Self.badges, named: "badges")

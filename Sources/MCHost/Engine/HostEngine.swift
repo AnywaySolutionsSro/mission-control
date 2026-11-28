@@ -94,6 +94,10 @@ public actor HostEngine {
     var artifacts = ArtifactService()
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
     var attachments: AttachmentService?
+    /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
+    var housekeeping = HousekeepingState()
+    /// Project logos (`HostEngine+Logos`).
+    lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
     public init(
         store: Store,
@@ -142,6 +146,7 @@ public actor HostEngine {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
+        config.housekeeping = edited.housekeeping
         config.defaultAgent = edited.defaultAgent
         config.claudeDefaults = edited.claudeDefaults
         config.codexDefaults = edited.codexDefaults
@@ -439,6 +444,10 @@ public actor HostEngine {
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
+        case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
+            return await handleLogos(message)
+        case .scanLeftovers, .cleanUpLeftovers:
+            return await handleHousekeeping(message)
         case .watchTimeline(let sessionId, let after):
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
@@ -651,16 +660,6 @@ public actor HostEngine {
         } catch {
             log("host: tmux failed: \(error)")
             return [.error("tmux failed")]
-        }
-    }
-
-    func scanProjects() -> [ProjectInfo]? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        do {
-            return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()
-        } catch {
-            log("host: project scan failed: \(error)")
-            return nil
         }
     }
 

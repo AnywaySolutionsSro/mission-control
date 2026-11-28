@@ -17,6 +17,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyKinds: Set<AttentionKind>
     /// "Approve from phone". Off unless the user turns it on.
     public var phoneApprovals: Bool
+    /// "Clean up safe leftovers automatically" (off unless the user turns it on).
+    public var cleansAutomatically = false
 
     public init(
         ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String],
@@ -42,6 +44,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyKinds: config.ntfy.pushKinds,
             phoneApprovals: config.phone?.enabled ?? false
         )
+        cleansAutomatically = config.housekeeping?.cleansAutomatically == true
     }
 
     /// Stands in for a server that does not parse, so it fails `NtfyConfig`'s checks.
@@ -86,6 +89,10 @@ public struct HostSettingsDraft: Equatable, Sendable {
         config.ntfy = ntfy
         config.projectRoots = projectRoots
         config.supervisor = supervisor
+        // Written only once the user has touched it, so an untouched config stays as it was.
+        if cleansAutomatically || current.housekeeping != nil {
+            config.housekeeping = HousekeepingConfig(cleansAutomatically: cleansAutomatically)
+        }
         // The reply topic is made the first time this is turned on, and kept after that.
         if phoneApprovals || current.phone != nil {
             var phone = current.phone ?? .generate()

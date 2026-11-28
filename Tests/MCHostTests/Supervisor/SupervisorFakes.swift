@@ -337,3 +337,39 @@ extension ServerMessage {
         return nil
     }
 }
+
+extension JSONValue {
+    /// The names of a request's tools, in order; empty when it offers none.
+    var toolNames: [String] {
+        guard case .array(let tools)? = self["tools"] else { return [] }
+        return tools.compactMap { $0["name"]?.stringValue }
+    }
+
+    /// The tools of a chat that has no project to read: the app's read tools, nothing else.
+    static let appToolNames = [
+        "list_projects", "list_sessions", "list_decisions", "get_usage", "list_artifacts", "read_session_timeline",
+    ]
+    static let housekeepingReads = ["disk_overview", "disk_usage", "ai_leftovers"]
+    /// The supervisor panel without a project: the app, the disk, and the clean-up proposal.
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"]
+}
+
+/// The registry as the older tests call it: the tools of a run that has a project, and one
+/// call's text with whether it was an error.
+extension SupervisorTools {
+    static func definitions(for kind: SupervisorRunKind) -> [JSONValue] {
+        let files = ProjectFiles(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        return registry.definitions(in: ToolContext(kind: kind, files: files, allowsProposals: true))
+    }
+
+    static func execute(_ name: String, input: JSONValue, files: ProjectFiles?, remaining: inout Int) async
+        -> (text: String, isError: Bool)
+    {
+        let context = ToolContext(kind: .chat, files: files, allowsProposals: true)
+        switch await registry.call(name, input: input, context: context, remaining: &remaining) {
+        case .text(let text): return (text, false)
+        case .refused(let reason): return (reason, true)
+        case .proposal: return ("proposal", false)
+        }
+    }
+}

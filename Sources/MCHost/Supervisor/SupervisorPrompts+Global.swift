@@ -7,9 +7,10 @@ extension SupervisorPrompts {
     static let maxListedProjects = 50
 
     static func globalSystem(fence: UntrustedFence, canRead: Bool) -> String {
-        let tools = canRead
+        let files = canRead
             ? "You may read the project the user is looking at with the read_file, list_dir and search tools."
-            : "No project is attached to this message, so you have no tools."
+            : "No project is attached to this message, so you cannot read files."
+        let tools = "You may look at the app with the \(appToolNames) tools. " + files + " " + studio
         return """
             You are the supervisor in Mission Control, where the user runs, watches and approves AI coding \
             sessions across their projects. You read and advise; you never act. You cannot approve or deny \

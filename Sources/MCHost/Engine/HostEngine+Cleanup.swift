@@ -74,6 +74,7 @@ extension HostEngine {
             await checkStalledSessions()
             lifecycleTick()
             await sweepAttachmentsIfDue()
+            await housekeepIfDue()
             if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
                 await sweepWorktrees()
                 lastSweep = clock()

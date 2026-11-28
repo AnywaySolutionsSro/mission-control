@@ -179,6 +179,11 @@ public struct SidebarProject: Identifiable, Equatable, Sendable {
     public let isWaiting: Bool
     /// Its sessions, in the board's order (waiting first), regardless of the search.
     public let sessions: [SessionRowModel]
+
+    /// Sessions that have not finished or failed.
+    public var liveCount: Int {
+        sessions.filter { $0.status != .done && $0.status != .errored }.count
+    }
 }
 
 /// A project in the New session panel, sanitized for display. `id` is the raw path sent to the host.

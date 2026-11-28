@@ -31,6 +31,11 @@ extension SupervisorStore {
                     "INSERT INTO supervisor_message_contexts (message_id, context, context_label) VALUES (?, ?, ?)",
                     [.text(message.id.uuidString), json.map(SQLValue.text) ?? .null,
                      message.contextLabel.map(SQLValue.text) ?? .null])
+                if let action = Self.encode(message.action) {
+                    try db.execute(
+                        "INSERT INTO supervisor_message_actions (message_id, action) VALUES (?, ?)",
+                        [.text(message.id.uuidString), .text(action)])
+                }
             }
         }
     }
@@ -45,8 +50,9 @@ extension SupervisorStore {
         try store.withDatabase { db in
             try db.query(
                 """
-                SELECT m.id, m.role, m.body, m.at, c.context_label FROM supervisor_messages m
+                SELECT m.id, m.role, m.body, m.at, c.context_label, a.action FROM supervisor_messages m
                 LEFT JOIN supervisor_message_contexts c ON c.message_id = m.id
+                LEFT JOIN supervisor_message_actions a ON a.message_id = m.id
                 WHERE m.project_path = ? ORDER BY m.at DESC, m.rowid DESC LIMIT ?
                 """,
                 [.text(ThreadMessage.globalThread), .int(Int64(limit))]
@@ -56,7 +62,8 @@ extension SupervisorStore {
                 }
                 return ThreadMessage(
                     id: id, projectPath: ThreadMessage.globalThread, role: role, body: try row.text(2),
-                    at: Date(timeIntervalSince1970: row.real(3)), ideaId: nil, contextLabel: try row.optionalText(4))
+                    at: Date(timeIntervalSince1970: row.real(3)), ideaId: nil, action: Self.decode(try row.optionalText(5)),
+                    contextLabel: try row.optionalText(4))
             }.reversed()
         }
     }
