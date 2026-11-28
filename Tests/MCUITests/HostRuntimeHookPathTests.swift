@@ -57,6 +57,15 @@ struct HostRuntimeHookPathTests {
         }
         await channel.close()
         let args = try #require(start)
+        // R1 G5-1: the server is started with the app's locked configuration, written 0600,
+        // and a server already running is given it first.
+        let config = root.paths.tmuxConfig.path
+        #expect(Array(args.dropFirst(2).prefix(3)) == ["-f", config, "new-session"])
+        #expect(try String(contentsOfFile: config, encoding: .utf8) == TmuxLockdown.config)
+        var info = stat()
+        #expect(lstat(config, &info) == 0 && info.st_mode & 0o7777 == 0o600)
+        let sourced = try #require(runner.calls.firstIndex { $0.suffix(2) == ["source-file", config] })
+        #expect(sourced < (try #require(runner.calls.firstIndex(of: args))))
         #expect(args.contains("PATH=\(SessionPath.cleaned(stubbedSessionPath))"))
         let settingsPath = try #require(args.firstIndex(of: "--settings").map { args[$0 + 1] })
         #expect(try Data(contentsOf: URL(fileURLWithPath: settingsPath)) == WorkerSettings.make(hookBinary: root.paths.installedHook))
@@ -68,6 +77,7 @@ struct HostRuntimeHookPathTests {
         try FileManager.default.createDirectory(at: root.paths.binDir, withIntermediateDirectories: false)
         chmod(root.paths.binDir.path, 0o700)
         symlink("/usr/bin/false", root.paths.installedHook.path)
+        symlink("/etc/hosts", root.paths.tmuxConfig.path)
         let lines = LogLines()
         let runtime = HostRuntime(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
@@ -77,5 +87,8 @@ struct HostRuntimeHookPathTests {
         runtime.stop()
         #expect(lines.all.contains { $0.hasPrefix("host: could not install mc-hook") && $0.hasSuffix("sessions run /usr/bin/true") })
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.paths.installedHook.path) == "/usr/bin/false")
+        // A planted link where the tmux configuration goes is neither followed nor replaced.
+        #expect(lines.all.contains { $0.hasPrefix("host: could not write \(root.paths.tmuxConfig.path)") })
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.paths.tmuxConfig.path) == "/etc/hosts")
     }
 }

@@ -11,6 +11,13 @@ struct PendingGitAction: Equatable, Sendable {
     /// What runs, with the tool's name first (as previewed).
     let command: [String]
     let expiresAt: Date
+    /// HEAD at preview time (a full hash): the action is refused if a commit was added since.
+    var head: String?
+    /// Where it publishes, as resolved at preview time: the push URL, or the GitHub
+    /// repository of a pull request. The action is refused if it resolves differently later.
+    var destination: String?
+    /// `destination` as the preview showed it.
+    var shownDestination: String?
 }
 
 /// Single-use confirmation tokens: random, short-lived, and spent on the first attempt

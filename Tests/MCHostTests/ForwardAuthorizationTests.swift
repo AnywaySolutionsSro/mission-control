@@ -153,7 +153,8 @@ struct ForwardAuthorizationTests {
         let scanner = FakePortScanner()
         scanner.set("s-1", [listener(4321, "s-1", .loopbackV6)])
         let watcher = makeAuthorizer(scanner, known: ["s-1"])
-        let control = try ControlServer(engine: harness.engine, path: harness.paths.controlSocket.path, ports: watcher)
+        let control = try ControlServer(
+            engine: harness.engine, path: harness.paths.controlSocket.path, ports: watcher, relay: .thisProcess)
         try control.start()
         defer { control.stop() }
         let client = try await UnixSocketClient.connect(path: harness.paths.controlSocket.path)

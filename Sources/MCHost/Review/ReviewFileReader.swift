@@ -8,7 +8,9 @@ import MCProtocol
 /// The path is relative, without `..`, and must lie inside the directory by path and by
 /// file identity with every symlink resolved (`ReadScope.reviewPlace`); secrets and
 /// project files that commonly hold credentials are refused by name, also when a symlink
-/// leads to them. The resolved file is opened without following a final symlink, and the
+/// leads to them. A symlink that leads out of the directory is refused before anything is
+/// resolved (`PathGuard`), so a link onto a network volume is never followed. The resolved
+/// file is opened without following a final symlink, and the
 /// opened descriptor's own path is checked again, so a swap between the check and the
 /// open is caught. Only regular UTF-8 files without NUL bytes, up to
 /// `ReviewLimits.maxFileBytes`, are served.
@@ -68,9 +70,9 @@ public struct ReviewFileReader: Sendable {
         guard !Self.isSensitive(path) else { return .refused(Self.sensitive, byteSize: 0) }
         let rootPath = root.path(percentEncoded: false)
         let scope = ReadScope(projectRoot: root, cwd: root, home: home)
-        guard let resolved = Self.realPath(rootPath + "/" + path), let realRoot = Self.realPath(rootPath) else {
-            return .refused(Self.notFound, byteSize: 0)
-        }
+        guard let realRoot = Self.realPath(rootPath) else { return .refused(Self.notFound, byteSize: 0) }
+        guard PathGuard.staysInside(root: realRoot, relative: path) else { return .refused(Self.outside, byteSize: 0) }
+        guard let resolved = Self.realPath(rootPath + "/" + path) else { return .refused(Self.notFound, byteSize: 0) }
         if let refusal = Self.check(resolved, realRoot: realRoot, scope: scope) { return .refused(refusal, byteSize: 0) }
         let fd = open(resolved, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return .refused(Self.notFound, byteSize: 0) }

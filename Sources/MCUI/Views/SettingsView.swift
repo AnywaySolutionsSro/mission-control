@@ -52,6 +52,17 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        // Behind the same lock as the main window: while locked, nothing here can be read
+        // or changed (the app's key, the pinned host key, the lock itself).
+        if shell.lock.isLocked {
+            LockScreen(lock: shell.lock)
+                .frame(width: Self.size.width, height: Self.size.height)
+        } else {
+            settings
+        }
+    }
+
+    @ViewBuilder private var settings: some View {
         let sections = SettingsSection.available(hostsHere: shell.hostSettings != nil)
         let shown = sections.contains(section) ? section : .general
         HStack(spacing: 0) {

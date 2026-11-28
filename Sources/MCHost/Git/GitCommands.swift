@@ -29,10 +29,22 @@ enum GitCommands {
         ["rev-list", "--count", "HEAD..refs/heads/" + branch]
     }
 
-    /// Never `--force`, `+<branch>` or a refspec: `BranchName.isSafe` refuses both forms.
-    static func push(branch: String) -> [String] {
-        ["push", "-u", "origin", branch]
+    /// Exactly the previewed commit to the branch of the same name, never `--force` or
+    /// `+`: `commit` is a full hash and `BranchName.isSafe` keeps every other form out. A
+    /// commit made after the preview is not what this pushes.
+    static func push(branch: String, commit: String) -> [String] {
+        ["push", "origin", commit + ":refs/heads/" + branch]
     }
+
+    /// After a push: the branch follows what was just pushed (a push of a commit sets none).
+    static func setUpstream(branch: String) -> [String] {
+        ["branch", "--set-upstream-to=origin/" + branch, branch]
+    }
+
+    /// Where `git push origin` sends, with the repository's URL rewrites applied.
+    static let pushURL = ["remote", "get-url", "--push", "origin"]
+    /// The branch `origin` calls its default (`origin/main`); fails when it never said.
+    static let defaultBranch = ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]
 
     static let ghAuthStatus = ["auth", "status", "--hostname", "github.com"]
     static let ghPullRequestFields = "number,title,state,url,isDraft,reviewDecision,mergeable,statusCheckRollup"
@@ -41,12 +53,21 @@ enum GitCommands {
         ["pr", "view", branch, "--json", ghPullRequestFields]
     }
 
-    static let ghCreateDraft = ["pr", "create", "--fill", "--draft"]
+    /// The repository `gh` would open a pull request in (for a fork, its upstream).
+    static let ghRepository = ["repo", "view", "--json", "nameWithOwner,visibility"]
+
+    /// In the previewed repository and no other.
+    static func ghCreateDraft(repository: String) -> [String] {
+        ["pr", "create", "--fill", "--draft", "--repo", repository]
+    }
 }
 
-/// Branch names the host makes, and the only ones it will push.
+/// Branch names the host makes, and which ones it will push.
 enum BranchName {
     static let prefix = "mc/"
+    /// Never pushed, whatever `origin` calls its default: work reaches these through a
+    /// pull request.
+    static let protected: Set<String> = ["main", "master"]
     static let maxSlugLength = 32
     static let idLength = 8
     static let maxLength = 200

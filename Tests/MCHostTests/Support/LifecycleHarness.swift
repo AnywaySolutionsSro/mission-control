@@ -32,9 +32,13 @@ final class CLIRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
-/// A tmux fake whose answers can change during a test: a pane screen per session name,
-/// the live sessions, and the pane-dead flag. Records every call without `-L <server>`.
+/// A tmux fake whose answers can change during a test: a pane screen per session name
+/// (an agent at its prompt unless set), the live sessions, and the pane-dead flag. Records
+/// every call without `-L <server>`.
 final class FakeTmux: ProcessRunning, @unchecked Sendable {
+    /// A pane either agent would show at rest: Codex's composer line, Claude's mode footer.
+    static let idle = "› \n  ⏸ manual mode on\n"
+
     private let state = Mutex<(screens: [String: [String]], live: Set<String>, dead: Bool, calls: [[String]], failing: Set<String>)>(
         ([:], [], true, [], []))
 
@@ -59,7 +63,7 @@ final class FakeTmux: ProcessRunning, @unchecked Sendable {
             switch verb {
             case "capture-pane":
                 let target = trimmed[trimmed.firstIndex(of: "-t")! + 1].dropFirst().dropLast()
-                var screens = state.screens[String(target)] ?? [""]
+                var screens = state.screens[String(target)] ?? [Self.idle]
                 let screen = screens.removeFirst()
                 state.screens[String(target)] = screens.isEmpty ? [screen] : screens
                 return ProcessResult.ok(screen)
@@ -187,18 +191,29 @@ struct LifecycleHarness {
         try? FileManager.default.removeItem(at: base)
     }
 
-    /// A stored session (Claude by default) with its launch row.
+    /// A stored session (Claude by default) with its launch row. A Codex session has
+    /// reported a hook already, unless `hooked` is false: before its first hook the host
+    /// types nothing into it.
     @discardableResult
     func addSession(
         id: String = Fake.claudeId, agent: AgentKind = .claude, status: SessionStatus = .idle,
-        launch: SessionLaunch? = nil
-    ) throws -> SessionInfo {
+        launch: SessionLaunch? = nil, hooked: Bool = true
+    ) async throws -> SessionInfo {
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath, status: status,
             lastActivity: clock.now, task: nil, agent: agent)
         try store.upsert(session)
         try store.saveLaunch(launch ?? SessionLaunch(sessionId: id, conversationId: id))
+        if hooked { await engine.noteHook(from: id) }
         return session
+    }
+
+    /// The calls that type `text` into a session at its prompt: a look at the screen first.
+    static func typed(_ name: String, _ text: String) -> [[String]] {
+        [
+            ["capture-pane", "-p", "-t", "=\(name):"], ["send-keys", "-t", "=\(name):", "-l", "--", text],
+            ["send-keys", "-t", "=\(name):", "Enter"],
+        ]
     }
 
     func subscribe() async -> StreamRecorder {

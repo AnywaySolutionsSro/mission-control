@@ -32,6 +32,35 @@ enum GitHubParser {
         return PullRequest(info: info, checks: checks(json["statusCheckRollup"]))
     }
 
+    /// A GitHub repository as `gh repo view --json nameWithOwner,visibility` names it.
+    struct Repository: Equatable {
+        /// `owner/name`, each part `[A-Za-z0-9._-]` and never starting with `-`.
+        let name: String
+        let isPublic: Bool
+
+        /// What a preview shows: who would see the pull request.
+        var shown: String {
+            name + " on GitHub (" + (isPublic ? "public: anyone can read it" : "not public") + ")"
+        }
+    }
+
+    static let maxRepositoryName = 140
+
+    /// nil unless the name is a plain `owner/name`. Anything but `PRIVATE` or `INTERNAL`
+    /// reads as public: the cautious answer when GitHub says something new.
+    static func repository(_ data: Data) -> Repository? {
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let name = json["nameWithOwner"]?.stringValue, name.utf8.count <= maxRepositoryName
+        else { return nil }
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        guard parts.count == 2, parts.allSatisfy({ part in
+            !part.isEmpty && !part.hasPrefix("-") && part.unicodeScalars.allSatisfy(plain.contains)
+        }) else { return nil }
+        let visibility = json["visibility"]?.stringValue
+        return Repository(name: name, isPublic: visibility != "PRIVATE" && visibility != "INTERNAL")
+    }
+
     static func state(_ raw: String?, isDraft: Bool) -> PullRequestState {
         switch raw {
         case "OPEN": isDraft ? .draft : .open

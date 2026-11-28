@@ -234,17 +234,18 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         }
     }
 
-    /// Codex's dialogs are the user's: the host never reads a Codex pane for dialogs, at
-    /// launch or when it stalls, so it can never press a key in one.
-    @Test func noDialogIsLookedForInACodexSession() async throws {
+    /// Codex's dialogs are the user's: the host reads a Codex pane, at launch and later, to
+    /// tell the user what it asks, and never presses a key in one.
+    @Test func aCodexPaneIsReadButNeverTypedInto() async throws {
         let timing = DialogTiming(pollInterval: .milliseconds(1), launchPolls: 5, stallAfter: 10)
         let h = try EngineHarness(dialogTiming: timing, codexPath: codex)
         defer { h.cleanup() }
         _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
-        try await Task.sleep(for: .milliseconds(40))
+        #expect(await eventually { h.runner.calls.filter { $0.first == "capture-pane" }.count == timing.launchPolls })
         h.clock.advance(by: 60)
         await h.engine.checkStalledSessions()
-        #expect(!h.runner.calls.contains { $0.first == "capture-pane" || $0.first == "send-keys" })
+        #expect(h.runner.calls.filter { $0.first == "capture-pane" }.count == timing.launchPolls + 1)
+        #expect(!h.runner.calls.contains { $0.first == "send-keys" || $0.first == "paste-buffer" })
         #expect(await h.engine.needsTerminal.isEmpty)
     }
 

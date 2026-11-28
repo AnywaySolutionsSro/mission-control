@@ -8,8 +8,9 @@ public enum PhoneVerdict: String, Sendable, CaseIterable {
     case test = "t"
 }
 
-/// The signed content of one button: which decision, which verdict, until when, and a
-/// nonce that makes it single use.
+/// The signed content of one button: which decision, which verdict, until when, a nonce
+/// that makes it single use, and the SHA-256 of the exact command the push showed, so the
+/// button answers that command and no other.
 public struct PhoneToken: Equatable, Sendable {
     static let nonceByteCount = 16
 
@@ -19,12 +20,20 @@ public struct PhoneToken: Equatable, Sendable {
     public let expiry: Int64
     /// 16 random bytes, base64url.
     public let nonce: String
+    /// `commandHash(of:)` the decision's detail when the button was made.
+    public let command: String
 
-    public init(decision: UUID, verdict: PhoneVerdict, expiry: Int64, nonce: String) {
+    public init(decision: UUID, verdict: PhoneVerdict, expiry: Int64, nonce: String, command: String) {
         self.decision = decision
         self.verdict = verdict
         self.expiry = expiry
         self.nonce = nonce
+        self.command = command
+    }
+
+    /// SHA-256 of the exact bytes of `detail`, base64url (43 characters).
+    public static func commandHash(of detail: String) -> String {
+        Base64URL.encode(Data(SHA256.hash(data: Data(detail.utf8))))
     }
 
     /// A fresh 16 byte nonce from the system's secure generator.
@@ -37,17 +46,18 @@ public struct PhoneToken: Equatable, Sendable {
 /// Signs and checks phone tokens with HMAC-SHA256 under a 32 byte secret that never
 /// leaves this Mac.
 ///
-/// Wire form, ASCII, 120 bytes: `mc1.<decision uuid>.<a|d|t>.<expiry>.<nonce>.<mac>` where
+/// Wire form, ASCII, 164 bytes: `mc2.<decision uuid>.<a|d|t>.<expiry>.<nonce>.<command hash>.<mac>` where
 /// `mac` is the base64url HMAC of everything before its dot. Every field has one accepted
 /// spelling, so two different strings never verify as the same token, and the verdict is
 /// inside the signed bytes: a deny token cannot be turned into an approve.
 public struct PhoneTokenSigner: Sendable {
     public static let secretByteCount = 32
     /// Longer replies are refused before any parsing.
-    public static let maxTokenBytes = 160
-    static let version = "mc1"
+    public static let maxTokenBytes = 200
+    static let version = "mc2"
     static let macLength = 43
     static let nonceLength = 22
+    static let hashLength = 43
     static let maxExpiryDigits = 12
 
     private let key: SymmetricKey
@@ -65,6 +75,7 @@ public struct PhoneTokenSigner: Sendable {
     public func sign(_ token: PhoneToken) -> String {
         let signed = [
             Self.version, token.decision.uuidString.lowercased(), token.verdict.rawValue, String(token.expiry), token.nonce,
+            token.command,
         ].joined(separator: ".")
         return seal(signed)
     }
@@ -76,10 +87,10 @@ public struct PhoneTokenSigner: Sendable {
         guard text.utf8.count <= Self.maxTokenBytes else { return nil }
         let parts = text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         // The MAC must be spelled canonically too: base64 has spare bits in its last character.
-        guard parts.count == 6, parts[5].utf8.count == Self.macLength,
-              let given = Base64URL.decode(parts[5]), Base64URL.encode(given) == parts[5]
+        guard parts.count == 7, parts[6].utf8.count == Self.macLength,
+              let given = Base64URL.decode(parts[6]), Base64URL.encode(given) == parts[6]
         else { return nil }
-        let signed = parts[0..<5].joined(separator: ".")
+        let signed = parts[0..<6].joined(separator: ".")
         guard HMAC<SHA256>.isValidAuthenticationCode(given, authenticating: Data(signed.utf8), using: key) else {
             return nil
         }
@@ -88,9 +99,10 @@ public struct PhoneTokenSigner: Sendable {
               let decision = UUID(uuidString: parts[1]), decision.uuidString.lowercased() == parts[1],
               let verdict = PhoneVerdict(rawValue: parts[2]),
               parts[3].utf8.count <= Self.maxExpiryDigits, let expiry = Int64(parts[3]), String(expiry) == parts[3],
-              parts[4].utf8.count == Self.nonceLength, Base64URL.decode(parts[4]) != nil
+              parts[4].utf8.count == Self.nonceLength, Base64URL.decode(parts[4]) != nil,
+              parts[5].utf8.count == Self.hashLength, let hash = Base64URL.decode(parts[5]), Base64URL.encode(hash) == parts[5]
         else { return nil }
-        return PhoneToken(decision: decision, verdict: verdict, expiry: expiry, nonce: parts[4])
+        return PhoneToken(decision: decision, verdict: verdict, expiry: expiry, nonce: parts[4], command: parts[5])
     }
 
     /// `signed` followed by a dot and its MAC.

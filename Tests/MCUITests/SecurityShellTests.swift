@@ -227,23 +227,50 @@ struct RelayRuntimeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let logged = LogBox()
-        let runtime = runtime(root, hook: try bundle(root, relay: true), logged: logged)
+        // The relay here is the real `mc-relay`, built next to the tests, so the host can
+        // tell the process running its installed copy from every other one.
+        let built = Bundle(for: LogBox.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mc-relay")
+        try #require(FileManager.default.isExecutableFile(atPath: built.path), "mc-relay is not built next to the tests")
+        let hook = try bundle(root, relay: true)
+        let standIn = hook.deletingLastPathComponent().appendingPathComponent("mc-relay")
+        try FileManager.default.removeItem(at: standIn)
+        try FileManager.default.copyItem(at: built, to: standIn)
+        let runtime = runtime(root, hook: hook, logged: logged)
         #expect(await runtime.clients().isEmpty) // not started
         try await runtime.start()
         defer { runtime.stop() }
         #expect(FileManager.default.isExecutableFile(atPath: root.paths.installedRelay.path))
         #expect(logged.lines.withLock { $0.contains("host: installed mc-relay at \(root.paths.installedRelay.path)") })
 
-        // What the relay does: its hello, on the control socket.
-        let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
-        try await channel.write(LineCodec.encode(ClientMessage.relayHello(address: "100.64.0.9", keyFingerprint: nil)))
+        // R1 G5-4: the same hello from any other process of this user (here: this one) is
+        // refused, and names no device.
+        let forged = try LocalSocketChannel(path: runtime.controlSocketPath)
+        try await forged.write(LineCodec.encode(ClientMessage.relayHello(address: "100.64.0.7", keyFingerprint: nil)))
+        var answers: [String] = []
+        for try await line in forged.lines() { answers.append(String(decoding: line, as: UTF8.self)) }
+        // One refusal, then the host hung up.
+        #expect(answers.count == 1 && answers[0].contains("relay hello refused"))
+        await forged.close()
+        #expect(await runtime.clients().isEmpty)
+
+        // What sshd does for the app's key: runs the installed relay, which says who connects.
+        let relay = Process()
+        relay.executableURL = root.paths.installedRelay
+        relay.arguments = ["--socket", runtime.controlSocketPath]
+        relay.environment = ["SSH_CONNECTION": "100.64.0.9 50000 100.64.0.1 22", "LLVM_PROFILE_FILE": "/dev/null"]
+        let input = Pipe()
+        relay.standardInput = input
+        relay.standardOutput = Pipe()
+        relay.standardError = Pipe()
+        try relay.run()
+        defer { relay.terminate() }
         var devices: [ClientDevice] = []
         for _ in 0..<500 where devices.isEmpty {
             devices = await runtime.clients()
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(devices.map(\.address) == ["100.64.0.9"])
-        await channel.close()
+        try? input.fileHandleForWriting.close()
     }
 
     @Test func aBundleWithoutTheRelayStillHosts() async throws {

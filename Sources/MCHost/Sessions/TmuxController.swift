@@ -6,6 +6,8 @@ public enum TmuxError: Error, Equatable, Sendable {
     case emptyCommand
     case commandFailed(status: Int32, stderr: String)
     case undecodableOutput
+    /// The pane did not show what a typed command needs to see first; nothing was typed.
+    case screenNotReady
 }
 
 /// The named keys the host ever presses on its own. Nothing else is sent as a key name.
@@ -44,6 +46,9 @@ public struct TmuxController: Sendable {
     private let appEnvironment: [String: String]
     /// Whether to scrub the tmux server's global environment before each new session.
     private let scrubsServerEnvironment: Bool
+    /// The configuration the server runs with instead of the user's (`TmuxLockdown`); nil
+    /// leaves tmux its own (tests, and the private sign-in server).
+    private let lockedConfig: URL?
 
     public init(
         runner: ProcessRunning,
@@ -54,8 +59,10 @@ public struct TmuxController: Sendable {
         bufferName: @escaping @Sendable () -> String = { "mc-" + UUID().uuidString.lowercased() },
         keystrokes: KeystrokeQueue = KeystrokeQueue(),
         appEnvironment: [String: String] = [:],
-        scrubsServerEnvironment: Bool = false
+        scrubsServerEnvironment: Bool = false,
+        lockedConfig: URL? = nil
     ) {
+        self.lockedConfig = lockedConfig
         self.appEnvironment = appEnvironment
         self.scrubsServerEnvironment = scrubsServerEnvironment
         self.runner = runner
@@ -70,7 +77,7 @@ public struct TmuxController: Sendable {
     public func start(name: String, cwd: URL, env: [String: String], command: [String]) async throws {
         try Self.validate(name: name)
         guard !command.isEmpty else { throw TmuxError.emptyCommand }
-        var args = ["new-session", "-d", "-s", name, "-c", cwd.path]
+        var args = await lockdown() + ["new-session", "-d", "-s", name, "-c", cwd.path]
         for (key, value) in env.sorted(by: { $0.key < $1.key }) {
             guard Self.isValidEnvironmentKey(key) else { throw TmuxError.invalidEnvironmentKey(key) }
             args += ["-e", "\(key)=\(value)"]
@@ -79,6 +86,27 @@ public struct TmuxController: Sendable {
         args += await scrubPrefix(keeping: Set(env.keys))
         args += command
         try await execute(args)
+        await unbindRemainingTables()
+    }
+
+    /// `-f <config>` for the command that may start the server, after applying the same
+    /// file to a server that is already running (one an earlier build started without it).
+    /// A server that is not running yet refuses `source-file`; that is expected.
+    private func lockdown() async -> [String] {
+        guard let lockedConfig else { return [] }
+        _ = try? await execute(["source-file", lockedConfig.path])
+        return ["-f", lockedConfig.path]
+    }
+
+    /// The locked file names the key tables tmux is known to bind keys in. Whatever table
+    /// the running tmux still lists a binding in (a newer release adds one now and then) is
+    /// emptied as well, so "no key bindings" holds for the tmux that is installed.
+    private func unbindRemainingTables() async {
+        guard lockedConfig != nil, let listing = try? await execute(["list-keys"]) else { return }
+        let lines = String(decoding: listing.stdout, as: UTF8.self).split(separator: "\n")
+        for table in Set(lines.compactMap(TmuxLockdown.keyTable)).sorted() {
+            _ = try? await execute(["unbind-key", "-a", "-T", table])
+        }
     }
 
     /// What goes in front of every command a session's pane runs (a new session, and a
@@ -145,6 +173,19 @@ public struct TmuxController: Sendable {
                 try await keyboard.pause(enterDelay)
             }
             try await keyboard.press(TmuxKey.sendNow)
+        }
+    }
+
+    /// `sendText` for a command the host types by itself: under the session's keystroke
+    /// queue the screen is read first, and unless `ready` accepts it nothing is typed and
+    /// `TmuxError.screenNotReady` is thrown. So the command's Enter never lands on a dialog.
+    public func sendCommand(name: String, text: String, ready: @escaping @Sendable (String) -> Bool) async throws {
+        let enterDelay = enterDelay
+        try await withKeyboard(name: name) { keyboard in
+            guard ready(try await keyboard.screen()) else { throw TmuxError.screenNotReady }
+            try await keyboard.type(text)
+            try await keyboard.pause(enterDelay)
+            try await keyboard.press(.enter)
         }
     }
 

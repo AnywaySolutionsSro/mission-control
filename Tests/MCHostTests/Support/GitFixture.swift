@@ -14,7 +14,8 @@ struct GitFixture {
     static let git = URL(fileURLWithPath: "/usr/bin/git")
 
     /// `gh` answers from files in `ghDir`: `auth-status` (exit code), `pr-view.json` and
-    /// `pr-view.status`, `pr-create.out`; every call's arguments are appended to `gh.log`.
+    /// `pr-view.status`, `pr-create.out`, `repo-view.json` (default: private `o/r`); every
+    /// call's arguments are appended to `gh.log`.
     init(withGh: Bool = true, commit: Bool = true) throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-git-" + UUID().uuidString.prefix(8))
         hostRoot = base.appendingPathComponent("host")
@@ -41,6 +42,16 @@ struct GitFixture {
 
     var gh: URL { ghDir.appendingPathComponent("gh") }
 
+    /// The branch the publishing tests work on: the app never publishes `main`.
+    static let workBranch = "mc/work"
+
+    /// Checks out `workBranch` (new) and returns HEAD's full hash.
+    @discardableResult
+    func startWork(in directory: String? = nil) throws -> String {
+        try git(["checkout", "-q", "-b", Self.workBranch], in: directory)
+        return try git(["rev-parse", "HEAD"], in: directory)
+    }
+
     func installGh() throws {
         let script = """
         #!/bin/sh
@@ -52,6 +63,9 @@ struct GitFixture {
             if [ -f "$d/pr-view.json" ]; then cat "$d/pr-view.json"; exit 0; fi
             echo "no pull requests found for branch \\"$3\\"" >&2; exit 1 ;;
           "pr create") cat "$d/pr-create.out" 2>/dev/null; exit "$(cat "$d/pr-create.status" 2>/dev/null || echo 0)" ;;
+          "repo view")
+            if [ -f "$d/repo-view.json" ]; then cat "$d/repo-view.json"; else echo '{"nameWithOwner":"o/r","visibility":"PRIVATE"}'; fi
+            exit "$(cat "$d/repo-view.status" 2>/dev/null || echo 0)" ;;
         esac
         exit 2
         """

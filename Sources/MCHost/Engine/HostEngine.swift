@@ -73,12 +73,16 @@ public actor HostEngine {
     let git: GitService
     /// Computes a session's changes for the review (`HostEngine+Review`).
     let review = ChangeReview()
+    /// Where the review's file text is read: never on this actor.
+    var reviewReads = BlockingReads(label: "MCHost.review-reads")
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Trust questions on screen, and which sessions' agents have run (`HostEngine+Dialogs`).
+    var dialogState = DialogState()
     /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
     var codexHooksSeen: Set<String> = []
     /// Agents, sign-in, restarts and updates (Lifecycle/); nil refuses those requests.
@@ -196,6 +200,7 @@ public actor HostEngine {
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
         noteHook(from: envelope.sessionId)
+        noteRun(envelope)
         noteActivity(of: envelope.sessionId)
         bindConversation(of: envelope)
         switch envelope.kind {
@@ -423,6 +428,8 @@ public actor HostEngine {
             return await withSession(sessionId) { session in try await self.interrupt(session) }
         case .retire(let sessionId):
             return await retire(sessionId)
+        case .answerTrustPrompt(let sessionId, let trust):
+            return await answerTrustPrompt(sessionId, trust: trust)
         case .resumeSession(let sessionId):
             return await resumeInterrupted(sessionId)
         case .listProjects:
@@ -570,7 +577,6 @@ public actor HostEngine {
                     env: env,
                     command: command
                 )
-                // Never for Codex, whose dialogs are the user's to answer (`watchLaunch`).
                 watchLaunch(of: session)
                 await recordLaunch(of: session, conversationId: conversation, choice: choice)
                 await recordReviewStart(of: session)
@@ -605,6 +611,7 @@ public actor HostEngine {
 
     func remove(_ session: SessionInfo) async throws(StoreFailure) {
         needsTerminal.remove(session.id)
+        dialogState.forget(session.id)
         codexHooksSeen.remove(session.id)
         forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil

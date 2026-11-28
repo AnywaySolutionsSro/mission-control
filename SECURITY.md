@@ -45,6 +45,47 @@ Out of scope: attacks that already require the user's unlocked account, root, or
 user's SSH private key; issues in Claude Code, tmux, ssh or macOS themselves (report those
 upstream).
 
+## What the controls do and do not promise
+
+The boundary Mission Control defends is **your macOS user account** on each Mac. Anything
+that already runs as you on the Studio or the laptop is inside that boundary, and several
+controls are deliberately client-side. Knowing which is which matters when you decide how
+far to trust a session.
+
+- **Touch ID before Approve, and the app lock, are enforced in the app's window, not by
+  the host.** The host applies an approval from any connection on its control socket,
+  which is open to processes of your user only (mode 0600 in a 0700 folder, peer uid
+  checked). A process running as you on the Studio (which includes a session's agent, if
+  it is tricked into it), or one on the laptop that can use the app's SSH key, can
+  therefore send an approval without the prompt. The lock keeps a person at your unlocked
+  Mac out of the app; it is not a barrier against software running as you. Settings is
+  behind the same lock as the main window.
+- **The app's SSH key has no passphrase** (it must work unattended) and is restricted on
+  the Studio instead: it can only run `mc-relay`, which bridges to the control socket,
+  attaches to one of the app's own tmux sessions, or carries a live session's dev-server
+  port. The app's tmux server runs without a prefix key or any key binding, so an attached
+  client can type into its pane and do nothing else. Treat a copy of that key as access to
+  your sessions, and revoke it (Settings → Security) if a laptop is lost.
+- **"New device" alerts rely on `mc-relay` saying who connects.** The host accepts that
+  announcement only from a process whose executable is its own installed `mc-relay`, so
+  no other program (for example `nc -U`) can announce or pre-register a device. A process
+  that can start `mc-relay` itself with an environment of its choosing already runs as you.
+- **Approve from phone** goes through your ntfy server. Whoever runs that server, or
+  learns your topic, can read the push and press its buttons. So the phone may only ever
+  approve a plain test run (`npm test`, `swift test`, `pytest`, …; no options, no shell
+  syntax), each button is bound to the exact command it was shown for, and everything else
+  is deny-only. Use a private or self-hosted ntfy server.
+- **An agent's "trust this folder?" is never answered for you.** Trusting lets that
+  folder's own hooks and MCP servers run outside Mission Control's approvals; it shows as
+  a card and is answered only by your click (Claude Code) or in the terminal (Codex).
+- **Git run by the app** (the Git panel, push, draft pull request, the review) never runs
+  a repository's hooks, ssh command, signature program or `ext::` remote, never publishes
+  the default branch, and pushes exactly the commit and destination the preview showed.
+  A repository's own `credential.helper` is still honoured, as git needs one to push.
+
+Reports that show a way *across* the account boundary, or around a control described
+here as enforced, are in scope.
+
 ## Supported versions
 
 Only the latest release is supported. Installed copies update themselves, so fixes ship

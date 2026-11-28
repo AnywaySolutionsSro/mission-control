@@ -45,6 +45,12 @@ public actor LineConnection {
         self.handle = handle
     }
 
+    /// The executable of the process on the other end, as the kernel knows it now
+    /// (`LOCAL_PEERPID`, then `proc_pidpath`); `nil` when that process is gone.
+    public nonisolated var peerExecutable: String? {
+        PeerCredentials.pid(of: handle.fd).flatMap(ProcessIdentity.executable)
+    }
+
     /// The next line without its newline, or `nil` at end of stream or after `close()`.
     /// An unterminated tail at end of stream is discarded.
     public func readLine() async throws -> Data? {

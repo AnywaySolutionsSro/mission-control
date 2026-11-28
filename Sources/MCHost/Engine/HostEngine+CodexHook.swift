@@ -98,10 +98,13 @@ extension HostEngine {
         }
     }
 
-    /// Typing into a session that may show a dialog could answer it.
+    /// Typing into a session that may show a dialog could answer it: a Codex session before
+    /// its first hook, and any session showing a trust question (Enter, or a digit, would
+    /// pick one of its options).
     func terminalOnlyRefusal(_ sessionId: String) -> [ServerMessage]? {
-        guard let session = try? session(sessionId), awaitsCodexHook(session) else { return nil }
-        return [.error(Self.needsTerminalReason)]
+        guard let session = try? session(sessionId) else { return nil }
+        if awaitsCodexHook(session) { return [.error(Self.needsTerminalReason)] }
+        return dialogState.trust[session.id] == nil ? nil : [.error(Self.trustFirstReason)]
     }
 
     // MARK: - Lifecycle hooks

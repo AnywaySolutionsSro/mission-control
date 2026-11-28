@@ -29,7 +29,8 @@ extension HostEngine {
         var restarted = 0
         var waiting = 0
         for session in storedSessions(of: .claude) where await lifecycleState(of: session).restartAvailable {
-            guard isSettled(session) else {
+            // Only an idle session is restarted, and only one sitting at its prompt.
+            guard isSettled(session), session.status == .idle else {
                 waiting += 1
                 continue
             }
@@ -37,7 +38,7 @@ extension HostEngine {
         }
         let version = await lifecycle.inventory.probe(.claude)?.version?.description ?? "the installed version"
         let message = "Restarted \(restarted) session(s) on \(version)"
-            + (waiting > 0 ? "; \(waiting) working session(s) can restart once idle." : ".")
+            + (waiting > 0 ? "; \(waiting) session(s) that are not idle can restart once they are." : ".")
         broadcast(.agentUpdate(agent: .claude, phase: .succeeded, message: message))
     }
 

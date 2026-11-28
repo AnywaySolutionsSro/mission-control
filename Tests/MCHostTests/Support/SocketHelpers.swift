@@ -52,3 +52,11 @@ extension ServerMessage {
         return nil
     }
 }
+
+extension RelayPeerCheck {
+    /// The test process plays `mc-relay`: its own executable is the one admitted, so the
+    /// real check runs (peer pid, its executable, the same file) and passes for it alone.
+    static var thisProcess: RelayPeerCheck {
+        .executable(at: URL(fileURLWithPath: ProcessIdentity.executable(of: getpid()) ?? "/nonexistent"))
+    }
+}

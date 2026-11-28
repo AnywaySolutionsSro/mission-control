@@ -11,11 +11,13 @@ import MCProtocol
 /// 2. not expired (ten minutes at most);
 /// 3. its nonce was issued by this running host and has not been used: single use, and a
 ///    restart voids every button already sent;
-/// 4. the decision is still pending and, for an approve, still within `PhoneScope`.
+/// 4. the decision is still pending, its command is byte for byte the one the button was
+///    made for (the token carries its SHA-256) and, for an approve, still within `PhoneScope`.
 ///
 /// Both topics are treated as public. Knowing them lets someone see pushes and press the
 /// buttons this Mac issued, which is why Approve is only ever issued for what `PhoneScope`
-/// allows; it never lets them forge a button.
+/// allows (a closed list of test runners); it never lets them forge a button or move one
+/// to another command. A private or self-hosted ntfy server keeps the buttons to yourself.
 public actor PhoneApprovals {
     /// What the service was built from. Unchanged settings keep the running service, and
     /// with it the buttons already on the phone.
@@ -31,6 +33,8 @@ public actor PhoneApprovals {
         case notPending = "decision no longer pending"
         /// An approve for something only the laptop may approve.
         case notApprovable = "not approvable from the phone"
+        /// The decision's command is not the one the button was made for.
+        case commandChanged = "not the command the button was made for"
         case failed = "host could not record it"
     }
 
@@ -57,6 +61,8 @@ public actor PhoneApprovals {
     }
 
     typealias Sleep = @Sendable (Duration) async throws -> Void
+    /// Applies a verified verdict to a decision whose command has the given hash.
+    typealias Decide = @Sendable (_ decision: UUID, _ verdict: Verdict, _ commandHash: String) async -> Outcome
 
     /// How long a button works.
     public static let tokenLifetime: Int64 = 600
@@ -90,7 +96,7 @@ public actor PhoneApprovals {
     private var verifiedTests: Set<UUID> = []
     private var refusals = 0
     private var listener: Task<Void, Never>?
-    private var decide: (@Sendable (UUID, Verdict) async -> Outcome)?
+    private var decide: Decide?
 
     init(
         settings: Settings,
@@ -165,7 +171,7 @@ public actor PhoneApprovals {
     // MARK: - Listening
 
     /// Starts reading the reply topic. `decide` applies a verified verdict.
-    func start(decide: @escaping @Sendable (UUID, Verdict) async -> Outcome) {
+    func start(decide: @escaping Decide) {
         guard listener == nil else { return }
         self.decide = decide
         let subscriber = NtfySubscriber(
@@ -190,7 +196,7 @@ public actor PhoneApprovals {
     func push(_ record: DecisionRecord, project: String) async {
         let offer = PhoneScope.offer(for: record, project: project)
         let approve: [(String, PhoneVerdict)] = offer.mayApprove ? [("Approve", .allow)] : []
-        await post(offer.text, decision: record.id, buttons: approve + [("Deny", .deny)])
+        await post(offer.text, decision: record.id, command: record.detail, buttons: approve + [("Deny", .deny)])
     }
 
     /// Sends a push whose only button proves the round trip (phone → ntfy → this Mac →
@@ -198,7 +204,7 @@ public actor PhoneApprovals {
     public func runTest() async -> TestOutcome {
         let id = UUID()
         verifiedTests = []
-        guard await post(Self.testText, decision: id, buttons: [("Verify", .test)]) else { return .notSent }
+        guard await post(Self.testText, decision: id, command: "", buttons: [("Verify", .test)]) else { return .notSent }
         var polls = 0
         while !verifiedTests.contains(id) {
             guard polls < Self.testPolls, (try? await sleep(.seconds(1))) != nil else { return .timedOut }
@@ -208,13 +214,16 @@ public actor PhoneApprovals {
     }
 
     @discardableResult
-    private func post(_ text: String, decision: UUID, buttons: [(label: String, verdict: PhoneVerdict)]) async -> Bool {
+    private func post(
+        _ text: String, decision: UUID, command: String, buttons: [(label: String, verdict: PhoneVerdict)]
+    ) async -> Bool {
+        let hash = PhoneToken.commandHash(of: command)
         let now = Int64(clock().timeIntervalSince1970)
         nonces = nonces.filter { $0.value.expiry > now }
         var headers = ["Title": Self.title]
         if nonces.count + buttons.count <= maxOutstanding {
             headers["Actions"] = buttons
-                .map { action($0.label, token: mint(decision, $0.verdict, expiry: now + Self.tokenLifetime)) }
+                .map { action($0.label, token: mint(decision, $0.verdict, expiry: now + Self.tokenLifetime, command: hash)) }
                 .joined(separator: "; ")
         } else {
             log("phone approvals: too many open buttons, push sent without them")
@@ -234,8 +243,9 @@ public actor PhoneApprovals {
         }
     }
 
-    private func mint(_ decision: UUID, _ verdict: PhoneVerdict, expiry: Int64) -> String {
-        let token = PhoneToken(decision: decision, verdict: verdict, expiry: expiry, nonce: PhoneToken.makeNonce())
+    private func mint(_ decision: UUID, _ verdict: PhoneVerdict, expiry: Int64, command: String) -> String {
+        let token = PhoneToken(
+            decision: decision, verdict: verdict, expiry: expiry, nonce: PhoneToken.makeNonce(), command: command)
         nonces[token.nonce] = Nonce(expiry: expiry)
         return signer.sign(token)
     }
@@ -263,14 +273,15 @@ public actor PhoneApprovals {
             verifiedTests.insert(token.decision)
             return .testVerified
         case .allow:
-            return await apply(.allow, to: token.decision)
+            return await apply(.allow, to: token)
         case .deny:
-            return await apply(.deny, to: token.decision)
+            return await apply(.deny, to: token)
         }
     }
 
-    private func apply(_ verdict: Verdict, to decision: UUID) async -> Reply {
-        let outcome = await decide?(decision, verdict) ?? .failed
+    private func apply(_ verdict: Verdict, to token: PhoneToken) async -> Reply {
+        let decision = token.decision
+        let outcome = await decide?(decision, verdict, token.command) ?? .failed
         guard outcome == .decided else { return refuse(.refused(outcome)) }
         log("phone approvals: decision \(decision) answered from the phone (\(verdict.rawValue))")
         return .decided(verdict)

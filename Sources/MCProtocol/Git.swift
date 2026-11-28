@@ -198,16 +198,40 @@ public struct GitActionPreview: Codable, Sendable, Hashable, Identifiable {
     /// The command, one argument per element, as it will run (tool name first).
     public let command: [String]
     public let expiresAt: Date
+    /// Where the action publishes, in the host's words: the push URL (without credentials)
+    /// or the GitHub repository of the pull request. `nil` for an action that publishes
+    /// nothing, and from a host that predates it.
+    public let destination: String?
 
     public var id: UUID { token }
 
-    public init(token: UUID, action: GitAction, target: GitTarget, directory: String, command: [String], expiresAt: Date) {
+    public init(
+        token: UUID, action: GitAction, target: GitTarget, directory: String, command: [String], expiresAt: Date,
+        destination: String? = nil
+    ) {
         self.token = token
         self.action = action
         self.target = target
         self.directory = directory
         self.command = command
         self.expiresAt = expiresAt
+        self.destination = destination
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case token, action, target, directory, command, expiresAt, destination
+    }
+
+    /// `destination` is optional, and a value that is not text reads as absent.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        token = try container.decode(UUID.self, forKey: .token)
+        action = try container.decode(GitAction.self, forKey: .action)
+        target = try container.decode(GitTarget.self, forKey: .target)
+        directory = try container.decode(String.self, forKey: .directory)
+        command = try container.decode([String].self, forKey: .command)
+        expiresAt = try container.decode(Date.self, forKey: .expiresAt)
+        destination = (try? container.decodeIfPresent(String.self, forKey: .destination)) ?? nil
     }
 }
 

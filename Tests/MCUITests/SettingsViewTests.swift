@@ -28,6 +28,8 @@ struct SettingsViewTests {
         }
         environment.fontFamilies = { Self.families }
         environment.home = rig.root.base.path
+        // Never the system's Touch ID prompt: a laptop's lock is opened by a stand-in.
+        environment.authenticator = FakeAuthenticator()
         return AppShell(environment: environment)
     }
 
@@ -92,9 +94,12 @@ struct SettingsViewTests {
 
     // MARK: Other states, rendered
 
-    @Test func aLaptopShowsNoHostSettings() throws {
+    @Test func aLaptopShowsNoHostSettings() async throws {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .client)
+        // A laptop starts locked, and Settings is behind the lock.
+        await shell.lock.unlock()
+        #expect(!shell.lock.isLocked)
         #expect(SettingsSection.available(hostsHere: false) == [
             .general, .agents, .security, .terminal, .notifications, .supervisor, .updates,
         ])

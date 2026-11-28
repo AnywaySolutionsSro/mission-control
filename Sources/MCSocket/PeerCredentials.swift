@@ -14,6 +14,25 @@ enum PeerCredentials {
     @Sendable static func isSameUser(_ fd: Int32) -> Bool {
         uid(of: fd) == getuid()
     }
+
+    /// The process that connected (`LOCAL_PEERPID`), or `nil` when the socket cannot say.
+    static func pid(of fd: Int32) -> pid_t? {
+        var pid = pid_t()
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+        return pid
+    }
+}
+
+/// What the system says about a running process.
+public enum ProcessIdentity {
+    /// The executable `pid` runs (`proc_pidpath`), or `nil` when there is no such process.
+    public static func executable(of pid: pid_t) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = buffer.withUnsafeMutableBytes { proc_pidpath(pid, $0.baseAddress, UInt32($0.count)) }
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
+    }
 }
 
 /// Turns POSIX `-1 + errno` results into thrown errors.

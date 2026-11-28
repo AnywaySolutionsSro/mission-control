@@ -4,6 +4,9 @@ import Foundation
 /// confined to the project root. Every path is resolved with `realpath` (so a symlink can
 /// never lead out), checked to lie inside the root, and refused when any component looks
 /// like a secret or git's own data. Files are opened without following a final symlink.
+/// A symlink that leads out of the root is refused before anything is resolved, and so is
+/// a path on a network volume: either could stall the host on a mount (`PathGuard`). One
+/// search reads at most `maxSearchBytes`.
 struct ProjectFiles: Sendable {
     static let maxReadBytes = 32 << 10
     static let maxLines = 400
@@ -11,12 +14,15 @@ struct ProjectFiles: Sendable {
     static let maxEntries = 300
     static let maxMatches = 50
     static let maxScannedFiles = 2000
+    /// File bytes one search may read, whether or not anything matches.
+    static let maxSearchBytes = 16 << 20
+    static let searchStopped = "(search stopped: it read all it may; narrow the path)"
     static let maxPatternLength = 200
     static let maxMatchLineBytes = 200
     static let skippedDirectories: Set<String> = ["node_modules", ".build", "deriveddata", "pods", ".swiftpm"]
 
     enum Failure: Error, Equatable {
-        case outside, sensitive, notFound, notAFile, notADirectory, binary
+        case outside, sensitive, notFound, notAFile, notADirectory, binary, network
         case invalid(String)
 
         var message: String {
@@ -27,6 +33,7 @@ struct ProjectFiles: Sendable {
             case .notAFile: "not a regular file"
             case .notADirectory: "not a directory"
             case .binary: "binary file, not shown"
+            case .network: "refused: the path is on a network volume"
             case .invalid(let reason): "invalid request: \(reason)"
             }
         }
@@ -34,11 +41,23 @@ struct ProjectFiles: Sendable {
 
     /// The resolved project root.
     let root: String
+    /// The mount flags of a path's volume (`PathGuard.mountFlags`).
+    let mountFlags: @Sendable (String) -> UInt32?
+    let maxSearchBytes: Int
+    /// `realpath`; tests stand in for a path that is swapped while it is being checked.
+    let resolveLinks: @Sendable (String) -> String?
 
     /// `nil` when the root cannot be resolved.
-    init?(root: URL) {
+    init?(
+        root: URL, mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
+        maxSearchBytes: Int = ProjectFiles.maxSearchBytes,
+        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath
+    ) {
         guard let resolved = Self.realPath(root.path) else { return nil }
         self.root = resolved
+        self.mountFlags = mountFlags
+        self.maxSearchBytes = maxSearchBytes
+        self.resolveLinks = resolveLinks
     }
 
     // MARK: - Tools
@@ -97,10 +116,17 @@ struct ProjectFiles: Sendable {
         }
         var matches: [String] = []
         var scanned = 0
+        var bytes = 0
         for file in files(under: base) {
             guard matches.count < Self.maxMatches, scanned < Self.maxScannedFiles else { break }
+            guard bytes < maxSearchBytes else {
+                matches.append(Self.searchStopped)
+                break
+            }
             scanned += 1
-            guard case .success(let data) = Self.readRegularFile(file), !data.contains(0) else { continue }
+            guard case .success(let data) = Self.readRegularFile(file) else { continue }
+            bytes += data.count
+            guard !data.contains(0) else { continue }
             let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
             for (number, line) in lines.enumerated() where line.range(of: pattern, options: .caseInsensitive) != nil {
                 let text = SupervisorText.line(String(line), maxBytes: Self.maxMatchLineBytes)
@@ -118,11 +144,17 @@ struct ProjectFiles: Sendable {
     func resolve(_ path: String) -> Result<String, Failure> {
         guard !path.isEmpty, !path.hasPrefix("~"), !path.utf8.contains(0) else { return .failure(.invalid("bad path")) }
         let joined = path.hasPrefix("/") ? path : root + "/" + path
+        // An absolute path elsewhere is never resolved: it is outside as written.
+        guard joined == root || joined.hasPrefix(root + "/") else { return .failure(.outside) }
         // As written (before symlinks), only the part below the root: the root's own name never counts.
-        let written = joined.hasPrefix(root + "/") ? joined.dropFirst(root.count) : Substring(joined)
+        let written = String(joined.dropFirst(root.count))
         if written.split(separator: "/").contains(where: { Self.isSensitive(String($0)) }) { return .failure(.sensitive) }
-        guard let resolved = Self.realPath(joined) else { return .failure(.notFound) }
+        // No link out of the root is followed, so resolving cannot wait on another volume.
+        guard PathGuard.staysInside(root: root, relative: written) else { return .failure(.outside) }
+        guard let resolved = resolveLinks(joined) else { return .failure(.notFound) }
+        // Still checked where the kernel says the path leads: a link swapped in after the walk.
         guard resolved == root || resolved.hasPrefix(root + "/") else { return .failure(.outside) }
+        guard PathGuard.isLocal(flags: mountFlags(resolved)) else { return .failure(.network) }
         let inside = resolved.dropFirst(root.count).split(separator: "/")
         return inside.contains(where: { Self.isSensitive(String($0)) }) ? .failure(.sensitive) : .success(resolved)
     }
@@ -153,7 +185,7 @@ struct ProjectFiles: Sendable {
 
     // MARK: - Files
 
-    private static func realPath(_ path: String) -> String? {
+    @Sendable static func realPath(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
@@ -181,12 +213,15 @@ struct ProjectFiles: Sendable {
 
     static let sensitiveNames: Set<String> = [
         ".git", ".ssh", ".aws", ".gnupg", ".docker", ".kube", ".netrc", ".npmrc", ".pypirc", ".htpasswd",
-        ".pgpass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".mcp.json", ".claude",
+        ".pgpass", ".mcp.json", ".claude", ".yarnrc.yml", "auth.json", ".dockercfg", ".vault-token", ".s3cfg", ".boto",
+        "googleservice-info.plist", "google-services.json",
     ]
-    static let sensitivePrefixes = [".env", "secret", "credential", "id_rsa", "id_ed25519", "service-account"]
+    /// `id_`: every ssh key name (`id_rsa`, `id_ed25519_sk`, `id_ecdsa.pub`, ...).
+    static let sensitivePrefixes = [".env", "secret", "credential", "id_", "service-account", ".git-credentials"]
+    /// `.env`: `prod.env`, `trello.env` and the like, which the `.env` prefix does not match.
     static let sensitiveSuffixes = [
-        ".pem", ".key", ".p12", ".pfx", ".p8", ".keystore", ".jks", ".kdbx", ".gpg", ".asc", ".mobileprovision",
-        ".tfstate", ".tfvars",
+        ".env", ".pem", ".key", ".p12", ".pfx", ".p8", ".ppk", ".keystore", ".jks", ".kdbx", ".gpg", ".asc",
+        ".mobileprovision", ".tfstate", ".tfstate.backup", ".tfvars", ".xcconfig", ".sqlite", ".db",
     ]
 
     /// Case-insensitive: names of secrets, keys, credentials, environment files and git data.

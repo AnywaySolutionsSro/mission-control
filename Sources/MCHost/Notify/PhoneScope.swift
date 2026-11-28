@@ -3,17 +3,25 @@ import MCProtocol
 
 /// What a phone push may offer for a decision. There is no setting that widens this.
 ///
-/// Approve is offered only when all of these hold; everything else gets Deny alone:
-/// - the rules engine did not escalate it (escalated: secrets, push and deploy, destructive
-///   commands, edits outside the project, anything it could not parse);
+/// Both ntfy topics are bearer channels: whoever runs the server or learns a topic sees
+/// the Approve button's token and can post it back. So Approve is offered only for a
+/// closed list of test runners (`runners`), and everything else gets Deny alone:
+/// - the rules engine did not escalate it;
 /// - it is a `Bash` command the push shows in full: short, one line, no hidden characters;
-/// - the command names nothing outside the project (no absolute or home path, `..`,
-///   variable, substitution or redirection), judged from its text alone and strictly;
+/// - it is exactly one runner, optionally followed by plain words (test names or relative
+///   paths): no option, no shell syntax of any kind, nothing absolute, no `..`;
 /// - nothing in it looks like a credential, because the text passes through the ntfy server.
 public enum PhoneScope {
     /// The longest command a push shows in full. Longer ones are never approved by phone.
     public static let maxCommandLength = 80
     static let laptopHint = " — open on laptop to approve"
+
+    /// The only commands a phone may approve, each spelled exactly like this.
+    public static let runners = [
+        "npm test", "pnpm test", "yarn test", "swift test", "pytest", "cargo test", "go test", "make test",
+    ]
+    /// `go test ./...`: every package below the project.
+    static let everyPackage = "./..."
 
     public struct Offer: Equatable, Sendable {
         /// The push text.
@@ -28,12 +36,11 @@ public enum PhoneScope {
             && record.toolName == "Bash"
             && record.ruleReason == HostEngine.undecidedReason
             && !record.detailTruncated
-            && !command.isEmpty
             && command.count <= maxCommandLength
             // Shown exactly as it will run: sanitising changes nothing and the headline ends with it.
             && TextSanitizer.plain(command, maxLength: maxCommandLength) == command
             && record.headline.hasSuffix(" · Bash: " + command)
-            && staysInProject(command)
+            && isTestRun(command)
             && !looksSecret(command)
     }
 
@@ -47,18 +54,26 @@ public enum PhoneScope {
         return Offer(text: record.headline, mayApprove: true)
     }
 
-    private static let outsideMarkers: [Character] = ["$", "`", "~", ">", "<", "\\"]
-
-    /// False for any word that could name a place outside the project. Strict on purpose:
-    /// a refused command is still approvable on the laptop.
-    static func staysInProject(_ command: String) -> Bool {
-        guard !command.contains(where: outsideMarkers.contains) else { return false }
-        let separators = CharacterSet(charactersIn: " \t\"'=:,;|&()")
-        return command.components(separatedBy: separators).allSatisfy { word in
-            // An absolute path, one glued to an option (`-I/usr/include`), or one that climbs.
-            !word.hasPrefix("/") && !(word.hasPrefix("-") && word.contains("/"))
-                && !word.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+    /// One of `runners`, then nothing or plain words separated by single spaces. Strict on
+    /// purpose: a refused command is still approvable on the laptop.
+    static func isTestRun(_ command: String) -> Bool {
+        runners.contains { runner in
+            guard command == runner || command.hasPrefix(runner + " ") else { return false }
+            let words = command.dropFirst(runner.count).split(separator: " ", omittingEmptySubsequences: false).dropFirst()
+            return words.allSatisfy(isPlainWord)
         }
+    }
+
+    private static let wordStart = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+    private static let wordScalars = wordStart.union(CharacterSet(charactersIn: "./:-"))
+
+    /// A test name or a relative path: letters, digits and `_ . / : -` only, starting with a
+    /// letter, digit or `_` (so never an option, an absolute path or a hidden file), and
+    /// never climbing with `..`. Every shell metacharacter is outside this alphabet.
+    static func isPlainWord(_ word: Substring) -> Bool {
+        guard word != everyPackage else { return true }
+        guard let first = word.unicodeScalars.first, wordStart.contains(first) else { return false }
+        return word.unicodeScalars.allSatisfy(wordScalars.contains) && !word.contains("..")
     }
 
     private static let secretWords = [

@@ -49,7 +49,7 @@ private let slowLogin = LifecycleTiming(
 
     @Test func codexSignsInWithADeviceCode() async throws {
         try await withLifecycle(timing: slowLogin) { h in
-            try h.addSession(id: "c", agent: .codex)
+            try await h.addSession(id: "c", agent: .codex)
             _ = await h.engine.handleHook(HookEnvelope(
                 kind: .stopFailure, sessionId: "c", requestId: UUID(), payload: .object(["error": .string("authentication_failed")])))
             let recorder = await h.subscribe()
@@ -164,7 +164,7 @@ private extension ServerMessage {
 @Suite struct LifecycleDetectionTests {
     @Test func otherStopFailuresAreNotSignIns() async throws {
         try await withLifecycle { h in
-            try h.addSession()
+            try await h.addSession()
             let recorder = await h.subscribe()
             for payload: JSONValue in [.object(["error": .string("rate_limit")]), .object([:])] {
                 _ = await h.engine.handleHook(HookEnvelope(kind: .stopFailure, sessionId: Fake.claudeId, requestId: UUID(), payload: payload))
@@ -178,8 +178,8 @@ private extension ServerMessage {
 
     @Test func pollingFlagsAndClearsSignInPerAgent() async throws {
         try await withLifecycle { h in
-            try h.addSession()
-            try h.addSession(id: "c", agent: .codex)
+            try await h.addSession()
+            try await h.addSession(id: "c", agent: .codex)
             let recorder = await h.subscribe()
             h.cli.answer([Fake.claude, "auth", "status", "--json"], .ok(#"{"loggedIn":false}"#, status: 1))
             h.tmux.screens(SessionNaming.name(project: "demo", id: "c"), ["■ Your access token could not be refreshed."])
@@ -203,8 +203,8 @@ private extension ServerMessage {
 
     @Test func aNewClientHearsTheLiveSessionsStates() async throws {
         try await withLifecycle { h in
-            try h.addSession()
-            try h.addSession(id: "gone")
+            try await h.addSession()
+            try await h.addSession(id: "gone")
             await h.engine.announceLifecycle(of: [Fake.claudeId, "gone"])
             try h.store.removeSession(id: "gone")
             let greeting = await h.engine.lifecycleGreeting()
@@ -220,7 +220,7 @@ private extension ServerMessage {
         try await withLifecycle { h in
             #expect(await h.engine.handle(.updateAgent(agent: .unknown)) == [.error("unknown agent")])
             let recorder = await h.subscribe()
-            try h.addSession(id: "c", agent: .codex, status: .working)
+            try await h.addSession(id: "c", agent: .codex, status: .working)
             #expect(await h.engine.handle(.updateAgent(agent: .codex)).isEmpty)
             #expect(await recorder.waitForMessage {
                 $0 == .agentUpdate(agent: .codex, phase: .failed, message: "1 Codex session(s) are working; update once they are idle.")
@@ -251,7 +251,7 @@ private extension ServerMessage {
     @Test func codexUpdatesWhenIdleAndResumesItsSessions() async throws {
         try await withLifecycle { h in
             let recorder = await h.subscribe()
-            try h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c", conversationId: Fake.codexThread, launchedVersion: "0.172.0"))
+            try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c", conversationId: Fake.codexThread, launchedVersion: "0.172.0"))
             h.updater.answer([h.codex, "update"], .ok("Update ran successfully! Please restart Codex."))
             h.cli.answer([h.codex, "--version"], .ok("codex-cli 0.173.0"))
             #expect(await h.engine.handle(.updateAgent(agent: .codex)).isEmpty)
@@ -297,16 +297,14 @@ private extension ServerMessage {
         try await withLifecycle { h in
             let recorder = await h.subscribe()
             let old = SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, launchedVersion: "2.1.300")
-            let idle = try h.addSession(launch: old)
-            try h.addSession(id: "busy", status: .working, launch: SessionLaunch(sessionId: "busy", launchedVersion: "2.1.300"))
-            try h.addSession(id: "current", launch: SessionLaunch(sessionId: "current", launchedVersion: "2.1.332"))
+            let idle = try await h.addSession(launch: old)
+            try await h.addSession(id: "busy", status: .working, launch: SessionLaunch(sessionId: "busy", launchedVersion: "2.1.300"))
+            try await h.addSession(id: "current", launch: SessionLaunch(sessionId: "current", launchedVersion: "2.1.332"))
             #expect(await h.engine.handle(.updateAgent(agent: .claude)).isEmpty)
-            #expect(h.tmux.calls == [
-                ["send-keys", "-t", "=\(idle.name):", "-l", "--", "/restart"], ["send-keys", "-t", "=\(idle.name):", "Enter"],
-            ])
+            #expect(h.tmux.calls == LifecycleHarness.typed(idle.name, "/restart"))
             #expect(await recorder.waitForMessage { $0 == .agentUpdate(
                 agent: .claude, phase: .succeeded,
-                message: "Restarted 1 session(s) on 2.1.332; 1 working session(s) can restart once idle.") })
+                message: "Restarted 1 session(s) on 2.1.332; 1 session(s) that are not idle can restart once they are.") })
             try h.store.removeSession(id: "busy")
             _ = await h.engine.handle(.updateAgent(agent: .claude))
             #expect(await recorder.waitForMessage { $0 == .agentUpdate(agent: .claude, phase: .succeeded, message: "Restarted 0 session(s) on 2.1.332.") })

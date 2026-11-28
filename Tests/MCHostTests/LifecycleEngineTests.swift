@@ -16,7 +16,7 @@ private extension ServerMessage {
 }
 
 private func typed(_ name: String, _ text: String) -> [[String]] {
-    [["send-keys", "-t", "=\(name):", "-l", "--", text], ["send-keys", "-t", "=\(name):", "Enter"]]
+    LifecycleHarness.typed(name, text)
 }
 
 @Suite struct LifecycleDisabledTests {
@@ -111,7 +111,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func theCodexThreadIsRecordedOnce() async throws {
         try await withLifecycle { h in
-            try h.addSession(id: "s-x", agent: .codex, launch: SessionLaunch(sessionId: "s-x"))
+            try await h.addSession(id: "s-x", agent: .codex, launch: SessionLaunch(sessionId: "s-x"))
             await h.engine.noteConversation(of: "s-x", conversationId: "nope")
             #expect(try h.launch("s-x")?.conversationId == nil)
             await h.engine.noteConversation(of: "s-x", conversationId: Fake.codexThread.uppercased())
@@ -127,12 +127,12 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
         try await withLifecycle { h in
             #expect(await h.engine.handle(.setSessionModel(sessionId: "s", model: nil, effort: nil)) == [.error("nothing to change")])
             #expect(await h.engine.handle(.setSessionModel(sessionId: "nope", model: "opus", effort: nil)) == [.error("unknown session")])
-            try h.addSession(status: .working)
+            try await h.addSession(status: .working)
             #expect(await h.engine.handle(.setSessionModel(sessionId: Fake.claudeId, model: "opus", effort: nil))
                 == [.error("session is busy")])
-            try h.addSession(id: "w", status: .waitingOnMe)
+            try await h.addSession(id: "w", status: .waitingOnMe)
             #expect(await h.engine.handle(.restartSession(sessionId: "w")) == [.error("session is busy")])
-            try h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c"))
+            try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c"))
             #expect(await h.engine.handle(.setSessionModel(sessionId: "c", model: nil, effort: "high")) == [.error("choose a model too")])
             #expect(await h.engine.handle(.setSessionModel(sessionId: "c", model: "gpt-x", effort: nil))
                 == [.error("unknown model or effort")])
@@ -143,7 +143,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func codexSwitchesWithItsSessionOnlyCommand() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c", model: "gpt-6.2-sol"))
+            let session = try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c", model: "gpt-6.2-sol"))
             let recorder = await h.subscribe()
             #expect(await h.engine.handle(.setSessionModel(sessionId: "c", model: nil, effort: "high")).isEmpty)
             #expect(h.tmux.calls == typed(session.name, "/model gpt-6.2-sol --reasoning=high"))
@@ -157,7 +157,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func claudeEffortGoesThroughTheSlider() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, effort: "medium"))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, effort: "medium"))
             h.tmux.screens(session.name, ["❯ \n ◐ medium · /effort", "Effort\n low [medium] high", "◐ high · /effort"])
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")).isEmpty)
             let pane = "=\(session.name):"
@@ -176,7 +176,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
     ])
     func aSliderThatDoesNotAnswerFallsBackToARestart(_ screens: [String]) async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, model: "opus"))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, model: "opus"))
             h.tmux.screens(session.name, screens)
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "low")).isEmpty)
             let pane = "=\(session.name):"
@@ -192,7 +192,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func aSliderLevelAlreadySetOrUltracodeNeedsNoKeys() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession()
+            let session = try await h.addSession()
             h.tmux.screens(session.name, ["◐ high · /effort"])
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")).isEmpty)
             #expect(h.tmux.calls == [["capture-pane", "-p", "-t", "=\(session.name):"]])
@@ -203,14 +203,11 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func aNewClaudeModelRestartsWithIt() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, effort: "max"))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, effort: "max"))
             h.tmux.setDead(false)
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "claude-opus-5-5", effort: nil)).isEmpty)
             let pane = "=\(session.name):"
-            #expect(Array(h.tmux.calls.prefix(3)) == [
-                ["set-option", "-w", "-t", pane, "remain-on-exit", "on"],
-                ["send-keys", "-t", pane, "-l", "--", "/exit"], ["send-keys", "-t", pane, "Enter"],
-            ])
+            #expect(Array(h.tmux.calls.prefix(4)) == [["set-option", "-w", "-t", pane, "remain-on-exit", "on"]] + typed(session.name, "/exit"))
             #expect(h.tmux.calls.filter { $0.first == "display-message" }.count == 3)
             let respawn = try #require(h.tmux.calls.first { $0.first == "respawn-pane" })
             // The restarted Claude gets its plan tools again, as at the first start.
@@ -226,7 +223,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func aClaudeSessionWithoutConversationCannotRestart() async throws {
         try await withLifecycle { h in
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId))
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "opus", effort: nil))
                 == [.error("this session cannot be restarted")])
         }
@@ -234,7 +231,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func aTmuxFailureIsReported() async throws {
         try await withLifecycle { h in
-            try h.addSession()
+            try await h.addSession()
             h.tmux.failing("set-option")
             #expect(await h.engine.handle(.setSessionModel(sessionId: Fake.claudeId, model: "opus", effort: nil))
                 == [.error("tmux failed")])
@@ -256,7 +253,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
         await #expect(throws: TmuxError.invalidSessionName("-x")) {
             try await tmux.respawn(name: "-x", cwd: URL(fileURLWithPath: "/"), env: [:], command: ["a"])
         }
-        #expect(try await tmux.capture(name: "n", lines: 5, joined: true) == "")
+        #expect(try await tmux.capture(name: "n", lines: 5, joined: true) == FakeTmux.idle)
     }
 }
 
@@ -264,7 +261,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
     @Test func claudeRestartsInPlaceAndRecordsTheVersion() async throws {
         try await withLifecycle { h in
             _ = await h.engine.handle(.listAgents)
-            let session = try h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, launchedVersion: "2.1.300"))
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, launchedVersion: "2.1.300"))
             let recorder = await h.subscribe()
             await h.engine.announceLifecycle(of: [session.id, "gone"])
             #expect(await recorder.waitForMessage { $0.lifecycle?.restartAvailable == true })
@@ -278,11 +275,12 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
     @Test func codexRestartsThroughResumeWithEveryFlag() async throws {
         try await withLifecycle { h in
             _ = await h.engine.handle(.listAgents)
-            let session = try h.addSession(id: "c", agent: .codex, launch: SessionLaunch(
+            let session = try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(
                 sessionId: "c", conversationId: Fake.codexThread, model: "gpt-6.2-sol", effort: "high"))
             #expect(await h.engine.handle(.restartSession(sessionId: "c")).isEmpty)
             let pane = "=\(session.name):"
-            #expect(h.tmux.calls[1] == ["send-keys", "-t", pane, "-l", "--", "/quit"])
+            #expect(Array(h.tmux.calls[1...3]) == typed(session.name, "/quit"))
+            #expect(h.tmux.calls[0] == ["set-option", "-w", "-t", pane, "remain-on-exit", "on"])
             let respawn = try #require(h.tmux.calls.first { $0.first == "respawn-pane" })
             let command = Array(respawn.drop { $0 != "--" }.dropFirst())
             #expect(command == [
@@ -296,9 +294,9 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
 
     @Test func codexRestartNeedsItsThreadTheCLIAndALauncher() async throws {
         try await withLifecycle(codexLaunch: { _ in nil }) { h in
-            try h.addSession(id: "a", agent: .codex, launch: SessionLaunch(sessionId: "a"))
+            try await h.addSession(id: "a", agent: .codex, launch: SessionLaunch(sessionId: "a"))
             #expect(await h.engine.handle(.restartSession(sessionId: "a")) == [.error("this session cannot be restarted")])
-            try h.addSession(id: "b", agent: .codex, launch: SessionLaunch(sessionId: "b", conversationId: Fake.codexThread))
+            try await h.addSession(id: "b", agent: .codex, launch: SessionLaunch(sessionId: "b", conversationId: Fake.codexThread))
             #expect(await h.engine.handle(.restartSession(sessionId: "b")) == [.error("Codex is not installed")])
             _ = await h.engine.handle(.listAgents)
             #expect(await h.engine.handle(.restartSession(sessionId: "b"))
@@ -336,7 +334,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             #expect(await h.engine.handle(request(h)) == [.error("unknown conversation")])
             try saveClaudeTranscript(h)
             #expect(await h.engine.handle(request(h, model: "gpt")) == [.error("unknown model")])
-            try h.addSession()
+            try await h.addSession()
             #expect(await h.engine.handle(request(h)) == [.error("conversation already open")])
         }
     }
