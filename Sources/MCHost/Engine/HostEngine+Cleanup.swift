@@ -59,6 +59,7 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             await checkStalledSessions()
+            lifecycleTick()
             if clock().timeIntervalSince(lastPrune) >= Self.pruneInterval {
                 pruneDecisions()
                 lastPrune = clock()

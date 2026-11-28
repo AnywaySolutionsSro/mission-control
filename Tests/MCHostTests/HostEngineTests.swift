@@ -521,7 +521,8 @@ import Testing
             #expect(h.runner.calls == [[
                 "new-session", "-d", "-s", session.name, "-c", h.projectPath,
                 "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e", "MC_SESSION_ID=\(session.id)",
-                "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default", "--", "fix the bug",
+                "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default",
+                "--session-id", session.id, "--", "fix the bug",
             ]])
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.id == session.id } })
         }
@@ -531,7 +532,8 @@ import Testing
         try await withHarness { h in
             _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
             let call = try #require(h.runner.calls.first)
-            #expect(call.last == "default")
+            let id = try #require(try h.store.sessions().first?.id)
+            #expect(Array(call.suffix(3)) == ["default", "--session-id", id])
             #expect(try h.store.sessions().first?.task == nil)
         }
     }
@@ -582,7 +584,7 @@ import Testing
     func aBlankPromptIsNoPrompt(_ prompt: String) async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt)).isEmpty)
-            #expect(h.runner.calls.first?.last == "default")
+            #expect(h.runner.calls.first?.suffix(2).first == "--session-id")
             let task = try h.store.sessions().first?.task
             #expect(task == nil)
         }

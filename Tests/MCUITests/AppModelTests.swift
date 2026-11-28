@@ -425,6 +425,13 @@ struct AppModelTests {
         #expect(model.sessionRows == before)
     }
 
+    @Test func lifecycleMessagesAreIgnoredForNow() {
+        let model = makeModel()
+        let before = model.sessionRows
+        model.apply(.loginCompleted(agent: .claude))
+        #expect(model.sessionRows == before)
+    }
+
     @Test func timelineMessagesAreIgnoredForNow() {
         let model = makeModel()
         let before = model.sessionRows

@@ -61,8 +61,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
-    /// `.rules`); a host that predates it ignores it.
-    case startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil)
+    /// `.rules`); a host that predates it ignores it. `model` and `effort` are `nil` for the
+    /// host's defaults (Settings); the host refuses values outside the agent's list.
+    case startSession(
+        projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil,
+        model: String? = nil, effort: String? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)
@@ -80,6 +83,25 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
+    case listAgents
+    /// The host answers with `conversations` for this (scanned) project.
+    case listConversations(projectPath: String)
+    /// Changes an idle session's model and/or effort for this session only.
+    case setSessionModel(sessionId: String, model: String?, effort: String?)
+    /// Restarts an idle session, keeping its conversation.
+    case restartSession(sessionId: String)
+    /// Starts a session that continues a saved conversation of this project.
+    case resumeConversation(
+        projectPath: String, agent: AgentKind, conversationId: String,
+        permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil)
+    /// Signs the host's agent in again; the host answers with `loginPrompt`.
+    case beginLogin(agent: AgentKind)
+    /// The code the sign-in page showed (Claude), typed into the host's sign-in.
+    case submitLoginCode(agent: AgentKind, code: String)
+    case cancelLogin(agent: AgentKind)
+    /// Updates the agent's CLI and restarts its idle sessions on the new version.
+    case updateAgent(agent: AgentKind)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -98,6 +120,17 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// Which agents are installed and usable (on subscribe, on `listAgents` and on change).
+    case agentInventory([AgentStatus])
+    /// Resumable conversations of a project, newest first.
+    case conversations(projectPath: String, items: [ConversationSummary])
+    case sessionLifecycle(SessionLifecycleState)
+    /// Open `url` in a browser; enter `userCode` there (Codex) or paste the code the page
+    /// shows back with `submitLoginCode` (Claude, `userCode` nil).
+    case loginPrompt(agent: AgentKind, url: String, userCode: String?, expiresAt: Date?)
+    case loginCompleted(agent: AgentKind)
+    case loginFailed(agent: AgentKind, reason: String)
+    case agentUpdate(agent: AgentKind, phase: AgentUpdatePhase, message: String?)
 }
 
 // MARK: - HostEvent coding

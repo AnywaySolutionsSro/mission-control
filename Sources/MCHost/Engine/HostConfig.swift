@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MCProtocol
 
 public enum HostConfigError: Error, Equatable, Sendable {
     /// No candidate location holds this executable.
@@ -10,6 +11,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidFile(String)
     /// The config file could not be written.
     case writeFailed(String)
+    /// A default agent, model or effort is not one the host can use.
+    case invalidDefault(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -26,12 +29,28 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var claudePath: String
     /// Absolute path of the `tmux` executable, resolved at first run.
     public var tmuxPath: String
+    /// The agent New Session preselects; `nil` (and configs that predate it) is Claude.
+    public var defaultAgent: AgentKind?
+    /// Model and effort for new sessions per agent; `nil` leaves the agent's own defaults.
+    public var claudeDefaults: AgentDefaults?
+    public var codexDefaults: AgentDefaults?
 
-    public init(projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String) {
+    public init(
+        projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String,
+        defaultAgent: AgentKind? = nil, claudeDefaults: AgentDefaults? = nil, codexDefaults: AgentDefaults? = nil
+    ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
         self.claudePath = claudePath
         self.tmuxPath = tmuxPath
+        self.defaultAgent = defaultAgent
+        self.claudeDefaults = claudeDefaults
+        self.codexDefaults = codexDefaults
+    }
+
+    /// The defaults for `agent`'s new sessions.
+    public func defaults(for agent: AgentKind) -> AgentDefaults {
+        (agent == .codex ? codexDefaults : claudeDefaults) ?? AgentDefaults()
     }
 
     /// The first-run config: `~/code`, a fresh ntfy topic that stays disabled until the user
@@ -62,6 +81,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
         }
         for root in projectRoots where !(root.hasPrefix("/") || root == "~" || root.hasPrefix("~/")) {
             throw HostConfigError.notAbsolute(root)
+        }
+        if defaultAgent == .unknown { throw HostConfigError.invalidDefault("defaultAgent") }
+        for defaults in [claudeDefaults, codexDefaults].compactMap({ $0 }) {
+            try defaults.validate()
         }
     }
 
@@ -118,5 +141,27 @@ public struct HostConfig: Codable, Sendable, Equatable {
         let config = try makeDefault(home: home, isExecutable: isExecutable)
         try config.save(to: url)
         return config
+    }
+}
+
+/// A model and effort for an agent's new sessions. Checked here for shape only; the host
+/// checks them against the agent's model list when it starts a session.
+public struct AgentDefaults: Codable, Sendable, Equatable {
+    public var model: String?
+    public var effort: String?
+
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
+
+    /// Each value 1 to 64 bytes of `[A-Za-z0-9._[]-]`.
+    func validate() throws {
+        for (name, value) in [("model", model), ("effort", effort)] {
+            guard let value else { continue }
+            guard (1...64).contains(value.utf8.count), value.wholeMatch(of: /[A-Za-z0-9._\[\]-]+/) != nil else {
+                throw HostConfigError.invalidDefault(name)
+            }
+        }
     }
 }

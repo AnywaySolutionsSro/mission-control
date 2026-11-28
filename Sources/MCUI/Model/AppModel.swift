@@ -172,6 +172,10 @@ public final class AppModel {
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
+        case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
+             .agentUpdate:
+            // Drawn by the session lifecycle UI (L2); ignored until then.
+            return
         }
     }
 
