@@ -40,16 +40,54 @@ public enum SignInLinks {
     /// What `URLComponents` may call a loopback host.
     static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1", "[::1]"]
 
-    /// The distinct sign-in links in `text`, in order of appearance.
-    public static func find(in text: String, sessionId: String) -> [SignInLink] {
+    /// The distinct sign-in links in `text`, in order of appearance. `width` is the columns
+    /// of the pane `text` was read from (nil for text that is not a screen).
+    public static func find(in text: String, sessionId: String, width: Int? = nil) -> [SignInLink] {
         var found: [SignInLink] = []
-        for match in text.matches(of: /https:\/\/[^\s"'<>`]+/) {
+        for candidate in candidates(in: text, width: width) {
             guard found.count < maxPerText else { break }
-            if let link = SignInLink(sessionId: sessionId, url: String(match.output)), !found.contains(link) {
+            if let link = SignInLink(sessionId: sessionId, url: candidate), !found.contains(link) {
                 found.append(link)
             }
         }
         return found
+    }
+
+    /// Every `https` URL in `text`. Claude Code breaks a long URL into lines itself (2.1.332's
+    /// MCP sign-in), which a joined tmux capture keeps apart: a URL that runs to the end of a
+    /// line `width` columns long goes on at the start of the next. The whole URL comes
+    /// first; the first piece alone only when it names another callback port (a cut inside
+    /// the port), which the host's check of the session's listening ports settles.
+    static func candidates(in text: String, width: Int?) -> [String] {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var found: [String] = []
+        for (index, line) in lines.enumerated() {
+            for match in line.matches(of: /https:\/\/[^\s"'<>`]+/) {
+                let piece = String(match.output)
+                guard let width, match.range.upperBound == line.endIndex, line.count == width,
+                      let whole = joined(piece, with: lines[(index + 1)...], width: width)
+                else {
+                    found.append(piece)
+                    continue
+                }
+                found.append(whole)
+                if callback(of: piece)?.port != callback(of: whole)?.port { found.append(piece) }
+            }
+        }
+        return found
+    }
+
+    /// `piece` with the lines that continue it, or nil when none does. A continuation starts
+    /// the line with URL characters and is not a URL of its own; only a full line wraps on.
+    private static func joined(_ piece: String, with rest: ArraySlice<Substring>, width: Int) -> String? {
+        var whole = piece
+        for line in rest {
+            let next = line.prefix { !$0.isWhitespace && !"\"'<>`".contains($0) }
+            guard !next.isEmpty, !next.contains("://") else { break }
+            whole += next
+            guard next.count == line.count, line.count == width else { break }
+        }
+        return whole == piece ? nil : whole
     }
 
     /// The callback port and the page's host of a sign-in URL, or nil when it is not one.

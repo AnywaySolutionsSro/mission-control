@@ -19,7 +19,7 @@ import Testing
 @Suite struct LeakedVariableTests {
     @Test(arguments: [
         "CLAUDE_CODE_CHILD_SESSION", "CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN", "CODEX_HOME", "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DB_PASSWORD", "SOME_APIKEY",
+        "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DB_PASSWORD", "SOME_APIKEY", "AI_AGENT",
     ])
     func agentAndSecretVariablesLeak(_ name: String) {
         #expect(TmuxController.isLeakedVariable(name))
