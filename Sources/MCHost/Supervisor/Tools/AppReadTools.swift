@@ -96,14 +96,14 @@ enum AppReadTools {
 
     static func describe(_ session: SessionInfo) -> String {
         [
-            line(session.id), line(session.name), line(projectName(session.projectPath)), session.status.rawValue,
+            line(session.id), line(session.displayName), line(projectName(session.projectPath)), session.status.rawValue,
             session.agent.rawValue, line(session.task ?? "no task"),
         ].joined(separator: " · ")
     }
 
     /// One decision; never the command of one that touches secrets.
     static func describe(_ record: DecisionRecord, sessions: [SessionInfo]) -> String {
-        let session = sessions.first { $0.id == record.sessionId }.map(\.name) ?? record.sessionId
+        let session = sessions.first { $0.id == record.sessionId }.map(\.displayName) ?? record.sessionId
         let detail = SupervisorContext.isSecretRelated(record)
             ? "(command withheld: it touches secrets)"
             : SupervisorText.line(record.detail, maxBytes: maxDetailBytes)
@@ -120,7 +120,7 @@ enum AppReadTools {
             lines.append("subscription limits: not reported yet")
         }
         lines += sessions.prefix(maxListed).map { session in
-            line(session.name) + " · context " + percent(session.contextUsedPercent) + " · cost "
+            line(session.displayName) + " · context " + percent(session.contextUsedPercent) + " · cost "
                 + (session.costUSD.map { String(format: "$%.2f", $0) } ?? "unknown")
         }
         return lines.joined(separator: "\n")

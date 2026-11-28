@@ -15,6 +15,8 @@ extension HostEngine {
         let isolation: SessionIsolation
         /// The supervisor proposal it starts, if any.
         var origin: StartOrigin?
+        /// The name the user gave it, unchecked (`SessionTitle`).
+        var title: String?
     }
 
     func startSession(_ request: NewSession) async -> [ServerMessage] {
@@ -34,6 +36,11 @@ extension HostEngine {
         case .success(let checked): prompt = checked
         case .failure(let error): return [.error(error.message)]
         }
+        let title: String?
+        switch SessionTitle.check(request.title) {
+        case .success(let checked): title = checked
+        case .failure(let refusal): return [.error(refusal.message)]
+        }
         guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
         // Only a scanned project, matched exactly: never an arbitrary path.
         guard let project = projects.first(where: { $0.path == request.projectPath }) else {
@@ -45,7 +52,7 @@ extension HostEngine {
         let session = SessionInfo(
             id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
-            agent: agent, permissionMode: mode
+            agent: agent, permissionMode: mode, title: title
         )
         var env = Self.agentEnvironment(launcher)
         env["MC_SESSION_ID"] = id
@@ -61,8 +68,9 @@ extension HostEngine {
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
+                try store.setTitle(title, sessionId: id)
                 try emit(.sessionUpdated(session))
-                let cwd = try await checkout(for: session, isolation: request.isolation, title: prompt ?? project.name)
+                let cwd = try await checkout(for: session, isolation: request.isolation, title: title ?? prompt ?? project.name)
                 // An agent told its folder (Codex, `--cd`) is told its worktree.
                 let command = cwd.path == project.path ? inProject : try launchCommand(launcher, launch, directory: cwd.path)
                 // Recorded before the agent starts, so a session interrupted at once resumes

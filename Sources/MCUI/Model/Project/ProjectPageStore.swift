@@ -35,6 +35,9 @@ public final class ProjectPageStore {
     public internal(set) var composerFocusToken = 0
     /// The card whose permission picker is open, if any (one at a time).
     public private(set) var startPicker: StartTarget?
+    /// The name the open picker starts its session with (W4-NAME): the idea's title,
+    /// editable; empty starts it unnamed.
+    public var startName = ""
     /// What was started from this page while it was open.
     public private(set) var started: Set<StartTarget> = []
 
@@ -133,15 +136,27 @@ public final class ProjectPageStore {
 
     func openStartPicker(_ target: StartTarget) {
         startPicker = target
+        startName = suggestedName(target)
+    }
+
+    /// The title of the idea the target carries out, cut to a session name's length; empty
+    /// when it names none on the page.
+    func suggestedName(_ target: StartTarget) -> String {
+        let ideaId: UUID? = switch target {
+        case .idea(let id): id
+        case .message(let id): thread.first { $0.id == id }?.proposal?.ideaId
+        }
+        return String((idea(ideaId)?.title ?? "").prefix(SessionTitle.maxLength))
     }
 
     func closeStartPicker() {
         startPicker = nil
+        startName = ""
     }
 
     func markStarted(_ target: StartTarget) {
         started.insert(target)
-        startPicker = nil
+        closeStartPicker()
     }
 
     func discuss(_ id: UUID) {

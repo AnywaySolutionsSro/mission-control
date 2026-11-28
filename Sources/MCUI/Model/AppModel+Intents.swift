@@ -352,6 +352,8 @@ extension AppModel {
         let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
+        } else if renamingSessionId != nil {
+            cancelRename()
         } else if composerMenu != nil {
             composerMenu = nil
         } else if isReplying {

@@ -10,6 +10,7 @@ struct StartSessionPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
+            StartNameField(model: model)
             HStack(spacing: Metrics.sm) {
                 ForEach(PermissionMode.allCases, id: \.self) { mode in
                     StartModePill(model: model, target: target, mode: mode)
@@ -33,6 +34,60 @@ struct StartSessionPicker: View {
             }
         }
         .disabled(!model.canDecide)
+    }
+
+    func cancel() {
+        model.cancelStartPicker()
+    }
+}
+
+/// The name the picker starts its session with (W4-NAME): prefilled with the idea's title and
+/// editable, never asked for, so a pick still starts at once. Escape closes the picker.
+struct StartNameField: View {
+    @Bindable var model: AppModel
+    @FocusState private var focused: Bool
+
+    var text: Binding<String> {
+        Binding(get: read, set: write)
+    }
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Text(verbatim: "Name")
+                .font(Typography.small.weight(.semibold))
+                .foregroundStyle(Palette.textTertiary)
+            TextField("Optional", text: text)
+                .textFieldStyle(.plain)
+                .font(Typography.secondary)
+                .focused($focused)
+                .onChange(of: focused, reportFocus)
+                .onExitCommand(perform: cancel)
+                .onDisappear(perform: endEditing)
+        }
+        .padding(.horizontal, Metrics.sm + 2)
+        .frame(height: Metrics.pillHeight)
+        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                .strokeBorder(Palette.stroke, lineWidth: 1)
+        )
+        .help("The session's name; empty starts it under its tmux name")
+    }
+
+    func read() -> String {
+        model.projectPage?.startName ?? ""
+    }
+
+    func write(_ value: String) {
+        model.projectPage?.startName = String(value.prefix(SessionTitle.maxLength))
+    }
+
+    func reportFocus() {
+        model.setEditing(.startName, focused)
+    }
+
+    func endEditing() {
+        model.setEditing(.startName, false)
     }
 
     func cancel() {

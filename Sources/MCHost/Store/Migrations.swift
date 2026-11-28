@@ -130,6 +130,8 @@ enum Migrations {
         // 15: the sessions started from supervisor proposals (W4-FIX), so a proposal is
         // never startable twice (`SupervisorStore+Starts`).
         SupervisorStore.startsMigration,
+        // 16: the names users give sessions (W4-NAME, `Store+Titles`).
+        Store.titlesMigration,
     ]
 
     static let sessionLaunch = [

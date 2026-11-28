@@ -20,7 +20,7 @@ extension AppModel {
              .readArtifactChunk(let id, _, _, _), .prepareArtifactDownload(let id, _), .watchPorts(let id),
              .listChanges(let id, _), .fileDiff(let id, _, _), .readFile(let id, _, _):
             id
-        case .gitStatus(.session(let id)), .previewGitAction(.session(let id), _):
+        case .gitStatus(.session(let id)), .previewGitAction(.session(let id), _), .renameSession(let id, _):
             id
         default:
             nil

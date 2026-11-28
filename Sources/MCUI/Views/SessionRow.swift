@@ -20,7 +20,7 @@ struct SessionRow: View {
                         ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     }
                     Text(verbatim: row.name)
-                        .font(Typography.monoSmall.weight(.semibold))
+                        .font(SessionNameStyle.font(row, mono: Typography.monoSmall, text: Typography.secondary).weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
                     AgentBadge(agent: row.agent)
@@ -56,6 +56,11 @@ struct SessionRow: View {
         .buttonStyle(.plain)
         .onHover(perform: hover)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu(menuItems: menu)
+    }
+
+    func menu() -> SessionContextMenu {
+        SessionContextMenu(model: model, sessionId: row.id)
     }
 
     /// The card's fill: blue when selected, a touch brighter under the pointer.
@@ -97,7 +102,7 @@ struct SessionTile: View {
                         .font(Typography.numeric)
                         .foregroundStyle(Palette.textTertiary)
                 }
-                Text(verbatim: row.task.isEmpty ? row.name : row.task)
+                Text(verbatim: row.title ?? (row.task.isEmpty ? row.name : row.task))
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
                 HStack(spacing: Metrics.xs + 2) {

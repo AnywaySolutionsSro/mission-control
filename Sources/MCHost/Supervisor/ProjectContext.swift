@@ -39,7 +39,7 @@ struct ProjectContextGatherer: Sendable {
         ]).prefix(ProjectContext.maxCommits).map { SupervisorText.line($0, maxBytes: ProjectContext.maxLineBytes) }
         context.sessions = sessions.sorted { $0.lastActivity > $1.lastActivity }.prefix(ProjectContext.maxSessions)
             .map { session in
-                let title = SupervisorText.line(session.task ?? session.name, maxBytes: ProjectContext.maxLineBytes)
+                let title = SupervisorText.line(session.title ?? session.task ?? session.name, maxBytes: ProjectContext.maxLineBytes)
                 return "\(title) [\(session.status.rawValue), \(session.agent.rawValue)]"
             }
         context.timeline = timeline.prefix(ProjectContext.maxExcerpts)

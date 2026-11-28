@@ -170,11 +170,15 @@ struct NewSessionFlowTests {
         #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .permissions)
         #expect(press(model, Self.tab))
+        #expect(model.newSessionStep == .name)
+        #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .prompt)
         #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .project)
         #expect(press(model, Self.tab, .shift))
         #expect(model.newSessionStep == .prompt)
+        #expect(press(model, NewSessionKeyMap.backtab, .shift))
+        #expect(model.newSessionStep == .name)
         #expect(press(model, NewSessionKeyMap.backtab, .shift))
         #expect(model.newSessionStep == .permissions)
         // The prompt's own keys belong to its editor.
@@ -299,7 +303,7 @@ struct NewSessionFlowTests {
         #expect(NewSessionStepState(.project, current: .permissions) == .done)
         #expect(NewSessionStepState(.permissions, current: .permissions) == .current)
         #expect(NewSessionStepState(.prompt, current: .permissions) == .upcoming)
-        #expect(NewSessionMode.start.steps(showsAgent: false).map(\.title) == ["Project", "Permissions", "First prompt"])
+        #expect(NewSessionMode.start.steps(showsAgent: false).map(\.title) == ["Project", "Permissions", "Name", "First prompt"])
         #expect(NewSessionStep.prompt.keyHint == "↩ start · ⇧↩ new line")
     }
 
@@ -337,7 +341,7 @@ struct NewSessionFlowTests {
         #expect(editor.perform(#selector(NSResponder.insertNewline(_:)), shift: true))
         #expect(textView.string == "\n")
         #expect(editor.textView(textView, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
-        #expect(model.newSessionStep == .permissions)
+        #expect(model.newSessionStep == .name)
         #expect(editor.perform(#selector(NSResponder.insertTab(_:)), shift: false))
         #expect(model.newSessionStep == .prompt)
         #expect(!editor.perform(#selector(NSResponder.moveUp(_:)), shift: false))

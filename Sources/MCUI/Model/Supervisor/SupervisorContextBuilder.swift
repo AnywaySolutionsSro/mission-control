@@ -32,7 +32,7 @@ enum SupervisorContextBuilder {
             "Rule: " + line(record.ruleReason ?? "none"),
         ]
         if let session {
-            lines.append("Session: " + line(session.task ?? session.name) + " in " + line(CardText.projectName(session.projectPath)))
+            lines.append("Session: " + line(session.title ?? session.task ?? session.name) + " in " + line(CardText.projectName(session.projectPath)))
         }
         if SupervisorContext.isSecretRelated(record) {
             lines.append(withheld)
@@ -78,7 +78,7 @@ enum SupervisorContextBuilder {
 
     static func session(_ info: SessionInfo, rows: [TimelineRow], plan: [PlanStep]) -> SupervisorContext {
         var lines = [
-            "Session: " + line(info.name),
+            "Session: " + line(info.displayName),
             "Project: " + line(CardText.projectName(info.projectPath)),
             "Status: " + info.status.rawValue,
             "Agent: " + info.agent.rawValue,
@@ -92,7 +92,7 @@ enum SupervisorContextBuilder {
         lines.append("Recent conversation, oldest first:")
         lines += rows.suffix(Limits.turns).map(turn)
         return SupervisorContext(
-            area: .sessions, projectPath: info.projectPath, sessionId: info.id, item: info.name,
+            area: .sessions, projectPath: info.projectPath, sessionId: info.id, item: info.displayName,
             excerpt: lines.joined(separator: "\n"))
     }
 
@@ -110,7 +110,7 @@ enum SupervisorContextBuilder {
     /// The Sessions area with none open: each session's name, status and project.
     static func sessions(_ list: [SessionInfo]) -> SupervisorContext {
         let lines = list.prefix(Limits.sessions).map { session in
-            "- " + line(session.name) + " · " + session.status.rawValue + " · " + line(CardText.projectName(session.projectPath))
+            "- " + line(session.displayName) + " · " + session.status.rawValue + " · " + line(CardText.projectName(session.projectPath))
         }
         let excerpt = (["\(list.count) session(s):"] + lines).joined(separator: "\n")
         return SupervisorContext(area: .sessions, item: "\(list.count) sessions", excerpt: excerpt)

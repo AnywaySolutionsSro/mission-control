@@ -158,9 +158,9 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.query(
                 """
-                SELECT id, name, project_path, status, last_activity, task, permission_mode,
-                    model, context_used_percent, cost_usd, agent
-                FROM sessions ORDER BY rowid
+                SELECT s.id, s.name, s.project_path, s.status, s.last_activity, s.task, s.permission_mode,
+                    s.model, s.context_used_percent, s.cost_usd, s.agent, t.title
+                FROM sessions s LEFT JOIN session_titles t ON t.session_id = s.id ORDER BY s.rowid
                 """
             ) { row in
                 SessionInfo(
@@ -172,7 +172,8 @@ public final class Store: @unchecked Sendable {
                     permissionMode: try Self.parse(try row.text(6)),
                     model: try row.optionalText(7),
                     contextUsedPercent: row.optionalReal(8),
-                    costUSD: row.optionalReal(9)
+                    costUSD: row.optionalReal(9),
+                    title: try row.optionalText(11)
                 )
             }
         }
@@ -212,6 +213,7 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
             try database.execute("DELETE FROM session_launch WHERE session_id = ?", [.text(id)])
+            try database.execute("DELETE FROM session_titles WHERE session_id = ?", [.text(id)])
         }
     }
 

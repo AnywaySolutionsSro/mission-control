@@ -115,21 +115,26 @@ extension AppModel {
 
     public func cancelStartPicker() {
         projectPage?.closeStartPicker()
+        editingFields.remove(.startName)
     }
 
     /// The user's permission pick, which is the consent: starts the session in the page's
     /// project with the idea's (or proposal's) prompt and the default agent, remembers the
     /// mode, and marks the idea accepted without asking for a New session draft. The new
-    /// session opens by itself when it appears (`openIfJustStarted`).
+    /// session opens by itself when it appears (`openIfJustStarted`). It is named as the
+    /// picker's Name field says (the idea's title unless edited); a name the host would
+    /// refuse starts it unnamed.
     public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode) {
         guard connection == .connected, let page = projectPage, let request = page.startRequest(target) else { return }
+        let title = (try? SessionTitle.check(page.startName).get()) ?? nil
+        editingFields.remove(.startName)
         newSessionPermissionMode = mode
         // The host records which proposal it was, so it is never started again (W4-FIX).
         let origin = switch target {
         case .idea(let id): StartOrigin(messageId: nil, ideaId: id)
         case .message(let id): StartOrigin(messageId: id, ideaId: request.ideaId)
         }
-        startSession(projectPath: page.projectPath, prompt: request.prompt, permissionMode: mode, origin: origin)
+        startSession(projectPath: page.projectPath, prompt: request.prompt, permissionMode: mode, origin: origin, title: title)
         if let id = request.ideaId, page.idea(id) != nil {
             onSend(.acceptIdea(id: id, startsSession: true))
         }
@@ -139,7 +144,8 @@ extension AppModel {
     /// Keys on a focused idea card or proposal: `s` opens the picker, then `1`–`3` pick a
     /// mode and Escape closes it. Anything else is not the card's.
     public func handleStartKey(_ input: KeyInput, target: StartTarget) -> Bool {
-        guard input.modifiers.isEmpty, let page = projectPage else { return false }
+        // Typing the session's name in the picker: its letters and digits are the name's.
+        guard input.modifiers.isEmpty, !editingFields.contains(.startName), let page = projectPage else { return false }
         guard page.startPicker == target else {
             guard input.key == "s" else { return false }
             openStartPicker(target)

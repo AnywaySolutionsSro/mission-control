@@ -75,6 +75,10 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     /// only). `nil` (omitted on the wire) when there is none, when the host cannot tell,
     /// and from a host that predates it.
     public let backgroundTasks: [BackgroundTaskInfo]?
+    /// The name the user gave the session (W4-NAME), shown instead of `name` wherever the
+    /// session appears. `name` stays the tmux name, never derived from it. `nil` (omitted on
+    /// the wire) when there is none, and from a host that predates it.
+    public let title: String?
 
     public init(
         id: String,
@@ -90,7 +94,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         contextUsedPercent: Double? = nil,
         costUSD: Double? = nil,
         trustPrompt: TrustPrompt? = nil,
-        backgroundTasks: [BackgroundTaskInfo]? = nil
+        backgroundTasks: [BackgroundTaskInfo]? = nil,
+        title: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -106,6 +111,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.costUSD = costUSD
         self.trustPrompt = trustPrompt
         self.backgroundTasks = backgroundTasks
+        self.title = title
     }
 
     /// The same session in another status.
@@ -114,7 +120,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks
+            backgroundTasks: backgroundTasks, title: title
         )
     }
 
@@ -124,7 +130,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks
+            backgroundTasks: backgroundTasks, title: title
         )
     }
 
@@ -134,7 +140,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks
+            backgroundTasks: backgroundTasks, title: title
         )
     }
 
@@ -144,8 +150,23 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks
+            backgroundTasks: backgroundTasks, title: title
         )
+    }
+
+    /// The same session with another name from the user (`nil`: none).
+    public func with(title: String?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks, title: title
+        )
+    }
+
+    /// What people read: the user's name for it, else the tmux name.
+    public var displayName: String {
+        title ?? name
     }
 
     /// The same session with other status line values.
@@ -154,13 +175,13 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
             task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks
+            backgroundTasks: backgroundTasks, title: title
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, projectPath, status, lastActivity, task, agent, permissionMode, needsTerminal
-        case model, contextUsedPercent, costUSD, trustPrompt, backgroundTasks
+        case model, contextUsedPercent, costUSD, trustPrompt, backgroundTasks, title
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
@@ -187,6 +208,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         trustPrompt = ((try? container.decodeIfPresent(String.self, forKey: .trustPrompt)) ?? nil)
             .flatMap(TrustPrompt.init(rawValue:))
         backgroundTasks = Self.decodeBackgroundTasks(from: container, forKey: .backgroundTasks)
+        // Only informative: a missing, malformed or empty name reads as none.
+        title = ((try? container.decodeIfPresent(String.self, forKey: .title)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

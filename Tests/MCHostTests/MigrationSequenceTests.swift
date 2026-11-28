@@ -8,16 +8,17 @@ import Testing
 /// ledger, 9 what its messages propose, 10 the context of the supervisor panel's messages,
 /// 11 `session_launch` (lifecycle and crash recovery share it), 12 `clients`, 13 every
 /// table since 8 once more, 14 `decision_questions` (Claude's questions and answers),
-/// 15 `supervisor_proposal_starts` (sessions started from supervisor proposals).
+/// 15 `supervisor_proposal_starts` (sessions started from supervisor proposals), 16
+/// `session_titles` (the names users give sessions).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 15
+    static let last: Int64 = 16
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "session_launch", "clients", "decision_questions",
-        "supervisor_proposal_starts",
+        "supervisor_proposal_starts", "session_titles",
     ]
 
     @Test func theSequenceOnlyEverGrows() {
@@ -37,6 +38,7 @@ struct MigrationSequenceTests {
             + Migrations.sessionLaunch + Migrations.clients)
         #expect(Migrations.all[13] == Store.questionsMigration)
         #expect(Migrations.all[14] == SupervisorStore.startsMigration)
+        #expect(Migrations.all[15] == Store.titlesMigration)
         // Everything from 8 on only creates what is missing, so it is safe on any of them.
         for migration in Migrations.all[7...] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
@@ -188,6 +190,24 @@ struct MigrationSequenceTests {
             #expect(try ledger.idea(id: ideaId)?.started == nil)
             try ledger.recordStart(ideaId, kind: .idea, projectPath: "/p", sessionId: "s", at: Date(timeIntervalSince1970: 2))
             #expect(try ledger.idea(id: ideaId)?.started?.sessionId == "s")
+        }
+    }
+
+    /// The database before session names (W4-NAME): version 15 with a session. It gains the
+    /// table; the session reads as before (no name), then takes one.
+    @Test func aVersion15DatabaseGetsTheSessionTitlesTable() throws {
+        try withDatabase("v15") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                try raw.execute("DROP TABLE session_titles")
+                try insertVersion8Rows(raw)
+                try raw.execute("PRAGMA user_version = 15")
+            }
+            let store = try Store(path: path)
+            #expect(try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Self.last])
+            #expect(try store.sessions().map(\.title) == [nil])
+            try store.setTitle("Named", sessionId: "cx")
+            #expect(try store.sessions().map(\.title) == ["Named"])
         }
     }
 

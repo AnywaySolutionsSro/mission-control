@@ -41,6 +41,9 @@ extension AppModel {
         turnCursorId = nil
         composerMenu = nil
         endingSessionId = nil
+        if renamingSessionId != nil, renamingSessionId != selection.sessionId {
+            cancelRename()
+        }
     }
 
     // MARK: End session (⌘E)
@@ -172,6 +175,7 @@ extension AppModel {
         case .toggleTerminal: toggleTerminal()
         case .interrupt: interruptShown()
         case .endSession: endSessionKey()
+        case .renameSession: renameShown()
         default: nil
         }
     }
