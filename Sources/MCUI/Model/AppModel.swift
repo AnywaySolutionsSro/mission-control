@@ -94,6 +94,9 @@ public final class AppModel {
         cards.first { $0.id == selection.decisionId } ?? cards.first
     }
 
+    /// The session whose "End session" is waiting for confirmation, if any.
+    public internal(set) var endingSessionId: String?
+
     public var selectedSession: SessionRowModel? {
         sessionRows.first { $0.id == selection.sessionId }
     }

@@ -66,6 +66,14 @@ struct ViewSnapshotTests {
         assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "sessions")
     }
 
+    @Test func sessionsConfirmingEnd() {
+        let model = Models.typical()
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        model.requestEndSelected()
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "sessions-ending")
+    }
+
     @Test func inboxReplyingWithATasklessSession() {
         let model = Models.typical()
         let quiet = SessionInfo(id: "s-q", name: "notes-0001", projectPath: "/p/notes", status: .done, lastActivity: Fixtures.ago(1), task: nil)

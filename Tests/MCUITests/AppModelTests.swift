@@ -369,6 +369,36 @@ struct AppModelTests {
         #expect(!model.showsLiveTerminal)
     }
 
+    @Test func endingASessionAsksFirstThenRetiresIt() {
+        let model = makeModel()
+        model.requestEndSelected()
+        #expect(model.endingSessionId == nil)
+        model.select(session: "s-9b10")
+        model.requestEndSelected()
+        #expect(model.endingSessionId == "s-9b10")
+        #expect(sent.all.isEmpty)
+        model.cancelEnd()
+        #expect(model.endingSessionId == nil)
+        model.requestEndSelected()
+        model.confirmEnd()
+        #expect(sent.all == [.retire(sessionId: "s-9b10")])
+        #expect(model.endingSessionId == nil)
+        // Nothing asked: confirming does nothing. Unknown ids are never sent.
+        model.confirmEnd()
+        model.retire(sessionId: "nope")
+        #expect(sent.all.count == 1)
+    }
+
+    @Test func confirmingEndsOnlyTheSessionStillShown() {
+        let model = makeModel()
+        model.select(session: "s-9b10")
+        model.requestEndSelected()
+        model.select(session: "s-7f3a")
+        model.confirmEnd()
+        #expect(sent.all.isEmpty)
+        #expect(model.endingSessionId == nil)
+    }
+
     @Test func interruptSelectedNeedsASession() {
         let model = makeModel()
         model.interruptSelected()

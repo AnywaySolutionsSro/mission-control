@@ -32,8 +32,10 @@ struct SessionDetail: View {
                     Text(verbatim: session.name)
                         .font(Typography.mono.weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
-                    StatusChip(status: session.status)
-                    AgentBadge(agent: session.agent)
+                        .lineLimit(1)
+                        .fixedSize()
+                    StatusChip(status: session.status).fixedSize()
+                    AgentBadge(agent: session.agent).fixedSize()
                 }
                 Text(verbatim: session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task)
                     .font(Typography.secondary)
@@ -41,10 +43,32 @@ struct SessionDetail: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button(action: model.interruptSelected) {
-                PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
+            if model.endingSessionId == session.id {
+                Text("End this session?")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Button(action: model.cancelEnd) {
+                    PillLabel(title: "Cancel", symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .quiet))
+                Button(action: model.confirmEnd) {
+                    PillLabel(title: "End session", symbol: "xmark.circle.fill", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .deny))
+            } else {
+                Button(action: model.interruptSelected) {
+                    PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .help("Stop the agent's current task (Escape); the session stays")
+                Button(action: model.requestEndSelected) {
+                    PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .help("Stop the agent and close the session")
             }
-            .buttonStyle(PillStyle(kind: .outline))
         }
     }
 

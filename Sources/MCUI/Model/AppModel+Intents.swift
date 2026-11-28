@@ -175,6 +175,29 @@ extension AppModel {
         onSend(.sendText(sessionId: id, text: ""))
     }
 
+    /// Ends a session for good: the host kills its tmux session, so the agent stops, and
+    /// forgets it. Asked twice in the UI (`requestEndSelected`, then `confirmEnd`).
+    public func retire(sessionId: String) {
+        guard sessions.contains(where: { $0.id == sessionId }) else { return }
+        onSend(.retire(sessionId: sessionId))
+    }
+
+    public func requestEndSelected() {
+        guard let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return }
+        endingSessionId = id
+    }
+
+    /// Ends the session that asked for confirmation, only if it is still the one shown.
+    public func confirmEnd() {
+        defer { endingSessionId = nil }
+        guard let id = endingSessionId, id == selection.sessionId else { return }
+        retire(sessionId: id)
+    }
+
+    public func cancelEnd() {
+        endingSessionId = nil
+    }
+
     public func interruptSelected() {
         guard let id = selection.sessionId else { return }
         interrupt(sessionId: id)
