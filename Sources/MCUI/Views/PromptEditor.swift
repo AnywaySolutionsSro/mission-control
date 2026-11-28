@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The New session panel's first prompt: an AppKit text view, because SwiftUI's text
-/// fields cannot tell Return (start the session) from Shift-Return (a new line).
-/// It takes the keyboard while the prompt is the panel's step and gives it back after.
+/// The New session panel's first prompt: the composer's AppKit text view (`ComposerEditor`),
+/// because SwiftUI's text fields cannot tell Return (start the session) from Shift-Return
+/// (a new line). It takes the keyboard while the prompt is the panel's step and gives it back after.
 struct PromptEditor: NSViewRepresentable {
     let model: AppModel
     let isActive: Bool
@@ -22,44 +22,24 @@ struct PromptEditor: NSViewRepresentable {
     }
 
     static func scrollView(around textView: NSTextView) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.documentView = textView
-        return scrollView
+        ComposerTextView.scrollView(around: textView)
     }
 }
 
-/// The prompt's text view; it reports when it gains or loses the keyboard.
-final class PromptTextView: NSTextView {
-    var onFocusChange: ((Bool) -> Void)?
-
-    override func becomeFirstResponder() -> Bool {
-        let became = super.becomeFirstResponder()
-        onFocusChange?(became)
-        return became
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        onFocusChange?(!resigned)
-        return resigned
-    }
-}
+/// The prompt's text view is the composer's.
+typealias PromptTextView = ComposerTextView
 
 /// Keeps the text view and the model in step, and turns the editor's commands into the
 /// panel's: Return starts, Shift-Return inserts a line, Tab and Shift-Tab change step,
 /// Escape cancels.
 @MainActor
-final class PromptEditorCoordinator: NSObject, NSTextViewDelegate {
+final class PromptEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommandHandling {
     var model: AppModel
-    let textView: PromptTextView
+    let textView: ComposerTextView
 
     init(model: AppModel) {
         self.model = model
-        textView = Self.makeTextView()
+        textView = ComposerTextView.make(font: NSFont.systemFont(ofSize: 13), width: 360, height: 60)
         super.init()
         textView.string = model.newSessionPrompt
         textView.delegate = self
@@ -68,42 +48,10 @@ final class PromptEditorCoordinator: NSObject, NSTextViewDelegate {
         }
     }
 
-    static func makeTextView() -> PromptTextView {
-        let textView = PromptTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 60))
-        textView.font = NSFont.systemFont(ofSize: 13)
-        textView.textColor = NSColor(Palette.textPrimary)
-        textView.insertionPointColor = NSColor(Palette.accent)
-        textView.drawsBackground = false
-        textView.isRichText = false
-        textView.allowsUndo = true
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        return textView
-    }
-
     /// Shows the model's prompt (it is cleared after a start) and moves the keyboard.
     func sync(isActive: Bool) {
-        if textView.string != model.newSessionPrompt {
-            textView.string = model.newSessionPrompt
-        }
+        show(model.newSessionPrompt)
         Self.syncFocus(textView, isActive: isActive)
-    }
-
-    static func syncFocus(_ textView: NSTextView, isActive: Bool) {
-        guard let window = textView.window else { return }
-        let focused = window.firstResponder === textView
-        if isActive, !focused {
-            window.makeFirstResponder(textView)
-        } else if !isActive, focused {
-            window.makeFirstResponder(nil)
-        }
     }
 
     func textDidChange(_ notification: Notification) {
@@ -111,22 +59,20 @@ final class PromptEditorCoordinator: NSObject, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        perform(selector, shift: NSApp?.currentEvent?.modifierFlags.contains(.shift) == true)
+        perform(selector)
     }
 
-    func perform(_ selector: Selector, shift: Bool) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)) where shift:
-            textView.insertNewlineIgnoringFieldEditor(nil)
-        case #selector(NSResponder.insertNewline(_:)):
+    func handle(_ command: EditorCommand) -> Bool {
+        switch command {
+        case .submit:
             model.submitNewSession()
-        case #selector(NSResponder.insertTab(_:)):
+        case .next:
             model.moveNewSessionStep(by: 1)
-        case #selector(NSResponder.insertBacktab(_:)):
+        case .previous:
             model.moveNewSessionStep(by: -1)
-        case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)):
+        case .cancel:
             _ = model.perform(.cancel)
-        default:
+        case .up, .down, .newline:
             return false
         }
         return true
