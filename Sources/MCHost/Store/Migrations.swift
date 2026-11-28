@@ -127,6 +127,9 @@ enum Migrations {
         // 14: the questions Claude asks (`AskUserQuestion`) and their answers, beside their
         // decisions (`Store+Questions`).
         Store.questionsMigration,
+        // 15: the sessions started from supervisor proposals (W4-FIX), so a proposal is
+        // never startable twice (`SupervisorStore+Starts`).
+        SupervisorStore.startsMigration,
     ]
 
     static let sessionLaunch = [

@@ -121,9 +121,9 @@ struct PresenceClientTests {
         let signer = FakePresenceSigner()
         let model = model(signer: signer)
         model.startSession(projectPath: "/p", prompt: nil, permissionMode: .bypass)
-        #expect(await until { sent.all.contains { if case .startSession(_, _, .bypass, _, _, _, _, .some) = $0 { true } else { false } } })
+        #expect(await until { sent.all.contains { if case .startSession(_, _, .bypass, _, _, _, _, .some, _) = $0 { true } else { false } } })
         model.startSession(projectPath: "/p", prompt: nil, permissionMode: .rules)
-        #expect(sent.all.contains { if case .startSession(_, _, .rules, _, _, _, _, nil) = $0 { true } else { false } })
+        #expect(sent.all.contains { if case .startSession(_, _, .rules, _, _, _, _, nil, _) = $0 { true } else { false } })
         model.newSessionPermissionMode = .acceptEdits
         model.resume(projectPath: "/p", agent: .claude, conversationId: "c")
         #expect(await until { sent.all.contains { if case .resumeConversation(_, _, _, .acceptEdits, _, _, .some) = $0 { true } else { false } } })

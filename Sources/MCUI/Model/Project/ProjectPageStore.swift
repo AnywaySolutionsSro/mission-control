@@ -64,10 +64,18 @@ public final class ProjectPageStore {
         ideas.first { $0.id == id }
     }
 
+    /// The session the host recorded as started from the target, if any.
+    func hostStart(_ target: StartTarget) -> ProposalStart? {
+        switch target {
+        case .idea(let id): idea(id)?.started
+        case .message(let id): thread.first { $0.id == id }?.started
+        }
+    }
+
     /// The prompt a target starts with and the idea it carries out; nil when it is gone or
-    /// was already started from this page (a second start takes a new page visit).
+    /// was already started, here or anywhere (the host's record, W4-FIX): never twice.
     func startRequest(_ target: StartTarget) -> (prompt: String, ideaId: UUID?)? {
-        guard !started.contains(target) else { return nil }
+        guard !started.contains(target), hostStart(target) == nil else { return nil }
         switch target {
         case .idea(let id):
             return idea(id).map { ($0.startPrompt, $0.id) }

@@ -9,7 +9,7 @@ extension AppModel {
         guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
         let name = SessionRowModel(session).name
         review = ReviewModel(sessionId: sessionId, sessionName: name) { [weak self] message in
-            self?.onSend(message)
+            self?.sendScoped(message)
         }
     }
 
@@ -20,7 +20,7 @@ extension AppModel {
     /// Asks the host how many files the session changed, for the review button.
     public func refreshChangeCount(sessionId: String) {
         guard sessions.contains(where: { $0.id == sessionId }) else { return }
-        onSend(.listChanges(sessionId: sessionId, base: .head))
+        sendScoped(.listChanges(sessionId: sessionId, base: .head))
     }
 
     /// The review button's title: "Review changes (3)", or without a count before one is known.

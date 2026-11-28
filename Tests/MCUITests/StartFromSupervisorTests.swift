@@ -82,7 +82,9 @@ struct StartFromSupervisorTests {
         #expect(starts.isEmpty)
         model.startFromSupervisor(target, mode: mode)
         #expect(sent.all == [
-            .startSession(projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: mode),
+            .startSession(
+                projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: mode,
+                origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))),
             .acceptIdea(id: Fixtures.id(101), startsSession: true),
         ])
         #expect(model.newSessionPermissionMode == mode)
@@ -161,7 +163,7 @@ struct StartFromSupervisorTests {
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: "Add an e2e test that drops the host connection mid-approval.",
-                permissionMode: .rules),
+                permissionMode: .rules, origin: StartOrigin(messageId: Fixtures.id(202), ideaId: Fixtures.id(101))),
             .acceptIdea(id: Fixtures.id(101), startsSession: true),
         ])
         #expect(page.started.contains(target))
@@ -174,8 +176,10 @@ struct StartFromSupervisorTests {
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: "Add an e2e test that drops the host connection mid-approval.",
-                permissionMode: .acceptEdits),
-            .startSession(projectPath: F.path, prompt: "Other", permissionMode: .acceptEdits),
+                permissionMode: .acceptEdits, origin: StartOrigin(messageId: Fixtures.id(201), ideaId: nil)),
+            .startSession(
+                projectPath: F.path, prompt: "Other", permissionMode: .acceptEdits,
+                origin: StartOrigin(messageId: Fixtures.id(202), ideaId: Fixtures.id(999))),
         ])
     }
 
@@ -193,7 +197,9 @@ struct StartFromSupervisorTests {
         #expect(!model.handleStartKey(key("4"), target: target))
         #expect(!model.handleStartKey(key("0"), target: target))
         #expect(model.handleStartKey(key("3"), target: target))
-        #expect(sent.all.first == .startSession(projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .bypass))
+        #expect(sent.all.first == .startSession(
+            projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .bypass,
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))))
         // Started: `s` does nothing more.
         #expect(!model.handleStartKey(key("s"), target: target))
     }
@@ -213,7 +219,8 @@ struct StartFromSupervisorTests {
         #expect(!model.handleStartKey(key("2"), target: target))
         #expect(model.handleStartKey(key("2"), target: .idea(Fixtures.id(102))))
         #expect(starts == [.startSession(
-            projectPath: F.path, prompt: model.projectPage!.idea(Fixtures.id(102))!.startPrompt, permissionMode: .acceptEdits)])
+            projectPath: F.path, prompt: model.projectPage!.idea(Fixtures.id(102))!.startPrompt, permissionMode: .acceptEdits,
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(102)))])
     }
 
     @Test func keysNeedAPageAndAConnection() {
@@ -240,7 +247,9 @@ struct StartFromSupervisorTests {
         #expect(keys.handle(FakeKeyPress(key: KeyEquivalent("x"), modifiers: [])) == .ignored)
         StartModePill(model: model, target: idea, mode: .acceptEdits).start()
         keys.focusWhenOpened()
-        #expect(sent.all.first == .startSession(projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits))
+        #expect(sent.all.first == .startSession(
+            projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))))
         #expect(PermissionMode.allCases.map(StartModePill.key) == ["1", "2", "3"])
     }
 }

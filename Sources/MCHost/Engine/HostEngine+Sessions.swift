@@ -13,6 +13,8 @@ extension HostEngine {
         let model: String?
         let effort: String?
         let isolation: SessionIsolation
+        /// The supervisor proposal it starts, if any.
+        var origin: StartOrigin?
     }
 
     func startSession(_ request: NewSession) async -> [ServerMessage] {
@@ -37,6 +39,7 @@ extension HostEngine {
         guard let project = projects.first(where: { $0.path == request.projectPath }) else {
             return [.error("unknown project")]
         }
+        if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
         let id = UUID().uuidString.lowercased()
         let name = SessionNaming.name(project: project.name, id: id)
         let session = SessionInfo(
@@ -77,6 +80,7 @@ extension HostEngine {
                 log("host: started session \(id) (\(agent.rawValue), \(mode.rawValue)) in \(project.name)")
                 await recordLaunch(of: session, conversationId: conversation, choice: choice)
                 await recordReviewStart(of: session)
+                await recordProposalStart(request.origin, sessionId: id, projectPath: project.path)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)

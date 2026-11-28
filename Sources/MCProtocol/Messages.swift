@@ -88,11 +88,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `.rules`); a host that predates it ignores it. `agent` is `nil` from a client that
     /// predates it (the host starts Claude Code); a host refuses `.unknown`. `model` and
     /// `effort` are `nil` for the host's defaults (Settings); the host refuses values outside
-    /// the agent's list. `isolation` nil means `.sameCheckout`.
+    /// the agent's list. `isolation` nil means `.sameCheckout`. `origin` names the supervisor
+    /// proposal it starts, if any: the host records the start and refuses a second one.
     case startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil,
         model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil,
-        proof: PresenceProof? = nil)
+        proof: PresenceProof? = nil, origin: StartOrigin? = nil)
     case sendText(sessionId: String, text: String)
     /// "Send now": Claude Code sends its queued messages, and `text` (empty: none) with
     /// them, without waiting for the current step. Other agents get an ordinary send. A host

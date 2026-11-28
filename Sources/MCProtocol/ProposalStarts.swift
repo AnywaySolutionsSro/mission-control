@@ -1,0 +1,56 @@
+import Foundation
+
+/// A session the user started from a supervisor proposal (a thread message's "Proposed
+/// session" card, or an idea card), as the host recorded it. A proposal that has one is
+/// never startable again: its card shows the session (while it exists) or that it ended.
+/// Sent in `ThreadMessage.started` and `SupervisorIdea.started`; absent from older hosts.
+public struct ProposalStart: Codable, Sendable, Hashable {
+    /// The session it started (it may have ended since).
+    public let sessionId: String
+    public let at: Date
+
+    public init(sessionId: String, at: Date) {
+        self.sessionId = sessionId
+        self.at = at
+    }
+}
+
+/// Where a session the user starts comes from, when it is a supervisor proposal
+/// (`ClientMessage.startSession`'s `origin`). The host records the start against it and
+/// refuses a second start of the same proposal; a host that predates it ignores it.
+public struct StartOrigin: Codable, Sendable, Hashable {
+    /// The thread message whose proposal card started it.
+    public let messageId: UUID?
+    /// The idea it carries out: the idea card's, or the one the proposal names.
+    public let ideaId: UUID?
+
+    public init(messageId: UUID?, ideaId: UUID?) {
+        self.messageId = messageId
+        self.ideaId = ideaId
+    }
+}
+
+extension ThreadMessage {
+    /// The same message with the host's record of the session its proposal started.
+    public func with(started: ProposalStart?) -> ThreadMessage {
+        ThreadMessage(
+            id: id, projectPath: projectPath, role: role, body: body, at: at, ideaId: ideaId, action: action,
+            contextLabel: contextLabel, started: started)
+    }
+
+    /// The idea a session proposal of this message carries out, if any.
+    public var proposedIdeaId: UUID? {
+        guard case .startSession(let ideaId, _)? = action else { return nil }
+        return ideaId
+    }
+}
+
+extension SupervisorIdea {
+    /// The same idea with the host's record of the session it started.
+    public func with(started: ProposalStart?) -> SupervisorIdea {
+        SupervisorIdea(
+            id: id, projectPath: projectPath, kind: kind, title: title, rationale: rationale,
+            proposedPrompt: proposedPrompt, businessLogic: businessLogic, status: status, createdAt: createdAt,
+            started: started)
+    }
+}

@@ -137,10 +137,25 @@ extension AppModel {
         selectedTimeline?.follower.scrolled(isNearBottom: nearBottom, userInteracting: true)
     }
 
+    /// The user scrolled `sessionId`'s conversation: its list reports for itself, so a
+    /// report arriving after the selection moved on never changes another session's tail.
+    public func conversationScrolled(nearBottom: Bool, in sessionId: String) {
+        timelines[sessionId]?.follower.scrolled(isNearBottom: nearBottom, userInteracting: true)
+    }
+
     /// Back to the newest row ("↓ N new", Escape on the cursor, a message sent).
     public func conversationJumpedToLatest() {
         turnCursorId = nil
         _ = selectedTimeline?.follower.jumpToBottom()
+    }
+
+    /// `sessionId`'s conversation back to its newest row; the turn cursor (the shown
+    /// conversation's) is cleared only when that is the one shown.
+    public func conversationJumpedToLatest(in sessionId: String) {
+        if sessionId == selection.sessionId {
+            turnCursorId = nil
+        }
+        _ = timelines[sessionId]?.follower.jumpToBottom()
     }
 
     // MARK: Commands

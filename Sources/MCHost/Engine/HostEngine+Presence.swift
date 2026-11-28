@@ -15,7 +15,7 @@ extension HostEngine {
                   record.question == nil, record.ruleReason != Self.undecidedReason
             else { return nil }
             return (.approve(record), proof)
-        case .startSession(let path, _, let mode, _, _, _, _, let proof):
+        case .startSession(let path, _, let mode, _, _, _, _, let proof, _):
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
             return Self.startStatement(path, mode, proof)
