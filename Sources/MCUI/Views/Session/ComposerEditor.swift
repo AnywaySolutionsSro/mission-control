@@ -156,7 +156,7 @@ extension EditorCommandHandling {
 }
 
 /// A multi-line text editor that knows Return from Shift-Return, which SwiftUI's text fields
-/// cannot tell apart. It grows from one to eight lines, then scrolls.
+/// cannot tell apart. It grows from one to ten lines, then scrolls.
 ///
 /// Keys: Return calls `onSubmit`; Shift-Return and Option-Return insert a line; Escape gives
 /// the keyboard back (`isFocused` turns false); Tab and Shift-Tab move to the next and
@@ -170,7 +170,7 @@ struct ComposerEditor: NSViewRepresentable {
     let onCommand: (EditorCommand) -> Bool
 
     static let font = NSFont.systemFont(ofSize: 14)
-    static let lines = 1...8
+    static let lines = 1...10
 
     func makeCoordinator() -> ComposerEditorCoordinator {
         ComposerEditorCoordinator(parent: self)

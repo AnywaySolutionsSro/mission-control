@@ -54,4 +54,41 @@ struct ComposerHitTests {
         #expect(window.firstResponder === textView)
         #expect(!model.rootTakesKeyboard)
     }
+
+    /// Typing new lines in the real window grows the editor, one line each, up to ten lines;
+    /// past that the editor keeps its height and scrolls.
+    @Test func theEditorGrowsWithTypedLinesUpToTenInTheRealWindow() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView(model: model, terminalHost: nil)
+            .environment(\.terminalLauncher, .inert)
+            .environment(\.terminalSurface, .preview))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        let textView = try #require(find(ComposerTextView.self, in: window.contentView))
+        let scroll = try #require(textView.enclosingScrollView)
+        let line = textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
+        func height(afterTyping lines: Int) async throws -> CGFloat {
+            textView.string = ""
+            textView.insertText(Array(repeating: "x", count: lines).joined(separator: "\n"), replacementRange: textView.selectedRange())
+            for _ in 0..<10 { try await Task.sleep(for: .milliseconds(30)) }
+            return scroll.frame.height
+        }
+        let one = try await height(afterTyping: 1)
+        let four = try await height(afterTyping: 4)
+        let ten = try await height(afterTyping: 10)
+        let twenty = try await height(afterTyping: 20)
+        #expect(abs(four - one - 3 * line) < 2, "one: \(one), four: \(four)")
+        #expect(abs(ten - one - 9 * line) < 2, "ten: \(ten)")
+        #expect(abs(twenty - ten) < 1, "twenty: \(twenty)")
+    }
 }
