@@ -13,9 +13,11 @@ public final class ControlServer: Sendable {
 
     private let server: UnixSocketServer
 
-    public init(engine: HostEngine, path: String) throws {
+    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`.
+    public init(engine: HostEngine, path: String, ports: PortWatcher? = nil) throws {
+        let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine)
+            await Self.serve(connection, engine: engine, ports: watcher)
         }
     }
 
@@ -27,13 +29,25 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
-    static func serve(_ connection: LineConnection, engine: HostEngine) async {
+    /// Serves one connection; its port watches end with it.
+    static func serve(_ connection: LineConnection, engine: HostEngine, ports: PortWatcher? = nil) async {
+        let client = UUID()
+        await serveLines(connection, engine: engine, ports: ports, client: client)
+        await ports?.drop(client: client)
+    }
+
+    private static func serveLines(
+        _ connection: LineConnection, engine: HostEngine, ports: PortWatcher?, client: UUID
+    ) async {
         var subscription: Task<Void, Never>?
         defer { subscription?.cancel() }
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
                 return
+            }
+            if let ports, await ports.intercept(message, client: client, connection: connection) {
+                continue
             }
             guard case .hello(let cursor, _) = message else {
                 for reply in await engine.handle(message) {

@@ -277,6 +277,7 @@ public final class AppShell {
         notifications = nil
         hostSettings = nil
         running = nil
+        model.ports.use(nil)
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
     }
@@ -291,6 +292,7 @@ public final class AppShell {
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
         coordinator?.stopHost()
+        model.ports.stopAll()
         Task { await shutdown() }
     }
 
@@ -323,6 +325,7 @@ public final class AppShell {
             isEnabled: { [settings] in settings!.showsNotifications }
         )
         let launcher = environment.launcher
+        model.ports.use(PortsModel.forwarder(role: role, client: client))
         let coordinator = AppCoordinator(
             role: role,
             model: model,

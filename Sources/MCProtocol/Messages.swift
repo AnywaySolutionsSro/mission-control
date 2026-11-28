@@ -80,6 +80,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Ports: reports the session's listening ports to this client (`ports`) now and
+    /// whenever they change, until `unwatchPorts` or the connection ends.
+    case watchPorts(sessionId: String)
+    case unwatchPorts(sessionId: String)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -98,6 +102,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// Ports: every port a watched session listens on (empty once it has none or ended).
+    case ports(sessionId: String, ports: [SessionPort])
 }
 
 // MARK: - HostEvent coding

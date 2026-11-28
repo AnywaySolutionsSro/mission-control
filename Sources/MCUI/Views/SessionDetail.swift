@@ -57,6 +57,7 @@ struct SessionDetail: View {
                 }
                 .buttonStyle(PillStyle(kind: .deny))
             } else {
+                PortsButton(ports: model.ports, sessionIds: [session.id])
                 Button(action: model.interruptSelected) {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }
