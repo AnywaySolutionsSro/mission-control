@@ -131,7 +131,7 @@ struct NotificationRouterTests {
         let review = try #require(center.categories.first { $0.identifier == "DECISION_REVIEW" })
         #expect(review.actions.map(\.identifier) == ["OPEN"])
         #expect(review.actions[0].options.contains(.foreground))
-        #expect(center.categories.count == 2)
+        #expect(center.categories.count == 3)
     }
 
     @Test func refusedAuthorizationIsLoggedNotFatal() async {
@@ -253,7 +253,7 @@ struct NotificationRouterTests {
         let model = makeModel()
         let router = makeRouter(model)
         router.respond(action: "DENY", identifier: Fixtures.id(99).uuidString)
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         router.respond(action: "APPROVE", identifier: Fixtures.id(1).uuidString)
         router.respond(action: "DENY", identifier: Fixtures.id(1).uuidString)
         #expect(sent.all.isEmpty)

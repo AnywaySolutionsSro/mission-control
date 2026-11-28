@@ -79,7 +79,10 @@ public struct SystemProcessRunner: ProcessRunning {
         let errBox = DataBox()
         for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
             group.enter()
-            DispatchQueue.global().async {
+            // A thread of its own, not the shared pool: with many children running at once
+            // the pool's threads are all waiting on theirs, and a reader queued behind them
+            // would start only after the grace below ran out, losing the output.
+            Thread.detachNewThread {
                 drain(pipe.fileHandleForReading, into: box, limit: outputLimit) { supervisor.stop(.outputTooLarge) }
                 group.leave()
             }

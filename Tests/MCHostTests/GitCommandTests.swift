@@ -1,0 +1,150 @@
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCHost
+
+/// G9: the exact argument vectors, branch names and the tools they run.
+struct GitCommandTests {
+    @Test func everyCommandIsExactlyThis() {
+        #expect(GitCommands.status == ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])
+        #expect(GitCommands.log == ["log", "-n", "10", "--no-color", "--format=%h%x1f%s%x1f%an%x1f%ct%x1e"])
+        #expect(GitCommands.head == ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        #expect(GitCommands.worktreeAdd(branch: "mc/a-b", path: "/w/x", base: "abc")
+            == ["worktree", "add", "-b", "mc/a-b", "/w/x", "abc"])
+        #expect(GitCommands.worktreeRemove(path: "/w/x") == ["worktree", "remove", "/w/x"])
+        #expect(GitCommands.deleteMergedBranch("mc/a") == ["branch", "-d", "mc/a"])
+        #expect(GitCommands.unmergedCount(branch: "mc/a") == ["rev-list", "--count", "HEAD..refs/heads/mc/a"])
+        #expect(GitCommands.push(branch: "mc/a") == ["push", "-u", "origin", "mc/a"])
+        #expect(GitCommands.ghAuthStatus == ["auth", "status", "--hostname", "github.com"])
+        #expect(GitCommands.ghPullRequest(branch: "mc/a") == [
+            "pr", "view", "mc/a", "--json", "number,title,state,url,isDraft,reviewDecision,mergeable,statusCheckRollup",
+        ])
+        #expect(GitCommands.ghCreateDraft == ["pr", "create", "--fill", "--draft"])
+        let all = [GitCommands.worktreeRemove(path: "/w"), GitCommands.push(branch: "b"), GitCommands.ghCreateDraft]
+        #expect(!all.joined().contains { $0.contains("force") || $0 == "-D" || $0 == "-f" || $0.contains("merge") })
+    }
+
+    @Test func branchNamesComeFromTheSessionAndTitle() {
+        #expect(BranchName.make(sessionId: "3F2A9C1B-0000-4000", title: "Fix the login bug!") == "mc/3f2a9c1b-fix-the-login-bug")
+        #expect(BranchName.make(sessionId: "abc", title: "🙂 ") == "mc/abc-session")
+        #expect(BranchName.make(sessionId: "--", title: "x") == "mc/x")
+        let long = BranchName.make(sessionId: "12345678", title: String(repeating: "word ", count: 20))
+        #expect(long == "mc/12345678-word-word-word-word-word-word-wo")
+        #expect(BranchName.isSafe(long))
+    }
+
+    @Test(arguments: ["main", "mc/abc-fix", "feature/x.y_z", "v1.2", "a"])
+    func safeBranches(_ name: String) {
+        #expect(BranchName.isSafe(name))
+    }
+
+    @Test(arguments: [
+        "", "-f", "+main", ".hidden", "/abs", "end/", "end.", "a..b", "a//b", "a/.b", "x.lock", "x.lock/y", "HEAD",
+        "a b", "a:b", "a@{1}", "a~1", "a^", "a\u{0}b", "é", String(repeating: "a", count: 201),
+    ])
+    func unsafeBranches(_ name: String) {
+        #expect(!BranchName.isSafe(name))
+    }
+
+    @Test func commitHashes() {
+        #expect(CommitHash.isValid(String(repeating: "a", count: 40)))
+        #expect(CommitHash.isValid(String(repeating: "0", count: 64)))
+        #expect(!CommitHash.isValid(String(repeating: "A", count: 40)))
+        #expect(!CommitHash.isValid("abc"))
+    }
+
+    // MARK: Tools
+
+    @Test func theFirstExecutableCandidateIsUsed() {
+        let tools = GitTools.locate { $0 == "/opt/homebrew/bin/git" || $0 == "/usr/local/bin/gh" }
+        #expect(tools == GitTools(git: URL(fileURLWithPath: "/opt/homebrew/bin/git"), gh: URL(fileURLWithPath: "/usr/local/bin/gh")))
+        #expect(GitTools.locate { _ in false } == GitTools(git: nil, gh: nil))
+        #expect(GitTools.locate().git != nil)
+    }
+
+    @Test func toolsRunThroughEnvInTheDirectoryWithAFixedEnvironment() async throws {
+        let runner = RecordingRunner()
+        let git = GitRunner(
+            runner: runner,
+            tools: GitTools(git: URL(fileURLWithPath: "/usr/bin/git"), gh: URL(fileURLWithPath: "/opt/homebrew/bin/gh")))
+        _ = try await git.git(["status"], in: "/repo dir")
+        _ = try await git.gh(["auth", "status"], in: "/repo dir")
+        #expect(runner.executables == ["/usr/bin/env", "/usr/bin/env"])
+        #expect(runner.calls == [
+            ["-C", "/repo dir", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", "/usr/bin/git",
+             "-c", "core.fsmonitor=false", "--no-pager", "status"],
+            ["-C", "/repo dir", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1", "NO_COLOR=1",
+             "LC_ALL=C", "/opt/homebrew/bin/gh", "auth", "status"],
+        ])
+    }
+
+    @Test func missingToolsAndRelativeDirectoriesRunNothing() async {
+        let runner = RecordingRunner()
+        let none = GitRunner(runner: runner, tools: GitTools(git: nil, gh: nil))
+        await #expect(throws: GitToolError.gitMissing) { try await none.git(["status"], in: "/r") }
+        await #expect(throws: GitToolError.ghMissing) { try await none.gh(["pr"], in: "/r") }
+        let some = GitRunner(runner: runner, tools: GitTools(git: URL(fileURLWithPath: "/g"), gh: URL(fileURLWithPath: "/h")))
+        await #expect(throws: GitToolError.invalidDirectory) { try await some.git(["status"], in: "relative") }
+        await #expect(throws: GitToolError.invalidDirectory) { try await some.gh(["pr"], in: "~/r") }
+        #expect(runner.calls.isEmpty)
+    }
+
+    // MARK: Confirmations
+
+    @Test func aTokenWorksOnceAndOnlyBeforeItExpires() throws {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let action = PendingGitAction(
+            action: .push, target: .project(path: "/p"), directory: "/p", branch: "main",
+            command: ["git", "push", "-u", "origin", "main"], expiresAt: now.addingTimeInterval(120))
+        var tokens = GitConfirmations()
+        let token = tokens.issue(action)
+        #expect(tokens.redeem(UUID(), now: now) == nil)
+        #expect(tokens.redeem(token, now: now) == action)
+        #expect(tokens.redeem(token, now: now) == nil)
+        let late = tokens.issue(action)
+        #expect(tokens.redeem(late, now: now.addingTimeInterval(120)) == nil)
+        // An expired attempt still spends it.
+        #expect(tokens.redeem(late, now: now) == nil)
+        #expect(tokens.count == 0)
+    }
+
+    @Test func onlyTheNewestTokensAreKept() {
+        let action = PendingGitAction(
+            action: .createDraftPR, target: .session(id: "s"), directory: "/p", branch: "b", command: [], expiresAt: .distantFuture)
+        var tokens = GitConfirmations()
+        let first = tokens.issue(action)
+        let rest = (0..<GitConfirmations.maxPending).map { _ in tokens.issue(action) }
+        #expect(tokens.count == GitConfirmations.maxPending)
+        #expect(tokens.redeem(first, now: .distantPast) == nil)
+        #expect(tokens.redeem(rest[0], now: .distantPast) == action)
+    }
+}
+
+/// Records each call's executable and arguments; answers from a closure (or throws).
+final class RecordingRunner: ProcessRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [(String, [String])] = []
+    private let respond: @Sendable ([String]) throws -> ProcessResult
+
+    init(respond: @escaping @Sendable ([String]) throws -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }) {
+        self.respond = respond
+    }
+
+    var calls: [[String]] { lock.withLock { recorded.map(\.1) } }
+    var executables: [String] { lock.withLock { recorded.map(\.0) } }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        lock.withLock { recorded.append((executable.path, args)) }
+        return try respond(args)
+    }
+}
+
+extension ProcessResult {
+    static func ok(_ stdout: String = "") -> ProcessResult {
+        ProcessResult(status: 0, stdout: Data(stdout.utf8), stderr: Data())
+    }
+
+    static func fail(_ stderr: String = "", status: Int32 = 1) -> ProcessResult {
+        ProcessResult(status: status, stdout: Data(), stderr: Data(stderr.utf8))
+    }
+}

@@ -3,8 +3,8 @@ import MCProtocol
 
 /// Sessions, decisions and the append-only event log, persisted in SQLite.
 public final class Store: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "mission-control.store")
-    private let database: SQLiteDatabase
+    let queue = DispatchQueue(label: "mission-control.store")
+    let database: SQLiteDatabase
 
     /// Test-only access to the raw connection, on the store's queue.
     var rawDatabase: SQLiteDatabase { queue.sync { database } }
@@ -211,6 +211,7 @@ public final class Store: @unchecked Sendable {
     public func removeSession(id: String) throws {
         try queue.sync {
             try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
+            try database.execute("DELETE FROM session_launch WHERE session_id = ?", [.text(id)])
         }
     }
 
@@ -351,7 +352,7 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    private static func optional(_ text: String?) -> SQLValue {
+    static func optional(_ text: String?) -> SQLValue {
         text.map { .text($0) } ?? .null
     }
 
@@ -367,10 +368,12 @@ public final class Store: @unchecked Sendable {
     }
 
     private static let rulePrefix = "rule:"
+    private static let phoneDecider = "phone"
 
     private static func encode(_ decidedBy: DecidedBy) -> String {
         switch decidedBy {
         case .user: "user"
+        case .phone: phoneDecider
         case .rule(let name): rulePrefix + name
         }
     }
@@ -378,6 +381,9 @@ public final class Store: @unchecked Sendable {
     private static func decodeDecidedBy(_ raw: String) throws -> DecidedBy {
         if raw == "user" {
             return .user
+        }
+        if raw == phoneDecider {
+            return .phone
         }
         guard raw.hasPrefix(rulePrefix) else {
             throw StoreError.corrupt("unknown decider \(raw)")

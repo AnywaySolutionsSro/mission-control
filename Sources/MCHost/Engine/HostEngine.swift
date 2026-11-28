@@ -34,6 +34,8 @@ public actor HostEngine {
     private let rules: RuleEngine
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
+    /// "Approve from phone" while it is on (`HostEngine+Phone`).
+    var phone: PhoneApprovals?
     let paths: HostPaths
     private(set) var config: HostConfig
     let hookBinary: URL
@@ -42,7 +44,7 @@ public actor HostEngine {
     private let eventsKept: Int
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
-    private let sessionPath: @Sendable () async -> String?
+    let sessionPath: @Sendable () async -> String?
     /// Serves session conversations; `nil` answers timeline requests with an error.
     let timeline: TimelineService?
     /// The project-page supervisor; `nil` answers its messages with an error.
@@ -52,6 +54,11 @@ public actor HostEngine {
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
+    /// The subscribers that connected through `mc-relay`: someone is at a laptop.
+    private var remoteSubscribers: Set<UUID> = []
+    /// How many remote clients are connected. The Studio's own window does not count:
+    /// it is open whether or not anyone sits at it.
+    var remoteClientCount: Int { remoteSubscribers.count }
     /// Sessions whose agent reported `SessionEnd`: reconciled away as soon as tmux has
     /// no session for them, without waiting out `sessionStartGrace`.
     var endedSessions: Set<String> = []
@@ -59,6 +66,10 @@ public actor HostEngine {
     var usage: SubscriptionUsage?
 
     let dialogs: DialogWatcher
+    /// Session worktrees and the Git panel (`HostEngine+Git`).
+    let git: GitService
+    /// Computes a session's changes for the review (`HostEngine+Review`).
+    let review = ChangeReview()
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
@@ -67,6 +78,13 @@ public actor HostEngine {
     var lastSeen: [String: Date] = [:]
     /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
     var codexHooksSeen: Set<String> = []
+    /// Agents, sign-in, restarts and updates (Lifecycle/); nil refuses those requests.
+    let lifecycle: AgentLifecycle?
+    var lifecycleRuntime = LifecycleRuntime()
+    /// Coalesces the phone pushes that are not approvals.
+    var pushGate = PushGate()
+    /// Session artifacts (`HostEngine+Artifacts`).
+    var artifacts = ArtifactService()
 
     public init(
         store: Store,
@@ -83,8 +101,12 @@ public actor HostEngine {
         sessionPath: @escaping @Sendable () async -> String? = { nil },
         dialogTiming: DialogTiming = .standard,
         timeline: TimelineService? = nil,
-        supervisor: SupervisorService? = nil
+        supervisor: SupervisorService? = nil,
+        lifecycle: AgentLifecycle? = nil,
+        git: GitService? = nil
     ) {
+        self.lifecycle = lifecycle
+        self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
@@ -111,10 +133,13 @@ public actor HostEngine {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
+        config.defaultAgent = edited.defaultAgent
+        config.claudeDefaults = edited.claudeDefaults
+        config.codexDefaults = edited.codexDefaults
         self.notifier = notifier
         guard let supervisor else { return }
         await supervisor.reconfigure(budget: SupervisorBudgetConfig(edited.supervisor))
-        deliver(.supervisorBudget(await supervisor.budgetSnapshot()))
+        broadcast(.supervisorBudget(await supervisor.budgetSnapshot()))
     }
 
     /// The projects under the configured roots (`nil` when they cannot be scanned): the
@@ -127,14 +152,16 @@ public actor HostEngine {
     public var supervisorConfig: SupervisorConfig { config.supervisor }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
-    /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
+    /// that ended while the host was away or marks them interrupted when `cause` says the
+    /// Studio or host restarted under them (`recoverSessions`), deletes orphaned settings
     /// files, prunes old resolved decisions, and gives decisions left pending by an earlier
     /// run a grace period in which their hooks can re-attach. Runs before any client can
     /// start a session.
-    public func start() async throws {
+    public func start(after cause: RestartCause = .clean) async throws {
         try rewriteSettings()
-        try await reconcileSessions()
+        try await recoverSessions(after: cause)
         try await restoreAgentState()
+        await sweepWorktrees()
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
@@ -164,15 +191,21 @@ public actor HostEngine {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
         noteHook(from: envelope.sessionId)
         noteActivity(of: envelope.sessionId)
+        bindConversation(of: envelope)
         switch envelope.kind {
         case .permissionRequest:
             return await permission(envelope) ?? none
         case .notification:
             notification(envelope)
         case .stop:
-            _ = setStatus(of: envelope.sessionId, to: .idle)
+            if let session = setStatus(of: envelope.sessionId, to: .idle) {
+                notify(.finished, session: session)
+            }
         case .stopFailure:
-            _ = setStatus(of: envelope.sessionId, to: .errored)
+            if let session = setStatus(of: envelope.sessionId, to: .errored) {
+                notify(AttentionPush.kind(forStopError: envelope.payload["error"]?.stringValue), session: session)
+            }
+            await noteStopFailure(envelope)
         case .sessionStart, .preToolUse:
             // Both agents report these two; each has its own handling.
             await sharedLifecycle(envelope)
@@ -213,7 +246,7 @@ public actor HostEngine {
             let now = clock()
             // Claude's live shell cwd from the hook payload, never the project directory.
             let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: root, cwd: cwd)
+            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: checkoutRoot(of: session), cwd: cwd)
             let (allowedBy, ruleReason) = Self.classify(outcome)
             let detail = Headline.detail(toolName: tool, input: input)
             let record = DecisionRecord(
@@ -230,7 +263,7 @@ public actor HostEngine {
                 return Self.reply(for: record)
             }
             try announce(record, in: session)
-            notify(Headline.notification(toolName: tool, project: root.lastPathComponent))
+            notifyPhone(of: record, tool: tool, project: root.lastPathComponent)
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
@@ -321,12 +354,25 @@ public actor HostEngine {
               Self.attentionTypes.contains(type),
               let session = setStatus(of: envelope.sessionId, to: .waitingOnMe)
         else { return }
-        notify(URL(fileURLWithPath: session.projectPath).lastPathComponent + " needs you")
+        notify(.question, session: session)
     }
 
-    private func notify(_ headline: String) {
+    /// A phone push that is not attention a session asks for (a new device connected): no
+    /// kind switches it off and nothing coalesces it.
+    func notifyAlways(headline: String) {
         guard let notifier else { return }
         Task { await notifier.notify(headline: headline) }
+    }
+
+    /// The phone push for `kind` in `session`: "<project> …".
+    func notify(_ kind: AttentionKind, session: SessionInfo) {
+        let project = URL(fileURLWithPath: session.projectPath).lastPathComponent
+        notify(kind, sessionId: session.id, headline: AttentionPush.headline(kind, project: project))
+    }
+
+    func notify(_ kind: AttentionKind, sessionId: String, headline: String) {
+        guard let notifier, pushGate.admit(kind, sessionId: sessionId, at: clock()) else { return }
+        Task { await notifier.notify(kind, headline: headline) }
     }
 
     // MARK: - Client messages
@@ -339,12 +385,20 @@ public actor HostEngine {
         switch message {
         case .hello:
             return []
+        case .ping(let nonce):
+            return [.pong(nonce: nonce)]
+        case .relayHello:
+            // Honoured only as a connection's first line (`ControlServer`), never here.
+            return [.error("unexpected relay hello")]
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt, let mode, let agent):
+        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation):
             // An older client sends no mode (its sessions ask through the rules) and no
             // agent (it starts Claude Code).
-            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude)
+            return await startSession(
+                NewSession(
+                    projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude,
+                    model: model, effort: effort, isolation: isolation ?? .sameCheckout))
         case .sendText(let sessionId, let raw):
             let text = Self.normalizeLineBreaks(raw)
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
@@ -363,6 +417,8 @@ public actor HostEngine {
             }
         case .retire(let sessionId):
             return await retire(sessionId)
+        case .resumeSession(let sessionId):
+            return await resumeInterrupted(sessionId)
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
@@ -374,16 +430,41 @@ public actor HostEngine {
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
             return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
+
+        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .beginLogin,
+             .submitLoginCode, .cancelLogin, .updateAgent:
+            return await handleLifecycle(message)
+        case .gitStatus(let target):
+            return await gitStatus(target)
+        case .previewGitAction(let target, let action):
+            return await previewGitAction(target, action)
+        case .confirmGitAction(let token):
+            return await confirmGitAction(token)
+
+        case .listChanges, .fileDiff, .readFile:
+            return await handleReview(message)
+
+        case .watchHealth, .unwatchHealth:
+            // Served per connection by `ControlServer` when the host has a `HealthMonitor`.
+            return [.error(HealthWatch.unavailable)]
+        case .watchPorts, .unwatchPorts, .authorizeForward:
+            // Served by the control server's `PortWatcher`, per connection.
+            return [.error("ports not available")]
+
+        case .listArtifacts, .pinArtifact, .unpinArtifact, .readArtifactChunk, .prepareArtifactDownload,
+             .readDownloadChunk, .releaseArtifactDownload:
+            // Downloads and rate limits are per connection; a caller without one shares one.
+            return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
         }
     }
 
     /// The first decision wins. Deciding again, or deciding a decision that expired, returns
     /// the current record to this client only and creates no event.
-    private func decide(id: UUID, verdict: Verdict, message: String?) -> [ServerMessage] {
+    func decide(id: UUID, verdict: Verdict, message: String?, by decider: DecidedBy = .user) -> [ServerMessage] {
         do {
             let wasPending = try store.pendingDecisions().contains { $0.id == id }
             let reason = message.map { TextSanitizer.plain($0, maxLength: Self.maxMessageLength) }
-            guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
+            guard let record = try store.resolve(id: id, verdict: verdict, by: decider, reason: reason, at: clock()) else {
                 return [.error("unknown decision")]
             }
             // Any hook still attached gets the stored verdict, even when the record was
@@ -459,22 +540,39 @@ public actor HostEngine {
         init(_ message: String) { self.message = message }
     }
 
-    private func startSession(
-        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode, agent: AgentKind
-    ) async -> [ServerMessage] {
+    /// What a client asks for in `startSession`, with the defaults of older clients filled in.
+    struct NewSession {
+        let projectPath: String
+        let prompt: String?
+        let mode: PermissionMode
+        let agent: AgentKind
+        let model: String?
+        let effort: String?
+        let isolation: SessionIsolation
+    }
+
+    private func startSession(_ request: NewSession) async -> [ServerMessage] {
+        let (agent, mode) = (request.agent, request.mode)
         let launcher: AgentLauncher
         switch agentLauncher(agent) {
         case .success(let found): launcher = found
         case .failure(let error): return [.error(error.message)]
         }
+        let choice: LaunchChoice
+        switch await launchChoice(for: agent, model: request.model, effort: request.effort) {
+        case .success(let checked): choice = checked
+        case .failure(let failure): return [.error(failure.message)]
+        }
         let prompt: String?
-        switch Self.checkPrompt(rawPrompt) {
+        switch Self.checkPrompt(request.prompt) {
         case .success(let checked): prompt = checked
         case .failure(let error): return [.error(error.message)]
         }
         guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
         // Only a scanned project, matched exactly: never an arbitrary path.
-        guard let project = projects.first(where: { $0.path == projectPath }) else { return [.error("unknown project")] }
+        guard let project = projects.first(where: { $0.path == request.projectPath }) else {
+            return [.error("unknown project")]
+        }
         let id = UUID().uuidString.lowercased()
         let name = SessionNaming.name(project: project.name, id: id)
         let session = SessionInfo(
@@ -487,22 +585,38 @@ public actor HostEngine {
         env["MC_HOOK_SOCKET"] = paths.hookSocket.path
         env["PATH"] = await sessionPath()
         do {
-            let command = try launchCommand(launcher, sessionId: id, projectPath: project.path, mode: mode, prompt: prompt)
+            // Claude's conversation has the session's id (`--session-id`); Codex names its own,
+            // which its first hook reports (`noteConversation`).
+            let conversation = agent == .claude ? id : nil
+            let launch = AgentLaunch(sessionId: id, mode: mode, prompt: prompt, choice: choice)
+            try writeLaunchSettings(launcher, sessionId: id)
+            let inProject = try launchCommand(launcher, launch, directory: project.path)
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
                 try emit(.sessionUpdated(session))
+                let cwd = try await checkout(for: session, isolation: request.isolation, title: prompt ?? project.name)
+                // An agent told its folder (Codex, `--cd`) is told its worktree.
+                let command = cwd.path == project.path ? inProject : try launchCommand(launcher, launch, directory: cwd.path)
+                // Recorded before the agent starts, so a session interrupted at once resumes
+                // where it ran (its worktree, when it has one).
+                saveLaunch(LaunchRecord(
+                    sessionId: id, agent: agent, conversationId: conversation, model: choice.model, effort: choice.effort,
+                    workingDirectory: cwd.path))
                 try await tmux.start(
                     name: name,
-                    cwd: URL(fileURLWithPath: project.path),
+                    cwd: cwd,
                     env: env,
                     command: command
                 )
-                // Codex's dialogs are the user's to answer: nothing looks for them.
-                if launcher == .claude { watchLaunch(of: session) }
+                // Never for Codex, whose dialogs are the user's to answer (`watchLaunch`).
+                watchLaunch(of: session)
+                await recordLaunch(of: session, conversationId: conversation, choice: choice)
+                await recordReviewStart(of: session)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
+                await git.discardWorktree(of: id)
                 try? store.removeSession(id: id)
                 try? emit(.sessionRemoved(id: id))
                 throw error
@@ -511,7 +625,8 @@ public actor HostEngine {
         } catch {
             paths.removeSettings(sessionId: id)
             log("host: starting a session failed: \(error)")
-            return [.error("could not start session")]
+            let worktree = (error as? WorktreeFailure).map { ": " + $0.message } ?? ""
+            return [.error("could not start session" + worktree)]
         }
     }
 
@@ -523,12 +638,14 @@ public actor HostEngine {
                 self.log("host: tmux kill failed (session may already be gone): \(error)")
             }
             try await self.remove(session)
+            await self.git.sessionEnded(session.id)
         }
     }
 
     func remove(_ session: SessionInfo) async throws(StoreFailure) {
         needsTerminal.remove(session.id)
         codexHooksSeen.remove(session.id)
+        forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil
         do {
             try store.removeSession(id: session.id)
@@ -536,6 +653,7 @@ public actor HostEngine {
             await timeline?.remove(sessionId: session.id)
             paths.removeSettings(sessionId: session.id)
             endedSessions.remove(session.id)
+            reviewStarts.remove(session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()
@@ -545,7 +663,7 @@ public actor HostEngine {
     struct StoreFailure: Error {}
 
     /// Runs `body` for a known session; tmux errors become "tmux failed".
-    private func withSession(
+    func withSession(
         _ id: String,
         _ body: (SessionInfo) async throws -> Void
     ) async -> [ServerMessage] {
@@ -567,7 +685,7 @@ public actor HostEngine {
         }
     }
 
-    private func scanProjects() -> [ProjectInfo]? {
+    func scanProjects() -> [ProjectInfo]? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         do {
             return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()
@@ -614,7 +732,9 @@ public actor HostEngine {
 
     /// A snapshot first, then live events. Every subscription starts from a snapshot, so
     /// `cursor` is not needed to catch up: nothing pending is lost and nothing resolved repeats.
-    public func subscribe(from cursor: Int64?) async -> AsyncStream<ServerMessage> {
+    /// `remote` marks a client that reached the host through `mc-relay` (a laptop over ssh),
+    /// as opposed to the Studio's own window.
+    public func subscribe(from cursor: Int64?, remote: Bool = false) async -> AsyncStream<ServerMessage> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
@@ -623,8 +743,10 @@ public actor HostEngine {
             if let usage {
                 continuation.yield(.event(seq: lastSeq, .usage(usage)))
             }
+            for message in lifecycleGreeting() { continuation.yield(message) }
             let id = UUID()
             subscribers[id] = continuation
+            if remote { remoteSubscribers.insert(id) }
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
             }
@@ -659,6 +781,7 @@ public actor HostEngine {
 
     private func unsubscribe(_ id: UUID) {
         subscribers[id] = nil
+        remoteSubscribers.remove(id)
     }
 
     func emit(_ raw: HostEvent) throws {
@@ -669,14 +792,15 @@ public actor HostEngine {
             event = raw
         }
         lastSeq = try store.append(event)
-        deliver(.event(seq: lastSeq, event))
+        broadcast(.event(seq: lastSeq, event))
     }
 
-    /// To every subscribed client; one that has fallen behind is dropped and reconnects.
-    private func deliver(_ message: ServerMessage) {
+    /// Sends `message` to every subscriber; one that has fallen too far behind is dropped.
+    func broadcast(_ message: ServerMessage) {
         for (id, continuation) in subscribers {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil
+            remoteSubscribers.remove(id)
             continuation.finish()
         }
     }

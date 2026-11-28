@@ -103,6 +103,40 @@ enum Migrations {
         ],
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
+        // 9 and 10 come after the supervisor's ledger: databases at version 8 (transcript paths
+        // and the ledger) exist, so the sequence only ever grows past them.
+        //
+        // How each session was launched: its agent conversation, model, effort and the CLI
+        // version it started on (lifecycle), the folder it ran in and the launch arguments
+        // a resume passes again (crash recovery), so a restart or resume repeats them. The
+        // agent itself is `sessions.agent`.
+        [
+            """
+            CREATE TABLE IF NOT EXISTS session_launch (
+                session_id TEXT PRIMARY KEY NOT NULL,
+                conversation_id TEXT,
+                model TEXT,
+                effort TEXT,
+                launched_version TEXT,
+                working_directory TEXT,
+                extra_arguments TEXT NOT NULL DEFAULT '[]'
+            ) STRICT
+            """,
+        ],
+        // Devices that connected through mc-relay: one row per address and key (G5). A
+        // connection without a key fingerprint stores ''.
+        [
+            """
+            CREATE TABLE IF NOT EXISTS clients (
+                address TEXT NOT NULL,
+                key_fingerprint TEXT NOT NULL,
+                first_seen REAL NOT NULL,
+                last_seen REAL NOT NULL,
+                connections INTEGER NOT NULL,
+                PRIMARY KEY (address, key_fingerprint)
+            ) STRICT
+            """,
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

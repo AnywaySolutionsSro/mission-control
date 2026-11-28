@@ -142,9 +142,7 @@ struct InlineApprovalCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!model.canDecide)
-            if !model.canDecide {
-                Chip(text: "offline · decisions paused", tone: .neutral, symbol: "wifi.slash")
-            }
+            OfflineDecisionChip(canDecide: model.canDecide, isQueueing: model.isQueueing)
             Spacer(minLength: 0)
         }
     }

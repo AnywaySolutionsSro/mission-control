@@ -38,7 +38,8 @@ struct KeyMapTests {
         #expect(KeyMap.intent(for: KeyInput(key: "1", modifiers: .command)) == .showArea(.inbox))
         #expect(KeyMap.intent(for: KeyInput(key: "2", modifiers: .command)) == .showArea(.sessions))
         #expect(KeyMap.intent(for: KeyInput(key: "3", modifiers: .command)) == .showArea(.decided))
-        #expect(KeyMap.intent(for: KeyInput(key: "4", modifiers: .command)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "4", modifiers: .command)) == .showArea(.dashboard))
+        #expect(KeyMap.intent(for: KeyInput(key: "5", modifiers: .command)) == nil)
         #expect(KeyMap.intent(for: KeyInput(key: "f", modifiers: .command)) == .focusSearch)
     }
 

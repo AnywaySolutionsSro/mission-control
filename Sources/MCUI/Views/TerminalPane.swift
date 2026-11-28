@@ -1,4 +1,5 @@
 import AppKit
+import MCClient
 import MCProtocol
 import SwiftTerm
 import SwiftUI
@@ -23,6 +24,8 @@ public struct TerminalSystem: Sendable {
 public enum TerminalCommandError: Error, Equatable, Sendable {
     case unsafeSessionName
     case tmuxNotFound
+    /// The app's SSH key is required but missing.
+    case keyUnavailable
 }
 
 /// The process a live view runs: an executable, its argument array and its environment.
@@ -53,10 +56,18 @@ public struct TerminalCommand: Equatable, Sendable {
     ///
     /// The name must be 1…64 characters of `[a-z0-9-]` and pass
     /// `ShellQuote.isSafeRemoteArgument`, since it ends up in a remote shell string.
+    /// With `sshOptions` (a client sharing one ssh master), the attach rides the shared
+    /// connection with the common options; without, it is a plain `ssh -t`.
+    ///
+    /// With the app's key (`access`), ssh gets `SSHIdentity.options` (and that key's own
+    /// shared master); the remote command stays the same and is what `mc-relay` recognises
+    /// on the Studio.
     public static func attach(
         sessionName name: String,
         host: HostAddress?,
-        system: TerminalSystem
+        system: TerminalSystem,
+        sshOptions: SSHOptions? = nil,
+        access: TerminalAccess = .personal
     ) -> Result<TerminalCommand, TerminalCommandError> {
         guard isValidSessionName(name), ShellQuote.isSafeRemoteArgument(name) else {
             return .failure(.unsafeSessionName)
@@ -64,10 +75,17 @@ public struct TerminalCommand: Equatable, Sendable {
         let target = "=" + name
         let environment = environment(from: system.variables)
         if let host {
+            let identity: SSHIdentity?
+            switch access {
+            case .personal: identity = nil
+            case .app(let app): identity = app
+            case .unavailable: return .failure(.keyUnavailable)
+            }
             let remote = "PATH=\(extraPath):$PATH tmux -L \(tmuxServer) attach -t " + ShellQuote.quote(target)
             return .success(TerminalCommand(
                 executable: "/usr/bin/ssh",
-                arguments: ["-t", "--", host.value, remote],
+                arguments: sshOptions?.with(identity: identity).arguments(host: host, remoteCommand: remote, tty: true)
+                    ?? ["-t"] + (identity?.options ?? []) + ["--", host.value, remote],
                 environment: environment
             ))
         }
@@ -150,6 +168,9 @@ extension EnvironmentValues {
     @Entry public var terminalLauncher: TerminalLauncher = .live
     @Entry public var terminalSystem: TerminalSystem = .current
     @Entry public var terminalSurface: TerminalSurface = .live
+    /// The client's shared ssh options for live terminals; nil opens a plain `ssh -t`.
+    @Entry public var sshOptions: SSHOptions? = nil
+    @Entry public var terminalAccess: TerminalAccess = .personal
 }
 
 /// A real terminal attached to the session's tmux window, or an error state.
@@ -157,15 +178,18 @@ struct TerminalPane: View {
     @Environment(\.terminalLauncher) private var launcher
     @Environment(\.terminalSystem) private var system
     @Environment(\.terminalSurface) private var surface
+    @Environment(\.sshOptions) private var sshOptions
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.terminalFont) private var font
+    @Environment(\.terminalAccess) private var access
     /// The raw session name: validated as-is, never a sanitized rewrite of it.
     let sessionName: String
     let host: HostAddress?
 
     var body: some View {
         let theme = TerminalTheme.forScheme(colorScheme)
-        switch TerminalCommand.attach(sessionName: sessionName, host: host, system: system) {
+        switch TerminalCommand.attach(
+            sessionName: sessionName, host: host, system: system, sshOptions: sshOptions, access: access) {
         case .success(let command):
             switch surface {
             case .live:
@@ -188,6 +212,8 @@ struct TerminalPane: View {
             "Its name has characters that are not safe to pass to tmux, so the live view stays closed."
         case .tmuxNotFound:
             "tmux isn’t installed on this Mac. Install it with Homebrew (brew install tmux)."
+        case .keyUnavailable:
+            "The app’s SSH key or the Studio’s pinned host key is missing. Set it up again in Settings › Security."
         }
     }
 }

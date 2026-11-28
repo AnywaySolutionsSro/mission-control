@@ -11,9 +11,9 @@ extension AppModel {
     var decidableCard: DecisionCardModel? {
         guard !isShowingProject, canDecide, !isSettling else { return nil }
         switch selection.area {
-        case .inbox: return selectedCard
+        case .inbox: return attention.showsApprovals ? selectedCard : nil
         case .sessions: return sessionDecisionCard
-        case .decided: return nil
+        case .decided, .dashboard: return nil
         }
     }
 
@@ -28,11 +28,34 @@ extension AppModel {
     }
 
     /// Sends the verdict and removes the card at once. `decisionResolved` reconciles.
-    /// Refused while offline, and at most one verdict is ever sent per decision. Approve is
-    /// refused for a request the user cannot see in full (see `canApprove(id:)`).
+    /// While the link is coming back the verdict is queued instead (`AppModel+Offline`);
+    /// refused after a failed connection, and at most one verdict is ever sent per
+    /// decision. Approve is refused for a request the user cannot see in full (see
+    /// `canApprove(id:)`).
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
+        decide(id: id, verdict: verdict, message: message, authorized: false)
+    }
+
+    static let authenticationRequiredMessage = "Not approved: authentication is required."
+
+    /// `authorized` is true only on the way back from the approval gate. Until the user
+    /// has authenticated nothing is sent and the card stays; a refusal sends nothing.
+    private func decide(id: UUID, verdict: Verdict, message: String?, authorized: Bool) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         guard verdict == .deny || canApprove(id: id) else { return }
+        if verdict == .allow, !authorized, let gate = approvalGate, gate.needsAuthentication(for: record) {
+            guard authorizing.insert(id).inserted else { return }
+            Task {
+                let passed = await gate.authorize(record)
+                authorizing.remove(id)
+                if passed {
+                    decide(id: id, verdict: verdict, message: message, authorized: true)
+                } else {
+                    showToast(.error, Self.authenticationRequiredMessage)
+                }
+            }
+            return
+        }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // A reply in progress belongs to the selected card: deciding another card (from a
         // notification or the menu bar) leaves it, its draft and the selection alone.
@@ -42,6 +65,10 @@ extension AppModel {
             replyDraft = ""
         }
         let text = trimmed.isEmpty ? nil : trimmed
+        guard !isQueueing else {
+            enqueueVerdict(record, verdict: verdict, message: text)
+            return
+        }
         removeOptimistically(record, verdict: verdict, message: text)
         onSend(.decide(id: id, verdict: verdict, message: text))
     }
@@ -133,7 +160,7 @@ extension AppModel {
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
         case .sessions:
             selection.sessionId = Self.step(sessionRows.map(\.id), from: selection.sessionId, by: offset)
-        case .decided:
+        case .decided, .dashboard:
             break
         }
     }
@@ -159,17 +186,27 @@ extension AppModel {
 
     // MARK: Sessions
 
-    public func startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules) {
+    public func startSession(
+        projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules,
+        isolation: SessionIsolation = .sameCheckout
+    ) {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         awaitingStart = (path, clock())
-        onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode))
+        onSend(.startSession(
+            projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
+            isolation: isolation == .worktree ? .worktree : nil))
     }
 
     public func sendText(sessionId: String, text: String) {
-        guard sessions.contains(where: { $0.id == sessionId }),
+        guard let session = sessions.first(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // While the link is coming back, the message waits (`AppModel+Offline`).
+        guard !isQueueing else {
+            enqueueText(session, text: text)
+            return
+        }
         onSend(.sendText(sessionId: sessionId, text: text))
     }
 
@@ -213,6 +250,8 @@ extension AppModel {
 
     /// Performs the intent for a key. Returns false when the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
+        // The Review pane handles its own keys; none may reach the decisions under it.
+        guard review == nil else { return false }
         if isComposingSession {
             return handleNewSessionKey(input)
         }

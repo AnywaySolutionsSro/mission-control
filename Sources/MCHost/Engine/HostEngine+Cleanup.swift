@@ -18,14 +18,15 @@ extension HostEngine {
     /// session was closed) and that is past `sessionStartGrace` gets the same cleanup as
     /// `retire`: its pending decisions expire, then its row and settings file go and
     /// clients hear `sessionRemoved`. A session whose agent reported `SessionEnd` skips the
-    /// grace. A tmux server that is not running has no sessions.
+    /// grace. A tmux server that is not running has no sessions. Interrupted sessions have
+    /// no tmux session by definition and stay until resumed or retired.
     /// Returns the ids of the sessions removed.
     @discardableResult
     func reconcileSessions() async throws -> [String] {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
-        for session in try store.sessions() where !live.contains(session.name) {
+        for session in try store.sessions() where !live.contains(session.name) && session.status != .interrupted {
             // A session that reported its end needs no start grace: its agent has exited.
             guard endedSessions.contains(session.id)
                     || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
@@ -36,9 +37,18 @@ extension HostEngine {
         return removed
     }
 
-    private func end(_ session: SessionInfo) async throws {
+    func end(_ session: SessionInfo) async throws {
+        try expirePending(of: session, reason: Self.expiredReason)
+        try await remove(session)
+        // Its worktree is settled now: removed when nothing in it is unsaved, kept otherwise.
+        await git.sessionEnded(session.id)
+        log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
+    }
+
+    /// Expires the session's pending decisions and lets their hooks go without a verdict.
+    func expirePending(of session: SessionInfo, reason: String) throws {
         for decision in try store.pendingDecisions() where decision.sessionId == session.id {
-            try store.expire(id: decision.id, at: clock(), reason: Self.expiredReason)
+            try store.expire(id: decision.id, at: clock(), reason: reason)
             let reply = HookReply(verdict: nil, message: nil, requestId: UUID(uuidString: decision.requestId))
             for waiter in waiters.removeAll(for: decision.id) {
                 waiter.resume(returning: reply)
@@ -47,8 +57,6 @@ extension HostEngine {
                 try emit(.decisionResolved(expired))
             }
         }
-        try await remove(session)
-        log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
     }
 
     /// Runs until its task is cancelled: every `interval` reconciles sessions with tmux,
@@ -56,6 +64,7 @@ extension HostEngine {
     /// Failures are logged and retried on the next tick.
     public func maintain(every interval: Duration = HostEngine.reconcileInterval) async {
         var lastPrune = clock()
+        var lastSweep = clock()
         while (try? await Task.sleep(for: interval)) != nil {
             do {
                 try await reconcileSessions()
@@ -63,6 +72,11 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             await checkStalledSessions()
+            lifecycleTick()
+            if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
+                await sweepWorktrees()
+                lastSweep = clock()
+            }
             if clock().timeIntervalSince(lastPrune) >= Self.pruneInterval {
                 pruneDecisions()
                 lastPrune = clock()

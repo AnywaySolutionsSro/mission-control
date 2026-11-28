@@ -10,12 +10,17 @@ public final class ControlServer: Sendable {
     static let shrunkDetailBytes = 256 + "…".utf8.count
     /// The detail of every decision when even shortened details do not fit.
     static let droppedDetail = "(detail too large)"
+    /// The answer to a well-formed message this host does not know.
+    static let unsupportedMessage = "unsupported message"
 
     private let server: UnixSocketServer
 
-    public init(engine: HostEngine, path: String) throws {
+    /// `health` serves `watchHealth`; without it the host answers that health is not available.
+    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`.
+    public init(engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil) throws {
+        let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine)
+            await Self.serve(connection, engine: engine, health: health, ports: watcher)
         }
     }
 
@@ -27,33 +32,65 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
-    static func serve(_ connection: LineConnection, engine: HostEngine) async {
+    /// Serves one connection; its timeline, supervisor, health and port watches end with it.
+    static func serve(
+        _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil
+    ) async {
         // The one channel for what this client is sent later than a reply: timeline pushes
         // and supervisor updates. A client that falls behind it, or whose write fails, is
-        // disconnected.
+        // disconnected. Its id names this connection everywhere else too: port watches,
+        // artifact downloads and rate limits.
         let outbox = ClientOutbox()
         let writer = Task {
             var messages = outbox.messages.makeAsyncIterator()
             while let message = await messages.next(), await send(message, on: connection) {}
             await connection.close()
         }
+        let watch = HealthWatch(monitor: health, connection: connection)
         var subscription: Task<Void, Never>?
+        // Only a connection's first line may say who is connecting: `mc-relay` writes it
+        // before any byte from the client, so the client behind it cannot.
+        var isFirstLine = true
+        // True once `mc-relay` announced this connection: its client is on another Mac.
+        var isRemote = false
         while let line = try? await connection.readLine() {
-            guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
+            defer { isFirstLine = false }
+            let decoded: ClientMessage?
+            do {
+                decoded = try LineCodec.decodeKnown(ClientMessage.self, from: line)
+            } catch {
                 await send(.error("invalid message"), on: connection)
                 break
             }
+            guard let message = decoded else {
+                // A newer client's message: say so and keep the link.
+                await send(.error(unsupportedMessage), on: connection)
+                continue
+            }
+            if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
+                await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
+                isRemote = true
+                continue
+            }
+            if await watch.handle(message) { continue }
+            if let ports, await ports.intercept(message, client: outbox.id, connection: connection) {
+                continue
+            }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message, client: outbox) {
-                    await send(reply, on: connection)
+                let replying = Task {
+                    for reply in await engine.handle(message, client: outbox) {
+                        await send(reply, on: connection)
+                    }
                 }
+                // Packing a bundle can take minutes: it must not hold up this connection.
+                if !message.answersInBackground { await replying.value }
                 continue
             }
             guard subscription == nil else {
                 await send(.error("already subscribed"), on: connection)
                 continue
             }
-            let stream = await engine.subscribe(from: cursor)
+            let stream = await engine.subscribe(from: cursor, remote: isRemote)
             subscription = Task {
                 var messages = stream.makeAsyncIterator()
                 while let message = await messages.next(), await send(message, on: connection) {}
@@ -63,9 +100,12 @@ public final class ControlServer: Sendable {
             }
         }
         subscription?.cancel()
+        watch.stop()
         outbox.finish()
         writer.cancel()
         await engine.clientGone(outbox.id)
+        await ports?.drop(client: outbox.id)
+        await engine.clientDisconnected(outbox.id)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
@@ -109,7 +149,7 @@ extension ServerMessage {
             return .event(seq: seq, .decisionCreated(map(record)))
         case .decisionResolved(let record):
             return .event(seq: seq, .decisionResolved(map(record)))
-        case .sessionUpdated, .sessionRemoved, .usage, .unknown:
+        case .sessionUpdated, .sessionRemoved, .usage, .clientConnected, .unknown:
             return self
         }
     }

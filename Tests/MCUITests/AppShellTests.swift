@@ -62,7 +62,7 @@ final class ShellRig {
                 runtimes.append((paths, hook, loginItem != nil))
                 return HostRuntime(
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
-                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath()
+                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
             },
             apiKeys: keys,
@@ -221,6 +221,11 @@ struct AppShellTests {
         // The test runner's Info.plist has no update keys, so updates stay off.
         #expect(live.makeUpdater({ nil }) == nil)
         #expect(live.versionLabel == "AI Mission Control (development build)")
+        // A client shares ssh connections through a private directory in its caches,
+        // checks the link on wake and network changes, and keeps an offline cache.
+        #expect(live.sshControlDirectory()?.path.hasSuffix("/Library/Caches/mc-ssh") == true)
+        #expect(live.reconnectTriggers() != nil)
+        #expect(live.offlineCache?.directory.path.hasSuffix("/Library/Caches/AI Mission Control") == true)
         let root = try? HostRoot()
         let runtime = live.makeRuntime(root!.paths, nil, nil)
         #expect(runtime.paths == root!.paths)

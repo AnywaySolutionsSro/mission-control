@@ -3,11 +3,14 @@
 # root and a private tmux server, a fake "claude" that asks permission through the real
 # mc-hook, and the control socket driven with `nc -U` JSON lines.
 #
-# Cases: a user allow, a rule auto-allow (no decision shown) and a user deny with a message.
+# Cases: the installed mc-relay (bridges the control socket, refuses a shell command), a
+# user allow, a rule auto-allow (no decision shown), a user deny with a message, and
+# mc-relay's forward mode (P2): a session's throwaway HTTP server is reachable through it,
+# a listener outside every session and a privileged port are not.
 # MC_E2E_REAL=1 adds one run of the real `claude` (a harmless `git push --dry-run` in a
 # scratch repository with no remote), asserts a pending decision appears and denies it.
 #
-# Needs build/AI Mission Control.app (scripts/build-app.sh), tmux, jq and nc.
+# Needs build/AI Mission Control.app (scripts/build-app.sh), tmux, jq, nc and python3.
 # Never touches ~/Library/Application Support/MissionControl or your own tmux servers.
 set -euo pipefail
 
@@ -29,6 +32,7 @@ host_pid=""
 nc_pid=""
 session_name=""
 session_id=""
+outside_pid=""
 
 log() { printf 'e2e: %s\n' "$*"; }
 
@@ -77,6 +81,10 @@ stop_host() {
 cleanup() {
     local status=$?
     stop_host
+    if [[ -n "$outside_pid" ]]; then
+        kill "$outside_pid" 2>/dev/null || true
+        wait "$outside_pid" 2>/dev/null || true
+    fi
     tmux -L "$SERVER" kill-server 2>/dev/null || true
     # tmux can leave its socket file behind when the server exits on its own.
     local tmux_socket
@@ -200,6 +208,10 @@ status_line="$(jq -nc '{model: {display_name: "Haiku 5.5"}, context_window: {use
 [[ "$status_line" == "Haiku 5.5 · ctx 12%" ]] || complain "status line printed '$status_line'"
 # The session's PATH is the login shell's (or the fallback), never empty.
 [[ ":${PATH:-}:" == *:/usr/bin:* ]] || complain "PATH '${PATH:-}' lacks /usr/bin"
+if [[ "$prompt" == "e2e serve" ]]; then
+    # A dev server in the session's process tree, on the port e2e chose, until tmux ends.
+    exec python3 -m http.server --bind 127.0.0.1 "$(cat "$PWD/.e2e-port")" > /dev/null 2>&1
+fi
 case "$prompt" in
     "e2e approve") tool="Bash" input='{"command":"git push --dry-run"}' ;;
     "e2e deny") tool="Bash" input='{"command":"git push --force origin main"}' ;;
@@ -284,6 +296,22 @@ expect_idle() {
         || fail "session $1 never went idle after Stop"
 }
 
+# The forced command behind the app's SSH key, run as sshd would run it: it bridges the
+# control socket and nothing else.
+case_relay() {
+    local relay="$work/root/bin/mc-relay" socket="$work/root/control.sock" out status=0
+    [[ -x "$relay" ]] || fail "the host did not install mc-relay at $relay"
+    # The relay ends when its stdin does; head has the snapshot long before that.
+    out="$( { printf '%s\n' '{"hello":{}}'; sleep 2; } \
+        | SSH_CONNECTION="100.64.0.9 50000 100.64.0.1 22" SSH_ORIGINAL_COMMAND="nc -U '$socket'" \
+            "$relay" --socket "$socket" 2>/dev/null | head -n 1 || true)"
+    jq -e '.event._1.snapshot' <<<"$out" > /dev/null || fail "no snapshot through mc-relay: $out"
+    SSH_ORIGINAL_COMMAND='id; cat /etc/passwd' "$relay" --socket "$socket" < /dev/null > "$work/relay.out" 2>&1 || status=$?
+    [[ $status -eq 77 ]] || fail "mc-relay answered a shell command with status $status, not 77"
+    grep -q 'this key only opens AI Mission Control' "$work/relay.out" || fail "mc-relay did not say why it refused"
+    log "mc-relay bridges the control socket and refuses a shell command"
+}
+
 case_user_allows() {
     local project="$work/projects/approve" session decision
     start_session "$project" "e2e approve"
@@ -318,6 +346,59 @@ case_user_denies() {
     expect_hook_output "$project" '.hookSpecificOutput.decision == {behavior: "deny", message: "not in e2e"}'
     expect_idle "$session"
     log "PASS user deny"
+}
+
+# A free loopback port above 1023.
+free_port() {
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+}
+
+# Waits until something answers HTTP on 127.0.0.1:$1.
+await_http() {
+    for _ in $(seq $((WAIT_SECONDS * 10))); do
+        curl -fsS --max-time 1 "http://127.0.0.1:$1/" > /dev/null 2>&1 && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+# mc-relay's forward mode, as sshd runs it for `ssh … -- studio forward <port>`.
+relay_forward() {
+    local port=$1
+    printf 'GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n' \
+        | SSH_CONNECTION="100.64.0.9 50000 100.64.0.1 22" SSH_ORIGINAL_COMMAND="forward $port" \
+            "$work/root/bin/mc-relay" --socket "$work/root/control.sock"
+}
+
+case_forward() {
+    local project="$work/projects/serve" port outside out status
+    port="$(free_port)"
+    printf '%s\n' "$port" > "$project/.e2e-port"
+    printf 'served through mc-relay\n' > "$project/index.html"
+    start_session "$project" "e2e serve"
+    await_http "$port" || fail "the session's HTTP server never answered on $port"
+    # The host scans the session (ps, lsof), finds the listener and lets the relay connect.
+    out="$(relay_forward "$port" 2>"$work/forward.err")" || fail "forward of $port failed: $(cat "$work/forward.err")"
+    grep -q '^HTTP/1.0 200' <<< "$out" || fail "no HTTP answer through mc-relay: $out"
+    grep -q 'served through mc-relay' <<< "$out" || fail "the page did not come through mc-relay: $out"
+    # A listener that belongs to no session is refused, as is a privileged port.
+    outside="$(free_port)"
+    python3 -m http.server --bind 127.0.0.1 --directory "$work/projects/rule" "$outside" > /dev/null 2>&1 &
+    outside_pid=$!
+    await_http "$outside" || fail "the outside HTTP server never answered on $outside"
+    status=0
+    relay_forward "$outside" > "$work/forward.out" 2>&1 || status=$?
+    [[ $status -eq 77 ]] || fail "mc-relay forwarded port $outside of no session (status $status)"
+    grep -q "port $outside is not a dev server of a live session" "$work/forward.out" || fail "no refusal reason: $(cat "$work/forward.out")"
+    [[ "$(wc -l < "$work/forward.out")" -eq 1 ]] || fail "the refused port answered: $(cat "$work/forward.out")"
+    status=0
+    relay_forward 22 > /dev/null 2>&1 || status=$?
+    [[ $status -eq 77 ]] || fail "mc-relay accepted a forward of port 22 (status $status)"
+    kill "$outside_pid" 2>/dev/null || true
+    wait "$outside_pid" 2>/dev/null || true
+    outside_pid=""
+    send "$(jq -nc --arg id "$session_id" '{retire: {sessionId: $id}}')"
+    log "PASS mc-relay forwards a session's port and refuses the rest"
 }
 
 # Real claude: answers the folder trust dialog if it shows, then waits for the hook.
@@ -369,6 +450,8 @@ main() {
     require jq
     require nc
     require git
+    require python3
+    require curl
     [[ -x "$APP_BIN" ]] || fail "$APP_BIN not found; run scripts/build-app.sh first"
     warn_if_stale
     if [[ "${MC_E2E_REAL:-0}" == "1" ]]; then
@@ -386,17 +469,19 @@ main() {
 
     mkdir -m 700 "$work/root" "$work/bin"
     mkdir -p "$work/projects"
-    for project in approve rule deny; do
+    for project in approve rule deny serve; do
         make_project "$work/projects/$project"
     done
     write_fake_claude
     write_config "$work/bin/fake-claude" "$work/projects"
 
     start_host
+    case_relay
     connect
     case_user_allows
     case_rule_allows
     case_user_denies
+    case_forward
 
     if [[ "${MC_E2E_REAL:-0}" == "1" ]]; then
         case_real_claude

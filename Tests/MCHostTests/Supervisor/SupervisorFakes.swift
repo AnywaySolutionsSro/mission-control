@@ -136,11 +136,11 @@ enum Responses {
 }
 
 /// A process runner answering git calls with canned output and recording them.
-final class FakeGit: ProcessRunning, Sendable {
+final class SupervisorFakeGit: ProcessRunning, Sendable {
     private let calls = Mutex<[[String]]>([])
     private let respond: @Sendable ([String]) -> ProcessResult
 
-    init(respond: @escaping @Sendable ([String]) -> ProcessResult = FakeGit.standard) {
+    init(respond: @escaping @Sendable ([String]) -> ProcessResult = SupervisorFakeGit.standard) {
         self.respond = respond
     }
 
@@ -233,7 +233,7 @@ struct ServiceHarness {
     let store: Store
     let http: FakeHTTP
     let keys: FakeKeys
-    let git: FakeGit
+    let git: SupervisorFakeGit
     let project: TempProject
     let clock: TestDate
     let logs = SupervisorLogs()
@@ -241,7 +241,7 @@ struct ServiceHarness {
     init(
         http: FakeHTTP = FakeHTTP(), keys: FakeKeys = FakeKeys(),
         budget: SupervisorBudgetConfig = SupervisorBudgetConfig(billingDay: 1),
-        git: FakeGit = FakeGit(), store: Store? = nil, projects: [ProjectInfo]? = nil,
+        git: SupervisorFakeGit = SupervisorFakeGit(), store: Store? = nil, projects: [ProjectInfo]? = nil,
         timeline: @escaping @Sendable (String) async -> [String] = { _ in [] }
     ) throws {
         project = try TempProject()
@@ -268,7 +268,7 @@ struct ServiceHarness {
 func withService(
     http: FakeHTTP = FakeHTTP(), keys: FakeKeys = FakeKeys(),
     budget: SupervisorBudgetConfig = SupervisorBudgetConfig(billingDay: 1),
-    git: FakeGit = FakeGit(),
+    git: SupervisorFakeGit = SupervisorFakeGit(),
     timeline: @escaping @Sendable (String) async -> [String] = { _ in [] },
     _ body: (ServiceHarness) async throws -> Void
 ) async throws {

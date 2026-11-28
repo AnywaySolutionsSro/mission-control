@@ -1,0 +1,91 @@
+import Foundation
+import MCProtocol
+
+/// What the laptop keeps of the Studio's state for reading while offline: sessions, the
+/// decisions waiting then, the latest resolved ones, and the conversations of the most
+/// recently viewed sessions.
+public struct CachedState: Codable, Sendable, Equatable {
+    /// Bumped when the shape changes; an older file is then discarded, never misread.
+    public static let formatVersion = 1
+
+    public let formatVersion: Int
+    public let savedAt: Date
+    /// The Studio this came from (`user@host`); another Studio's cache is never shown.
+    public let host: String
+    public let sessions: [SessionInfo]
+    public let pending: [DecisionRecord]
+    public let resolved: [DecisionRecord]
+    /// Most recently viewed first.
+    public let timelines: [CachedTimeline]
+
+    public init(
+        savedAt: Date,
+        host: String,
+        sessions: [SessionInfo],
+        pending: [DecisionRecord],
+        resolved: [DecisionRecord],
+        timelines: [CachedTimeline]
+    ) {
+        formatVersion = Self.formatVersion
+        self.savedAt = savedAt
+        self.host = host
+        self.sessions = sessions
+        self.pending = pending
+        self.resolved = resolved
+        self.timelines = timelines
+    }
+
+    /// The same state with fewer timelines or resolved decisions (see `OfflineCache.encode`).
+    func with(resolved: [DecisionRecord]? = nil, timelines: [CachedTimeline]) -> CachedState {
+        CachedState(
+            savedAt: savedAt, host: host, sessions: sessions, pending: pending,
+            resolved: resolved ?? self.resolved, timelines: timelines
+        )
+    }
+}
+
+public struct CachedTimeline: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let items: [TimelineItem]
+    public let viewedAt: Date
+
+    public init(sessionId: String, items: [TimelineItem], viewedAt: Date) {
+        self.sessionId = sessionId
+        self.items = items
+        self.viewedAt = viewedAt
+    }
+}
+
+/// Keeps the conversations the host streams (`ServerMessage.timeline`) for the last
+/// `capacity` sessions viewed, each cut to its newest `maxItems`, ready for the cache.
+public struct TimelineRecorder: Sendable, Equatable {
+    public static let capacity = 10
+    public static let maxItems = 500
+
+    /// Most recently viewed first.
+    public private(set) var timelines: [CachedTimeline] = []
+
+    public init(timelines: [CachedTimeline] = []) {
+        self.timelines = Array(timelines.prefix(Self.capacity))
+    }
+
+    /// The recorder after `message`; anything but a timeline leaves it as it was.
+    public func applying(_ message: ServerMessage, at date: Date) -> TimelineRecorder {
+        guard case .timeline(let sessionId, let items, let reset) = message else { return self }
+        let previous = reset ? [] : (timelines.first { $0.sessionId == sessionId }?.items ?? [])
+        let merged = Self.merge(previous, items)
+        let updated = CachedTimeline(sessionId: sessionId, items: Array(merged.suffix(Self.maxItems)), viewedAt: date)
+        return TimelineRecorder(timelines: [updated] + timelines.filter { $0.sessionId != sessionId })
+    }
+
+    /// `items` appended to `existing`, an item with a known id replacing the earlier one in place.
+    static func merge(_ existing: [TimelineItem], _ items: [TimelineItem]) -> [TimelineItem] {
+        items.reduce(into: existing) { result, item in
+            if let index = result.firstIndex(where: { $0.id == item.id }) {
+                result[index] = item
+            } else {
+                result.append(item)
+            }
+        }
+    }
+}

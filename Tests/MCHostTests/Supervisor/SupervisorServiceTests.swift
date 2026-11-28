@@ -72,7 +72,7 @@ extension ServiceHarness {
             #expect(messages.first?.projectStateValue?.busy == true)
             let summary = try #require(messages.compactMap(\.summaryValue).first)
             #expect(summary.body == "# Summary\nAll [2Jgood.")
-            #expect(summary.headSha == FakeGit.sha)
+            #expect(summary.headSha == SupervisorFakeGit.sha)
             #expect(messages.compactMap(\.budgetValue).last?.spentUSD ?? 0 > 0)
             let request = try #require(h.http.requests.first).text
             #expect(request.contains("abc1234 2026-11-27 feat: first"))
@@ -575,7 +575,7 @@ extension ServiceHarness {
             "INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status) VALUES ('r', '/p', 'summary', 'onDemand', 'm', 0, 'running')")
         let defaults = SupervisorService(
             store: broken, keys: FakeKeys(testKey, uses: 1), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [project.info] }, runner: FakeGit())
+            projects: { [project.info] }, runner: SupervisorFakeGit())
         let recorder = OutboxRecorder()
         defer { recorder.stop() }
         #expect(await defaults.handle(.refreshProjectSummary(projectPath: project.root.path), client: recorder.outbox) == [])

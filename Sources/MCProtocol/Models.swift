@@ -2,6 +2,9 @@ import Foundation
 
 public enum SessionStatus: String, Codable, Sendable {
     case working, waitingOnMe, idle, done, errored
+    /// The Studio or the host restarted while the session ran: its agent is gone, but its
+    /// conversation can be resumed (`ClientMessage.resumeSession`).
+    case interrupted
     /// A status from a newer host; shown neutrally.
     case unknown
 
@@ -149,6 +152,8 @@ public enum DecisionStatus: String, Codable, Sendable {
 public enum DecidedBy: Codable, Sendable, Hashable {
     case rule(String)
     case user
+    /// The user, through a signed one-tap action on a phone push (protocol version 2).
+    case phone
 }
 
 public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {

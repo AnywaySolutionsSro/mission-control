@@ -14,6 +14,8 @@ public enum TmuxKey: String, Sendable, Equatable {
     case down = "Down"
     case enter = "Enter"
     case escape = "Escape"
+    case left = "Left"
+    case right = "Right"
 }
 
 /// Drives one dedicated tmux server. Every call is an argument array.
@@ -136,15 +138,25 @@ public struct TmuxController: Sendable {
         return try Self.decode(result.stdout).split(separator: "\n").map(String.init)
     }
 
-    public func capture(name: String, lines: Int) async throws -> String {
+    /// The last `lines` of the pane. `joined` undoes the terminal's line wrapping (`-J`).
+    public func capture(name: String, lines: Int, joined: Bool = false) async throws -> String {
         try Self.validate(name: name)
         let clamped = min(max(lines, 1), Self.maxCaptureLines)
-        let result = try await execute(["capture-pane", "-t", Self.paneTarget(name), "-p", "-S", "-\(clamped)"])
+        let result = try await execute(
+            ["capture-pane", "-t", Self.paneTarget(name), "-p"] + (joined ? ["-J"] : []) + ["-S", "-\(clamped)"])
         return try Self.decode(result.stdout)
     }
 
+    /// The PID of each pane's process in the session (ports: the roots of its process tree).
+    /// Lines that are not a positive number are skipped.
+    public func panePIDs(name: String) async throws -> [Int32] {
+        try Self.validate(name: name)
+        let result = try await execute(["list-panes", "-s", "-t", Self.sessionTarget(name), "-F", "#{pane_pid}"])
+        return try Self.decode(result.stdout).split(separator: "\n").compactMap { Int32($0) }.filter { $0 > 0 }
+    }
+
     @discardableResult
-    private func execute(_ args: [String], stdin: Data? = nil) async throws -> ProcessResult {
+    func execute(_ args: [String], stdin: Data? = nil) async throws -> ProcessResult {
         let result = try await runner.run(tmux, ["-L", server] + args, stdin: stdin)
         guard result.status == 0 else {
             throw TmuxError.commandFailed(status: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))
@@ -159,7 +171,7 @@ public struct TmuxController: Sendable {
     private static func sessionTarget(_ name: String) -> String { "=" + name }
 
     /// Pane commands need the exact session plus a trailing colon (`=name:`).
-    private static func paneTarget(_ name: String) -> String { "=" + name + ":" }
+    static func paneTarget(_ name: String) -> String { "=" + name + ":" }
 
     private static func decode(_ data: Data) throws -> String {
         guard let text = String(data: data, encoding: .utf8) else { throw TmuxError.undecodableOutput }
@@ -167,14 +179,14 @@ public struct TmuxController: Sendable {
     }
 
     /// Session names stay in `[A-Za-z0-9_-]`, not starting with `-`: `.` and `:` are tmux target separators.
-    private static func validate(name: String) throws {
+    static func validate(name: String) throws {
         guard !name.isEmpty, !name.hasPrefix("-"), name.utf8.allSatisfy({ isWordByte($0) || $0 == dash }) else {
             throw TmuxError.invalidSessionName(name)
         }
     }
 
     /// `[A-Za-z_][A-Za-z0-9_]*`
-    private static func isValidEnvironmentKey(_ key: String) -> Bool {
+    static func isValidEnvironmentKey(_ key: String) -> Bool {
         guard let first = key.utf8.first, !(zero...nine).contains(first) else { return false }
         return key.utf8.allSatisfy(isWordByte)
     }

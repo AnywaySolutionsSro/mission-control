@@ -47,9 +47,10 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
             Spacer(minLength: Metrics.md)
+            SidebarUsageMeter(model: model, isExpanded: expanded)
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
-            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded)
+            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded, latency: model.latency)
         }
         .padding(Metrics.md)
         .frame(width: Metrics.sidebarWidth, alignment: .leading)
@@ -104,9 +105,10 @@ struct Sidebar: View {
 
     private func count(for area: AppArea) -> Int {
         switch area {
-        case .inbox: model.waitingCount
+        case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
         case .decided: model.decided.count
+        case .dashboard: 0
         }
     }
 }
@@ -312,7 +314,7 @@ struct SidebarSessionRow: View {
     /// green is done, idle stays quiet.
     static func dotColor(for status: SessionStatus) -> Color {
         switch status {
-        case .waitingOnMe: Palette.signal
+        case .waitingOnMe, .interrupted: Palette.signal
         case .errored: Palette.danger
         case .working: Palette.accent
         case .done: Palette.success
@@ -366,12 +368,13 @@ struct SidebarConnection: View {
     let state: ConnectionState
     let hostLabel: String
     let isExpanded: Bool
+    var latency: Duration?
 
     var body: some View {
         let description = ConnectionDescription.describe(state)
         let tile = RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
         ZStack(alignment: .bottomLeading) {
-            ConnectionView(state: state, hostLabel: hostLabel)
+            ConnectionView(state: state, hostLabel: hostLabel, latency: latency)
                 .overlay(SidebarHoverWash(cornerRadius: Metrics.tileRadius))
                 .opacity(isExpanded ? 1 : 0)
             Circle()

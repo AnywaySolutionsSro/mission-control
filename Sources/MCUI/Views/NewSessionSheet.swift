@@ -39,6 +39,7 @@ struct NewSessionSheet: View {
                 NewSessionStepSection(model: model, step: .prompt, summary: nil) {
                     promptField
                 }
+                NewSessionOptions(git: model.git)
                 buttons
             }
             .padding(Metrics.xl + 4)

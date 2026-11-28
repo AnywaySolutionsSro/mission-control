@@ -24,8 +24,10 @@ public struct DialogTiming: Sendable, Equatable {
 /// screen nobody recognises is flagged `needsTerminal` so the UI can offer the raw pane.
 extension HostEngine {
     /// Looks at a session that just started, `launchPolls` times. An unrecognised screen
-    /// is normal while Claude starts up, so it flags nothing here.
+    /// is normal while Claude starts up, so it flags nothing here. Never a Codex session:
+    /// its dialogs write the user's own configuration, so they are the user's to answer.
     func watchLaunch(of session: SessionInfo) {
+        guard session.agent != .codex else { return }
         let timing = dialogTiming
         let dialogs = dialogs
         Task {
@@ -86,6 +88,7 @@ extension HostEngine {
             guard let session = try session(sessionId) else { return }
             if flag { needsTerminal.insert(sessionId) } else { needsTerminal.remove(sessionId) }
             try emit(.sessionUpdated(session))
+            if flag { notify(.needsTerminal, session: session) }
         } catch {
             needsTerminal = previous
             log("host: announcing that session \(sessionId) needs its terminal failed: \(error)")

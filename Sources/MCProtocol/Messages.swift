@@ -46,7 +46,8 @@ public struct HookReply: Codable, Sendable {
 /// The version of this wire protocol. A peer whose version is higher may send what this
 /// one cannot read: the client then asks the user to update instead of reconnecting.
 public enum ProtocolVersion {
-    public static let current = 1
+    /// 2: `DecidedBy.phone`.
+    public static let current = 2
 }
 
 public enum HostEvent: Codable, Sendable, Hashable {
@@ -62,6 +63,9 @@ public enum HostEvent: Codable, Sendable, Hashable {
     case decisionResolved(DecisionRecord)
     /// The Claude subscription's 5-hour and 7-day limits changed (or a client just subscribed).
     case usage(SubscriptionUsage)
+    /// A device the host had never seen connected through `mc-relay` (G5). An older client
+    /// reads it as `.unknown`.
+    case clientConnected(ClientDevice)
     /// An event from a newer host. Decoded so the stream goes on; skipped, never sent.
     case unknown
 }
@@ -72,12 +76,18 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case decide(id: UUID, verdict: Verdict, message: String?)
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
     /// `.rules`); a host that predates it ignores it. `agent` is `nil` from a client that
-    /// predates it (the host starts Claude Code); a host refuses `.unknown`.
+    /// predates it (the host starts Claude Code); a host refuses `.unknown`. `model` and
+    /// `effort` are `nil` for the host's defaults (Settings); the host refuses values outside
+    /// the agent's list. `isolation` nil means `.sameCheckout`.
     case startSession(
-        projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil)
+        projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil,
+        model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)
+    /// Resumes an interrupted session's conversation with its original launch settings.
+    /// Nothing is re-sent to the agent; a host that predates it answers with an error.
+    case resumeSession(sessionId: String)
     case listProjects
     /// Starts streaming a session's conversation to this client: everything after the
     /// item `after` (all of it when nil), then each new or updated item as it happens.
@@ -92,6 +102,66 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
+    case listAgents
+    /// The host answers with `conversations` for this (scanned) project.
+    case listConversations(projectPath: String)
+    /// Changes an idle session's model and/or effort for this session only.
+    case setSessionModel(sessionId: String, model: String?, effort: String?)
+    /// Restarts an idle session, keeping its conversation.
+    case restartSession(sessionId: String)
+    /// Starts a session that continues a saved conversation of this project.
+    case resumeConversation(
+        projectPath: String, agent: AgentKind, conversationId: String,
+        permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil)
+    /// Signs the host's agent in again; the host answers with `loginPrompt`.
+    case beginLogin(agent: AgentKind)
+    /// The code the sign-in page showed (Claude), typed into the host's sign-in.
+    case submitLoginCode(agent: AgentKind, code: String)
+    case cancelLogin(agent: AgentKind)
+    /// Updates the agent's CLI and restarts its idle sessions on the new version.
+    case updateAgent(agent: AgentKind)
+    /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
+    /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
+    case ping(nonce: Int64)
+    /// Written by `mc-relay` before any byte from the client: who is on the other end of
+    /// this connection. The host honours it only as a connection's first line, so a client
+    /// behind the relay can never claim another identity.
+    case relayHello(address: String, keyFingerprint: String?)
+    /// Git panel: the host answers with `gitInfo`.
+    case gitStatus(target: GitTarget)
+    /// Step one of a writing git action: the host answers with `gitActionPreview`.
+    case previewGitAction(target: GitTarget, action: GitAction)
+    /// Step two: runs exactly what the preview showed, once, before the token expires.
+    case confirmGitAction(token: UUID)
+    /// Review (`Review.swift`): the session's changed files against `base` (`changes`).
+    case listChanges(sessionId: String, base: ReviewBase)
+    /// One changed file's hunks (`fileDiff`).
+    case fileDiff(sessionId: String, path: String, base: ReviewBase)
+    /// A text file under the session's directory, from line `startLine` (1-based) (`fileChunk`).
+    case readFile(sessionId: String, path: String, startLine: Int)
+    /// Dashboard: the host sends `health` now and every 10 s until `unwatchHealth` or the
+    /// connection closes.
+    case watchHealth
+    case unwatchHealth
+    /// Ports: reports the session's listening ports to this client (`ports`) now and
+    /// whenever they change, until `unwatchPorts` or the connection ends.
+    case watchPorts(sessionId: String)
+    case unwatchPorts(sessionId: String)
+    // Artifacts (see Artifacts.swift).
+    case listArtifacts(sessionId: String)
+    case pinArtifact(sessionId: String, relativePath: String)
+    case unpinArtifact(sessionId: String, relativePath: String)
+    /// `length` is at most `ArtifactLimits.maxChunkBytes`.
+    case readArtifactChunk(sessionId: String, artifactId: String, offset: Int64, length: Int)
+    /// Packs a bundle or directory artifact; answered with `artifactPrepared`.
+    case prepareArtifactDownload(sessionId: String, artifactId: String)
+    case readDownloadChunk(downloadId: UUID, offset: Int64, length: Int)
+    case releaseArtifactDownload(downloadId: UUID)
+    /// Sent by `mc-relay` in forward mode before it connects to a Studio port: may this
+    /// connection reach `port`? The host answers `forwardAuthorized`. An allowed forward
+    /// holds one of the host's `PortWatcher.maxForwards` leases until this connection ends.
+    case authorizeForward(port: Int)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -110,6 +180,39 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// Which agents are installed and usable (on subscribe, on `listAgents` and on change).
+    case agentInventory([AgentStatus])
+    /// Resumable conversations of a project, newest first.
+    case conversations(projectPath: String, items: [ConversationSummary])
+    case sessionLifecycle(SessionLifecycleState)
+    /// Open `url` in a browser; enter `userCode` there (Codex) or paste the code the page
+    /// shows back with `submitLoginCode` (Claude, `userCode` nil).
+    case loginPrompt(agent: AgentKind, url: String, userCode: String?, expiresAt: Date?)
+    case loginCompleted(agent: AgentKind)
+    case loginFailed(agent: AgentKind, reason: String)
+    case agentUpdate(agent: AgentKind, phase: AgentUpdatePhase, message: String?)
+    /// The answer to `ClientMessage.ping`.
+    case pong(nonce: Int64)
+    case gitInfo(GitInfo)
+    case gitActionPreview(GitActionPreview)
+    case gitActionResult(GitActionResult)
+    /// Review answers (`Review.swift`), to the requesting client only.
+    case changes(ChangeList)
+    case fileDiff(FileDiff)
+    case fileChunk(FileChunk)
+    /// A sample of the Studio's health, for a client that watches it.
+    case health(StudioHealth)
+    /// Ports: every port a watched session listens on (empty once it has none or ended).
+    case ports(sessionId: String, ports: [SessionPort])
+    // Artifacts (see Artifacts.swift).
+    case artifacts(sessionId: String, items: [ArtifactInfo])
+    /// `id` is the artifact id, or the download id's `uuidString` for a prepared download.
+    case artifactChunk(id: String, offset: Int64, data: Data, eof: Bool)
+    case artifactPrepared(PreparedDownload)
+    case artifactError(id: String, code: ArtifactErrorCode, message: String)
+    /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
+    /// `address.forwardTarget`), or nil when the port may not be reached.
+    case forwardAuthorized(port: Int, address: ListenAddress?)
 }
 
 // MARK: - HostEvent coding
@@ -118,11 +221,11 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 /// newer host's extra snapshot fields default and its unknown events decode as `.unknown`.
 extension HostEvent {
     private enum Case: String, CodingKey {
-        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved, usage
+        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved, usage, clientConnected
     }
 
     private enum Fields: String, CodingKey {
-        case sessions, pending, resolved, protocolVersion, id
+        case sessions, pending, resolved, protocolVersion, features, id
         case value = "_0"
     }
 
@@ -150,6 +253,7 @@ extension HostEvent {
         case .decisionCreated: self = .decisionCreated(try fields.decode(DecisionRecord.self, forKey: .value))
         case .decisionResolved: self = .decisionResolved(try fields.decode(DecisionRecord.self, forKey: .value))
         case .usage: self = .usage(try fields.decode(SubscriptionUsage.self, forKey: .value))
+        case .clientConnected: self = .clientConnected(try fields.decode(ClientDevice.self, forKey: .value))
         }
     }
 
@@ -162,6 +266,7 @@ extension HostEvent {
             try fields.encode(pending, forKey: .pending)
             try fields.encode(resolved, forKey: .resolved)
             try fields.encode(version, forKey: .protocolVersion)
+            try fields.encode(HostFeature.current.map(\.rawValue).sorted(), forKey: .features)
         case .sessionUpdated(let session):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionUpdated)
             try fields.encode(session, forKey: .value)
@@ -177,6 +282,9 @@ extension HostEvent {
         case .usage(let usage):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .usage)
             try fields.encode(usage, forKey: .value)
+        case .clientConnected(let device):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .clientConnected)
+            try fields.encode(device, forKey: .value)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "unknown events are never sent"))

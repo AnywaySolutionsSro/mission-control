@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct ProjectContextTests {
     @Test func gathersWithDefangedGit() async throws {
-        let git = FakeGit()
+        let git = SupervisorFakeGit()
         let sessions = (0..<25).map { index in
             SessionInfo(
                 id: "s\(index)", name: "demo-\(index)", projectPath: "/p", status: .working,
@@ -15,7 +15,7 @@ import Testing
             repo: URL(fileURLWithPath: "/p"), sessions: sessions,
             timeline: (0..<30).map { "excerpt \($0)" + String(repeating: "x", count: 600) })
         #expect(context.branch == "main")
-        #expect(context.headSha == FakeGit.sha)
+        #expect(context.headSha == SupervisorFakeGit.sha)
         #expect(context.commits == ["abc1234 2026-11-27 feat: first", "def5678 2026-11-26 fix: second"])
         #expect(context.sessions.count == 20)
         #expect(context.sessions.first == "Fix the bug [working, claude]")
@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func gitFailuresLeaveFieldsEmpty() async {
-        let failing = FakeGit { _ in ProcessResult(status: 128, stdout: Data("fatal".utf8), stderr: Data()) }
+        let failing = SupervisorFakeGit { _ in ProcessResult(status: 128, stdout: Data("fatal".utf8), stderr: Data()) }
         let context = await ProjectContextGatherer(runner: failing).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
         #expect(context == ProjectContext())
     }
@@ -176,10 +176,10 @@ import Testing
         #expect(throws: StoreError.self) { try ledger.thread(projectPath: "/p") }
     }
 
-    @Test func migrationIsTheLastOne() throws {
+    @Test func migrationIsTheEighth() throws {
         let store = try Store(path: ":memory:")
         let version = try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) }[0]
         #expect(version == Int64(Migrations.all.count))
-        #expect(Migrations.all.last == SupervisorStore.migration)
+        #expect(Migrations.all[7] == SupervisorStore.migration)
     }
 }

@@ -21,7 +21,7 @@ struct MissionControlApp: App {
         Window("AI Mission Control", id: AppShell.windowID) { ShellView(shell: shell) }
             .commands { AppCommands(shell: shell) }
         MenuBarExtra {
-            MenuBarView(model: shell.model, onOpen: shell.openWindow)
+            MenuBarView(model: shell.model, lock: shell.lock, onOpen: shell.openWindow)
         } label: {
             MenuBarLabel(shell: shell)
         }

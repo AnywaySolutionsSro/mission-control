@@ -6,6 +6,7 @@ import MCProtocol
 public struct SessionDefaults: @unchecked Sendable {
     static let permissionModeKey = "MissionControl.sessionPermissionMode"
     static let lastProjectKey = "MissionControl.sessionLastProject"
+    static let isolationKey = "MissionControl.sessionIsolation"
 
     // UserDefaults is documented thread-safe.
     private let defaults: UserDefaults
@@ -29,5 +30,14 @@ public struct SessionDefaults: @unchecked Sendable {
 
     public func save(lastProjectPath: String) {
         defaults.set(lastProjectPath, forKey: Self.lastProjectKey)
+    }
+
+    /// Whether new sessions get their own worktree; unset or unknown reads as `.sameCheckout`.
+    public var isolation: SessionIsolation {
+        defaults.string(forKey: Self.isolationKey).flatMap(SessionIsolation.init(rawValue:)) ?? .sameCheckout
+    }
+
+    public func save(isolation: SessionIsolation) {
+        defaults.set(isolation.rawValue, forKey: Self.isolationKey)
     }
 }

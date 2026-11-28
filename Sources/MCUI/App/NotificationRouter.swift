@@ -30,12 +30,16 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     static let title = "AI Mission Control"
     static let thread = "decisions"
 
-    private let center: (any UserNotificationCentering)?
-    private let model: AppModel
+    let center: (any UserNotificationCentering)?
+    let model: AppModel
     private let isAppActive: @MainActor () -> Bool
-    private let onOpen: @MainActor () -> Void
+    let onOpen: @MainActor () -> Void
     private let isEnabled: @MainActor () -> Bool
-    private let log: @MainActor (String) -> Void
+    /// Whether the user wants notifications of this kind (Settings → Notifications).
+    let kindEnabled: @MainActor (AttentionKind) -> Bool
+    /// At most one notification per session and kind every two minutes (not approvals).
+    var coalescer = AttentionCoalescer()
+    let log: @MainActor (String) -> Void
 
     /// `center` is nil where notifications are unavailable (an unbundled executable).
     public init(
@@ -44,9 +48,11 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         isAppActive: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor () -> Void,
         isEnabled: @escaping @MainActor () -> Bool = { true },
+        kindEnabled: @escaping @MainActor (AttentionKind) -> Bool = { _ in true },
         log: @escaping @MainActor (String) -> Void = AppLog.notice
     ) {
         self.isEnabled = isEnabled
+        self.kindEnabled = kindEnabled
         self.center = center
         self.model = model
         self.isAppActive = isAppActive
@@ -68,6 +74,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
             actions: [UNNotificationAction(identifier: openAction, title: "Open", options: [.foreground])],
             intentIdentifiers: []
         ),
+        attentionCategoryDefinition,
     ]
 
     /// Becomes the center's delegate, registers the categories and asks for permission.
@@ -75,6 +82,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         guard let center else { return }
         center.delegate = self
         center.setNotificationCategories(Self.categories)
+        observeAttention()
         do {
             _ = try await center.requestAuthorization(options: [.alert, .sound])
         } catch {
@@ -92,7 +100,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     public func handle(_ message: ServerMessage) async {
         guard let center, case .event(_, let event) = message else { return }
         switch event {
-        case .decisionCreated(let record) where shouldPost:
+        case .decisionCreated(let record) where shouldPost && kindEnabled(.approval):
             do {
                 try await center.add(Self.request(for: record))
             } catch {
@@ -100,6 +108,14 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
             }
         case .decisionResolved(let record):
             center.removeDeliveredNotifications(withIdentifiers: [record.id.uuidString])
+        case .clientConnected(let device) where isEnabled():
+            // Posted whatever area is selected. (Frontmost with the inbox shown, the banner is
+            // held back like any other and the in-app toast says the same.)
+            do {
+                try await center.add(Self.request(for: device))
+            } catch {
+                log("notifications: posting failed")
+            }
         default:
             break
         }
@@ -115,6 +131,17 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         content.categoryIdentifier = command == nil ? reviewCategory : decisionCategory
         content.sound = .default
         return UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil)
+    }
+
+    static let devicesThread = "devices"
+
+    static func request(for device: ClientDevice) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = AppModel.newDeviceMessage(device)
+        content.threadIdentifier = devicesThread
+        content.sound = .default
+        return UNNotificationRequest(identifier: "device-" + device.id, content: content, trigger: nil)
     }
 
     /// The command to show in full on the body's second line when Approve may be offered;
@@ -136,6 +163,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// while connected). When that is not possible, or for Open and a click on the
     /// notification, the window opens on the card instead.
     public func respond(action: String, identifier: String) {
+        if let attentionId = Self.attentionId(identifier) {
+            openAttention(attentionId, action: action)
+            return
+        }
         guard action != UNNotificationDismissActionIdentifier, let id = UUID(uuidString: identifier) else { return }
         let record = model.canDecide ? model.pending.first(where: { $0.id == id }) : nil
         if let record, action == Self.approveAction, Self.approvableCommand(record) != nil {

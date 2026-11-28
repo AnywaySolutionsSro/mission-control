@@ -44,6 +44,15 @@ struct NewSessionWindowTests {
         try await Task.sleep(for: .milliseconds(50))
     }
 
+    /// Waits up to 5 s for `window`'s first responder to be `view`: in a full parallel run the
+    /// main actor is busy, and SwiftUI can apply focus later than the fixed pause.
+    func firstResponder(of window: NSWindow, becomes view: NSView) async -> Bool {
+        for _ in 0..<500 where window.firstResponder !== view {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return window.firstResponder === view
+    }
+
     static let down = String(KeyEquivalent.downArrow.character)
     static let enter = String(KeyEquivalent.return.character)
 
@@ -57,7 +66,7 @@ struct NewSessionWindowTests {
 
         let keys = try #require(find(NewSessionKeyView.self, in: window.contentView))
         let prompt = try #require(find(PromptTextView.self, in: window.contentView))
-        #expect(window.firstResponder === keys)
+        #expect(await firstResponder(of: window, becomes: keys))
 
         // ↓ moves the highlight; Return goes to permissions, then to the prompt (last).
         window.sendEvent(try key(Self.down, code: 125, in: window))
@@ -65,18 +74,18 @@ struct NewSessionWindowTests {
         window.sendEvent(try key(Self.enter, code: 36, in: window))
         #expect(model.newSessionStep == .permissions)
         try await settle()
-        #expect(window.firstResponder === keys)
+        #expect(await firstResponder(of: window, becomes: keys))
         window.sendEvent(try key("3", code: 20, in: window))
         #expect(model.newSessionPermissionMode == .bypass)
         #expect(model.newSessionStep == .prompt)
         try await settle()
-        #expect(window.firstResponder === prompt)
+        #expect(await firstResponder(of: window, becomes: prompt))
 
         // Shift-Tab in the prompt goes back to permissions, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .permissions)
         try await settle()
-        #expect(window.firstResponder === keys)
+        #expect(await firstResponder(of: window, becomes: keys))
 
         // A key the panel does not use goes on up the responder chain.
         window.sendEvent(try key("x", code: 7, .control, in: window))
@@ -103,12 +112,12 @@ struct NewSessionWindowTests {
         keys.model = model
         window.contentView?.addSubview(keys)
         try await settle()
-        #expect(window.firstResponder === keys)
+        #expect(await firstResponder(of: window, becomes: keys))
 
         model.cancelNewSession()
         keys.removeFromSuperview()
         try await settle()
-        #expect(window.firstResponder === terminal)
+        #expect(await firstResponder(of: window, becomes: terminal))
         #expect(FocusingTerminalView.first(in: nil) == nil)
         #expect(FocusingTerminalView.first(in: NSView()) == nil)
     }

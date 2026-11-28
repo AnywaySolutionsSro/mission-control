@@ -1,10 +1,11 @@
 import Foundation
 
-/// The three areas of the main window, in `⌘1`–`⌘3` order.
+/// The areas of the main window, in `⌘1`–`⌘4` order.
 public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
     case inbox = 1
     case sessions = 2
     case decided = 3
+    case dashboard = 4
 
     public var id: Int { rawValue }
 
@@ -13,6 +14,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
         case .inbox: "Inbox"
         case .sessions: "Sessions"
         case .decided: "Decided for you"
+        case .dashboard: "Dashboard"
         }
     }
 
@@ -21,6 +23,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
         case .inbox: "tray.full"
         case .sessions: "square.stack.3d.up"
         case .decided: "checkmark.seal"
+        case .dashboard: "gauge.with.dots.needle.33percent"
         }
     }
 }

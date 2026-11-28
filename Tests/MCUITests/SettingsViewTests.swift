@@ -95,7 +95,9 @@ struct SettingsViewTests {
     @Test func aLaptopShowsNoHostSettings() throws {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .client)
-        #expect(SettingsSection.available(hostsHere: false) == [.general, .terminal, .notifications, .supervisor, .updates])
+        #expect(SettingsSection.available(hostsHere: false) == [
+            .general, .security, .terminal, .notifications, .supervisor, .updates,
+        ])
         render(SettingsView(shell: shell, section: .projects)) // falls back to General
         render(SettingsView(shell: shell, section: .notifications))
         render(SettingsView(shell: shell, section: .updates)) // no updater
@@ -106,7 +108,7 @@ struct SettingsViewTests {
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
         // Not loaded yet, then a missing file.
-        render(ProjectSettingsPage(host: host))
+        render(ProjectSettingsPage(host: host, git: shell.model.git))
         try FileManager.default.removeItem(at: rig.root.paths.config)
         render(NotificationSettingsPage(settings: shell.settings, host: host))
         #expect(host.loadProblem != nil)
@@ -120,7 +122,7 @@ struct SettingsViewTests {
         let host = try #require(shell.hostSettings)
         host.load()
         host.draft?.projectRoots = []
-        render(ProjectSettingsPage(host: host))
+        render(ProjectSettingsPage(host: host, git: shell.model.git))
         #expect(!shell.settings.isFontFamilyInstalled)
         render(TerminalSettingsPage(settings: shell.settings))
         await shell.shutdown()

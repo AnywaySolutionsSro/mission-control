@@ -27,19 +27,35 @@ extension HostEngine {
         }
     }
 
-    /// Claude reads its hooks from a per-session settings file; Codex gets them as `-c`
-    /// overrides that are the same for every session.
-    func launchCommand(
-        _ launcher: AgentLauncher, sessionId: String, projectPath: String, mode: PermissionMode, prompt: String?
-    ) throws -> [String] {
+    /// What a new session's command line is built from, besides its agent and folder.
+    struct AgentLaunch {
+        let sessionId: String
+        let mode: PermissionMode
+        let prompt: String?
+        /// The validated model and effort (`LaunchFlags`).
+        let choice: LaunchChoice
+    }
+
+    /// Claude reads its hooks from a per-session settings file, written here; Codex gets
+    /// them as `-c` overrides that are the same for every session.
+    func writeLaunchSettings(_ launcher: AgentLauncher, sessionId: String) throws {
+        guard launcher == .claude else { return }
+        _ = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: sessionId)
+    }
+
+    /// The agent's command line. Codex is told the folder it runs in (`directory`: the
+    /// project, or the session's worktree); Claude reads the settings file of the session.
+    func launchCommand(_ launcher: AgentLauncher, _ launch: AgentLaunch, directory: String) throws -> [String] {
         switch launcher {
         case .claude:
-            let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: sessionId)
             return ClaudeCommand.arguments(
-                claudePath: config.claudePath, sessionId: sessionId, settings: settings, mode: mode, prompt: prompt)
+                claudePath: config.claudePath, sessionId: launch.sessionId,
+                settings: try paths.settingsURL(sessionId: launch.sessionId), mode: launch.mode,
+                prompt: launch.prompt, extra: LaunchFlags.claude(launch.choice))
         case .codex(let path):
             return try CodexCommand.arguments(
-                codexPath: path, hookBinary: hookBinary, projectPath: projectPath, mode: mode, prompt: prompt)
+                codexPath: path, hookBinary: hookBinary, projectPath: directory, mode: launch.mode,
+                prompt: launch.prompt, extra: LaunchFlags.codex(launch.choice))
         }
     }
 
@@ -119,6 +135,10 @@ extension HostEngine {
         guard let raw = HookFields.boundedPath(payload["transcript_path"]) else {
             log("host: Codex session \(session.id) started without a usable transcript path")
             return
+        }
+        // Codex names its own thread: a restart or resume needs it (`codex resume <id>`).
+        if let thread = payload["session_id"]?.stringValue {
+            noteConversation(of: session.id, conversationId: thread)
         }
         let path = raw.hasPrefix("~/") ? NSHomeDirectory() + raw.dropFirst() : raw
         await transcriptMoved(sessionId: session.id, path: path)

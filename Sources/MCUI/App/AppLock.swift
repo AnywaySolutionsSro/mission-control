@@ -1,0 +1,274 @@
+import AppKit
+import Foundation
+import LocalAuthentication
+import MCHost
+import MCProtocol
+import Observation
+
+/// When approving needs Touch ID (or the Mac's password) first.
+public enum ApprovalAuth: String, CaseIterable, Identifiable, Sendable {
+    case off, dangerous, all
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: "Never"
+        case .dangerous: "Dangerous only"
+        case .all: "Every approval"
+        }
+    }
+}
+
+/// The lock's settings in `UserDefaults`, validated on load. They are preferences, not
+/// secrets: the lock keeps someone at an unlocked, unattended laptop out of the app, and
+/// the Studio's key restrictions are what limit a stolen key.
+public struct LockPreferences: @unchecked Sendable {
+    static let enabledKey = "MissionControl.lock.enabled"
+    static let idleKey = "MissionControl.lock.idleMinutes"
+    static let approvalKey = "MissionControl.lock.approvalAuth"
+    public static let defaultIdleMinutes = 15
+    public static let idleChoices = [1, 5, 15, 30, 60]
+
+    // UserDefaults is documented thread-safe.
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// On unless turned off.
+    public var isEnabled: Bool {
+        get { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.enabledKey) }
+    }
+
+    public var idleMinutes: Int {
+        get {
+            let stored = defaults.object(forKey: Self.idleKey) as? Int
+            return stored.flatMap { Self.idleChoices.contains($0) ? $0 : nil } ?? Self.defaultIdleMinutes
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.idleKey) }
+    }
+
+    public var approvalAuth: ApprovalAuth {
+        get { defaults.string(forKey: Self.approvalKey).flatMap(ApprovalAuth.init(rawValue:)) ?? .dangerous }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.approvalKey) }
+    }
+}
+
+/// Asks the person at the Mac to prove who they are. Tests answer for them.
+@MainActor
+public protocol DeviceAuthenticating {
+    func authenticate(reason: String) async -> Bool
+}
+
+/// The part of `LAContext` the app uses; `LAContext` conforms with its own methods.
+public protocol LocalAuthContext {
+    func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool
+    func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool
+}
+
+extension LAContext: LocalAuthContext {}
+
+/// Touch ID, Apple Watch or the account password (`deviceOwnerAuthentication`). Any
+/// failure, cancellation or a Mac that cannot authenticate at all counts as "no".
+public struct LocalDeviceAuthenticator: DeviceAuthenticating {
+    private let makeContext: @MainActor () -> any LocalAuthContext
+
+    /// A fresh `LAContext` for each prompt.
+    public static let systemContext: @MainActor () -> any LocalAuthContext = { LAContext() }
+
+    public init(makeContext: @escaping @MainActor () -> any LocalAuthContext = LocalDeviceAuthenticator.systemContext) {
+        self.makeContext = makeContext
+    }
+
+    public func authenticate(reason: String) async -> Bool {
+        let context = makeContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        return await Self.evaluate(context, reason: reason)
+    }
+
+    nonisolated static func evaluate(_ context: sending any LocalAuthContext, reason: String) async -> Bool {
+        (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+}
+
+/// Decides whether an approval may be sent now or needs the user to authenticate first.
+@MainActor
+public protocol ApprovalGate: AnyObject {
+    func needsAuthentication(for record: DecisionRecord) -> Bool
+    func authorize(_ record: DecisionRecord) async -> Bool
+}
+
+/// The laptop's app lock (G5).
+///
+/// While it applies (the client role) and is enabled, the app locks at launch, when the
+/// Mac sleeps, wakes or its screen locks, and after `idleMinutes` without a key or click
+/// in the app. Locked, the window and the menu bar show no session content, and nothing
+/// can be approved until the user authenticates. Separately, `approvalAuth` asks for
+/// authentication before an approval is sent: for dangerous requests, for all, or never.
+@MainActor
+@Observable
+public final class AppLock: ApprovalGate {
+    static let unlockReason = "unlock AI Mission Control"
+    static let approveReason = "approve this request"
+    static let settingsReason = "change the app lock"
+
+    public private(set) var isLocked = false
+    /// An authentication sheet is up.
+    public private(set) var isAuthenticating = false
+    /// The last unlock attempt failed or was cancelled.
+    public private(set) var unlockFailed = false
+    public private(set) var isEnabled: Bool
+    public private(set) var idleMinutes: Int
+    public private(set) var approvalAuth: ApprovalAuth
+    /// True in the client role: on the Studio the lock and re-authentication do not apply.
+    public private(set) var applies = false
+
+    @ObservationIgnored private let preferences: LockPreferences
+    @ObservationIgnored private let authenticator: any DeviceAuthenticating
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private var lastActivity: Date
+
+    public init(preferences: LockPreferences, authenticator: any DeviceAuthenticating, now: @escaping @MainActor () -> Date = { Date() }) {
+        self.preferences = preferences
+        self.authenticator = authenticator
+        self.now = now
+        isEnabled = preferences.isEnabled
+        idleMinutes = preferences.idleMinutes
+        approvalAuth = preferences.approvalAuth
+        lastActivity = now()
+    }
+
+    // MARK: Events
+
+    /// The client role started (launch): the lock applies from here and engages at once.
+    public func activate() {
+        applies = true
+        lastActivity = now()
+        lock()
+    }
+
+    /// The role stopped: nothing is locked while no client runs.
+    public func deactivate() {
+        applies = false
+        isLocked = false
+        unlockFailed = false
+    }
+
+    /// Locks now (sleep, wake, screen lock, idle, or the user's "Lock Now").
+    public func lock() {
+        guard applies, isEnabled else { return }
+        isLocked = true
+        unlockFailed = false
+    }
+
+    /// A key or click in the app: restarts the idle countdown.
+    public func noteActivity() {
+        lastActivity = now()
+    }
+
+    /// Locks once the app has been idle for `idleMinutes`.
+    public func checkIdle() {
+        guard !isLocked, now().timeIntervalSince(lastActivity) >= TimeInterval(idleMinutes * 60) else { return }
+        lock()
+    }
+
+    /// Checks for idleness every `interval` until the task is cancelled.
+    public func runIdleWatch(interval: Duration = .seconds(5)) async {
+        while (try? await Task.sleep(for: interval)) != nil {
+            checkIdle()
+        }
+    }
+
+    /// Asks the user to authenticate and unlocks on success. One prompt at a time.
+    public func unlock() async {
+        guard isLocked, !isAuthenticating else { return }
+        if await authenticate(Self.unlockReason) {
+            isLocked = false
+            unlockFailed = false
+        } else {
+            unlockFailed = true
+        }
+    }
+
+    private func authenticate(_ reason: String) async -> Bool {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        let passed = await authenticator.authenticate(reason: reason)
+        if passed { lastActivity = now() }
+        return passed
+    }
+
+    // MARK: Approvals
+
+    /// A request the rules always send to the user (the always-escalate set), or one whose
+    /// reason is unknown. Requests merely "not covered by rules" are ordinary.
+    public static func isDangerous(_ record: DecisionRecord) -> Bool {
+        record.ruleReason != HostEngine.undecidedReason
+    }
+
+    public func needsAuthentication(for record: DecisionRecord) -> Bool {
+        guard applies else { return false }
+        if isLocked { return true }
+        switch approvalAuth {
+        case .off: return false
+        case .dangerous: return Self.isDangerous(record)
+        case .all: return true
+        }
+    }
+
+    /// Authenticates for one approval. Success while locked also unlocks.
+    public func authorize(_ record: DecisionRecord) async -> Bool {
+        guard !isAuthenticating, await authenticate(Self.approveReason) else { return false }
+        isLocked = false
+        unlockFailed = false
+        return true
+    }
+
+    // MARK: Settings
+
+    /// Changes the lock's settings. While the lock applies and is on, any change (turning it
+    /// off, a longer idle time, less re-authentication) needs authentication first, so the
+    /// Settings window is no way around it. False when that was refused.
+    @discardableResult
+    public func update(isEnabled: Bool? = nil, idleMinutes: Int? = nil, approvalAuth: ApprovalAuth? = nil) async -> Bool {
+        if applies, self.isEnabled {
+            guard !isAuthenticating, await authenticate(Self.settingsReason) else { return false }
+        }
+        if let isEnabled {
+            self.isEnabled = isEnabled
+            preferences.isEnabled = isEnabled
+            if !isEnabled { isLocked = false }
+        }
+        if let idleMinutes, LockPreferences.idleChoices.contains(idleMinutes) {
+            self.idleMinutes = idleMinutes
+            preferences.idleMinutes = idleMinutes
+        }
+        if let approvalAuth {
+            self.approvalAuth = approvalAuth
+            preferences.approvalAuth = approvalAuth
+        }
+        return true
+    }
+}
+
+/// Reports keys and clicks inside the app, for the idle countdown.
+@MainActor
+public enum ActivityMonitor {
+    static let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+
+    public typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
+
+    /// Calls `note` for each such event, which is passed on untouched.
+    public static func install(
+        _ note: @escaping @MainActor () -> Void,
+        add: AddMonitor = { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
+    ) {
+        _ = add(events) { event in
+            MainActor.assumeIsolated { note() }
+            return event
+        }
+    }
+}

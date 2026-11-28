@@ -143,7 +143,8 @@ struct EngineHarness {
         sessionPath: @escaping @Sendable () async -> String? = { nil },
         dialogTiming: DialogTiming = EngineHarness.quietDialogs,
         timeline: TimelineService? = nil,
-        codexPath: String? = nil
+        codexPath: String? = nil,
+        git: ((URL) -> GitService)? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -182,7 +183,8 @@ struct EngineHarness {
             log: log,
             sessionPath: sessionPath,
             dialogTiming: dialogTiming,
-            timeline: timeline
+            timeline: timeline,
+            git: git?(paths.root)
         )
     }
 
@@ -219,8 +221,9 @@ struct EngineHarness {
         HookEnvelope(kind: kind, sessionId: session, requestId: UUID(), payload: .object(payload))
     }
 
-    func subscribe() async -> StreamRecorder {
-        StreamRecorder(await engine.subscribe(from: nil))
+    /// `remote` subscribes as a laptop behind `mc-relay` does.
+    func subscribe(remote: Bool = false) async -> StreamRecorder {
+        StreamRecorder(await engine.subscribe(from: nil, remote: remote))
     }
 
     func session(_ id: String = "s-1") throws -> SessionInfo? {

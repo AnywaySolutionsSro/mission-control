@@ -1,0 +1,245 @@
+import Darwin
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCClient
+
+/// A fresh directory under the temporary directory, removed by `cleanUp()`. Short, so
+/// control paths in it fit a socket address.
+struct ScratchDirectory {
+    let path: String
+
+    init() {
+        path = "/private/tmp/mc-t-" + String(UUID().uuidString.prefix(8))
+        mkdir(path, 0o755)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
+    func mode(_ sub: String) -> mode_t {
+        var info = stat()
+        lstat(path + "/" + sub, &info)
+        return info.st_mode & 0o777
+    }
+}
+
+@Suite struct SSHOptionsTests {
+    private let host = HostAddress("me@studio.local")!
+
+    @Test func standaloneOptionsAreTheClassicOnes() {
+        #expect(SSHOptions.standalone.common == [
+            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "ConnectTimeout=10",
+        ])
+        #expect(SSHOptions.standalone.control(.exit, host: host) == nil)
+        #expect(SSHOptions.executable.path == "/usr/bin/ssh")
+    }
+
+    @Test func multiplexingSharesOneMasterThroughThePrivateDirectory() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let options = SSHOptions(controlDirectory: directory)
+        #expect(options.common.suffix(6) == [
+            "-o", "ControlMaster=auto", "-o", "ControlPath=" + scratch.path + "/cm/%C", "-o", "ControlPersist=60",
+        ])
+        #expect(options.arguments(host: host, remoteCommand: "nc -U '/s'") == ["-T"] + options.common + ["--", "me@studio.local", "nc -U '/s'"])
+        #expect(options.arguments(host: host, remoteCommand: nil, tty: true, extra: ["-N", "-L", "3000:localhost:3000"])
+            == ["-t"] + options.common + ["-N", "-L", "3000:localhost:3000", "--", "me@studio.local"])
+        #expect(options.control(.exit, host: host) == ["-O", "exit", "-o", "ControlPath=" + scratch.path + "/cm/%C", "--", "me@studio.local"])
+        #expect(options.control(.check, host: host)?.prefix(2) == ["-O", "check"])
+        #expect(try SSHCommand.arguments(host: host, socketPath: "/s.sock", options: options).contains("ControlMaster=auto"))
+    }
+}
+
+/// The app's own key (G5) composed with the shared master (G3).
+@Suite struct SSHIdentityOptionsTests {
+    private let host = HostAddress("me@studio.local")!
+
+    @Test func theAppKeyHasItsOwnMasterAndItsOptionsComeFirst() async throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let identity = try #require(SSHIdentity(keyPath: "/k/id", knownHostsPath: "/k/known_hosts"))
+        let personal = SSHOptions(controlDirectory: directory)
+        let app = personal.with(identity: identity)
+        #expect(app.identity == identity)
+        #expect(app.controlDirectory == directory)
+        #expect(app.with(identity: nil) == personal)
+
+        // Never one master for both keys: riding the other's connection would skip mc-relay.
+        #expect(personal.controlPath == scratch.path + "/cm/%C")
+        #expect(app.controlPath == scratch.path + "/cm/k-%C")
+        #expect(directory.appKeyControlPath == scratch.path + "/cm/k-%C")
+        #expect(app.common.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
+        #expect(app.control(.exit, host: host) == ["-O", "exit", "-o", "ControlPath=" + scratch.path + "/cm/k-%C", "--", "me@studio.local"])
+        #expect(SSHOptions.standalone.with(identity: identity).controlPath == nil)
+        #expect(SSHOptions.standalone.with(identity: identity).control(.exit, host: host) == nil)
+
+        // ssh keeps the first value of an option, so the identity leads.
+        #expect(app.arguments(host: host, remoteCommand: "x", tty: true)
+            == identity.options + ["-t"] + app.common + ["--", "me@studio.local", "x"])
+
+        let launcher = FakeLauncher()
+        let channel = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: app)
+        let launched = try #require(launcher.launches.first?.arguments)
+        #expect(launched.prefix(2) == ["-i", "/k/id"])
+        #expect(launched.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
+        await channel.close()
+        // The `identity:` shorthand is the same thing.
+        let short = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: personal, identity: identity)
+        #expect(launcher.launches.last?.arguments == launched)
+        await short.close()
+
+        #expect(SSHMaster(host: host, options: personal, launcher: launcher).with(identity: identity).options == app)
+    }
+}
+
+@Suite struct SSHControlDirectoryTests {
+    @Test func createsAMissingDirectoryPrivate() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        #expect(directory.path == scratch.path + "/cm")
+        #expect(directory.controlPath == scratch.path + "/cm/%C")
+        #expect(scratch.mode("cm") == 0o700)
+        // Preparing again accepts it as it is.
+        #expect(try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]) == directory)
+    }
+
+    @Test func tightensItsOwnDirectoryOrRefusesIt() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let path = scratch.path + "/open"
+        mkdir(path, 0o755)
+        chmod(path, 0o755)
+        #expect(throws: SSHControlDirectoryError.unsafe(path)) {
+            try SSHControlDirectory.prepare(candidates: [path], changeMode: { _, _ in -1 })
+        }
+        _ = try SSHControlDirectory.prepare(candidates: [path])
+        #expect(scratch.mode("open") == 0o700)
+    }
+
+    @Test func refusesALinkAFileOrAnotherUsersDirectory() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let target = scratch.path + "/target"
+        mkdir(target, 0o700)
+        let link = scratch.path + "/link"
+        symlink(target, link)
+        let file = scratch.path + "/file"
+        FileManager.default.createFile(atPath: file, contents: Data())
+        for path in [link, file] {
+            #expect(throws: SSHControlDirectoryError.unsafe(path)) { try SSHControlDirectory.prepare(candidates: [path]) }
+        }
+        #expect(throws: SSHControlDirectoryError.unsafe(target)) {
+            try SSHControlDirectory.prepare(candidates: [target], owner: getuid() + 1)
+        }
+        // The shared /tmp itself belongs to root.
+        #expect(throws: SSHControlDirectoryError.unsafe("/private/tmp")) {
+            try SSHControlDirectory.prepare(candidates: ["/private/tmp"])
+        }
+    }
+
+    @Test func reportsWhatCannotBeCreated() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let missingParent = scratch.path + "/no/cm"
+        #expect(throws: SSHControlDirectoryError.system(missingParent, ENOENT)) {
+            try SSHControlDirectory.prepare(candidates: [missingParent])
+        }
+        let file = scratch.path + "/file"
+        FileManager.default.createFile(atPath: file, contents: Data())
+        #expect(throws: SSHControlDirectoryError.system(file + "/cm", ENOTDIR)) {
+            try SSHControlDirectory.prepare(candidates: [file + "/cm"])
+        }
+    }
+
+    @Test func skipsPathsSSHCannotUse() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let long = "/private/tmp/" + String(repeating: "a", count: 40)
+        for bad in ["relative/cm", scratch.path + "/cm/", scratch.path + "/../cm", "/tmp/with space", "/tmp/%h", long] {
+            #expect(!SSHControlDirectory.isUsable(bad), "\(bad)")
+        }
+        #expect(throws: SSHControlDirectoryError.noUsablePath) { try SSHControlDirectory.prepare(candidates: ["x", long]) }
+        let directory = try SSHControlDirectory.prepare(candidates: [long, scratch.path + "/cm"])
+        #expect(directory.path == scratch.path + "/cm")
+    }
+
+    @Test func theStandardCandidatesPreferTheUsersCaches() {
+        #expect(SSHControlDirectory.standardCandidates(home: "/Users/me", uid: 501) == [
+            "/Users/me/Library/Caches/mc-ssh", "/private/tmp/mc-ssh-501",
+        ])
+        #expect(SSHControlDirectory.standardCandidates().count == 2)
+    }
+
+    @Test func removesOnlyStaleSockets() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let socketPath = directory.path + "/stale"
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(socketPath.utf8)) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        #expect(bound == 0)
+        close(fd)
+        FileManager.default.createFile(atPath: directory.path + "/keep", contents: Data())
+
+        directory.removeStaleSockets()
+        #expect(!FileManager.default.fileExists(atPath: socketPath))
+        #expect(FileManager.default.fileExists(atPath: directory.path + "/keep"))
+        try FileManager.default.removeItem(atPath: directory.path)
+        directory.removeStaleSockets()
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SSHMasterTests {
+    private let host = HostAddress("studio")!
+
+    @Test func withoutMultiplexingThereIsNoMasterToClose() async {
+        let launcher = FakeLauncher()
+        await SSHMaster(host: host, options: .standalone, launcher: launcher).exit()
+        #expect(launcher.launches.isEmpty)
+    }
+
+    @Test func exitAsksTheMasterToQuitAndEndsALingeringSSH() async throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
+        let launcher = FakeLauncher()
+        let master = SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50))
+        #expect(master.host == host)
+        #expect(master.options == options)
+        await master.exit()
+        #expect(launcher.launches.map(\.arguments) == [options.control(.exit, host: host)!])
+        #expect(launcher.terminations == 1)
+    }
+
+    @Test func aLaunchFailureIsIgnored() async throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
+        let launcher = FakeLauncher(fails: true)
+        await SSHMaster(host: host, options: options, launcher: launcher).exit()
+        #expect(launcher.launches.count == 1)
+    }
+
+    @Test func exitBlockingWaitsAtMostTheTimeout() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
+        let launcher = FakeLauncher()
+        let start = ContinuousClock.now
+        SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50)).exitBlocking()
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(launcher.launches.count == 1)
+        #expect(SSHMaster.defaultTimeout == .seconds(3))
+    }
+}

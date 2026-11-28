@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MCProtocol
 
 public enum HostConfigError: Error, Equatable, Sendable {
     /// No candidate location holds this executable.
@@ -12,6 +13,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case writeFailed(String)
     /// The supervisor's spend limits are unusable (the reason, for Settings).
     case invalidSupervisor(String)
+    /// A default agent, model or effort is not one the host can use.
+    case invalidDefault(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -35,10 +38,19 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var codexPath: String?
     /// The supervisor's switch and monthly spend limits.
     public var supervisor: SupervisorConfig
+    /// The agent New Session preselects; `nil` (and configs that predate it) is Claude.
+    public var defaultAgent: AgentKind?
+    /// Model and effort for new sessions per agent; `nil` leaves the agent's own defaults.
+    public var claudeDefaults: AgentDefaults?
+    public var codexDefaults: AgentDefaults?
+    /// "Approve from phone"; nil until the user first turns it on.
+    public var phone: PhoneApprovalsConfig?
 
     public init(
         projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String, codexPath: String? = nil,
-        supervisor: SupervisorConfig = .standard
+        supervisor: SupervisorConfig = .standard,
+        defaultAgent: AgentKind? = nil, claudeDefaults: AgentDefaults? = nil, codexDefaults: AgentDefaults? = nil,
+        phone: PhoneApprovalsConfig? = nil
     ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
@@ -46,10 +58,15 @@ public struct HostConfig: Codable, Sendable, Equatable {
         self.tmuxPath = tmuxPath
         self.codexPath = codexPath
         self.supervisor = supervisor
+        self.defaultAgent = defaultAgent
+        self.claudeDefaults = claudeDefaults
+        self.codexDefaults = codexDefaults
+        self.phone = phone
     }
 
-    /// Files written before Codex or the supervisor existed have neither field: no Codex
-    /// until one is found, and the supervisor starts off with the standard limits.
+    /// Files written before Codex, the supervisor, the agent defaults or phone approvals
+    /// existed lack those fields: no Codex until one is found, the supervisor starts off
+    /// with the standard limits, and the rest is unset.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectRoots = try container.decode([String].self, forKey: .projectRoots)
@@ -58,6 +75,15 @@ public struct HostConfig: Codable, Sendable, Equatable {
         tmuxPath = try container.decode(String.self, forKey: .tmuxPath)
         codexPath = try container.decodeIfPresent(String.self, forKey: .codexPath)
         supervisor = try container.decodeIfPresent(SupervisorConfig.self, forKey: .supervisor) ?? .standard
+        defaultAgent = try container.decodeIfPresent(AgentKind.self, forKey: .defaultAgent)
+        claudeDefaults = try container.decodeIfPresent(AgentDefaults.self, forKey: .claudeDefaults)
+        codexDefaults = try container.decodeIfPresent(AgentDefaults.self, forKey: .codexDefaults)
+        phone = try container.decodeIfPresent(PhoneApprovalsConfig.self, forKey: .phone)
+    }
+
+    /// The defaults for `agent`'s new sessions.
+    public func defaults(for agent: AgentKind) -> AgentDefaults {
+        (agent == .codex ? codexDefaults : claudeDefaults) ?? AgentDefaults()
     }
 
     /// The first existing `codex` executable, if any.
@@ -97,6 +123,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
         }
         if let problem = supervisor.problem {
             throw HostConfigError.invalidSupervisor(problem)
+        }
+        if defaultAgent == .unknown { throw HostConfigError.invalidDefault("defaultAgent") }
+        for defaults in [claudeDefaults, codexDefaults].compactMap({ $0 }) {
+            try defaults.validate()
         }
     }
 
@@ -159,5 +189,27 @@ public struct HostConfig: Codable, Sendable, Equatable {
         let config = try makeDefault(home: home, isExecutable: isExecutable)
         try config.save(to: url)
         return config
+    }
+}
+
+/// A model and effort for an agent's new sessions. Checked here for shape only; the host
+/// checks them against the agent's model list when it starts a session.
+public struct AgentDefaults: Codable, Sendable, Equatable {
+    public var model: String?
+    public var effort: String?
+
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
+
+    /// Each value 1 to 64 bytes of `[A-Za-z0-9._[]-]`.
+    func validate() throws {
+        for (name, value) in [("model", model), ("effort", effort)] {
+            guard let value else { continue }
+            guard (1...64).contains(value.utf8.count), value.wholeMatch(of: /[A-Za-z0-9._\[\]-]+/) != nil else {
+                throw HostConfigError.invalidDefault(name)
+            }
+        }
     }
 }

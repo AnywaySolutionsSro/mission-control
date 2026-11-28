@@ -162,6 +162,7 @@ public struct DecidedRowModel: Identifiable, Equatable, Sendable {
         switch decidedBy {
         case .rule(let name): "rule · " + CardText.plain(name, maxLength: AppModel.Limits.name)
         case .user: "you"
+        case .phone: "you · phone"
         case nil: "host"
         }
     }

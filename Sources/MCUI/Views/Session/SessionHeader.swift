@@ -37,6 +37,9 @@ struct SessionHeader: View {
                 }
                 AgentBadge(agent: session.agent).fixedSize()
                 PermissionBadge(mode: session.permissionMode)
+                if !isEnded {
+                    SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)
+                }
             }
             Text(verbatim: Self.subtitle(for: session))
                 .font(Typography.secondary)

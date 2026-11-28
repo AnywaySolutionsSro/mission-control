@@ -19,6 +19,10 @@ struct GeneralSettingsPage: View {
             SettingsCard(title: "Role") {
                 RoleSummary(shell: shell)
             }
+            if let resilience = shell.resilience {
+                StudioCard(resilience: resilience)
+                ReadinessCard(resilience: resilience)
+            }
         }
     }
 }

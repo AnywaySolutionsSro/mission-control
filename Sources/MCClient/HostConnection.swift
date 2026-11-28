@@ -12,12 +12,21 @@ public enum ConnectionError: Error, Equatable, Sendable {
 /// A link counts as `.connected` only once the host has sent a valid line after hello
 /// (the host always answers hello with a snapshot). Over ssh, writing hello succeeds as
 /// soon as ssh starts, before it has reached or authenticated to the host.
+///
+/// With a host that announces `HostFeature.ping`, a heartbeat pings every
+/// `Heartbeat.interval` and declares the link dead after `Heartbeat.missedLimit` pings went
+/// unanswered; `checkNow()` probes at once (after wake or a network change). A dead link is
+/// closed, `resetTransport` runs (dropping a hung ssh master) and the next attempt starts
+/// without waiting for the backoff.
 public actor HostConnection {
     public typealias ChannelFactory = @Sendable () async throws -> any ByteChannel
     public typealias Sleep = @Sendable (Duration) async throws -> Void
+    public typealias Now = @Sendable () -> ContinuousClock.Instant
 
     public nonisolated let messages: AsyncStream<ServerMessage>
     public nonisolated let states: AsyncStream<ConnectionState>
+    /// The round-trip time of each answered ping, and nil whenever a live link ends.
+    public nonisolated let latencies: AsyncStream<Duration?>
     /// The seq of the newest event delivered on `messages`.
     public private(set) var lastSeq: Int64?
     /// The most recent non-nil `ByteChannel.diagnostics()` of a channel that ended
@@ -31,28 +40,54 @@ public actor HostConnection {
 
     private let messageSink: AsyncStream<ServerMessage>.Continuation
     private let stateSink: AsyncStream<ConnectionState>.Continuation
+    let latencySink: AsyncStream<Duration?>.Continuation
     private let makeChannel: ChannelFactory
     private let backoff: Backoff
     private let sleepFor: Sleep
+    let heartbeat: Heartbeat
+    /// Waits between heartbeats and for a probe's answer (tests advance it by hand).
+    let tick: Sleep
+    let now: Now
+    private let resetTransport: @Sendable () async -> Void
     /// The channel being opened or used, closed by `stop()`.
     private var currentChannel: (any ByteChannel)?
     /// The channel once the host has spoken; `send` requires it.
-    private var liveChannel: (any ByteChannel)?
+    private(set) var liveChannel: (any ByteChannel)?
     private var runTask: Task<Void, Never>?
     private var stopped = false
     /// The host speaks a newer protocol: retrying cannot help.
     private var incompatible = false
+    /// The backoff wait in progress, which `checkNow()` cuts short.
+    private var backoffWait: Task<Void, any Error>?
+    /// The next attempt starts at once, on a fresh transport.
+    private var skipBackoff = false
+    /// The current channel was closed because it is (or may be) dead.
+    private var linkDead = false
+    /// Counts connections, so a heartbeat of an ended one never acts on the next.
+    private(set) var generation = 0
+    var pinger = Pinger()
+    var heartbeatTask: Task<Void, Never>?
+    var probeTask: Task<Void, Never>?
 
     public init(
         makeChannel: @escaping ChannelFactory,
         backoff: Backoff = .default,
-        sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+        heartbeat: Heartbeat = .default,
+        tick: @escaping Sleep = { try await Task.sleep(for: $0) },
+        now: @escaping Now = { ContinuousClock.now },
+        resetTransport: @escaping @Sendable () async -> Void = {}
     ) {
         (messages, messageSink) = AsyncStream.makeStream()
         (states, stateSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(Self.stateBufferSize))
+        (latencies, latencySink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.makeChannel = makeChannel
         self.backoff = backoff
         self.sleepFor = sleep
+        self.heartbeat = heartbeat
+        self.tick = tick
+        self.now = now
+        self.resetTransport = resetTransport
     }
 
     /// Starts connecting. Does nothing if already started or stopped.
@@ -70,6 +105,7 @@ public actor HostConnection {
         await runTask?.value
         messageSink.finish()
         stateSink.finish()
+        latencySink.finish()
     }
 
     /// Sends `message` on the current connection. Throws `.notConnected` unless the state
@@ -77,6 +113,29 @@ public actor HostConnection {
     public func send(_ message: ClientMessage) async throws {
         guard let channel = liveChannel else { throw ConnectionError.notConnected }
         try await channel.write(LineCodec.encode(message))
+    }
+
+    /// Asks for fresh proof that the link works, for when it may have died unnoticed (wake
+    /// from sleep, a network change, the app returning after a long time). A live link is
+    /// probed with a ping, or reopened when the host cannot answer pings. Otherwise the
+    /// backoff wait or the attempt in progress is cut short and a new attempt starts at
+    /// once on a fresh transport.
+    public func checkNow() async {
+        guard !stopped, runTask != nil else { return }
+        if liveChannel != nil, pinger.isEnabled {
+            await probe()
+            return
+        }
+        skipBackoff = true
+        backoffWait?.cancel()
+        await closeDeadChannel()
+    }
+
+    /// Closes the current channel as dead: the next attempt skips the backoff.
+    func closeDeadChannel() async {
+        guard let channel = currentChannel else { return }
+        linkDead = true
+        await channel.close()
     }
 
     private func run() async {
@@ -90,12 +149,29 @@ public actor HostConnection {
             }
             attempt += 1
             stateSink.yield(.reconnecting(attempt: attempt))
-            do {
-                try await sleepFor(backoff.delay(forAttempt: attempt))
-            } catch {
-                return
+            if !skipBackoff {
+                await waitBackoff(backoff.delay(forAttempt: attempt))
+                if stopped { return }
+            }
+            if skipBackoff {
+                skipBackoff = false
+                attempt = 0
+                await resetTransport()
             }
         }
+    }
+
+    /// Sleeps for `delay` unless `checkNow()` cuts it short or the run is cancelled.
+    private func waitBackoff(_ delay: Duration) async {
+        let sleep = sleepFor
+        let wait = Task { try await sleep(delay) }
+        backoffWait = wait
+        await withTaskCancellationHandler {
+            _ = await wait.result
+        } onCancel: {
+            wait.cancel()
+        }
+        backoffWait = nil
     }
 
     /// Runs one connection until it ends. Returns whether the host spoke (`.connected`).
@@ -109,6 +185,8 @@ public actor HostConnection {
             return false
         }
         currentChannel = channel
+        generation += 1
+        pinger = Pinger()
         var connected = false
         do {
             // stop() may have run while the channel was opening and could not close it.
@@ -116,14 +194,16 @@ public actor HostConnection {
             let lines = channel.lines()
             try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current)))
             for try await line in lines {
-                let message: ServerMessage
+                let decoded: ServerMessage?
                 do {
-                    message = try LineCodec.decode(ServerMessage.self, from: line)
+                    decoded = try LineCodec.decodeKnown(ServerMessage.self, from: line)
                 } catch {
                     // A newer host's snapshot may not decode; its version still can.
                     incompatible = Self.announcedVersion(in: line).map { $0 > ProtocolVersion.current } ?? false
                     throw error
                 }
+                // A newer host's message that this client does not know is skipped.
+                guard let message = decoded else { continue }
                 if case .event(_, .snapshot(_, _, _, let version)) = message, version > ProtocolVersion.current {
                     incompatible = true
                     break
@@ -133,10 +213,25 @@ public actor HostConnection {
                     liveChannel = channel
                     stateSink.yield(.connected)
                 }
+                if case .pong(let nonce) = message {
+                    receivedPong(nonce)
+                    continue
+                }
                 deliver(message)
+                if case .event(_, .snapshot) = message {
+                    startHeartbeat(enabled: HostFeature.announced(in: line)?.contains(.ping) == true)
+                }
             }
         } catch {
             // The connection is over either way; the caller reconnects with backoff.
+        }
+        stopHeartbeat()
+        if connected {
+            latencySink.yield(nil)
+        }
+        if linkDead {
+            linkDead = false
+            skipBackoff = true
         }
         liveChannel = nil
         currentChannel = nil

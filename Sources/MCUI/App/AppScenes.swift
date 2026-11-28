@@ -11,6 +11,8 @@ public struct ShellView: View {
     public var body: some View {
         content
             .environment(\.terminalFont, shell.settings.terminalFont)
+            .environment(\.sshOptions, shell.sshOptions)
+            .environment(\.terminalAccess, shell.terminalAccess)
             .modifier(WindowOpenerRegistration(shell: shell))
     }
 
@@ -18,6 +20,10 @@ public struct ShellView: View {
         switch shell.phase {
         case .choosingRole:
             RoleSetupView(shell: shell)
+                .frame(minWidth: 760, minHeight: 560)
+        case .running where shell.lock.isLocked:
+            // Nothing of the sessions is built, let alone shown, while locked.
+            LockScreen(lock: shell.lock)
                 .frame(minWidth: 760, minHeight: 560)
         case .running:
             RootView(model: shell.model, terminalHost: shell.terminalHost, sidebar: shell.sidebar)
@@ -92,6 +98,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("2")
             Button("Decided for You", action: actions.showDecided)
                 .keyboardShortcut("3")
+            Button("Dashboard", action: actions.showDashboard)
+                .keyboardShortcut("4")
         }
         CommandMenu("Session") {
             Button("Conversation or Terminal", action: actions.toggleTerminal)
@@ -108,6 +116,9 @@ public struct AppCommands: Commands {
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
                 .disabled(!actions.isRunning)
+            Button("Lock Now", action: actions.lockNow)
+                .keyboardShortcut("l", modifiers: [.control, .command])
+                .disabled(!actions.canLock)
         }
     }
 }
@@ -129,6 +140,7 @@ struct CommandActions {
     func toggleTerminal() { perform(.toggleTerminal) }
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
+    func showDashboard() { perform(.showArea(.dashboard)) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {
@@ -156,8 +168,16 @@ struct CommandActions {
         shell.updater?.installPostponedUpdate()
     }
 
+    var canLock: Bool {
+        shell.lock.applies && shell.lock.isEnabled && !shell.lock.isLocked
+    }
+
+    func lockNow() {
+        shell.lock.lock()
+    }
+
     private func perform(_ intent: KeyIntent) {
-        guard isRunning else { return }
+        guard isRunning, !shell.lock.isLocked else { return }
         _ = shell.model.perform(intent)
     }
 }

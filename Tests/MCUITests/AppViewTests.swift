@@ -136,6 +136,8 @@ struct AppViewTests {
         #expect(running.model.selection.area == .sessions)
         actions.showDecided()
         #expect(running.model.selection.area == .decided)
+        actions.showDashboard()
+        #expect(running.model.selection.area == .dashboard)
         actions.showInbox()
         #expect(running.model.selection.area == .inbox)
         // The session commands need an open session; in the inbox they change nothing.

@@ -41,7 +41,7 @@ struct HostRuntimeHookPathTests {
         let lines = LogLines()
         let runtime = HostRuntime(
             paths: root.paths, hookBinary: bundled, runner: runner, http: NoHTTP(),
-            loginPath: stubLoginPath(), log: lines.append
+            loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions(), log: lines.append
         )
         try await runtime.start()
         defer { runtime.stop() }
@@ -71,7 +71,7 @@ struct HostRuntimeHookPathTests {
         let lines = LogLines()
         let runtime = HostRuntime(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
-            loginPath: nil, log: lines.append
+            loginPath: nil, powerAssertions: NoPowerAssertions(), log: lines.append
         )
         try await runtime.start()
         runtime.stop()

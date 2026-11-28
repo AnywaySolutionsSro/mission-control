@@ -68,6 +68,7 @@ public enum KeyMap {
         "l": .focusComposer,
         "t": .toggleTerminal,
         ".": .interrupt,
+        "4": .showArea(.dashboard),
     ]
 
     public static func intent(for input: KeyInput) -> KeyIntent? {

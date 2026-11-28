@@ -18,9 +18,12 @@ struct NotificationSettingsPage: View {
                     SettingsSwitch(isOn: $settings.showsNotifications)
                 }
             }
+            AttentionNotificationCard(settings: settings.attention)
+                .opacity(settings.showsNotifications ? 1 : 0.55)
             if let host {
                 HostSettingsGate(host: host) { draft in
                     NtfyCard(host: host, draft: draft)
+                    PhoneApprovalCard(host: host, draft: draft)
                 }
             } else {
                 SettingsCard(title: "Phone push (ntfy)") {
@@ -60,6 +63,8 @@ struct NtfyCard: View {
                 SettingsNote(symbol: "key.fill", text: "The topic is the only secret: anyone who knows it can read the pushes.")
             }
             .opacity(draft.ntfyEnabled ? 1 : 0.55)
+            NtfyKindRows(draft: $draft)
+                .opacity(draft.ntfyEnabled ? 1 : 0.55)
         }
     }
 }
@@ -69,6 +74,7 @@ struct NtfyCard: View {
 /// The folders whose git repositories can start sessions.
 struct ProjectSettingsPage: View {
     let host: HostSettings?
+    let git: GitPanelModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
@@ -78,6 +84,7 @@ struct ProjectSettingsPage: View {
                     ProjectRootsCard(host: host, roots: draft.wrappedValue.projectRoots)
                 }
             }
+            WorktreeDefaultCard(git: git)
         }
     }
 }

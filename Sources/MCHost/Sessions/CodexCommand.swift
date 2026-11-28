@@ -70,13 +70,15 @@ enum CodexCommand {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// An argument array (never a shell string). `--` keeps the prompt from ever being read
-    /// as an option.
+    /// An argument array (never a shell string). `extra` holds the launch flags
+    /// (`LaunchFlags.codex`); `--` keeps the prompt from ever being read as an option.
     static func arguments(
-        codexPath: String, hookBinary: URL, projectPath: String, mode: PermissionMode, prompt: String?
+        codexPath: String, hookBinary: URL, projectPath: String, mode: PermissionMode, prompt: String?,
+        extra: [String] = []
     ) throws -> [String] {
         [codexPath, "--cd", projectPath, "--sandbox", sandbox, "--ask-for-approval", approvalPolicy(for: mode)]
             + (try hookOverrides(hookBinary: hookBinary))
+            + extra
             + (prompt.map { ["--", $0] } ?? [])
     }
 }

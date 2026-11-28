@@ -217,7 +217,7 @@ struct ViewSnapshotTests {
     }
 
     @Test func decisionCardOffline() {
-        let model = Models.typical(connection: .reconnecting(attempt: 2))
+        let model = Models.typical(connection: .failed("ssh: connect timed out"))
         let view = Canvas {
             DecisionCard(model: model, card: model.cards[0], isSelected: true, isReplying: false, canDecide: model.canDecide)
         }

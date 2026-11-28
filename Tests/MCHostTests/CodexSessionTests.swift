@@ -45,8 +45,11 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             #expect(session.permissionMode == mode)
             let call = try #require(h.runner.calls.first)
             let expected = try CodexCommand.arguments(
-                codexPath: codex, hookBinary: h.hookBinary, projectPath: h.projectPath, mode: mode, prompt: "fix the bug")
+                codexPath: codex, hookBinary: h.hookBinary, projectPath: h.projectPath, mode: mode, prompt: "fix the bug",
+                extra: LaunchFlags.codexNoUpdateCheck)
             #expect(Array(call.suffix(expected.count + 1)) == ["--"] + expected)
+            // The flags come before the prompt, which stays the last argument after `--`.
+            #expect(Array(expected.suffix(4)) == LaunchFlags.codexNoUpdateCheck + ["--", "fix the bug"])
             #expect(expected.contains(policy))
             #expect(call.contains("MC_SESSION_ID=\(session.id)"))
             #expect(call.contains("MC_HOOK_SOCKET=\(h.paths.hookSocket.path)"))

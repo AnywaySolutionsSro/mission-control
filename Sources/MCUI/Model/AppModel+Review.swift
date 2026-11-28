@@ -1,0 +1,56 @@
+import Foundation
+import MCProtocol
+
+/// The Review sheet: opening it for a session, routing the host's answers to it, the
+/// "Review changes (N)" count, and sending "Ask the session to…".
+extension AppModel {
+    /// Opens the review of a known session (changes against HEAD).
+    public func openReview(sessionId: String) {
+        guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
+        let name = SessionRowModel(session).name
+        review = ReviewModel(sessionId: sessionId, sessionName: name) { [weak self] message in
+            self?.onSend(message)
+        }
+    }
+
+    public func closeReview() {
+        review = nil
+    }
+
+    /// Asks the host how many files the session changed, for the review button.
+    public func refreshChangeCount(sessionId: String) {
+        guard sessions.contains(where: { $0.id == sessionId }) else { return }
+        onSend(.listChanges(sessionId: sessionId, base: .head))
+    }
+
+    /// The review button's title: "Review changes (3)", or without a count before one is known.
+    public func reviewButtonTitle(sessionId: String) -> String {
+        changeCounts[sessionId].map { "Review changes (\($0))" } ?? "Review changes"
+    }
+
+    /// Sends the ask bar's text to the session and closes the review.
+    public func sendReviewAsk() {
+        guard let review, let text = review.askDraft?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return
+        }
+        sendText(sessionId: review.sessionId, text: text)
+        showToast(.info, "Sent to " + review.sessionName)
+        closeReview()
+    }
+
+    func applyReview(_ message: ServerMessage) {
+        switch message {
+        case .changes(let list):
+            if list.base == .head, list.error == nil {
+                changeCounts[list.sessionId] = list.totalFiles
+            }
+            review?.apply(list)
+        case .fileDiff(let diff):
+            review?.apply(diff)
+        case .fileChunk(let chunk):
+            review?.apply(chunk)
+        default:
+            return
+        }
+    }
+}

@@ -80,7 +80,7 @@ func stubLoginPath() -> LoginShellPath {
 func makeRuntime(_ root: HostRoot, hook: URL? = URL(fileURLWithPath: "/usr/bin/true"), loginItem: LoginItem? = nil) -> HostRuntime {
     HostRuntime(
         paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem,
-        loginPath: stubLoginPath()
+        loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
     )
 }
 
@@ -118,7 +118,7 @@ struct HostRuntimeTests {
         let runner = RecordingTmuxRunner()
         let runtime = HostRuntime(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), tmuxServer: "mc-e2e-test",
-            runner: runner, http: NoHTTP(), loginPath: stubLoginPath()
+            runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
         )
         try await runtime.start()
         runtime.stop()
@@ -130,7 +130,7 @@ struct HostRuntimeTests {
         defer { root.cleanUp() }
         let runner = RecordingTmuxRunner()
         let runtime = HostRuntime(
-            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath()
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
         )
         try await runtime.start()
         runtime.stop()
@@ -176,7 +176,7 @@ struct HostRuntimeTests {
         try await first.start()
         let runner = RecordingTmuxRunner()
         let second = HostRuntime(
-            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath()
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
         )
         await #expect(throws: HostRuntimeError.alreadyRunning) {
             try await second.start()

@@ -33,6 +33,10 @@ extension HostEngine {
         do {
             guard let session = try session(envelope.sessionId) else { return }
             endedSessions.remove(session.id)
+            // The conversation a restart or resume continues (it changes on `/clear` and fork).
+            if let conversation = envelope.payload["session_id"]?.stringValue {
+                noteConversation(of: session.id, conversationId: conversation)
+            }
             if let raw = report.transcriptPath {
                 // Never the raw path in the log: it is the agent's text.
                 if let path = HookFields.transcriptPath(raw, home: NSHomeDirectory()) {

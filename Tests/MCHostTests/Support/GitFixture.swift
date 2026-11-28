@@ -1,0 +1,135 @@
+import Foundation
+import MCProtocol
+@testable import MCHost
+
+/// Temporary git repositories (with a bare `origin`), a fake `gh`, and a `GitService` on a
+/// temporary host folder. Nothing here touches the user's repositories or GitHub.
+struct GitFixture {
+    let base: URL
+    let hostRoot: URL
+    let repo: String
+    let origin: String
+    let ghLog: URL
+    let ghDir: URL
+    static let git = URL(fileURLWithPath: "/usr/bin/git")
+
+    /// `gh` answers from files in `ghDir`: `auth-status` (exit code), `pr-view.json` and
+    /// `pr-view.status`, `pr-create.out`; every call's arguments are appended to `gh.log`.
+    init(withGh: Bool = true, commit: Bool = true) throws {
+        base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-git-" + UUID().uuidString.prefix(8))
+        hostRoot = base.appendingPathComponent("host")
+        ghDir = base.appendingPathComponent("gh")
+        ghLog = ghDir.appendingPathComponent("gh.log")
+        repo = base.appendingPathComponent("projects/demo").path
+        origin = base.appendingPathComponent("origin.git").path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: ghDir, withIntermediateDirectories: true)
+        try HostPaths(root: hostRoot).prepare()
+        try run(["init", "-q", "-b", "main", repo])
+        for (key, value) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            try git(["config", key, value])
+        }
+        if commit {
+            try write("README.md", "hello\n")
+            try git(["add", "."])
+            try git(["commit", "-q", "-m", "First"])
+        }
+        try run(["init", "-q", "--bare", origin])
+        try git(["remote", "add", "origin", origin])
+        if withGh { try installGh() }
+    }
+
+    var gh: URL { ghDir.appendingPathComponent("gh") }
+
+    func installGh() throws {
+        let script = """
+        #!/bin/sh
+        d="\(ghDir.path)"
+        echo "$(pwd -P)|$*" >> "$d/gh.log"
+        case "$1 $2" in
+          "auth status") exit "$(cat "$d/auth-status" 2>/dev/null || echo 0)" ;;
+          "pr view")
+            if [ -f "$d/pr-view.json" ]; then cat "$d/pr-view.json"; exit 0; fi
+            echo "no pull requests found for branch \\"$3\\"" >&2; exit 1 ;;
+          "pr create") cat "$d/pr-create.out" 2>/dev/null; exit "$(cat "$d/pr-create.status" 2>/dev/null || echo 0)" ;;
+        esac
+        exit 2
+        """
+        try script.write(to: gh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+    }
+
+    func setGh(_ name: String, _ contents: String) throws {
+        try contents.write(to: ghDir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    var ghCalls: [String] {
+        ((try? String(contentsOf: ghLog, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    func service(
+        gh: Bool = true, reader: (any ProcessRunning)? = nil, writer: (any ProcessRunning)? = nil,
+        clock: @escaping @Sendable () -> Date = { Date() }, log: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> GitService {
+        GitService(
+            hostRoot: hostRoot, tools: GitTools(git: Self.git, gh: gh ? self.gh : nil),
+            reader: reader, writer: writer, clock: clock, log: log)
+    }
+
+    func write(_ name: String, _ text: String, in directory: String? = nil) throws {
+        try text.write(toFile: (directory ?? repo) + "/" + name, atomically: true, encoding: .utf8)
+    }
+
+    @discardableResult
+    func git(_ args: [String], in directory: String? = nil) throws -> String {
+        try run(["-C", directory ?? repo] + args)
+    }
+
+    @discardableResult
+    func run(_ args: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = Self.git
+        process.arguments = ["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"] + args
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = Pipe()
+        try process.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw FixtureError.gitFailed(args) }
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func commit(_ message: String, in directory: String) throws {
+        try write(message + ".txt", message, in: directory)
+        try git(["add", "."], in: directory)
+        try git(["-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", message], in: directory)
+    }
+
+    func branches() throws -> [String] {
+        try git(["branch", "--format=%(refname:short)"]).split(separator: "\n").map(String.init)
+    }
+
+    func cleanup() {
+        // Worktrees made under the host folder go with it.
+        try? FileManager.default.removeItem(at: base)
+    }
+
+    enum FixtureError: Error { case gitFailed([String]) }
+}
+
+/// Throws on every call.
+struct FailingRunner: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        throw ProcessRunnerError.timedOut
+    }
+}
+
+/// Collects log lines.
+final class GitLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var lines: [String] { lock.withLock { stored } }
+    func append(_ line: String) { lock.withLock { stored.append(line) } }
+    func contains(_ text: String) -> Bool { lines.contains { $0.contains(text) } }
+}

@@ -58,7 +58,7 @@ extension AppModel {
         let path: String? = switch selection.area {
         case .inbox: selectedCard.flatMap { card in sessions.first { $0.id == card.sessionId }?.projectPath }
         case .sessions: selectedSession?.projectPath
-        case .decided: nil
+        case .decided, .dashboard: nil
         }
         guard let path else { return false }
         openProject(path)

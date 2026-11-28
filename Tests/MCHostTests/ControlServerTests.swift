@@ -73,7 +73,18 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    @Test(arguments: ["not json", #"{"bogus":{}}"#, "{}"])
+    @Test func aNewerClientsUnknownMessageIsAnsweredAndTheLinkStays() async throws {
+        try await withServers { h in
+            let client = try await connectControl(h)
+            try await client.write(Data((#"{"teleport":{"to":"mars"}}"# + "\n").utf8))
+            #expect(try await readMessage(ServerMessage.self, from: client) == .error("unsupported message"))
+            try await send(ClientMessage.ping(nonce: 7), on: client)
+            #expect(try await readMessage(ServerMessage.self, from: client) == .pong(nonce: 7))
+            await client.close()
+        }
+    }
+
+    @Test(arguments: ["not json", #"{"bogus":{},"other":{}}"#, "{}", #"{"decide":{"id":"x"}}"#])
     func anInvalidLineGetsAnErrorAndCloses(_ line: String) async throws {
         try await withServers { h in
             let client = try await connectControl(h)

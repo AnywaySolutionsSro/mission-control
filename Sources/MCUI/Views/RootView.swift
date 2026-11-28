@@ -28,8 +28,13 @@ public struct RootView: View {
                 .frame(width: sidebar.reservedWidth + 2 * Metrics.windowInset)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { reviewPane }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    ConnectionBanner(state: model.connection, hostLabel: hostLabel)
+                    VStack(spacing: 0) {
+                        ConnectionBanner(state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince)
+                        RecoveryBanner(model: model)
+                        QueuedActionsView(model: model)
+                    }
                 }
         }
         .overlay(alignment: .leading) {
@@ -40,6 +45,7 @@ public struct RootView: View {
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
+        .modifier(GitSheets(model: model.git))
         // While a live terminal or the composer has the keyboard, the root takes no focus: it would take it
         // back, and keys typed into the session would never arrive.
         .focusable(model.rootTakesKeyboard)
@@ -67,6 +73,15 @@ public struct RootView: View {
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)
         case .decided: DecidedFeed(model: model)
+        case .dashboard: DashboardView(model: model)
+        }
+    }
+
+    /// The Review pane over the content while a session's review is open (`ReviewView`).
+    @ViewBuilder private var reviewPane: some View {
+        if let review = model.review {
+            ReviewView(model: model, review: review)
+                .padding(Metrics.windowInset)
         }
     }
 
