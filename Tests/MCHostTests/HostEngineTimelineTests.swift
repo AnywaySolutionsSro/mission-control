@@ -49,13 +49,13 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
         try await withTimelineEngine { h, _, _ in
             let client = ClientOutbox()
             #expect(await h.engine.handle(.watchTimeline(sessionId: "nope", after: nil), client: client)
-                == [.error("unknown session")])
+                == [.error("timeline of an unknown session")])
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil)) == [.error("timeline not available")])
             #expect(await h.engine.handle(.unwatchTimeline(sessionId: "s-1")) == [.error("timeline not available")])
             #expect(await h.engine.handle(.unwatchTimeline(sessionId: "nope"), client: client) == [])
             try h.store.rawDatabase.execute("DROP TABLE sessions")
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client)
-                == [.error("store failure")])
+                == [.error("timeline store failure")])
         }
     }
 

@@ -106,6 +106,8 @@ public final class AppModel {
     public internal(set) var turnCursorId: String?
     /// The composer's text per session; it survives switching sessions.
     public var composerDrafts: [String: String] = [:]
+    /// Messages sent to a session that its conversation does not show yet (`AppModel+Queued`).
+    public internal(set) var queuedMessages = QueuedMessages()
     /// The row of a removed session whose ended conversation is still shown.
     public internal(set) var endedSessions: [String: SessionRowModel] = [:]
     /// The session whose timeline the host is streaming to us, if any.

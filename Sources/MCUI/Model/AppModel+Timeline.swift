@@ -110,12 +110,15 @@ extension AppModel {
             } else if store.state != .ended {
                 store.markEnded()
                 endedSessions[id] = allSessionRows.first { $0.id == id }
+                // Its composer left the window without resigning: the keys come back (R2 I-7).
+                if id == selection.sessionId { isComposerFocused = false }
             }
         }
         let drafts = composerDrafts.filter { live.contains($0.key) }
         if drafts.count != composerDrafts.count {
             composerDrafts = drafts
         }
+        pruneQueuedMessages()
     }
 
     // MARK: Host answers
@@ -124,6 +127,7 @@ extension AppModel {
     /// watched) is dropped, it is fetched again with `after` on the next watch.
     func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
         guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        matchQueued(items, in: sessionId)
         if reset {
             store.replaceAll(items)
             _ = store.follower.jumpToBottom()

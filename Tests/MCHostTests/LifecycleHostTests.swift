@@ -42,7 +42,9 @@ private func transcript(_ name: String = "0f8e2c1a.jsonl") -> String {
     @Test(arguments: busyKinds)
     func busyHooksMarkTheSessionWorking(_ kind: HookKind) async throws {
         try await withHarness { h in
-            try h.addSession(status: .idle)
+            // A tool result never wakes an idle session (a background call can end after Stop).
+            let ending: Set<HookKind> = [.postToolUse, .postToolUseFailure]
+            try h.addSession(status: ending.contains(kind) ? .errored : .idle)
             let recorder = await h.subscribe()
             let reply = await h.engine.handleHook(h.event(kind, payload: ["tool_name": .string("Bash")]))
             #expect(reply.verdict == nil)

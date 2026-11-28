@@ -64,7 +64,8 @@ input, interrupt, resume, status detection.
 claude-code.md). Subscription-safe; headless `-p` is a grey zone under Anthropic's terms for
 apps, the Agent SDK needs an API key (both rejected).
 - Launch: `claude --session-id <session uuid> --settings <app file> --permission-mode <mode>
-  -- "<prompt>"` in tmux, env `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (else no plan for the Now card).
+  -- "<prompt>"` in tmux, env `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (TodoWrite on older versions; from
+  2.1.332 the plan comes from TaskCreate/TaskUpdate, which need no variable).
 - Content: tail `~/.claude/projects/<realpath(cwd) with every non-alphanumeric → "-">/<id>.jsonl`
   (appears after the first prompt; follow `transcript_path` from the SessionStart hook, which
   tracks `/clear`, fork and resume). Offset reader to `\n`, skip unparseable lines, re-read on

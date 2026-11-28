@@ -4,11 +4,13 @@ import MCProtocol
 /// The session state machine driven by Claude Code's lifecycle hooks. Permission requests,
 /// notifications and stops keep their own handling in `HostEngine.handleHook`:
 ///
-/// - `UserPromptSubmit`, `PreToolUse`, `PostToolUse(Failure)`, `SubagentStart/Stop`,
-///   `PreCompact` → working, unless a decision of the session is still pending.
-/// - `SessionStart` (startup, clear, resume, fork) → idle when it was working, and its
-///   `transcript_path` is followed to the session's (possibly new) transcript.
-/// - `SessionEnd` → done and marked for cleanup, unless the process goes on (clear, resume).
+/// - `UserPromptSubmit`, `PreToolUse`, `PreCompact` → working, unless a decision of the
+///   session is still pending; `PostToolUse(Failure)` too, but never from idle
+///   (`HostEngine+Interrupt`).
+/// - `SessionStart` (startup, clear, resume, fork) → idle unless a decision waits on the
+///   user, and its `transcript_path` is followed to the session's (possibly new) transcript.
+/// - `SessionEnd` → done and marked for cleanup, unless the process goes on (clear, resume)
+///   or the host is relaunching it.
 extension HostEngine {
     /// `SessionEnd` reasons after which the same process carries on with another session.
     static let continuingEndReasons: Set<String> = ["clear", "resume"]
@@ -45,7 +47,10 @@ extension HostEngine {
                     log("host: session \(session.id) reported a transcript outside ~/.claude/projects; ignored")
                 }
             }
-            if let source = report.source, Self.promptWaitingSources.contains(source), session.status == .working {
+            // A relaunch (model change, Restart) ended the session with `SessionEnd` first:
+            // a prompt-waiting start makes it live again, whatever it showed (R2 I-6).
+            if let source = report.source, Self.promptWaitingSources.contains(source),
+               session.status != .waitingOnMe {
                 try transition(session, to: .idle)
             }
         } catch {
@@ -56,6 +61,8 @@ extension HostEngine {
     func sessionEnded(_ envelope: HookEnvelope) {
         let report = LifecycleReport(payload: envelope.payload)
         if let reason = report.reason, Self.continuingEndReasons.contains(reason) { return }
+        // The agent exits for a relaunch (`HostEngine+Relaunch`): the session goes on.
+        guard !lifecycleRuntime.busy.contains(envelope.sessionId) else { return }
         guard let session = setStatus(of: envelope.sessionId, to: .done) else { return }
         endedSessions.insert(session.id)
     }

@@ -124,7 +124,16 @@ struct TimelineStoreTests {
         ])
         #expect(store.rows.map(\.id) == ["u-1"])
         #expect(store.now.activeTitle == "a")
-        #expect(store.lastId == "p-1")
+        // A plan is never the cursor (R2 M-1).
+        #expect(store.lastId == "?")
+    }
+
+    @Test func aPlanNeverBecomesTheWatchCursor() {
+        let store = store([F.plan("plan", 0, [PlanStep(title: "a", state: .active)])])
+        #expect(store.lastId == nil)
+        store.merge([F.user("u-1", 1, "hi"), F.plan("plan", 2, [PlanStep(title: "b", state: .active)])])
+        #expect(store.lastId == "u-1")
+        #expect(store.now.activeTitle == "b")
     }
 
     @Test func resetReplacesEverything() {
@@ -198,6 +207,32 @@ struct TimelineStoreTests {
         #expect(store.now.activeTitle == "still the plan")
     }
 
+    @Test func aLateReplacementOfATrimmedRowIsIgnored() {
+        let store = store([F.tool("t-old", 0, call("old", .running))] + F.long(count: 4_999))
+        store.merge([F.user("u-last", 99_999, "one more")])
+        #expect(!store.rows.contains { $0.id == "t-old" })
+        // The background call it showed finishes long after (R2 M-2).
+        store.merge([F.tool("t-old", 0, call("old"))])
+        #expect(!store.rows.contains { $0.id == "t-old" })
+        #expect(store.lastId == "u-last")
+        #expect(store.lastBatchCount == 0)
+        // A reset forgets what was trimmed.
+        store.replaceAll([F.tool("t-old", 0, call("old"))])
+        #expect(store.rows.map(\.id) == ["t-old"])
+    }
+
+    @Test func trimmedIdsAreBounded() {
+        let store = TimelineStore(sessionId: "s-1")
+        // Each round trims 501 rows' items; past `Limits.items` remembered, the oldest go.
+        for round in 0..<12 {
+            store.merge((0..<5_001).map { F.user("r\(round)-\($0)", TimeInterval($0), "x") })
+        }
+        store.merge([F.user("r0-0", 0, "back")])
+        #expect(store.rows.last?.id == "r0-0")
+        store.merge([F.user("r11-0", 0, "trimmed")])
+        #expect(store.rows.last?.id == "r0-0")
+    }
+
     @Test func unknownRecordsCountTowardsTheCapWithoutDroppingRows() {
         let unknowns = (0..<4_999).map { TimelineItem(id: "?\($0)", at: F.at(0), kind: .unknown) }
         let store = store([F.user("u-1", 0, "hi")] + unknowns)
@@ -222,6 +257,14 @@ struct TimelineStoreTests {
     }
 
     // MARK: States
+
+    @Test func anEndedConversationStopsItsRunningCalls() {
+        let store = store([F.tool("t-1", 0, call("a", .running)), F.tool("t-2", 1, call("b"))])
+        store.markEnded()
+        guard case .tools(_, let calls) = store.rows.first else { Issue.record("no strip"); return }
+        #expect(calls.map(\.status) == [.failed, .succeeded])
+        #expect(calls.first?.detail == ToolCall.stoppedDetail)
+    }
 
     @Test func statesAreSetByTheModelAndEndedSticks() {
         let store = TimelineStore(sessionId: "s-1")

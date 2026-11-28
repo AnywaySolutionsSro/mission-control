@@ -155,12 +155,12 @@ enum ConversationPhase: Equatable {
 
     /// Rows win over every state but unavailable; with none, a ready (or ended)
     /// conversation is empty, anything else (no store yet included) is still loading.
-    @MainActor static func of(_ store: TimelineStore?) -> ConversationPhase {
+    @MainActor static func of(_ store: TimelineStore?, hasQueued: Bool = false) -> ConversationPhase {
         guard let store else { return .loading }
         if case .unavailable(let message) = store.state {
             return .unavailable(message)
         }
-        if !store.visibleRows.isEmpty {
+        if !store.visibleRows.isEmpty || hasQueued {
             return .rows
         }
         switch store.state {
@@ -196,7 +196,7 @@ struct ConversationBody: View {
     let store: TimelineStore?
 
     var body: some View {
-        switch ConversationPhase.of(store) {
+        switch ConversationPhase.of(store, hasQueued: !model.queuedMessages.messages(for: session.id).isEmpty) {
         case .rows:
             if let store {
                 list(store)
@@ -228,6 +228,8 @@ struct ConversationBody: View {
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
+            queued: model.queuedBubbles(for: session.id),
+            onOpenTerminal: model.openTerminalPane,
             onShowEarlier: store.showEarlier
         )
     }

@@ -20,8 +20,9 @@ public struct TimelineClient: Sendable {
 /// A session is tailed while at least one client watches it; its store and read offset are
 /// kept when the last watcher leaves, so watching again resumes where reading stopped.
 /// Pushes are batched per watcher: at most one message per `interval` and session, at most
-/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items per message. Only the
-/// answer to a watch (and a reset) is sent at once, in as many messages as it takes.
+/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items per message. The answer
+/// to a watch (and a reset) is paced the same way: its first message goes at once, the rest
+/// follow one per tick, so a large store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
     public struct Settings: Sendable {
         /// How often a watched transcript is read and pending items are pushed.
@@ -106,8 +107,10 @@ public actor TimelineService {
         let timeline = timeline(for: session)
         ingest(timeline)
         let changes = after.flatMap { timeline.store.changes(after: $0) }
-        guard send(changes ?? timeline.store.all, reset: changes == nil, to: client, session: session.id) else { return }
-        timeline.watchers[client.id] = Watcher(client: client)
+        var watcher = Watcher(client: client)
+        guard sendFirst(changes ?? timeline.store.all, reset: changes == nil, to: &watcher, session: session.id)
+        else { return }
+        timeline.watchers[client.id] = watcher
         startLoop(timeline)
     }
 
@@ -138,6 +141,9 @@ public actor TimelineService {
         guard let root = roots[session.agent], let transcript = Self.validate(path, agent: session.agent, root: root)
         else { return false }
         let timeline = timeline(for: session)
+        // The transcript already read (a compaction, or the one found at the first watch):
+        // reading goes on, nothing is sent again (review R2 M-3).
+        guard timeline.tailer?.path != transcript.path else { return true }
         timeline.restart(tailer: makeTailer(transcript, root: root), parser: makeParser(session))
         return true
     }
@@ -233,8 +239,10 @@ public actor TimelineService {
     private func flush(_ timeline: SessionTimeline) {
         for (id, watcher) in timeline.watchers {
             if watcher.needsReset {
-                timeline.watchers[id]?.clear()
-                send(timeline.store.all, reset: true, to: watcher.client, session: timeline.session.id)
+                var fresh = watcher
+                fresh.clear()
+                guard sendFirst(timeline.store.all, reset: true, to: &fresh, session: timeline.session.id) else { continue }
+                timeline.watchers[id] = fresh
             } else if !watcher.pending.isEmpty {
                 // Ids dropped from the store since they were queued are skipped.
                 let ready = watcher.pending.compactMap { timeline.store.entry($0) }
@@ -246,31 +254,30 @@ public actor TimelineService {
         }
     }
 
-    /// Sends `entries` in as many messages as the limits need (one, even when empty, for a
-    /// reset). False when the client could not take them: it then loses every watch.
-    @discardableResult
-    private func send(_ entries: [TimelineStore.Entry], reset: Bool, to client: TimelineClient, session: String) -> Bool {
-        var batches = chunks(of: entries)
-        if reset, batches.isEmpty { batches = [ArraySlice()] }
-        for (index, batch) in batches.enumerated() {
-            let message = ServerMessage.timeline(sessionId: session, items: batch.map(\.item), reset: reset && index == 0)
-            guard client.deliver(message) else {
-                clientGone(client.id)
-                return false
-            }
+    /// Sends the first message of `entries` (one, even when empty, for a reset) and queues
+    /// the rest on `watcher`, for the next ticks. False when the client could not take it:
+    /// it then loses every watch.
+    private func sendFirst(
+        _ entries: [TimelineStore.Entry], reset: Bool, to watcher: inout Watcher, session: String
+    ) -> Bool {
+        let first = firstChunk(of: ArraySlice(entries))
+        guard first.isEmpty == false || reset else { return true }
+        guard send(Array(first), reset: reset, to: watcher.client, session: session) else { return false }
+        for entry in entries[first.endIndex...] {
+            watcher.enqueue(entry.item.id, limit: settings.maxItems)
         }
         return true
     }
 
-    private func chunks(of entries: [TimelineStore.Entry]) -> [ArraySlice<TimelineStore.Entry>] {
-        var result: [ArraySlice<TimelineStore.Entry>] = []
-        var rest = ArraySlice(entries)
-        while !rest.isEmpty {
-            let chunk = firstChunk(of: rest)
-            result.append(chunk)
-            rest = rest[chunk.endIndex...]
+    /// One message. False when the client could not take it: it then loses every watch.
+    @discardableResult
+    private func send(_ entries: [TimelineStore.Entry], reset: Bool, to client: TimelineClient, session: String) -> Bool {
+        let message = ServerMessage.timeline(sessionId: session, items: entries.map(\.item), reset: reset)
+        guard client.deliver(message) else {
+            clientGone(client.id)
+            return false
         }
-        return result
+        return true
     }
 
     /// The longest prefix within the message limits; at least one entry unless empty.

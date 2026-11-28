@@ -13,7 +13,9 @@ enum ClaudeCommand {
         }
     }
 
-    /// Environment for Claude Code itself: the todo tools give the session its plan.
+    /// Environment for Claude Code itself. Claude Code 2.1.332 no longer offers TodoWrite even
+    /// with this set: the plan comes from its TaskCreate/TaskUpdate calls (live check V1).
+    /// Kept for older versions, which need it for TodoWrite; it is harmless otherwise.
     static let environment = ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"]
 
     /// An argument array (never a shell string). `--session-id` makes Claude's own session

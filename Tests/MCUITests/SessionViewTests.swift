@@ -185,6 +185,21 @@ struct SessionViewTests {
         #expect(!inbox.focusComposer())
     }
 
+    @Test func aSessionThatEndsUnderTheComposerGivesTheKeysBack() {
+        let model = makeModel()
+        // Watched once: its conversation is kept, and ends with it.
+        model.select(session: "s-7f3a")
+        model.select(session: "s-9b10")
+        model.focusComposer()
+        #expect(!model.rootTakesKeyboard)
+        // Another session ending changes nothing.
+        model.apply(.event(seq: 2, .sessionRemoved(id: "s-7f3a")))
+        #expect(model.isComposerFocused)
+        model.apply(.event(seq: 3, .sessionRemoved(id: "s-9b10")))
+        #expect(!model.isComposerFocused)
+        #expect(model.rootTakesKeyboard)
+    }
+
     @Test func leavingTheSessionDropsFocusAndCursor() {
         let model = makeModel()
         #expect(press(model, "k"))

@@ -69,7 +69,7 @@ public final class HostRuntime {
         keys: any APIKeyProvider = NoAPIKey(),
         powerAssertions: any PowerAssertions = IOKitPowerAssertions(),
         bootTime: @escaping @Sendable () -> Date? = { RunMarker.kernelBootTime() },
-        log: @escaping @Sendable (String) -> Void = AppLog.hostMessage
+        log: (@Sendable (String) -> Void)? = nil
     ) {
         self.keys = keys
         self.powerAssertions = powerAssertions
@@ -85,7 +85,8 @@ public final class HostRuntime {
         self.replies = replies
         self.secrets = secrets
         self.loginItem = loginItem
-        self.log = log
+        // By default the unified log and the host's own rotating file under its folder.
+        self.log = log ?? AppLog.host(writingTo: paths.logsDir)
     }
 
     public var controlSocketPath: String { paths.controlSocket.path }

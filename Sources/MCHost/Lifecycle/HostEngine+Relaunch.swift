@@ -212,6 +212,8 @@ extension HostEngine {
             name: session.name, cwd: checkoutRoot(of: session),
             env: await sessionEnvironment(session), command: command)
         try? await tmux.setRemainOnExit(name: session.name, false)
+        // An exit that still reached `sessionEnded` must not reconcile the new process away.
+        endedSessions.remove(session.id)
         noteActivity(of: session.id)
     }
 
