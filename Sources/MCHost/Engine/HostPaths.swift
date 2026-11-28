@@ -23,6 +23,8 @@ public struct HostPaths: Sendable, Equatable {
     public var database: URL { root.appendingPathComponent("mission-control.sqlite") }
     public var settingsDir: URL { root.appendingPathComponent("settings") }
     public var config: URL { root.appendingPathComponent("config.json") }
+    /// Locked by the running host (`HostLock`).
+    public var lock: URL { root.appendingPathComponent("host.lock") }
 
     /// `~/Library/Application Support/MissionControl`.
     public static func standard() -> HostPaths {

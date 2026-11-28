@@ -80,6 +80,12 @@ public actor LineConnection {
         try await handle.writeAll(data)
     }
 
+    /// Half-closes the socket: the peer reads end of stream after what was written, and
+    /// this side can still read until the peer closes.
+    public func finishWriting() {
+        handle.shutdownWrite()
+    }
+
     /// Shuts the socket down in both directions, waking any pending read or write.
     /// The descriptor itself is closed once no operation can still use it.
     public func close() {
@@ -130,27 +136,44 @@ final class SocketHandle: Sendable {
     /// Wraps a freshly created descriptor: close-on-exec, no SIGPIPE, blocking, and the
     /// optional `SO_RCVTIMEO` / `SO_SNDTIMEO`. A failed `fd` throws with `errno`; a
     /// configuration failure throws and the handle closes the descriptor.
+    ///
+    /// `toleratesClosedPeer` is for accepted sockets: a peer that wrote its line and closed
+    /// before we got here makes `setsockopt` fail with `EINVAL` (or `ECONNRESET`), yet what
+    /// it sent is still buffered and must be read. Those two errors are then ignored.
     static func adopt(
         _ fd: Int32,
         call: String,
         receiveTimeout: Duration? = nil,
-        sendTimeout: Duration? = nil
+        sendTimeout: Duration? = nil,
+        toleratesClosedPeer: Bool = false
     ) throws(SocketError) -> SocketHandle {
         let handle = SocketHandle(fd: try Posix.check(fd, call))
         try Posix.check(fcntl(fd, F_SETFD, FD_CLOEXEC), "fcntl")
         var one: Int32 = 1
-        try Posix.check(
+        try handle.checkOption(
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)),
-            "setsockopt"
+            toleratesClosedPeer: toleratesClosedPeer
         )
         try handle.setNonBlocking(false)
         if let receiveTimeout {
-            try handle.setTimeout(SO_RCVTIMEO, receiveTimeout)
+            try handle.setTimeout(SO_RCVTIMEO, receiveTimeout, toleratesClosedPeer: toleratesClosedPeer)
         }
         if let sendTimeout {
-            try handle.setTimeout(SO_SNDTIMEO, sendTimeout)
+            try handle.setTimeout(SO_SNDTIMEO, sendTimeout, toleratesClosedPeer: toleratesClosedPeer)
         }
         return handle
+    }
+
+    /// The `setsockopt` errors a socket whose peer already closed reports.
+    static func isClosedPeer(_ code: Int32) -> Bool {
+        code == EINVAL || code == ECONNRESET
+    }
+
+    func checkOption(_ result: Int32, toleratesClosedPeer: Bool) throws(SocketError) {
+        let code = errno
+        if result < 0, !(toleratesClosedPeer && Self.isClosedPeer(code)) {
+            throw .system(call: "setsockopt", code: code)
+        }
     }
 
     func setNonBlocking(_ enabled: Bool) throws(SocketError) {
@@ -158,11 +181,11 @@ final class SocketHandle: Sendable {
         try Posix.check(fcntl(fd, F_SETFL, enabled ? flags | O_NONBLOCK : flags & ~O_NONBLOCK), "fcntl")
     }
 
-    private func setTimeout(_ option: Int32, _ duration: Duration) throws(SocketError) {
+    private func setTimeout(_ option: Int32, _ duration: Duration, toleratesClosedPeer: Bool) throws(SocketError) {
         var value = SocketIO.timeval(duration)
-        try Posix.check(
+        try checkOption(
             setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size)),
-            "setsockopt"
+            toleratesClosedPeer: toleratesClosedPeer
         )
     }
 
@@ -179,6 +202,11 @@ final class SocketHandle: Sendable {
         if first {
             Darwin.shutdown(fd, SHUT_RDWR)
         }
+    }
+
+    /// Shuts the sending direction down; reading is unaffected.
+    func shutdownWrite() {
+        Darwin.shutdown(fd, SHUT_WR)
     }
 
     /// Up to `maxBytes` bytes; empty at end of stream.

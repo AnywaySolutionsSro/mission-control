@@ -143,13 +143,11 @@ import Testing
         }
     }
 
-    @Test func decodeRejectsUnknownEnumTags() {
-        #expect(throws: (any Error).self) {
-            try LineCodec.decode(HostEvent.self, from: Data(#"{"explode":{}}"#.utf8))
-        }
-        #expect(throws: (any Error).self) {
-            try LineCodec.decode(SessionStatus.self, from: Data(#""sleeping""#.utf8))
-        }
+    /// F7: events, statuses and agents from a newer host are tolerated (`.unknown`);
+    /// verdicts and every client message are not.
+    @Test func decodeRejectsUnknownEnumTags() throws {
+        #expect(try LineCodec.decode(HostEvent.self, from: Data(#"{"explode":{}}"#.utf8)) == .unknown)
+        #expect(try LineCodec.decode(SessionStatus.self, from: Data(#""sleeping""#.utf8)) == .unknown)
         #expect(throws: (any Error).self) {
             try LineCodec.decode(Verdict.self, from: Data(#""maybe""#.utf8))
         }

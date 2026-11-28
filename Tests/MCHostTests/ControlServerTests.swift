@@ -136,7 +136,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     @Test func aRuleAllowedHookIsAnsweredAtOnce() async throws {
         try await withServers { h in
             try h.addSession()
-            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/etc/hosts")]))
+            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/usr/include/stdio.h")]))
             let hook = try await connectHook(h, envelope)
             let reply = try #require(try await readMessage(HookReply.self, from: hook))
             #expect(reply.verdict == .allow)
@@ -235,7 +235,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
             let client = try await connectControl(h, hello: false)
             try await send(ClientMessage.hello(cursor: nil), on: client)
             let first = try #require(try await readMessage(ServerMessage.self, from: client))
-            guard case .event(_, .snapshot(_, let pending)) = first else {
+            guard case .event(_, .snapshot(_, let pending, _, _)) = first else {
                 Issue.record("expected a snapshot")
                 return
             }
@@ -264,6 +264,7 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
         #expect(data == (try LineCodec.encode(message)))
+        #expect(!record.detailTruncated)
     }
 
     @Test func detailsAreShortenedWhenTheLineIsTooLarge() throws {
@@ -272,12 +273,14 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         #expect(throws: LineCodecError.tooLarge) { try LineCodec.encode(message) }
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
-        guard case .event(9, .snapshot(_, let shrunk)) = try LineCodec.decode(ServerMessage.self, from: data) else {
+        guard case .event(9, .snapshot(_, let shrunk, _, _)) = try LineCodec.decode(ServerMessage.self, from: data) else {
             Issue.record("expected the snapshot")
             return
         }
         #expect(shrunk.map(\.id) == pending.map(\.id))
         #expect(shrunk.allSatisfy { $0.detail == Headline.truncate(pending[0].detail, maxBytes: ControlServer.shrunkDetailBytes) })
+        // F1: a shortened detail is flagged, so the card never offers Approve for it.
+        #expect(shrunk.allSatisfy { $0.detailTruncated })
     }
 
     @Test func detailsAreDroppedWhenShorteningIsNotEnough() throws {
@@ -285,12 +288,13 @@ private func hostileRecords(count: Int, at date: Date) -> [DecisionRecord] {
         let message = ServerMessage.event(seq: 3, .snapshot(sessions: [], pending: pending))
         let data = try #require(ControlServer.encode(message))
         #expect(data.count <= LineCodec.maxLineBytes)
-        guard case .event(_, .snapshot(_, let dropped)) = try LineCodec.decode(ServerMessage.self, from: data) else {
+        guard case .event(_, .snapshot(_, let dropped, _, _)) = try LineCodec.decode(ServerMessage.self, from: data) else {
             Issue.record("expected the snapshot")
             return
         }
         #expect(dropped.count == 2000)
         #expect(dropped.allSatisfy { $0.detail == ControlServer.droppedDetail })
+        #expect(dropped.allSatisfy { $0.detailTruncated })
     }
 
     @Test(arguments: [HostEvent.decisionCreated, HostEvent.decisionResolved])

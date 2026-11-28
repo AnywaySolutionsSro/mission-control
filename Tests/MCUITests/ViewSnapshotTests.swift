@@ -141,6 +141,40 @@ struct ViewSnapshotTests {
         assertAppearances(of: view, size: CGSize(width: 860, height: 420), named: "card-hostile")
     }
 
+    /// F1: a cut command offers "Open full command" instead of Approve, then shows every line.
+    @Test func decisionCardFullCommand() {
+        let command = "npm test # " + String(repeating: "padding ", count: 70) + "\nrm -rf ~/x"
+        let record = Fixtures.decision(5, session: "s-7f3a", headline: "atelier · Bash: npm test", detail: command, age: 30)
+        let model = Models.typical()
+        model.apply(.event(seq: 30, .decisionCreated(record)))
+        let card = model.cards.first { $0.id == record.id }!
+        let closed = Canvas {
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: false, canDecide: true)
+        }
+        assertAppearances(of: closed, size: SnapshotSize.card, named: "card-open-full")
+        model.openFullDetail(id: card.id)
+        let opened = Canvas {
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: false, canDecide: true)
+        }
+        assertAppearances(of: opened, size: CGSize(width: 860, height: 520), named: "card-full-command")
+    }
+
+    @Test func decisionCardCutByTheHost() {
+        let base = Fixtures.decision(6, session: "s-7f3a", headline: "atelier · Bash: make", detail: "(detail too large)", age: 30)
+        let record = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName,
+            headline: base.headline, detail: base.detail, status: .pending, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil, ruleReason: "not covered by rules", detailTruncated: true
+        )
+        let model = Models.typical()
+        model.apply(.event(seq: 30, .decisionCreated(record)))
+        let card = model.cards.first { $0.id == record.id }!
+        let view = Canvas {
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: false, canDecide: true)
+        }
+        assertAppearances(of: view, size: SnapshotSize.card, named: "card-host-cut")
+    }
+
     @Test func menuBar() {
         let model = Models.typical()
         assertAppearances(of: Canvas(alignment: .top) { MenuBarView(model: model, onOpen: {}) }, size: SnapshotSize.menuBar, named: "menubar")
@@ -166,7 +200,7 @@ struct ViewSnapshotTests {
         let view = Canvas {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    ForEach([SessionStatus.waitingOnMe, .working, .idle, .done, .errored], id: \.self) { status in
+                    ForEach([SessionStatus.waitingOnMe, .working, .idle, .done, .errored, .unknown], id: \.self) { status in
                         StatusChip(status: status)
                     }
                 }

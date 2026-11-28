@@ -13,6 +13,28 @@ enum CardText {
         TextSanitizer.reveal(boundedPrefix(s, maxLength: maxLength) ?? s, maxLength: maxLength)
     }
 
+    /// Each line revealed on its own and joined with "␤" plus a real line break, so a
+    /// newline reads as one while a wrapped line cannot pass for two. `maxLength` bounds the
+    /// whole text. Nothing else is hidden or dropped.
+    static let lineBreak = "␤\n"
+
+    static func revealLines(_ s: String, maxLength: Int) -> RevealedText {
+        var budget = maxLength
+        var lines: [String] = []
+        var hidden = false
+        for line in s.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard budget > 0 else { return RevealedText(text: lines.joined(separator: lineBreak), hadHiddenCharacters: hidden, truncated: true) }
+            let revealed = reveal(String(line), maxLength: budget)
+            lines.append(revealed.text)
+            hidden = hidden || revealed.hadHiddenCharacters
+            guard !revealed.truncated else {
+                return RevealedText(text: lines.joined(separator: lineBreak), hadHiddenCharacters: hidden, truncated: true)
+            }
+            budget -= revealed.text.count + lineBreak.count
+        }
+        return RevealedText(text: lines.joined(separator: lineBreak), hadHiddenCharacters: hidden, truncated: false)
+    }
+
     static func plain(_ s: String, maxLength: Int) -> String {
         TextSanitizer.plain(boundedPrefix(s, maxLength: maxLength) ?? s, maxLength: maxLength)
     }

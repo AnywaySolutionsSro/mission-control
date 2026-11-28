@@ -33,4 +33,6 @@ public enum Metrics {
     public static let stripHeight: CGFloat = 86
     public static let searchWidth: CGFloat = 260
     public static let glowRadius: CGFloat = 18
+    /// The opened well scrolls beyond this height.
+    public static let fullDetailHeight: CGFloat = 320
 }

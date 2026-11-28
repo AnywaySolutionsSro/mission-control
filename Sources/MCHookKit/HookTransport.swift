@@ -21,11 +21,15 @@ public enum HookTransportError: Error, Equatable, Sendable {
 /// `sendTimeout` without progress, so a stuck host cannot block the hook on the write.
 public struct UnixSocketHookTransport: HookTransport {
     static let sendTimeout: Duration = .seconds(2)
+    /// How long `post` waits for the host to close after the envelope was sent.
+    public static let defaultCloseTimeout: Duration = .seconds(2)
 
     public let path: String
+    let closeTimeout: Duration
 
-    public init(path: String) {
+    public init(path: String, closeTimeout: Duration = defaultCloseTimeout) {
         self.path = path
+        self.closeTimeout = closeTimeout
     }
 
     public func send(_ envelope: HookEnvelope) async throws -> HookReply {
@@ -36,9 +40,21 @@ public struct UnixSocketHookTransport: HookTransport {
         }
     }
 
+    /// Writes the envelope, half-closes, then waits (at most `closeTimeout`) for the host to
+    /// close: exiting before the host has read the line could lose it.
     public func post(_ envelope: HookEnvelope) async throws {
+        let timeout = closeTimeout
         try await withConnection { connection in
             try await connection.write(LineCodec.encode(envelope))
+            await connection.finishWriting()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { _ = try? await connection.readLine() }
+                group.addTask { try? await Task.sleep(for: timeout) }
+                await group.next()
+                // Wakes a read still waiting on a host that never closes.
+                await connection.close()
+                group.cancelAll()
+            }
         }
     }
 

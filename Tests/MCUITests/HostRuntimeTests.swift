@@ -150,6 +150,32 @@ struct HostRuntimeTests {
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
 
+    /// F5: a second instance claims the host folder first and, finding it taken, opens
+    /// neither the store nor tmux, so it can never expire or rewrite the running host's state.
+    @Test func aSecondInstanceTouchesNothing() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let first = makeRuntime(root)
+        try await first.start()
+        let runner = RecordingTmuxRunner()
+        let second = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP()
+        )
+        await #expect(throws: HostRuntimeError.alreadyRunning) {
+            try await second.start()
+        }
+        #expect(runner.calls.isEmpty)
+        #expect(HostRuntimeError.alreadyRunning.message == "Mission Control is already hosting on this Mac.")
+        // The running host's sockets are untouched and still serve.
+        #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        second.stop()
+        #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        first.stop()
+        // Stopping releases the claim, so a new instance can start.
+        try await second.start()
+        second.stop()
+    }
+
     @Test func startRegistersTheLoginItem() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }

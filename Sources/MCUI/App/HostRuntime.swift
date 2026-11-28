@@ -5,12 +5,15 @@ import MCHost
 public enum HostRuntimeError: Error, Equatable, Sendable {
     /// `mc-hook` is not next to the app's executable, so sessions could not report back.
     case hookMissing
+    /// Another Mission Control already hosts from this folder; nothing was touched.
+    case alreadyRunning
     /// Starting failed; the message is safe to show.
     case failed(String)
 
     public var message: String {
         switch self {
         case .hookMissing: "mc-hook is missing next to the app."
+        case .alreadyRunning: "Mission Control is already hosting on this Mac."
         case .failed(let message): message
         }
     }
@@ -29,7 +32,7 @@ public final class HostRuntime {
     private let http: any HTTPPosting
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
-    private var servers: (control: ControlServer, hooks: HookIntake)?
+    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock)?
 
     /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
     /// is the app's own server except in headless e2e runs.
@@ -67,12 +70,16 @@ public final class HostRuntime {
         return hook
     }
 
-    /// Prepares the folder, loads (or creates) the config, starts the engine and both
-    /// sockets, then registers the login item. Does nothing when already running.
+    /// Prepares the folder and claims it (`HostLock`) before anything else: a second
+    /// instance stops there, before opening the store or touching tmux. Then loads (or
+    /// creates) the config, starts the engine and both sockets, and registers the login
+    /// item. Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
         guard let hookBinary else { throw .hookMissing }
         do {
+            try paths.prepare()
+            let lock = try HostLock.acquire(at: paths.lock)
             let engine = try makeEngine(hookBinary: hookBinary)
             try await engine.start()
             let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
@@ -84,7 +91,10 @@ public final class HostRuntime {
                 control.stop()
                 throw error
             }
-            servers = (control, hooks)
+            servers = (control, hooks, lock)
+        } catch HostLockError.alreadyRunning {
+            log("host: another instance holds \(paths.lock.path); not starting")
+            throw .alreadyRunning
         } catch {
             log("host: start failed: \(error)")
             throw .failed(Self.describe(error))
@@ -93,7 +103,6 @@ public final class HostRuntime {
     }
 
     private func makeEngine(hookBinary: URL) throws -> HostEngine {
-        try paths.prepare()
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         let notifier = config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
         return HostEngine(

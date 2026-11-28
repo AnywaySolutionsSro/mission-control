@@ -35,6 +35,21 @@ struct ViewActionTests {
         ])
     }
 
+    @Test func openFullCommandOpensTheWellAndSelectsTheCard() {
+        let model = makeModel()
+        let long = Fixtures.decision(7, session: "s-7f3a", headline: "h", detail: String(repeating: "z", count: 700), age: 1)
+        model.apply(.event(seq: 40, .decisionCreated(long)))
+        let card = model.cards.first { $0.id == long.id }!
+        let view = DecisionCard(model: model, card: card, isSelected: false, isReplying: false, canDecide: true)
+        view.approve()
+        #expect(sent.all.isEmpty)
+        view.openFullCommand()
+        #expect(model.selection.decisionId == long.id)
+        #expect(model.isShowingFullDetail(long.id))
+        view.approve()
+        #expect(sent.all == [.decide(id: long.id, verdict: .allow, message: nil)])
+    }
+
     @Test func menuBarRowButtons() {
         let model = makeModel()
         let cards = model.cards
@@ -114,6 +129,7 @@ struct ViewActionTests {
         #expect(StatusChip.style(for: .idle).symbol == nil)
         #expect(StatusChip.style(for: .done).symbol == "checkmark")
         #expect(StatusChip.style(for: .errored).tone == .danger)
+        #expect(StatusChip.style(for: .unknown) == (label: "unknown", tone: .neutral, symbol: nil))
     }
 
     @Test func connectionDescriptions() {

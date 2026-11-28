@@ -236,12 +236,12 @@ struct AppShellTests {
 struct SetupFormTests {
     @Test func theSocketPathFollowsTheHostUntilEdited() {
         let form = SetupForm()
-        form.host = "jakub@studio.local"
-        #expect(form.socketPath == "/Users/jakub/Library/Application Support/MissionControl/control.sock")
+        form.host = "you@studio"
+        #expect(form.socketPath == "/Users/you/Library/Application Support/MissionControl/control.sock")
         form.host = "anna@studio.local"
         #expect(form.socketPath == "/Users/anna/Library/Application Support/MissionControl/control.sock")
         form.socketPath = "/custom/control.sock"
-        form.host = "jakub@studio.local"
+        form.host = "you@studio"
         #expect(form.socketPath == "/custom/control.sock")
     }
 

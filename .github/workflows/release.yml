@@ -24,7 +24,9 @@
 #            check.sh, no build-app.sh. Only main's scripts/release.sh and scripts/sign-app.sh
 #            (pure shell plus Apple tools) on the downloaded bundle, whose SHA-256 is checked
 #            and whose Sparkle.framework is replaced by the pinned, hash-verified release.
-#   publish  (contents: write, no secrets) re-verifies the files and publishes the release.
+#   publish  (contents: write, no secrets) re-verifies the files (both Ed25519 signatures) and
+#            uploads them as a draft release; publishes it only when vars.MC_AUTO_PUBLISH is
+#            'true', and only while the tag still resolves to the built commit.
 #
 # Security: permissions per job, third-party actions pinned by SHA, GitHub-hosted runners,
 # no caches, the temporary keychain and key files deleted in `if: always()` steps.
@@ -335,15 +337,20 @@ jobs:
           path: build/release
           digest-mismatch: error
 
-      - name: scripts/release.sh verify (checksums, length, Ed25519 against the public key)
+      - name: scripts/release.sh verify (checksums, length, archive and appcast Ed25519 against the public key)
         env:
           MC_SPARKLE_PUBLIC_KEY: ${{ vars.MC_SPARKLE_PUBLIC_KEY }}
           MC_RELEASE_REPO: ${{ github.repository }}
         run: scripts/release.sh verify
 
+      # A draft unless the repository variable MC_AUTO_PUBLISH is 'true' (see RELEASING.md:
+      # the first signed release is checked by hand on a Mac first). Publishing re-checks
+      # that the tag still resolves to the commit that was built.
       - name: scripts/release.sh publish
         env:
           GH_TOKEN: ${{ github.token }}
           MC_RELEASE_REPO: ${{ github.repository }}
+          MC_AUTO_PUBLISH: ${{ vars.MC_AUTO_PUBLISH }}
+          MC_EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
           TAG: ${{ needs.resolve.outputs.tag }}
         run: scripts/release.sh publish "$TAG"

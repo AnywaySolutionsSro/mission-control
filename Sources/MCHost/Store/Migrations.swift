@@ -65,7 +65,12 @@ enum Migrations {
             WHEN (SELECT active FROM maintenance WHERE id = 1) = 0
             BEGIN SELECT RAISE(ABORT, 'events are append-only'); END
             """,
-        ]
+        ],
+        // Why the rules asked the user, and whether the stored detail was cut.
+        [
+            "ALTER TABLE decisions ADD COLUMN rule_reason TEXT",
+            "ALTER TABLE decisions ADD COLUMN detail_truncated INTEGER NOT NULL DEFAULT 0",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

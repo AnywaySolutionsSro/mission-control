@@ -25,10 +25,14 @@ func quoted(_ s: String) -> String {
 }
 
 @Suite struct RuleEngineToolTests {
-    @Test(arguments: ["Read", "Glob", "Grep", "LS", "TodoWrite"])
-    func readOnlyToolsAreAllowed(_ tool: String) {
-        let outcome = RuleEngine().evaluate(toolName: tool, toolInput: .null, projectRoot: anyRoot)
-        #expect(outcome == .allow(rule: "read-only-tool"))
+    @Test func todoWriteIsAllowed() {
+        #expect(RuleEngine().evaluate(toolName: "TodoWrite", toolInput: .null, projectRoot: anyRoot) == .allow(rule: "read-only-tool"))
+    }
+
+    /// F6: reads are scoped (see ReadScopeTests); one that names nothing placeable asks.
+    @Test(arguments: ["Read", "Glob", "Grep", "LS"])
+    func readToolsWithoutAPlaceAreUndecided(_ tool: String) {
+        #expect(RuleEngine().evaluate(toolName: tool, toolInput: .null, projectRoot: anyRoot) == .undecided)
     }
 
     @Test(arguments: ["WebFetch", "WebSearch", "Task", "mcp__github__create_issue", "bash", "read"])
@@ -441,8 +445,9 @@ private struct Sandbox {
         let rootLink = box.base.appendingPathComponent("root-link")
         try FileManager.default.createSymbolicLink(at: rootLink, withDestinationURL: box.project)
         #expect(run("git status", root: box.project, cwd: rootLink) == .allow(rule: "git status"))
-        // Other commands do not depend on cwd.
-        #expect(run("ls", root: box.project, cwd: nil) == .allow(rule: "ls"))
+        // Other commands do not depend on cwd, except reads of it (F6).
+        #expect(run("ls", root: box.project, cwd: nil) == .undecided)
+        #expect(run("pwd", root: box.project, cwd: nil) == .allow(rule: "pwd"))
         #expect(run("git push", root: box.project, cwd: nil) == .escalate(reason: "git push"))
     }
 

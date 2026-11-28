@@ -2,11 +2,23 @@ import Foundation
 
 public enum SessionStatus: String, Codable, Sendable {
     case working, waitingOnMe, idle, done, errored
+    /// A status from a newer host; shown neutrally.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
 }
 
 /// The coding agent running in a session.
 public enum AgentKind: String, Codable, Sendable, CaseIterable {
     case claude, codex
+    /// An agent from a newer host; shown neutrally.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
 }
 
 public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
@@ -40,8 +52,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         case id, name, projectPath, status, lastActivity, task, agent
     }
 
-    /// A peer that predates `agent` omits it; its sessions are Claude's. An unknown agent
-    /// is rejected like any other invalid value.
+    /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
+    /// this version does not know decodes as `.unknown`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -76,9 +88,15 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
     public let detail: String
     public let status: DecisionStatus
     public let decidedBy: DecidedBy?
+    /// The user's message (a deny reply) or why the host expired it.
     public let reason: String?
     public let createdAt: Date
     public let decidedAt: Date?
+    /// Why the rules asked the user: the escalate rule (`git push`, `edit outside project`)
+    /// or `HostEngine`'s "not covered by rules". `nil` for rule-allowed records.
+    public let ruleReason: String?
+    /// The host cut `detail`: the user cannot see the whole request, so it is never approved.
+    public let detailTruncated: Bool
 
     public init(
         id: UUID,
@@ -91,7 +109,9 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         decidedBy: DecidedBy?,
         reason: String?,
         createdAt: Date,
-        decidedAt: Date?
+        decidedAt: Date?,
+        ruleReason: String? = nil,
+        detailTruncated: Bool = false
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -104,6 +124,31 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         self.reason = reason
         self.createdAt = createdAt
         self.decidedAt = decidedAt
+        self.ruleReason = ruleReason
+        self.detailTruncated = detailTruncated
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sessionId, requestId, toolName, headline, detail, status, decidedBy, reason, createdAt, decidedAt
+        case ruleReason, detailTruncated
+    }
+
+    /// A record from a host that predates `ruleReason` and `detailTruncated` has neither.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        requestId = try container.decode(String.self, forKey: .requestId)
+        toolName = try container.decode(String.self, forKey: .toolName)
+        headline = try container.decode(String.self, forKey: .headline)
+        detail = try container.decode(String.self, forKey: .detail)
+        status = try container.decode(DecisionStatus.self, forKey: .status)
+        decidedBy = try container.decodeIfPresent(DecidedBy.self, forKey: .decidedBy)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        decidedAt = try container.decodeIfPresent(Date.self, forKey: .decidedAt)
+        ruleReason = try container.decodeIfPresent(String.self, forKey: .ruleReason)
+        detailTruncated = try container.decodeIfPresent(Bool.self, forKey: .detailTruncated) ?? false
     }
 }
 

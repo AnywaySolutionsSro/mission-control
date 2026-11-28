@@ -59,6 +59,8 @@ struct AgentBadgeTests {
     @Test func badgeStyles() {
         #expect(AgentBadge.style(for: .claude) == (label: "Claude", symbol: "asterisk"))
         #expect(AgentBadge.style(for: .codex) == (label: "Codex", symbol: "chevron.left.forwardslash.chevron.right"))
+        // F7: an agent from a newer host is shown neutrally.
+        #expect(AgentBadge.style(for: .unknown) == (label: "Agent", symbol: "questionmark"))
     }
 
     /// Amber is reserved for waiting; the badge never uses it.
@@ -66,7 +68,7 @@ struct AgentBadgeTests {
         #expect(SidebarSessionRow.dotColor(for: .waitingOnMe) == Palette.signal)
         #expect(SidebarSessionRow.dotColor(for: .errored) == Palette.danger)
         #expect(SidebarSessionRow.dotColor(for: .working) == Palette.textSecondary)
-        for status in [SessionStatus.idle, .done] {
+        for status in [SessionStatus.idle, .done, .unknown] {
             #expect(SidebarSessionRow.dotColor(for: status) == Palette.textTertiary.opacity(0.5))
         }
     }

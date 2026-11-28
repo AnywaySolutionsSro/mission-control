@@ -72,6 +72,7 @@ struct AgentBadge: View {
         switch agent {
         case .claude: ("Claude", "asterisk")
         case .codex: ("Codex", "chevron.left.forwardslash.chevron.right")
+        case .unknown: ("Agent", "questionmark")
         }
     }
 }
@@ -92,6 +93,7 @@ struct StatusChip: View {
         case .idle: ("idle", .neutral, nil)
         case .done: ("done", .neutral, "checkmark")
         case .errored: ("errored", .danger, "exclamationmark")
+        case .unknown: ("unknown", .neutral, nil)
         }
     }
 }

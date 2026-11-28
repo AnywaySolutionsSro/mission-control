@@ -2,35 +2,67 @@
 
 Mission Control runs Claude Code sessions in tmux on a Mac Studio and lets you answer
 their permission prompts from a native macOS app, on the Studio itself or from a laptop
-over ssh. Safe, routine requests (reading files, editing inside the project, running tests)
-are allowed by deterministic rules. Everything else waits for you. Risky commands such as
-`git push`, `rm -rf` and `sudo` always need an explicit decision from you.
+over ssh. Safe, routine requests (reading files inside the project, editing inside the
+project, running tests) are allowed by deterministic rules. Everything else waits for you,
+with the reason the rules asked. Risky commands such as `git push`, `rm -rf` and `sudo`
+always need an explicit decision from you.
 
-It is a proof of concept: one SwiftPM package, ad hoc signed, built and installed with the
-scripts below.
+Mission Control is open source under the [MIT licence](LICENSE). Releases are signed with
+a Developer ID, notarised by Apple, and update themselves.
 
 ## Requirements
 
-- macOS 26 on Apple silicon, with the Swift 6.2 toolchain (Xcode or the command line tools).
+- macOS 26 on Apple silicon.
 - On the Studio: [Claude Code](https://code.claude.com) (`claude`) and tmux
   (`brew install tmux`). Mission Control looks for `claude` in `~/.local/bin`,
   `/opt/homebrew/bin` and `/usr/local/bin`, and for tmux in Homebrew's prefixes and `/usr/bin`.
-- On the laptop: only ssh access to the Studio with keys.
+- On the laptop: only ssh access to the Studio with keys. The Studio user's login shell
+  must be POSIX-compatible (zsh, the macOS default, or bash; not fish), because the laptop
+  runs short shell commands there over ssh (see [Security model](#security-model)).
+- To build and test from source: Xcode 27 (Swift 6.2 or newer, macOS 26 SDK).
 
-## Install on the Studio (role: both)
+## Install
+
+Download `MissionControl-MAJOR.MINOR.PATCH.zip` from the latest
+[GitHub Release](https://github.com/AnywaySolutionsSro/mission-control/releases/latest),
+unzip it and move **Mission Control** to `/Applications` on each Mac. Optionally check the
+download against `SHA256SUMS` from the same release:
 
 ```sh
-scripts/install.sh --local
+cd ~/Downloads && shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-This runs the full test gate (`scripts/check.sh`), builds `build/Mission Control.app`, signs
-it ad hoc and copies it to `/Applications`, or to `~/Applications` when `/Applications` is
-not writable. The script prints where it installed the app.
+The app is notarised, so macOS opens it after the usual "downloaded from the Internet"
+confirmation. If macOS says it cannot verify the app, don't bypass the warning: delete the
+copy and download it again.
 
-1. Open Mission Control and choose **This Mac runs the sessions**. That is the `both` role:
-   the host engine plus the full window on this Mac.
+### Updates
+
+You install once; every later version arrives through the app's built-in updater
+(Sparkle 2). It checks once a day, and **Mission Control → Check for Updates…** checks right
+away. An update installs only if its appcast and its archive both carry a valid EdDSA
+signature from the project's release key; installing it restarts the app. On the Studio,
+pending decisions survive the restart. See [docs/RELEASING.md](docs/RELEASING.md) for how
+releases are built, signed and published.
+
+## Roles
+
+On first launch Mission Control asks how this Mac takes part. You can change it later with
+**Mission Control → Change Role…**.
+
+- **This Mac runs the sessions** (`both`): the Studio. It runs the host engine (sessions,
+  rules, decisions) and the full window.
+- **Connect to my Studio** (`client`): a laptop. It shows the same window and talks to the
+  Studio's host over ssh. It runs no sessions of its own.
+
+## Set up the Studio (role: both)
+
+1. Open Mission Control and choose **This Mac runs the sessions**.
 2. Allow notifications when macOS asks.
 3. The host registers itself as a login item, so it keeps running after a restart.
+
+Only one instance can host from the same folder at a time. A second copy started on the
+same Mac reports that Mission Control is already hosting, and changes nothing.
 
 The host keeps its state in `~/Library/Application Support/MissionControl/`. The folder is
 mode 0700 and holds `config.json`, the SQLite database, per-session hook settings, and the
@@ -59,30 +91,20 @@ tailnet and use the Studio's MagicDNS name (for example `you@studio.tailnet-name
 the host. Do not forward port 22 on your router. Mission Control never listens on TCP; ssh
 is the only way in.
 
-## Install on the laptop (role: client)
-
-Build on the Studio and push the app to the laptop over ssh:
-
-```sh
-scripts/install.sh --to you@laptop
-```
-
-The host is validated like the app's `HostAddress`: `host` or `user@host`, using letters,
-digits, `.`, `_` and `-`, and never starting with `-`. The app is copied with
-`rsync -a --delete -e ssh` into `~/Applications` on the laptop, so no sudo is needed. You
-can pass `--local` and `--to` together.
-
-On the laptop:
+## Set up the laptop (role: client)
 
 1. Check that `ssh you@studio true` works without any prompt. Accept the host key once in
    Terminal first.
-2. Open `~/Applications/Mission Control.app` and choose **Connect to my Studio**.
+2. Open Mission Control and choose **Connect to my Studio**.
 3. Enter the Studio as `you@studio` and the host's control socket:
    `/Users/<you-on-the-studio>/Library/Application Support/MissionControl/control.sock`.
    The path is filled in from the user name you type.
 
 The laptop runs `ssh -T -o BatchMode=yes … -- you@studio "nc -U '<socket>'"`. The live
 terminal view attaches to the session's tmux pane over the same kind of ssh connection.
+
+If the Studio runs a newer Mission Control whose protocol the laptop doesn't speak yet,
+the laptop stops and says "Update Mission Control on this Mac" instead of retrying.
 
 ## Phone push with ntfy (optional)
 
@@ -110,12 +132,27 @@ security-critical software (spec §11a):
   with `curl`, publishing, deploys, database migrations, and more) can only be allowed by your
   explicit decision. The rules see through wrappers, `bash -c`, chained commands and env
   tricks. Anything they cannot model is escalated, never allowed.
+- **Reads are scoped.** Reading tools and read-only commands (`cat`, `head`, `tail`, `wc`,
+  `grep`, `rg`, `find`, `ls`) are allowed without asking only inside the project, or under
+  read-only toolchain folders (`/usr`, `/opt/homebrew`, Xcode, `~/.cargo/registry`, …).
+  Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/Library/Keychains` and Mission Control's own
+  folder always ask. Paths are resolved (symlinks followed) and checked by file identity.
+  Options that follow symlinks while recursing ask, and `grep` takes only a closed set of
+  options. `git diff`, `git show` and `git log` are allowed only at the repository root,
+  with revisions or paths inside the project (never `--no-index`, absolute paths or `..`).
 - **Untrusted input everywhere.** Hook payloads, socket lines and config are decoded with
   strict `Codable` and capped at 1 MiB per line. Commands, paths and diffs are shown as plain
-  text with control and escape sequences stripped, never as Markdown or HTML.
+  text with every hidden or control character made visible, never as Markdown or HTML.
+- **Nothing is approved unseen.** A command or edit that the card cannot show in full (cut,
+  multi-line, or with hidden characters) has no Approve button until you open it in full.
+  Edits show the resolved target path first. A request too large to show at all can only be
+  denied, or answered in the terminal.
 - **Safe process handling.** tmux, ssh and git run with argument arrays, never shell strings.
-  The only remote command string is the fixed `nc -U '<socket>'`. Text sent to sessions is
-  passed literally.
+  Over ssh, the laptop sends exactly two fixed remote command strings, run by the Studio
+  user's login shell: `nc -U '<socket>'` for the control connection, and
+  `PATH=<Homebrew folders>:$PATH tmux -L <server> attach -t '=<session>'` for the live
+  terminal, with the session name validated and quoted. Text sent to sessions is passed
+  literally.
 - **Fail safe.** Any error, timeout or ambiguity in the decision path means no decision. Claude
   then shows its normal prompt in the terminal. Nothing is ever allowed on error.
 - **Privacy.** ntfy gets headlines only. All data stays on the Studio.
@@ -129,17 +166,29 @@ security-critical software (spec §11a):
   build script or `package.json` therefore runs with your user's rights without a prompt.
   Only use Mission Control on repositories you trust. The recommended next step is
   sandboxed workers: run sessions in a restricted macOS sandbox or a separate user or VM.
-- **Edits inside the project are allowed.** Writes outside the project root and to control
-  files are escalated. Writes inside the project are not, so a later allowed build can run
-  code the agent just wrote.
+- **Edits and reads inside the project are allowed.** Writes outside the project root and
+  to control files are escalated, and reads are limited to the project and toolchain
+  folders. Inside the project nothing asks, so a later allowed build can run code the agent
+  just wrote.
+- **What path checks cannot see.**
+  - *Hard links:* a hard link inside the project to a file elsewhere on the same volume
+    looks like a project file to both the path and the identity check.
+  - *Time of check to time of use:* paths are resolved when the request arrives. A process
+    that swaps a symlink between that check and the tool's own access can redirect it.
+  - *Git `commondir`:* read-only git commands are allowed at a real repository's root, but a
+    repository's `commondir` file can point git at another directory's config.
 - **First run in a new project.** Claude Code asks whether you trust the folder before
   anything else (default answer: *No, exit*). Answer it in the session's live terminal.
-- **Ad hoc signing.** The app is not notarized. Build it yourself from source you have read.
 - Anyone with your ssh key or a shell as your user on the Studio can approve requests.
 
 ## Development
 
+Building from source needs Xcode 27. A source build is ad hoc signed and is not
+notarised; build it only from source you have read.
+
 ```sh
+scripts/install.sh --local             # the gate, then build, sign ad hoc and copy to /Applications
+scripts/install.sh --to you@laptop     # the same app pushed to a laptop over ssh (rsync)
 scripts/check.sh        # the merge gate: build, 100% coverage, no debug output in Sources/
 MC_SKIP_CHECK=1 scripts/build-app.sh   # fast local bundle without the gate (loud warning)
 scripts/build-app.sh    # the gate, then build/Mission Control.app

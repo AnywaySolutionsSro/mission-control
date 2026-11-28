@@ -19,12 +19,18 @@
 #   scripts/release.sh pin-sparkle <app>             checks the app's Sparkle.framework against the
 #                                                    pinned, hash-verified Sparkle release and
 #                                                    replaces it with that release's copy
-#   scripts/release.sh package                       notarise, staple, zip, sign, appcast into build/release/
+#   scripts/release.sh package                       notarise, staple, zip, sign, appcast (signed too)
+#                                                    into build/release/
 #   scripts/release.sh verify                        re-checks build/release/ (checksums, length, URL,
-#                                                    Ed25519 signature against MC_SPARKLE_PUBLIC_KEY)
-#   scripts/release.sh publish <tag>                 uploads build/release/ as the GitHub Release <tag>;
-#                                                    resumes a draft, and is a no-op for an identical
-#                                                    published release
+#                                                    the archive's and the appcast's Ed25519 signatures
+#                                                    against MC_SPARKLE_PUBLIC_KEY)
+#   scripts/release.sh verify-appcast <file>         checks an appcast's embedded Sparkle signature
+#                                                    against MC_SPARKLE_PUBLIC_KEY
+#   scripts/release.sh publish <tag>                 uploads build/release/ as a draft GitHub Release
+#                                                    <tag>; publishes it only with MC_AUTO_PUBLISH=true
+#                                                    and while the tag is still MC_EXPECTED_SHA; resumes
+#                                                    a draft, and is a no-op for an identical published
+#                                                    release
 #
 # Versions: tags are vMAJOR.MINOR.PATCH with two-digit MINOR and PATCH (v1.00.00).
 #   MC_VERSION = the tag without "v" (CFBundleShortVersionString, sparkle:shortVersionString)
@@ -47,12 +53,18 @@
 #                          otherwise the pinned release is downloaded and its SHA-256 checked
 #   MC_GIT_DIR             repository for previous-tag/descends-from (default: this checkout)
 #   MC_RELEASE_REPO        owner/name, default AnywaySolutionsSro/mission-control
+#   MC_AUTO_PUBLISH        publish: "true" publishes the draft; anything else leaves it a draft
+#                          for a person to check and publish (the first signed release)
+#   MC_EXPECTED_SHA        publish: the full commit SHA that was built; the tag must still
+#                          resolve to it when the draft is published
 #   MC_DRY_RUN=1           skip notarisation, stapling and Developer ID checks (ad hoc bundles);
 #                          a dry-run package can never be published. Refused on CI.
 set -euo pipefail
 set +x
 umask 077
 
+# Paths given on the command line are relative to where the script was started.
+readonly CALLER_DIR="$PWD"
 cd "$(dirname "$0")/.."
 
 readonly APP="build/Mission Control.app"
@@ -77,6 +89,9 @@ readonly REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 # Ed25519: a 32-byte public key and a 64-byte signature, base64.
 readonly PUBLIC_KEY_RE='^[A-Za-z0-9+/]{43}=$'
 readonly SIGNATURE_RE='^[A-Za-z0-9+/]{86}==$'
+readonly SHA_RE='^[0-9a-f]{40}$'
+# sign_update appends this block to a signed appcast, signing every byte before it.
+readonly APPCAST_SIGNATURE_START='<!-- sparkle-signatures:'
 readonly KEY_ID_RE='^[A-Z0-9]{8,12}$'
 readonly ISSUER_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 # DER SubjectPublicKeyInfo header of an Ed25519 public key (RFC 8410), as printf octal escapes.
@@ -409,6 +424,53 @@ verify_signature() {
         || fail "the update signature does not match the app's SUPublicEDKey"
 }
 
+# Signs appcast.xml in place with sign_update, which appends the signature block. Installed
+# apps set SURequireSignedFeed, so they refuse an appcast without a valid one.
+sparkle_sign_appcast() {
+    local sign_update="$1/bin/sign_update" appcast="$2"
+    if [[ -n "$ed_key" ]]; then
+        printf '%s' "$ed_key" | "$sign_update" --ed-key-file - --disable-signing-warning "$appcast" >/dev/null
+        # Sparkle's own check, with the same key.
+        printf '%s' "$ed_key" | "$sign_update" --verify --ed-key-file - "$appcast" >/dev/null \
+            || fail "sign_update cannot verify the signed appcast"
+    else
+        "$sign_update" --disable-signing-warning "$appcast" >/dev/null
+        "$sign_update" --verify "$appcast" >/dev/null || fail "sign_update cannot verify the signed appcast"
+    fi
+}
+
+# Checks the appcast's embedded signature with OpenSSL, independently of Sparkle: exactly one
+# block, at the very end, in sign_update's exact format, whose length is the number of bytes
+# before it, and whose signature over those bytes verifies against <public key>.
+verify_appcast_signature() {
+    local public_key="$1" appcast="$2" offsets offset dir signature length expected
+    [[ -f "$appcast" ]] || fail "$appcast not found"
+    offsets="$(grep -boF "$APPCAST_SIGNATURE_START" "$appcast" | cut -d: -f1 || true)"
+    [[ -n "$offsets" && "$offsets" != *$'\n'* ]] || fail "appcast.xml has no single Sparkle signature block"
+    offset="$offsets"
+    dir="$(mktemp -d "$work/appcast.XXXXXX")"
+    tail -c "+$((offset + 1))" "$appcast" >"$dir/block"
+    signature="$(sed -n '2s/^edSignature: //p' "$dir/block")"
+    length="$(sed -n '3s/^length: //p' "$dir/block")"
+    [[ "$signature" =~ $SIGNATURE_RE && "$length" =~ ^[0-9]+$ ]] || fail "appcast.xml signature block is malformed"
+    expected="$(printf '%s\nedSignature: %s\nlength: %s\n-->\n' "$APPCAST_SIGNATURE_START" "$signature" "$length")"
+    [[ "$(cat "$dir/block"; printf x)" == "$expected"$'\n'x ]] \
+        || fail "appcast.xml has something other than its signature block after the signed content"
+    [[ "$length" == "$offset" ]] || fail "appcast.xml signature length does not match the signed content"
+    head -c "$offset" "$appcast" >"$dir/signed"
+    verify_signature "$public_key" "$signature" "$dir/signed"
+}
+
+cmd_verify_appcast() {
+    [[ $# -eq 1 ]] || fail "usage: release.sh verify-appcast <appcast.xml>"
+    [[ "${MC_SPARKLE_PUBLIC_KEY:-}" =~ $PUBLIC_KEY_RE ]] || fail "MC_SPARKLE_PUBLIC_KEY is unset or not an Ed25519 key"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/mc-release.XXXXXX")"
+    local appcast="$1"
+    [[ "$appcast" == /* ]] || appcast="$CALLER_DIR/$appcast"
+    verify_appcast_signature "$MC_SPARKLE_PUBLIC_KEY" "$appcast"
+    log "verified the appcast signature of $1"
+}
+
 # Every value below is validated against a strict pattern first, so none needs escaping.
 write_appcast() {
     local archive_name="$1" length="$2" signature="$3"
@@ -460,6 +522,9 @@ cmd_package() {
     verify_signature "$(plist_value SUPublicEDKey)" "$signature" "$archive"
     length="$(wc -c <"$archive" | tr -d ' ')"
     write_appcast "$archive_name" "$length" "$signature"
+    sparkle_sign_appcast "$bin" "$OUT_DIR/appcast.xml"
+    verify_appcast_signature "$(plist_value SUPublicEDKey)" "$OUT_DIR/appcast.xml"
+    xmllint --noout "$OUT_DIR/appcast.xml" || fail "the signed appcast.xml is not well-formed"
     (cd "$OUT_DIR" && shasum -a 256 "$archive_name" appcast.xml >SHA256SUMS)
     if is_dry_run; then : >"$DRY_RUN_MARKER"; fi
     log "packaged $OUT_DIR: $archive_name ($length bytes), appcast.xml, SHA256SUMS"
@@ -484,7 +549,8 @@ cmd_verify() {
     grep -qF "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" "$OUT_DIR/appcast.xml" \
         || fail "appcast.xml is not for $version"
     verify_signature "$MC_SPARKLE_PUBLIC_KEY" "$signature" "$archive"
-    log "verified $OUT_DIR: checksums, length, URL and Ed25519 signature"
+    verify_appcast_signature "$MC_SPARKLE_PUBLIC_KEY" "$OUT_DIR/appcast.xml"
+    log "verified $OUT_DIR: checksums, length, URL, and the archive's and appcast's Ed25519 signatures"
 }
 
 # The single MissionControl-<version>.zip in build/release/.
@@ -528,6 +594,7 @@ cmd_publish() {
     local tag="$1" version
     version="$(version_from_tag "$tag")"
     ! is_dry_run || fail "MC_DRY_RUN=1, refusing to publish"
+    [[ "${MC_EXPECTED_SHA:-}" =~ $SHA_RE ]] || fail "MC_EXPECTED_SHA must be the full commit SHA that was built"
     [[ ! -e "$DRY_RUN_MARKER" ]] || fail "$OUT_DIR was packaged as a dry run, refusing to publish"
     [[ "$REPO" =~ $REPO_RE ]] || fail "MC_RELEASE_REPO '$REPO' is not owner/name"
     local archive="$OUT_DIR/MissionControl-$version.zip" file
@@ -570,6 +637,11 @@ publish_assets() {
     *) fail "unexpected release state '$state' for $tag" ;;
     esac
 
+    if [[ "${MC_AUTO_PUBLISH:-}" != "true" ]]; then
+        log "left $tag as a draft (MC_AUTO_PUBLISH is not true): check it, then publish it (docs/RELEASING.md)"
+        return 0
+    fi
+    check_tag_commit "$tag"
     # Published without touching "latest", then the highest published release becomes
     # latest, so an older version finishing late never replaces a newer one.
     gh release edit "$tag" --repo "$REPO" --draft=false --latest=false
@@ -577,8 +649,17 @@ publish_assets() {
     converge_latest
 }
 
+# The tag must still resolve to the commit that was built: a tag moved (or deleted and
+# recreated) since the build is never published under it.
+check_tag_commit() {
+    local tag="$1" actual
+    actual="$(gh api "repos/$REPO/commits/refs/tags/$tag" --jq '.sha')" || fail "could not resolve $tag on $REPO"
+    [[ "$actual" == "$MC_EXPECTED_SHA" ]] \
+        || fail "$tag now resolves to '$actual', not the built commit $MC_EXPECTED_SHA; refusing to publish"
+}
+
 main() {
-    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | previous-tag <tag> | descends-from <tag> <commit> | pin-sparkle <app> | package | verify | publish <tag>"
+    [[ $# -ge 1 ]] || fail "usage: release.sh version <tag> | latest-tag | next-version <latest> <branch> | previous-tag <tag> | descends-from <tag> <commit> | pin-sparkle <app> | package | verify | verify-appcast <file> | publish <tag>"
     local command="$1"
     shift
     case "$command" in
@@ -590,6 +671,7 @@ main() {
     pin-sparkle) cmd_pin_sparkle "$@" ;;
     package) cmd_package "$@" ;;
     verify) cmd_verify "$@" ;;
+    verify-appcast) cmd_verify_appcast "$@" ;;
     publish) cmd_publish "$@" ;;
     *) fail "unknown command '$command'" ;;
     esac

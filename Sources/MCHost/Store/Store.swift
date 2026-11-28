@@ -170,8 +170,8 @@ public final class Store: @unchecked Sendable {
             try database.execute(
                 """
                 INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail,
-                    status, decided_by, reason, created_at, decided_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, decided_by, reason, created_at, decided_at, rule_reason, detail_truncated)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     .text(decision.id.uuidString), .text(decision.sessionId), .text(decision.requestId),
@@ -181,6 +181,8 @@ public final class Store: @unchecked Sendable {
                     Self.optional(decision.reason),
                     .real(decision.createdAt.timeIntervalSince1970),
                     decision.decidedAt.map { .real($0.timeIntervalSince1970) } ?? .null,
+                    Self.optional(decision.ruleReason),
+                    .int(decision.detailTruncated ? 1 : 0),
                 ]
             )
         }
@@ -237,15 +239,27 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// The `limit` most recently resolved decisions (rule or user), newest first.
+    public func recentResolved(limit: Int) throws -> [DecisionRecord] {
+        try queue.sync {
+            try fetchDecisions(
+                where: "status != 'pending'", [.int(Int64(max(limit, 0)))],
+                order: "decided_at DESC, rowid DESC LIMIT ?"
+            )
+        }
+    }
+
     // MARK: Helpers
 
-    /// `condition` is always a constant from this file; values are bound.
-    private func fetchDecisions(where condition: String, _ binds: [SQLValue]) throws -> [DecisionRecord] {
+    /// `condition` and `order` are always constants from this file; values are bound.
+    private func fetchDecisions(
+        where condition: String, _ binds: [SQLValue], order: String = "created_at, rowid"
+    ) throws -> [DecisionRecord] {
         try database.query(
             """
             SELECT id, session_id, request_id, tool_name, headline, detail, status,
-                decided_by, reason, created_at, decided_at
-            FROM decisions WHERE \(condition) ORDER BY created_at, rowid
+                decided_by, reason, created_at, decided_at, rule_reason, detail_truncated
+            FROM decisions WHERE \(condition) ORDER BY \(order)
             """,
             binds
         ) { row in
@@ -258,7 +272,9 @@ public final class Store: @unchecked Sendable {
                 decidedBy: try row.optionalText(7).map(Self.decodeDecidedBy),
                 reason: try row.optionalText(8),
                 createdAt: Date(timeIntervalSince1970: row.real(9)),
-                decidedAt: row.optionalReal(10).map { Date(timeIntervalSince1970: $0) }
+                decidedAt: row.optionalReal(10).map { Date(timeIntervalSince1970: $0) },
+                ruleReason: try row.optionalText(11),
+                detailTruncated: row.int(12) != 0
             )
         }
     }

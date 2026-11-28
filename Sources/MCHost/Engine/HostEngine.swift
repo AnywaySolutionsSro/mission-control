@@ -24,6 +24,10 @@ public actor HostEngine {
     static let maxTaskLength = 200
     static let expiredReason = "answered in terminal or session ended"
     static let unannouncedReason = "host could not announce the decision"
+    /// `DecisionRecord.ruleReason` when no rule covers the request.
+    public static let undecidedReason = "not covered by rules"
+    /// Snapshots carry at most this many resolved decisions, the newest first.
+    public static let maxSnapshotResolved = 50
     static let attentionTypes: Set<String> = ["idle_prompt", "agent_needs_input", "elicitation_dialog"]
 
     private let store: Store
@@ -119,22 +123,36 @@ public actor HostEngine {
             // Claude's live shell cwd from the hook payload, never the project directory.
             let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: root, cwd: cwd)
-            let allowedBy: String?
-            if case .allow(let rule) = outcome { allowedBy = rule } else { allowedBy = nil }
+            let (allowedBy, ruleReason) = Self.classify(outcome)
+            let detail = Headline.detail(toolName: tool, input: input)
             let record = DecisionRecord(
                 id: UUID(), sessionId: session.id, requestId: envelope.requestId.uuidString, toolName: tool,
-                headline: headline, detail: Headline.detail(toolName: tool, input: input),
+                headline: headline, detail: detail.text,
                 status: allowedBy == nil ? .pending : .allowed, decidedBy: allowedBy.map { .rule($0) },
-                reason: nil, createdAt: now, decidedAt: allowedBy == nil ? nil : now
+                reason: nil, createdAt: now, decidedAt: allowedBy == nil ? nil : now,
+                ruleReason: ruleReason, detailTruncated: detail.truncated
             )
             try store.insert(record)
-            guard allowedBy == nil else { return Self.reply(for: record) }
+            guard allowedBy == nil else {
+                // Rule decisions show in "Decided for you"; announcing is best effort.
+                announceResolution(record)
+                return Self.reply(for: record)
+            }
             try announce(record, in: session)
             notify(Headline.notification(toolName: tool, project: root.lastPathComponent))
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
             return nil
+        }
+    }
+
+    /// The allowing rule, or why the user must decide.
+    private static func classify(_ outcome: RuleOutcome) -> (allowedBy: String?, ruleReason: String?) {
+        switch outcome {
+        case .allow(let rule): (rule, nil)
+        case .escalate(let reason): (nil, reason)
+        case .undecided: (nil, undecidedReason)
         }
     }
 
@@ -235,7 +253,11 @@ public actor HostEngine {
         case .sendText(let sessionId, let text):
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
-            return await withSession(sessionId) { try await self.tmux.sendText(name: $0.name, text: text) }
+            return await withSession(sessionId) { session in
+                try await self.tmux.sendText(name: session.name, text: text)
+                // The agent has new input, so it is working again (a failure here is only logged).
+                _ = self.setStatus(of: session.id, to: .working)
+            }
         case .interrupt(let sessionId):
             return await withSession(sessionId) { try await self.tmux.interrupt(name: $0.name) }
         case .retire(let sessionId):
@@ -255,10 +277,12 @@ public actor HostEngine {
             guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
                 return [.error("unknown decision")]
             }
-            guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
+            // Any hook still attached gets the stored verdict, even when the record was
+            // resolved behind the engine's back (another process wrote the store).
             for waiter in waiters.removeAll(for: id) {
                 waiter.resume(returning: Self.reply(for: record))
             }
+            guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
             announceResolution(record)
             return []
         } catch {
@@ -475,7 +499,10 @@ public actor HostEngine {
     /// the event log stays bounded and always starts from a usable snapshot.
     private func snapshot() throws -> ServerMessage {
         let pending = Array(try store.pendingDecisions().prefix(Self.maxSnapshotPending))
-        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: pending)
+        // "Decided for you" shows no detail, so resolved records travel without it: their
+        // details must never push pending ones over the line cap (which would shorten them).
+        let resolved = try store.recentResolved(limit: Self.maxSnapshotResolved).map { $0.withDetail("") }
+        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: pending, resolved: resolved)
         let now = clock()
         if let last = lastSnapshotAt, now.timeIntervalSince(last) < Self.snapshotInterval {
             return .event(seq: lastSeq, event)

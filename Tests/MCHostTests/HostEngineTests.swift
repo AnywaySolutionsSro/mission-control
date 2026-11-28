@@ -10,7 +10,7 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/etc/hosts")]))
+            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/usr/include/stdio.h")]))
             let reply = await h.engine.handleHook(envelope)
             #expect(reply.verdict == .allow)
             #expect(reply.requestId == envelope.requestId)
@@ -19,9 +19,10 @@ import Testing
             #expect(record.status == .allowed)
             #expect(record.decidedBy == .rule("read-only-tool"))
             #expect(record.decidedAt == h.clock.now)
-            #expect(record.headline == "demo · Read: /etc/hosts")
+            #expect(record.headline == "demo · Read: /usr/include/stdio.h")
             try await Task.sleep(for: .milliseconds(50))
-            #expect(recorder.events.allSatisfy { $0.isSnapshot })
+            // Announced as resolved (F10), never as a decision to make.
+            #expect(recorder.events.allSatisfy { $0.isSnapshot || $0.resolvedDecision?.id == record.id })
             #expect(h.poster.posted.isEmpty)
         }
     }
@@ -71,7 +72,8 @@ import Testing
             let recorder = await h.subscribe()
             let envelope = h.permission(tool: "Edit", input: .object(["file_path": .string("/etc/passwd")]))
             let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
-            #expect(record.detail == #"{"file_path":"/etc/passwd"}"#)
+            #expect(record.detail == "Path: /private/etc/passwd")
+            #expect(record.ruleReason == "edit outside project")
             _ = await h.engine.handle(.decide(id: record.id, verdict: .deny, message: nil))
             #expect(await task.value.verdict == .deny)
         }
@@ -105,7 +107,7 @@ import Testing
             #expect(again.message == "no")
             #expect(again.requestId == envelope.requestId)
 
-            let read = h.permission(tool: "Read", input: .object([:]))
+            let read = h.permission(tool: "TodoWrite", input: .object([:]))
             _ = await h.engine.handleHook(read)
             #expect(await h.engine.handleHook(read).verdict == .allow)
             #expect(recorder.events.compactMap(\.createdDecision).count == 1)
@@ -400,6 +402,25 @@ import Testing
         }
     }
 
+    /// F5: a hook still attached to a decision resolved behind the engine's back (another
+    /// process wrote the store) is released with the stored verdict on the next decide.
+    @Test func decidingAResolvedRecordReleasesItsWaiters() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            let recorder = await h.subscribe()
+            let (task, record) = try await pendingRequest(h, recorder)
+            _ = try h.store.resolve(id: record.id, verdict: .deny, by: .user, reason: "elsewhere", at: h.clock.now)
+            let replies = await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
+            #expect(replies.count == 1)
+            let released = await eventually { await h.engine.waiterCount(for: record.id) == 0 }
+            #expect(released)
+            if !released { task.cancel() }
+            let reply = await task.value
+            #expect(reply.verdict == .deny)
+            #expect(reply.message == "elsewhere")
+        }
+    }
+
     @Test func decidingAnUnknownIdIsAnError() async throws {
         try await withHarness { h in
             let replies = await h.engine.handle(.decide(id: UUID(), verdict: .allow, message: nil))
@@ -630,6 +651,26 @@ import Testing
                 ["send-keys", "-t", "=\(session.name):", "Enter"],
                 ["send-keys", "-t", "=\(session.name):", "Escape"],
             ])
+        }
+    }
+
+    /// F9: text sent to a session sets it working again.
+    @Test(arguments: [SessionStatus.idle, .waitingOnMe, .errored])
+    func sendTextSetsTheSessionWorking(_ status: SessionStatus) async throws {
+        try await withHarness { h in
+            try h.addSession(status: status)
+            let recorder = await h.subscribe()
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "go on")).isEmpty)
+            #expect(try h.session()?.status == .working)
+            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .working } })
+        }
+    }
+
+    @Test func failedSendTextLeavesTheStatus() async throws {
+        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }) { h in
+            try h.addSession(status: .idle)
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "t")) == [.error("tmux failed")])
+            #expect(try h.session()?.status == .idle)
         }
     }
 

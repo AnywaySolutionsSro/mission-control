@@ -119,7 +119,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// sanitizing. Other tools (MCP, Write, Edit, …) carry input the notification cannot
     /// show, so they are always reviewed in the window.
     static func approvableCommand(_ record: DecisionRecord) -> String? {
-        guard record.toolName == "Bash" else { return nil }
+        guard record.toolName == "Bash", !record.detailTruncated else { return nil }
         let revealed = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
         let line = CardText.plain(record.detail, maxLength: AppModel.Limits.inlineDetail)
         guard !record.detail.isEmpty, !revealed.hadHiddenCharacters, !revealed.truncated,

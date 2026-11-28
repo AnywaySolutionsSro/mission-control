@@ -473,7 +473,28 @@ private func stdinPipe(_ data: Data) throws -> FileHandle {
         }
     }
 
-    @Test func postDeliversTheEnvelopeWithoutWaitingForAReply() async throws {
+    /// F3: post half-closes and waits until the host has read the envelope and closed, so
+    /// mc-hook never exits (and drops the line) before the host saw it.
+    @Test func postWaitsUntilTheHostClosed() async throws {
+        let log = HostLog()
+        let slow: @Sendable (LineConnection) async -> Void = { connection in
+            guard let line = try? await connection.readLine(),
+                  let envelope = try? LineCodec.decode(HookEnvelope.self, from: line) else { return }
+            // The client's half-close is seen as end of stream after the line.
+            let next = try? await connection.readLine()
+            #expect(next == .some(nil))
+            try? await Task.sleep(for: .milliseconds(300))
+            await log.received(envelope)
+        }
+        try await withHost(slow) { path in
+            let started = ContinuousClock.now
+            try await UnixSocketHookTransport(path: path).post(envelope)
+            #expect(ContinuousClock.now - started >= .milliseconds(300))
+            #expect(await log.envelopes.first?.requestId == envelope.requestId)
+        }
+    }
+
+    @Test func postGivesUpOnAHostThatNeverCloses() async throws {
         let log = HostLog()
         let silent: @Sendable (LineConnection) async -> Void = { connection in
             if let line = try? await connection.readLine(),
@@ -485,13 +506,15 @@ private func stdinPipe(_ data: Data) throws -> FileHandle {
         }
         try await withHost(silent) { path in
             let started = ContinuousClock.now
-            try await UnixSocketHookTransport(path: path).post(envelope)
-            #expect(ContinuousClock.now - started < .seconds(1))
-            for _ in 0..<200 where await log.envelopes.isEmpty {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await UnixSocketHookTransport(path: path, closeTimeout: .milliseconds(200)).post(envelope)
+            let elapsed = ContinuousClock.now - started
+            #expect(elapsed >= .milliseconds(200) && elapsed < .seconds(2))
             #expect(await log.envelopes.first?.requestId == envelope.requestId)
         }
+    }
+
+    @Test func closeTimeoutIsTwoSeconds() {
+        #expect(UnixSocketHookTransport.defaultCloseTimeout == .seconds(2))
     }
 
     @Test func sendTimeoutIsTwoSeconds() {

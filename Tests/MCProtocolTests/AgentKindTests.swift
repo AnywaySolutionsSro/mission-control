@@ -4,7 +4,7 @@ import Testing
 
 struct AgentKindTests {
     @Test func rawValuesAreStable() {
-        #expect(AgentKind.allCases == [.claude, .codex])
+        #expect(AgentKind.allCases == [.claude, .codex, .unknown])
         #expect(AgentKind.claude.rawValue == "claude")
         #expect(AgentKind.codex.rawValue == "codex")
     }
@@ -31,10 +31,8 @@ struct AgentKindTests {
         #expect(session.task == nil)
     }
 
-    @Test func unknownAgentIsRejected() {
+    @Test func unknownAgentDecodesAsUnknown() throws {
         let json = #"{"id":"s-4","name":"delta","projectPath":"/p/d","status":"idle","lastActivity":0,"agent":"gemini"}"#
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(SessionInfo.self, from: Data(json.utf8))
-        }
+        #expect(try JSONDecoder().decode(SessionInfo.self, from: Data(json.utf8)).agent == .unknown)
     }
 }

@@ -92,10 +92,10 @@ struct ClientConfigTests {
     }
 
     @Test func defaultSocketPathComesFromTheRemoteUser() {
-        #expect(ClientConfig.defaultSocketPath(forHost: "jakub@studio.local")
-            == "/Users/jakub/Library/Application Support/MissionControl/control.sock")
-        #expect(ClientConfig.defaultSocketPath(forHost: " jakub@studio ")
-            == "/Users/jakub/Library/Application Support/MissionControl/control.sock")
+        #expect(ClientConfig.defaultSocketPath(forHost: "you@studio")
+            == "/Users/you/Library/Application Support/MissionControl/control.sock")
+        #expect(ClientConfig.defaultSocketPath(forHost: " you@studio ")
+            == "/Users/you/Library/Application Support/MissionControl/control.sock")
         #expect(ClientConfig.defaultSocketPath(forHost: "studio.local") == nil)
         #expect(ClientConfig.defaultSocketPath(forHost: "bad user@studio") == nil)
     }

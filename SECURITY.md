@@ -15,7 +15,7 @@ Please include:
 
 - what an attacker can do and under which conditions (for example "a crafted hook payload
   gets a command approved without the user", "a malicious appcast installs an update");
-- the version (`Mission Control → About`, or the release tag) and macOS version;
+- the version (**Mission Control → About Mission Control**, or the release tag) and macOS version;
 - steps or a proof of concept, kept as small and harmless as possible.
 
 You will get an acknowledgement within 3 working days and an assessment within 10. We
@@ -30,8 +30,10 @@ In scope, for example:
 - approving, auto-allowing or forging a decision without the user;
 - escaping the always-escalate rules;
 - reaching the control socket other than through the user's own SSH access;
-- the update path: anything that gets an update installed without a valid EdDSA signature
-  from the project's Sparkle key and a matching Developer ID signature;
+- the update path: anything that gets an update installed, or an appcast accepted, without a
+  valid EdDSA signature from the project's Sparkle key. That key is the trust anchor: Sparkle
+  checks that an update's code signature is valid, but not that it comes from the project's
+  Developer ID team;
 - secrets in logs, notifications or the repository; weaknesses in the release workflows.
 
 Out of scope: attacks that already require the user's unlocked account, root, or the
