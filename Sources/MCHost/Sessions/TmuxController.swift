@@ -20,6 +20,8 @@ public enum TmuxKey: String, Sendable, Equatable {
     case right = "Right"
     case ctrlX = "C-x"
     case ctrlS = "C-s"
+    /// Deletes back to the start of the row in Claude Code's input box (`ClaudeInputBox`).
+    case ctrlU = "C-u"
 
     /// Claude Code's `chat:sendNow` as `Ctrl+X Ctrl+S`: its `Ctrl+Enter` binding needs
     /// extended keys, which reach it through tmux as a plain `Enter` (that only queues).

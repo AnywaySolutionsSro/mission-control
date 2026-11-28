@@ -209,7 +209,7 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
         try await withRollouts { dir in
             let service = codexService(dir)
             let lines = Mutex<[String]>([])
-            let h = try EngineHarness(log: { line in lines.withLock { $0.append(line) } }, timeline: service)
+            let h = try EngineHarness(log: { line in if !isFlowLog(line) { lines.withLock { $0.append(line) } } }, timeline: service)
             defer { h.cleanup() }
             _ = try codexSession(h)
             try dir.write("a hi\n")
@@ -266,7 +266,7 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
         try await withRollouts { dir in
             let service = codexService(dir)
             let lines = Mutex<[String]>([])
-            let h = try EngineHarness(log: { line in lines.withLock { $0.append(line) } }, timeline: service)
+            let h = try EngineHarness(log: { line in if !isFlowLog(line) { lines.withLock { $0.append(line) } } }, timeline: service)
             defer { h.cleanup() }
             _ = try codexSession(h)
             try dir.write("a hi\n")

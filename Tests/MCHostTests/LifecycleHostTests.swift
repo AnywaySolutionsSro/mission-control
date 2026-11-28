@@ -12,7 +12,7 @@ private final class Lines: Sendable {
 
 private func withLoggingHarness(_ body: (EngineHarness, Lines) async throws -> Void) async throws {
     let lines = Lines()
-    let harness = try EngineHarness(log: { lines.append($0) })
+    let harness = try EngineHarness(log: { if !isFlowLog($0) { lines.append($0) } })
     defer { harness.cleanup() }
     try await body(harness, lines)
 }
@@ -153,7 +153,7 @@ private func transcript(_ name: String = "0f8e2c1a.jsonl") -> String {
     @Test func aValidTranscriptPathIsFollowed() async throws {
         let lines = Lines()
         let service = TimelineService.agents(home: NSHomeDirectory(), makeParser: { _ in FakeParser() }, log: { _ in })
-        let h = try EngineHarness(log: { lines.append($0) }, timeline: service)
+        let h = try EngineHarness(log: { if !isFlowLog($0) { lines.append($0) } }, timeline: service)
         defer { h.cleanup() }
         try h.addSession()
         let name = UUID().uuidString.lowercased() + ".jsonl"

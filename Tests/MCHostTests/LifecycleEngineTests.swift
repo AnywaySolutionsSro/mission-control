@@ -190,6 +190,49 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
         }
     }
 
+    /// Claude Code 2.1.332 shows no effort footer once a turn ran: the start level is read
+    /// from the open slider, success from its "Set effort level to …" line (W4-LIVE B2).
+    @Test func withoutTheFooterTheSliderItselfGivesTheLevel() async throws {
+        try await withLifecycle { h in
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
+            h.tmux.screens(session.name, [
+                "❯ \n  ⏸ manual mode on", ClaudeEffortSliderTests.slider(marker: 30),
+                "  ⎿  Set effort level to medium (this session only): Balanced\n❯ \n  ⏸ manual mode on",
+            ])
+            #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "medium")).isEmpty)
+            let pane = "=\(session.name):"
+            #expect(h.tmux.calls == [
+                ["capture-pane", "-p", "-t", pane], ["send-keys", "-t", pane, "-l", "--", "/effort"],
+                ["send-keys", "-t", pane, "Enter"], ["capture-pane", "-p", "-t", pane],
+                ["send-keys", "-t", pane, "Left"], ["send-keys", "-t", pane, "Left"],
+                ["send-keys", "-t", pane, "-l", "--", "s"], ["capture-pane", "-p", "-t", pane],
+            ])
+            #expect(try h.launch()?.effort == "medium")
+        }
+    }
+
+    @Test func aSliderAlreadyAtTheLevelIsClosedWithoutChangingIt() async throws {
+        try await withLifecycle { h in
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
+            h.tmux.screens(session.name, ["❯ \n  ⏸ manual mode on", ClaudeEffortSliderTests.slider(marker: 20)])
+            #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")).isEmpty)
+            let pane = "=\(session.name):"
+            #expect(Array(h.tmux.calls.suffix(2)) == [["capture-pane", "-p", "-t", pane], ["send-keys", "-t", pane, "Escape"]])
+            #expect(!h.tmux.calls.contains { $0.first == "respawn-pane" })
+            #expect(try h.launch()?.effort == "high")
+        }
+    }
+
+    @Test func aSliderWhoseLevelCannotBeReadFallsBackToARestart() async throws {
+        try await withLifecycle { h in
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
+            h.tmux.screens(session.name, ["❯ \n  ⏸ manual mode on", "Effort\n  s to use this session only", "❯ \n  ⏸ manual mode on"])
+            #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")).isEmpty)
+            #expect(h.tmux.calls.contains(["send-keys", "-t", "=\(session.name):", "Escape"]))
+            #expect(h.tmux.calls.contains { $0.first == "respawn-pane" })
+        }
+    }
+
     @Test func aSliderLevelAlreadySetOrUltracodeNeedsNoKeys() async throws {
         try await withLifecycle { h in
             let session = try await h.addSession()

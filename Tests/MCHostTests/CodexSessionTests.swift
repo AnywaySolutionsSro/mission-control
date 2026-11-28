@@ -18,7 +18,7 @@ private func withCodexHarness(
     _ body: (EngineHarness, LogLines) async throws -> Void
 ) async throws {
     let log = LogLines()
-    let harness = try EngineHarness(log: { log.append($0) }, codexPath: codexPath)
+    let harness = try EngineHarness(log: { if !isFlowLog($0) { log.append($0) } }, codexPath: codexPath)
     defer { harness.cleanup() }
     try await body(harness, log)
 }

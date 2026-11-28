@@ -38,7 +38,7 @@ struct ClientStoreTests {
 struct ClientEngineTests {
     @Test func aNewDeviceIsAnnouncedOnceToClientsAndThePhone() async throws {
         let logged = Mutex<[String]>([])
-        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } })
+        let h = try EngineHarness(log: { line in if !isFlowLog(line) { logged.withLock { $0.append(line) } } })
         defer { h.cleanup() }
         let recorder = StreamRecorder(await h.engine.subscribe(from: nil))
 
@@ -75,7 +75,7 @@ struct ClientEngineTests {
 
     @Test func aStoreFailureIsLoggedAndNothingIsAnnounced() async throws {
         let logged = Mutex<[String]>([])
-        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } })
+        let h = try EngineHarness(log: { line in if !isFlowLog(line) { logged.withLock { $0.append(line) } } })
         defer { h.cleanup() }
         try h.store.rawDatabase.execute("DROP TABLE clients")
         await h.engine.noteClient(address: "100.64.0.9", keyFingerprint: nil)

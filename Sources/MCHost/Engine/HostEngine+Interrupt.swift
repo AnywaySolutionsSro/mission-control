@@ -46,7 +46,20 @@ extension HostEngine {
             return
         }
         guard !PaneScreen(screen).looksWorking else { return }
+        await clearRestoredPrompt(of: session)
         endInterruptedTurn(session.id)
+    }
+
+    /// Empties Claude's input box under the session's keystroke queue (`ClaudeInputBox`):
+    /// after an interrupt before Claude answered, it holds the prompt again and the next
+    /// message would be appended to it (W4-LIVE B1). A failure is only logged.
+    func clearRestoredPrompt(of session: SessionInfo) async {
+        do {
+            let cleared = try await tmux.withKeyboard(name: session.name) { try await ClaudeInputBox.clear(keyboard: $0) }
+            if cleared { log("host: cleared the prompt Claude put back after the interrupt of session \(session.id)") }
+        } catch {
+            log("host: could not clear the input of session \(session.id) after the interrupt: \(error)")
+        }
     }
 
     /// Only a working session goes idle: one waiting on a decision keeps waiting.
