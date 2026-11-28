@@ -1,0 +1,229 @@
+import MCProtocol
+import SwiftUI
+
+/// The open session: its header, then either the conversation (Now card, the conversation
+/// list, this session's approvals, the composer) or the raw terminal (⌘T).
+///
+/// The conversation is what the keyboard drives by default: the window keeps its shortcut
+/// keys (`j`/`k` turns, `r`/⌘L the composer). The terminal takes the keyboard while shown.
+struct SessionView: View {
+    @Bindable var model: AppModel
+    let session: SessionRowModel
+    let host: HostAddress?
+
+    /// The conversation's reading column, as in the mockup.
+    static let columnWidth = ConversationList.maxContentWidth
+
+    /// The session is gone (its conversation is kept while shown, read-only).
+    private var isEnded: Bool { model.selectedSession == nil }
+
+    var body: some View {
+        let pane = isEnded ? SessionPane.conversation : model.sessionPane
+        VStack(spacing: Metrics.md + 2) {
+            SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane)
+            switch pane {
+            case .conversation: conversation
+            case .terminal: terminal
+            }
+        }
+    }
+
+    // MARK: Conversation
+
+    private var conversation: some View {
+        let store = model.selectedTimeline
+        return VStack(spacing: Metrics.md + 2) {
+            // An ended session has no "now" (its last status would mislead); the header says Ended.
+            if !isEnded {
+                NowCard(
+                    now: store?.now ?? NowModel(plan: nil),
+                    session: session,
+                    canInterrupt: session.canInterrupt,
+                    onInterrupt: model.interruptSelected
+                )
+            }
+            ConversationBody(model: model, session: session, store: store)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !model.sessionDecisions(for: session.id).isEmpty {
+                InlineApprovals(model: model, sessionId: session.id)
+                    .frame(maxWidth: Self.columnWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+            }
+            composer
+                .frame(maxWidth: Self.columnWidth)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private var composer: some View {
+        switch ConversationPhase.composerState(isEnded: isEnded, isConnected: model.connection == .connected) {
+        case .ended:
+            SessionEndedBar()
+        case .live:
+            composer(disabledReason: nil)
+        case .disconnected:
+            composer(disabledReason: Composer.disconnected)
+        }
+    }
+
+    private func composer(disabledReason: String?) -> Composer {
+        Composer(
+            text: $model.composerDraft,
+            isFocused: $model.isComposerFocused,
+            agent: session.agent,
+            permissionMode: session.permissionMode,
+            // The host reports no model or context use yet; their chips stay hidden.
+            modelName: nil,
+            contextUsed: nil,
+            disabledReason: disabledReason,
+            onSend: model.sendComposer
+        )
+    }
+
+    // MARK: Terminal
+
+    private var terminal: some View {
+        let panel = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+        return TerminalPane(sessionName: session.rawName, host: host)
+            .padding(Metrics.sm)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.terminal, in: panel)
+            .overlay(panel.strokeBorder(Palette.stroke, lineWidth: 1))
+            .id(session.id)
+    }
+}
+
+/// What the conversation area shows for the store's state.
+enum ConversationPhase: Equatable {
+    case loading, empty, rows
+    case unavailable(String)
+
+    /// Rows win over every state but unavailable; with none, a ready (or ended)
+    /// conversation is empty, anything else (no store yet included) is still loading.
+    @MainActor static func of(_ store: TimelineStore?) -> ConversationPhase {
+        guard let store else { return .loading }
+        if case .unavailable(let message) = store.state {
+            return .unavailable(message)
+        }
+        if !store.visibleRows.isEmpty {
+            return .rows
+        }
+        switch store.state {
+        case .ready, .ended: return .empty
+        case .idle, .loading, .unavailable: return .loading
+        }
+    }
+
+    /// The empty state's title and message, for a live or an ended session.
+    static func emptyText(isEnded: Bool) -> (title: String, message: String) {
+        if isEnded {
+            return ("No messages", "This session ended before anything was said.")
+        }
+        return ("No messages yet", "Send the first one below. Replies and tool calls show up here.")
+    }
+
+    enum ComposerState: Equatable {
+        case live, disconnected, ended
+    }
+
+    static func composerState(isEnded: Bool, isConnected: Bool) -> ComposerState {
+        if isEnded {
+            return .ended
+        }
+        return isConnected ? .live : .disconnected
+    }
+}
+
+/// The conversation area: the list, or its loading, empty or unavailable state.
+struct ConversationBody: View {
+    @Bindable var model: AppModel
+    let session: SessionRowModel
+    let store: TimelineStore?
+
+    var body: some View {
+        switch ConversationPhase.of(store) {
+        case .rows:
+            if let store {
+                list(store)
+            }
+        case .loading:
+            ConversationSkeleton()
+        case .empty:
+            let text = ConversationPhase.emptyText(isEnded: model.selectedSession == nil)
+            EmptyStateView(symbol: "bubble.left.and.bubble.right", title: text.title, message: text.message)
+        case .unavailable:
+            EmptyStateView(
+                symbol: "text.bubble",
+                title: "Conversation view isn't available from this host",
+                message: "The host can't read this agent's conversation. The terminal still shows the session.",
+                action: EmptyStateAction(title: "Open terminal", symbol: "terminal", perform: model.openTerminalPane)
+            )
+        }
+    }
+
+    func list(_ store: TimelineStore) -> ConversationList {
+        ConversationList(
+            rows: store.visibleRows,
+            hasEarlier: store.hiddenCount > 0,
+            follow: TailFollowInput(
+                isFollowing: store.follower.isFollowing,
+                unseenCount: store.follower.unseenCount,
+                onUserScroll: model.conversationScrolled(nearBottom:),
+                onJumpToLatest: model.conversationJumpedToLatest
+            ),
+            agentName: AgentBadge.style(for: session.agent).label,
+            cursorId: model.activeTurnCursor,
+            onShowEarlier: store.showEarlier
+        )
+    }
+}
+
+/// Three placeholder bubbles while the first answer to a watch is on its way.
+struct ConversationSkeleton: View {
+    static let sample = Date(timeIntervalSince1970: 0)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ConversationList.rowSpacing) {
+            UserBubble(text: "A request of about this length, on one line", at: Self.sample)
+            AssistantBubble(
+                text: "A reply that runs a little longer, over two lines or so, while the conversation loads from the host.",
+                at: Self.sample,
+                agentName: "Agent"
+            )
+            UserBubble(text: "A short follow-up", at: Self.sample)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.sm)
+        .padding(.vertical, Metrics.md)
+        .frame(maxWidth: ConversationList.maxContentWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .redacted(reason: .placeholder)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "Loading the conversation"))
+    }
+}
+
+/// The composer's place once the session is gone.
+struct SessionEndedBar: View {
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Image(systemName: "stop.circle")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Palette.textTertiary)
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                Text(verbatim: Composer.ended)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: "Its conversation stays here to read until you leave it.")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.lg)
+        .padding(.vertical, 14)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
+        .accessibilityElement(children: .combine)
+    }
+}

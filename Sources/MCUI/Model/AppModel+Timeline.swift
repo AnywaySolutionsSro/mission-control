@@ -126,8 +126,10 @@ extension AppModel {
         guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
         if reset {
             store.replaceAll(items)
+            _ = store.follower.jumpToBottom()
         } else {
             store.merge(items)
+            _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
         }
     }
 
@@ -155,6 +157,7 @@ extension AppModel {
         guard !text.isEmpty else { return }
         sendText(sessionId: id, text: text)
         composerDrafts[id] = nil
+        conversationJumpedToLatest()
     }
 
     public func toggleSessionPane() {

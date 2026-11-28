@@ -43,6 +43,8 @@ public final class TimelineStore {
     /// New items that became rows in the last batch (replacements not counted).
     public private(set) var lastBatchCount = 0
     public private(set) var windowSize = Limits.window
+    /// Whether the conversation list sticks to the newest row, and what arrived unseen.
+    public internal(set) var follower = TailFollower()
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.

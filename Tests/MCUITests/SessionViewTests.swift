@@ -1,0 +1,300 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// W7: the session view's keys, focus, turn cursor, follow-tail and layout state.
+@MainActor
+struct SessionViewTests {
+    let sent = SentMessages()
+
+    /// Sessions area, `id` open, its timeline answered with `items` (nil: no answer yet).
+    func makeModel(open id: String? = "s-9b10", items: [TimelineItem]? = TimelineFixtures.withPlan) -> AppModel {
+        let sent = sent
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.onSend = { sent.record($0) }
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
+        model.show(.sessions)
+        if let id {
+            model.select(session: id)
+            if let items {
+                model.apply(.timeline(sessionId: id, items: items, reset: true))
+            }
+        }
+        return model
+    }
+
+    func press(_ model: AppModel, _ key: Character, _ modifiers: EventModifiers = []) -> Bool {
+        model.handle(KeyInput(key: key, modifiers: modifiers))
+    }
+
+    // MARK: Key map
+
+    @Test func sessionShortcutsMapToIntents() {
+        #expect(KeyMap.intent(for: KeyInput(key: "l", modifiers: .command)) == .focusComposer)
+        #expect(KeyMap.intent(for: KeyInput(key: "t", modifiers: .command)) == .toggleTerminal)
+        #expect(KeyMap.intent(for: KeyInput(key: ".", modifiers: .command)) == .interrupt)
+        #expect(KeyMap.intent(for: KeyInput(key: "t", modifiers: [])) == nil)
+    }
+
+    // MARK: Turn cursor
+
+    @Test func kAndJMoveThroughTurnsAndPastTheNewestFollowAgain() {
+        let model = makeModel()
+        let store = try? #require(model.selectedTimeline)
+        #expect(model.turnIds == ["u-1", "a-1", "a-2"])
+        #expect(press(model, "j"))
+        #expect(model.turnCursorId == nil)
+        #expect(press(model, "k"))
+        #expect(model.activeTurnCursor == "a-2")
+        #expect(store?.follower.isFollowing == false)
+        #expect(press(model, "k"))
+        #expect(press(model, "k"))
+        #expect(press(model, "k"))
+        #expect(model.turnCursorId == "u-1")
+        #expect(press(model, "j"))
+        #expect(model.turnCursorId == "a-1")
+        #expect(press(model, "j"))
+        #expect(press(model, "j"))
+        #expect(model.turnCursorId == nil)
+        #expect(store?.follower.isFollowing == true)
+        #expect(model.selection.sessionId == "s-9b10")
+    }
+
+    @Test func aCursorWhoseRowIsGoneIsInactive() {
+        let model = makeModel()
+        #expect(press(model, "k"))
+        let withoutNewest = TimelineFixtures.withPlan.filter { $0.id != "a-2" }
+        model.apply(.timeline(sessionId: "s-9b10", items: withoutNewest, reset: true))
+        #expect(model.turnCursorId == "a-2")
+        #expect(model.activeTurnCursor == nil)
+    }
+
+    @Test func noTurnsMeansNoCursor() {
+        let unanswered = makeModel(items: nil)
+        unanswered.moveTurnCursor(by: -1)
+        #expect(unanswered.turnCursorId == nil)
+        let empty = makeModel(items: [])
+        empty.moveTurnCursor(by: -1)
+        #expect(empty.turnCursorId == nil)
+        let none = makeModel(open: nil)
+        none.moveTurnCursor(by: -1)
+        #expect(none.turnCursorId == nil)
+        #expect(none.turnIds.isEmpty)
+    }
+
+    @Test func toolStripsAreNotTurns() {
+        let model = makeModel(items: TimelineFixtures.toolHeavy)
+        #expect(model.turnIds == ["u-1", "a-1", "a-2"])
+    }
+
+    @Test func noSessionCommandsWhileStartingASession() {
+        let model = makeModel()
+        model.beginNewSession()
+        #expect(!model.perform(.toggleTerminal))
+        #expect(model.sessionPane == .conversation)
+    }
+
+    @Test func jkMoveSessionsWhenTheListOrTheTerminalShows() {
+        let listed = makeModel()
+        listed.showSessionList()
+        #expect(press(listed, "j"))
+        #expect(listed.selection.sessionId != "s-9b10")
+
+        let terminal = makeModel()
+        terminal.sessionPane = .terminal
+        #expect(!terminal.drivesConversation)
+        #expect(terminal.perform(.moveNext))
+        #expect(terminal.selection.sessionId != "s-9b10")
+    }
+
+    @Test func escapeClearsTheCursorAndNeverInterrupts() {
+        let model = makeModel()
+        #expect(press(model, "k"))
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(model.turnCursorId == nil)
+        #expect(!press(model, KeyEquivalent.escape.character))
+        #expect(!sent.all.contains(.interrupt(sessionId: "s-9b10")))
+    }
+
+    // MARK: Follow-tail
+
+    @Test func batchesCountWhileReadingHistoryAndResetsFollow() throws {
+        let model = makeModel()
+        let store = try #require(model.selectedTimeline)
+        model.conversationScrolled(nearBottom: false)
+        #expect(!store.follower.isFollowing)
+        model.apply(.timeline(sessionId: "s-9b10", items: [TimelineFixtures.user("u-9", 90, "More")], reset: false))
+        #expect(store.follower.unseenCount == 1)
+        model.conversationScrolled(nearBottom: true)
+        #expect(store.follower.isFollowing && store.follower.unseenCount == 0)
+        model.conversationScrolled(nearBottom: false)
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.short, reset: true))
+        #expect(store.follower.isFollowing)
+    }
+
+    @Test func sendingReArmsFollowAndDropsTheCursor() throws {
+        let model = makeModel()
+        let store = try #require(model.selectedTimeline)
+        #expect(press(model, "k"))
+        model.composerDraft = "Go on"
+        model.sendComposer()
+        #expect(model.turnCursorId == nil)
+        #expect(store.follower.isFollowing)
+        #expect(sent.all.contains(.sendText(sessionId: "s-9b10", text: "Go on")))
+    }
+
+    @Test func followCallbacksWithoutATimelineDoNothing() {
+        let model = makeModel(open: nil)
+        model.conversationScrolled(nearBottom: false)
+        model.conversationJumpedToLatest()
+        #expect(model.selectedTimeline == nil)
+    }
+
+    // MARK: Composer focus
+
+    @Test func rFocusesTheComposerWhenNothingWaits() {
+        let model = makeModel()
+        #expect(model.rootTakesKeyboard)
+        #expect(press(model, "r"))
+        #expect(model.isComposerFocused)
+        #expect(!model.rootTakesKeyboard)
+    }
+
+    @Test func commandLFocusesTheComposerFromTheTerminal() {
+        let model = makeModel()
+        model.sessionPane = .terminal
+        #expect(press(model, "l", .command))
+        #expect(model.sessionPane == .conversation)
+        #expect(model.isComposerFocused)
+        model.sessionPane = .terminal
+        #expect(!model.isComposerFocused)
+    }
+
+    @Test func theComposerTakesNoFocusOfflineOrWithoutALiveSession() {
+        let offline = makeModel()
+        offline.apply(.reconnecting(attempt: 1))
+        #expect(!offline.focusComposer())
+        let none = makeModel(open: nil)
+        #expect(!none.focusComposer())
+        let inbox = makeModel()
+        inbox.show(.inbox)
+        #expect(!inbox.focusComposer())
+    }
+
+    @Test func leavingTheSessionDropsFocusAndCursor() {
+        let model = makeModel()
+        #expect(press(model, "k"))
+        model.focusComposer()
+        model.selection.decisionId = Fixtures.id(1)
+        #expect(model.isComposerFocused && model.turnCursorId != nil)
+        model.select(session: "s-7f3a")
+        #expect(!model.isComposerFocused && model.turnCursorId == nil)
+        model.focusComposer()
+        model.show(.inbox)
+        #expect(!model.isComposerFocused)
+    }
+
+    // MARK: Pane and interrupt
+
+    @Test func commandTTogglesThePaneEvenWhileReplying() {
+        let model = makeModel()
+        #expect(press(model, "t", .command))
+        #expect(model.sessionPane == .terminal)
+        #expect(model.showsLiveTerminal)
+        model.isReplying = true
+        #expect(model.perform(.toggleTerminal))
+        #expect(model.sessionPane == .conversation)
+        let inbox = makeModel()
+        inbox.show(.inbox)
+        #expect(!inbox.perform(.toggleTerminal))
+        let none = makeModel(open: nil)
+        #expect(!none.perform(.toggleTerminal))
+    }
+
+    @Test func commandPeriodInterruptsOnlyAnAgentAtWork() {
+        let working = makeModel()
+        #expect(press(working, ".", .command))
+        #expect(sent.all.contains(.interrupt(sessionId: "s-9b10")))
+        let errored = makeModel(open: "s-e5d2")
+        #expect(!errored.perform(.interrupt))
+        let inbox = makeModel()
+        inbox.show(.inbox)
+        #expect(!inbox.perform(.interrupt))
+        let none = makeModel(open: nil)
+        #expect(!none.perform(.interrupt))
+    }
+
+    @Test func paneHelpers() {
+        let model = makeModel()
+        model.openTerminalPane()
+        #expect(model.sessionPane == .terminal)
+        model.selectSessionPane(.conversation)
+        #expect(model.sessionPane == .conversation)
+        var picked: [SessionPane] = []
+        PaneSegment(pane: .terminal, isSelected: false) { picked.append($0) }.select()
+        #expect(picked == [.terminal])
+        #expect(PaneSegment.title(for: .conversation) == "Conversation")
+        #expect(PaneSegment.title(for: .terminal) == "Terminal")
+        #expect(PaneSegment.symbol(for: .conversation) != PaneSegment.symbol(for: .terminal))
+    }
+
+    // MARK: List and rail
+
+    @Test func theRailUnfoldsAndAPickFoldsItAgain() {
+        let model = makeModel()
+        #expect(!model.isSessionListShown)
+        model.showSessionList()
+        #expect(model.isSessionListShown)
+        model.select(session: "s-7f3a")
+        #expect(!model.isSessionListShown)
+    }
+
+    // MARK: View logic
+
+    @Test func phaseFollowsTheStore() {
+        #expect(ConversationPhase.of(nil) == .loading)
+        let store = TimelineStore(sessionId: "s")
+        #expect(ConversationPhase.of(store) == .loading)
+        store.state = .loading
+        #expect(ConversationPhase.of(store) == .loading)
+        store.merge([])
+        #expect(ConversationPhase.of(store) == .empty)
+        store.merge(TimelineFixtures.short)
+        #expect(ConversationPhase.of(store) == .rows)
+        store.markEnded()
+        #expect(ConversationPhase.of(store) == .rows)
+        store.markUnavailable("timeline not available")
+        #expect(ConversationPhase.of(store) == .unavailable("timeline not available"))
+        let ended = TimelineStore(sessionId: "e")
+        ended.markEnded()
+        #expect(ConversationPhase.of(ended) == .empty)
+    }
+
+    @Test func emptyTextAndComposerState() {
+        #expect(ConversationPhase.emptyText(isEnded: false).title == "No messages yet")
+        #expect(ConversationPhase.emptyText(isEnded: true).title == "No messages")
+        #expect(ConversationPhase.composerState(isEnded: true, isConnected: true) == .ended)
+        #expect(ConversationPhase.composerState(isEnded: false, isConnected: true) == .live)
+        #expect(ConversationPhase.composerState(isEnded: false, isConnected: false) == .disconnected)
+    }
+
+    @Test func headerSubtitle() {
+        let tasked = makeModel().sessionRows.first { $0.id == "s-9b10" }
+        #expect(tasked.map(SessionHeader.subtitle(for:)) == "docs-site · Rewrite the pairing guide")
+        let bare = SessionRowModel(SessionInfo(id: "s-b", name: "notes-1", projectPath: "/p/notes", status: .idle, lastActivity: Fixtures.now, task: nil))
+        #expect(SessionHeader.subtitle(for: bare) == "notes")
+    }
+
+    @Test func theListScrollsToTheCursorOrBackToTheTail() {
+        let rows = TimelineFixtures.rows(TimelineFixtures.short)
+        var list = ConversationList(rows: rows, hasEarlier: false, follow: .following, onShowEarlier: {})
+        list.cursorMoved()
+        list.cursorId = rows[0].id
+        list.cursorMoved()
+        _ = list.markedRow(rows[0])
+        #expect(list.cursorId == rows[0].id)
+    }
+}

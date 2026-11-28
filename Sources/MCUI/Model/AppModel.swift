@@ -45,7 +45,10 @@ public final class AppModel {
     public internal(set) var projects: [ProjectInfo] = []
     /// Every change may change the watched timeline (see `syncWatch`).
     public var selection = InboxSelection() {
-        didSet { syncWatch() }
+        didSet {
+            selectionChanged(from: oldValue)
+            syncWatch()
+        }
     }
     public private(set) var toast: Toast?
     public private(set) var now: Date
@@ -56,8 +59,20 @@ public final class AppModel {
     public internal(set) var timelines: [String: TimelineStore] = [:]
     /// The open session shows its conversation or its raw terminal.
     public var sessionPane: SessionPane = .conversation {
-        didSet { syncWatch() }
+        didSet {
+            if sessionPane == .terminal {
+                isComposerFocused = false
+            }
+            syncWatch()
+        }
     }
+    /// While a session is open the sessions list folds into the rail, unless this is true.
+    public internal(set) var isSessionListShown = false
+    /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
+    /// live terminal. Set by the composer itself, and by `focusComposer()`.
+    public internal(set) var isComposerFocused = false
+    /// The conversation's turn cursor (`j`/`k`): a user or assistant row of the shown session.
+    public internal(set) var turnCursorId: String?
     /// The composer's text per session; it survives switching sessions.
     public var composerDrafts: [String: String] = [:]
     /// The row of a removed session whose ended conversation is still shown.
@@ -140,6 +155,12 @@ public final class AppModel {
     /// (menu commands) still work. In the conversation pane the keys stay the app's.
     public var showsLiveTerminal: Bool {
         selection.area == .sessions && selectedSession != nil && sessionPane == .terminal
+    }
+
+    /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
+    /// not while the live terminal or the composer has it.
+    public var rootTakesKeyboard: Bool {
+        !showsLiveTerminal && !isComposerFocused
     }
 
     // MARK: Plumbing
