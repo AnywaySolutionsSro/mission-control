@@ -106,9 +106,23 @@ public struct TmuxController: Sendable {
     private func unbindRemainingTables() async {
         guard lockedConfig != nil, let listing = try? await execute(["list-keys"]) else { return }
         let lines = String(decoding: listing.stdout, as: UTF8.self).split(separator: "\n")
-        for table in Set(lines.compactMap(TmuxLockdown.keyTable)).sorted() {
+        let tables = Set(lines.compactMap(TmuxLockdown.keyTable)).sorted()
+        for table in tables {
             _ = try? await execute(["unbind-key", "-a", "-T", table])
         }
+        // A table of the locked file emptied here held the wheel's bindings too: back they go.
+        guard tables.contains(where: TmuxLockdown.keyTables.contains) else { return }
+        for binding in TmuxLockdown.bindings {
+            _ = try? await execute(binding)
+        }
+    }
+
+    /// Applies the locked file to a server already running, when the host starts: sessions an
+    /// earlier build started get the current bindings without waiting for a new session.
+    public func relock() async {
+        guard lockedConfig != nil else { return }
+        _ = await lockdown()
+        await unbindRemainingTables()
     }
 
     /// What goes in front of every command a session's pane runs (a new session, and a
@@ -208,7 +222,14 @@ public struct TmuxController: Sendable {
     ) async throws -> T {
         try Self.validate(name: name)
         let keyboard = PaneKeyboard(controller: self, name: name)
-        return try await keystrokes.run(name) { try await body(keyboard) }
+        return try await keystrokes.run(name) {
+            // A pane scrolled back (copy mode: the locked file's wheel, `TmuxLockdown`) would
+            // swallow every key: it is brought back to the live screen first. No mode is a no-op.
+            if self.lockedConfig != nil {
+                _ = try? await self.execute(["copy-mode", "-q", "-t", Self.paneTarget(name)])
+            }
+            return try await body(keyboard)
+        }
     }
 
     fileprivate func pressKey(_ key: TmuxKey, name: String) async throws {

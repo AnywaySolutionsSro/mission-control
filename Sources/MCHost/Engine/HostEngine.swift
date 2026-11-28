@@ -194,6 +194,7 @@ public actor HostEngine {
     /// start a session.
     public func start(after cause: RestartCause = .clean) async throws {
         try rewriteSettings()
+        await tmux.relock()
         try await recoverSessions(after: cause)
         await reconcileWorkingSessions()
         try await restoreAgentState()

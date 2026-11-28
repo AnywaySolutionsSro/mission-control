@@ -105,6 +105,36 @@ struct TerminalPaneTests {
         try await settle()
     }
 
+    /// The wheel goes to tmux (it scrolls the pane's history), clicks and drags never: a drag
+    /// selects text here.
+    @Test func onlyTheWheelIsReportedToTmux() throws {
+        let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        terminal.feed(text: "\u{1b}[?1002h\u{1b}[?1006h") // tmux asks for the mouse
+        #expect(terminal.allowMouseReporting)
+        var seen: [Bool] = []
+        terminal.local { seen.append(terminal.allowMouseReporting) }
+        #expect(seen == [false] && terminal.allowMouseReporting)
+        #expect(terminal.pointerCursor(modifiers: []) == .iBeam)
+        let types: [NSEvent.EventType] = [.leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+                                          .otherMouseDown, .otherMouseUp, .otherMouseDragged]
+        for type in types {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseUp: terminal.mouseUp(with: event)
+            case .leftMouseDragged: terminal.mouseDragged(with: event)
+            case .rightMouseDown: terminal.rightMouseDown(with: event)
+            case .rightMouseUp: terminal.rightMouseUp(with: event)
+            case .rightMouseDragged: terminal.rightMouseDragged(with: event)
+            case .otherMouseDown: terminal.otherMouseDown(with: event)
+            case .otherMouseUp: terminal.otherMouseUp(with: event)
+            default: terminal.otherMouseDragged(with: event)
+            }
+            #expect(terminal.allowMouseReporting)
+        }
+    }
+
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(50))
     }

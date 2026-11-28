@@ -21,14 +21,23 @@ import Testing
 
     @Test func theConfigurationHasNoPrefixAndUnbindsEveryTable() {
         let lines = TmuxLockdown.config.split(separator: "\n").filter { !$0.hasPrefix("#") }.map(String.init)
-        #expect(lines == [
+        #expect(Array(lines.prefix(7)) == [
             "set-option -g prefix None", "set-option -g prefix2 None",
             "unbind-key -a -T prefix", "unbind-key -a -T root", "unbind-key -a -T copy-mode", "unbind-key -a -T copy-mode-vi",
-            "set-option -g mouse off",
+            "set-option -g mouse on",
         ])
-        // Nothing in it binds a key, runs a program or reads another file.
-        for word in ["bind-key ", "run-shell", "command-prompt", "source-file", "if-shell", "set-hook", "~"] {
+        #expect(Array(lines.dropFirst(7)) == TmuxLockdown.bindings.map(TmuxLockdown.line))
+        #expect(lines[7] == "bind-key -T root WheelUpPane if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -e ; send-keys -X -N 3 scroll-up'")
+        // Nothing in it runs a program, opens a prompt or reads another file; the only
+        // condition is a format (`if-shell -F`), and every binding is a wheel or leaves copy mode.
+        for word in ["run-shell", "command-prompt", "source-file", "set-hook", "copy-pipe", "~"] {
             #expect(!lines.contains { $0.hasPrefix(word) || $0.contains(" " + word) }, "\(word)")
+        }
+        for binding in TmuxLockdown.bindings {
+            #expect(["WheelUpPane", "WheelDownPane", "Any"].contains(binding[3]))
+            #expect(!binding.contains("if-shell") || binding[5] == "-F")
+            #expect(binding.dropFirst(4).allSatisfy { ["if-shell", "-F", TmuxLockdown.wheelGoesToPane, "send-keys -M", TmuxLockdown.enterAndScroll,
+                                                        "send-keys", "-X", "-N", "3", "scroll-up", "scroll-down", "cancel"].contains($0) })
         }
         #expect(TmuxLockdown.config.hasSuffix("\n"))
     }
@@ -143,9 +152,10 @@ import Testing
             try await locked.start(name: "it-locked", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
             // No binding in any table: nothing an attached client presses opens the command
             // prompt, a window, a shell or a buffer.
-            #expect(try await tmux(["list-keys"]).trimmingCharacters(in: .whitespacesAndNewlines) == "")
+            try await expectOnlyTheWheel(tmux)
             #expect(try await tmux(["show-options", "-g", "prefix"]) == "prefix None\n")
             #expect(try await tmux(["show-options", "-g", "prefix2"]) == "prefix2 None\n")
+            #expect(try await tmux(["show-options", "-g", "mouse"]) == "mouse on\n")
             // The host still drives the pane with commands.
             try await locked.sendText(name: "it-locked", text: "typed by the host")
             var seen = ""
@@ -164,8 +174,46 @@ import Testing
             try await plain.start(name: "it-old", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
             #expect(try await tmux(["list-keys"]).contains("command-prompt"))
             try await locked.start(name: "it-new", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
-            #expect(try await tmux(["list-keys"]).trimmingCharacters(in: .whitespacesAndNewlines) == "")
+            try await expectOnlyTheWheel(tmux)
             #expect(try await tmux(["show-options", "-g", "prefix"]) == "prefix None\n")
         }
+    }
+
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+    func theHostRelocksARunningServerWhenItStarts() async throws {
+        try await withLockedServer { locked, plain, tmux in
+            try await plain.start(name: "it-old", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
+            await plain.relock() // no locked file: nothing
+            #expect(try await tmux(["list-keys"]).contains("command-prompt"))
+            await locked.relock()
+            try await expectOnlyTheWheel(tmux)
+            #expect(try await tmux(["show-options", "-g", "mouse"]) == "mouse on\n")
+        }
+    }
+
+    /// Scrolled back (copy mode) a pane swallows keys: the host's typing brings it back first.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+    func theHostsTypingReachesAPaneScrolledBack() async throws {
+        try await withLockedServer { locked, _, tmux in
+            try await locked.start(name: "it-scrolled", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
+            _ = try await tmux(["copy-mode", "-t", "=it-scrolled:"])
+            #expect(try await tmux(["display-message", "-p", "-t", "=it-scrolled:", "#{pane_in_mode}"]) == "1\n")
+            try await locked.sendText(name: "it-scrolled", text: "typed while scrolled")
+            var seen = ""
+            for _ in 0..<50 where !seen.contains("typed while scrolled") {
+                seen = try await locked.capture(name: "it-scrolled", lines: 20)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(seen.contains("typed while scrolled"))
+            #expect(try await tmux(["display-message", "-p", "-t", "=it-scrolled:", "#{pane_in_mode}"]) == "0\n")
+        }
+    }
+
+    /// The server binds the wheel and leaving copy mode, and nothing else.
+    private func expectOnlyTheWheel(_ tmux: @Sendable ([String]) async throws -> String) async throws {
+        let keys = try await tmux(["list-keys"]).split(separator: "\n").map { $0.split(separator: " ", omittingEmptySubsequences: true) }
+        #expect(keys.count == TmuxLockdown.bindings.count)
+        #expect(keys.allSatisfy { ["WheelUpPane", "WheelDownPane", "Any"].contains(String($0[3])) })
+        #expect(keys.allSatisfy { ["root", "copy-mode", "copy-mode-vi"].contains(String($0[2])) })
     }
 }

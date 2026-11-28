@@ -227,8 +227,30 @@ final class FocusingTerminalView: LocalProcessTerminalView {
         takeKeyboard()
     }
 
+    /// Only the wheel goes to tmux (it scrolls the pane's history, `TmuxLockdown`); a click or
+    /// a drag stays here, so dragging selects text as in any terminal.
+    func local(_ handle: () -> Void) {
+        let reporting = allowMouseReporting
+        allowMouseReporting = false
+        defer { allowMouseReporting = reporting }
+        handle()
+    }
+
+    /// Clicks select text here: the text pointer, not the one SwiftTerm shows while the
+    /// program (tmux, for the wheel) has the mouse.
+    override func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor { .iBeam }
+
+    override func mouseUp(with event: NSEvent) { local { super.mouseUp(with: event) } }
+    override func mouseDragged(with event: NSEvent) { local { super.mouseDragged(with: event) } }
+    override func rightMouseDown(with event: NSEvent) { local { super.rightMouseDown(with: event) } }
+    override func rightMouseUp(with event: NSEvent) { local { super.rightMouseUp(with: event) } }
+    override func rightMouseDragged(with event: NSEvent) { local { super.rightMouseDragged(with: event) } }
+    override func otherMouseDown(with event: NSEvent) { local { super.otherMouseDown(with: event) } }
+    override func otherMouseUp(with event: NSEvent) { local { super.otherMouseUp(with: event) } }
+    override func otherMouseDragged(with event: NSEvent) { local { super.otherMouseDragged(with: event) } }
+
     override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
+        local { super.mouseDown(with: event) }
         takeKeyboard()
     }
 
