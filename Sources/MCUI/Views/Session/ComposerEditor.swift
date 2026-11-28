@@ -229,8 +229,11 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     /// After the current update: the change may come from `updateNSView` itself.
     func focusChanged(_ focused: Bool) {
         let binding = parent.$isFocused
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             binding.wrappedValue = focused
+            // The model now asks for what the view already is: a later change of the request
+            // (even one merged into the same update) is then seen as a change.
+            self?.lastFocusRequest = focused
         }
     }
 

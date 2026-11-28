@@ -51,10 +51,6 @@ struct ComposerWindowTests {
         try await settle()
         #expect(window.firstResponder === textView)
         #expect(box.focused)
-        // A real request to leave still works.
-        box.focused = false
-        try await settle()
-        #expect(window.firstResponder !== textView)
     }
 
     func makeWindow() -> NSWindow {

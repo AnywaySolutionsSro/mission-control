@@ -122,15 +122,15 @@ extension ServiceHarness {
 
     @Test func invalidIdeasAreReported() async throws {
         try await withService { h in
-            h.http.enqueue(.reply(Responses.ideas((1...4).map { Responses.idea("Idea \($0)") })))
+            h.http.enqueue(.reply(Responses.ideas([.string("not an idea"), .object(["title": .string("no rationale")])])))
             let (recorder, _) = await h.open()
             defer { recorder.stop() }
             _ = await h.service.handle(.requestIdeas(projectPath: h.path), client: recorder.outbox)
             await h.service.waitForRuns()
-            #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: the ideas were invalid (more than 3 ideas)" } })
+            #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: the ideas were invalid (none of the 2 ideas had a title and a rationale)" } })
             let row = try #require(try h.ledgerRows().first)
             #expect(row.status == "error")
-            #expect(row.error == "the ideas were invalid (more than 3 ideas)")
+            #expect(row.error == "the ideas were invalid (none of the 2 ideas had a title and a rationale)")
         }
     }
 
