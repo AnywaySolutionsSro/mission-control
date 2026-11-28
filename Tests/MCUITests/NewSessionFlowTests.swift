@@ -318,6 +318,7 @@ struct NewSessionFlowTests {
     @Test func thePanelTakesTheKeyboardOverALiveTerminal() {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
+        model.sessionPane = .terminal
         #expect(model.showsLiveTerminal)
         #expect(!press(model, "j"))
         model.beginNewSession()

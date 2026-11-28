@@ -43,9 +43,29 @@ public final class AppModel {
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
     public internal(set) var projects: [ProjectInfo] = []
-    public var selection = InboxSelection()
+    /// Every change may change the watched timeline (see `syncWatch`).
+    public var selection = InboxSelection() {
+        didSet { syncWatch() }
+    }
     public private(set) var toast: Toast?
     public private(set) var now: Date
+
+    // MARK: Session view
+
+    /// Conversations of recently watched sessions, at most `timelineCacheSize`.
+    public internal(set) var timelines: [String: TimelineStore] = [:]
+    /// The open session shows its conversation or its raw terminal.
+    public var sessionPane: SessionPane = .conversation {
+        didSet { syncWatch() }
+    }
+    /// The composer's text per session; it survives switching sessions.
+    public var composerDrafts: [String: String] = [:]
+    /// The row of a removed session whose ended conversation is still shown.
+    public internal(set) var endedSessions: [String: SessionRowModel] = [:]
+    /// The session whose timeline the host is streaming to us, if any.
+    @ObservationIgnored var watchedSessionId: String?
+    /// `timelines` keys, least recently watched first.
+    @ObservationIgnored var timelineOrder: [String] = []
 
     // MARK: Drafts and modes
 
@@ -115,10 +135,11 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
-    /// A session's live terminal is on screen. Plain keys then belong to the terminal, so
-    /// the window's shortcut focus steps aside; ⌘-shortcuts (menu commands) still work.
+    /// A session's live terminal is on screen (its pane is `.terminal`). Plain keys then
+    /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
+    /// (menu commands) still work. In the conversation pane the keys stay the app's.
     public var showsLiveTerminal: Bool {
-        selection.area == .sessions && selectedSession != nil
+        selection.area == .sessions && selectedSession != nil && sessionPane == .terminal
     }
 
     // MARK: Plumbing
@@ -165,10 +186,10 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            guard !applyTimelineError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
-        case .timeline:
-            // Drawn by the session view (session-view plan); ignored until then.
-            return
+        case .timeline(let sessionId, let items, let reset):
+            applyTimeline(sessionId: sessionId, items: items, reset: reset)
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
@@ -212,11 +233,14 @@ public final class AppModel {
         case .unknown:
             return
         }
+        reconcileTimelines()
         rebuild(userInitiated: false)
+        syncWatch()
     }
 
     public func apply(_ state: ConnectionState) {
         connection = state
+        syncWatch()
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.

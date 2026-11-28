@@ -1,0 +1,163 @@
+import Foundation
+import MCProtocol
+
+/// What the open session shows: its conversation, or its raw terminal.
+public enum SessionPane: String, CaseIterable, Sendable {
+    case conversation, terminal
+}
+
+/// The session view's model: which timeline is watched, the host's answers, the composer.
+extension AppModel {
+    /// Timelines kept in memory, the watched one included (least recently watched go first).
+    public static let timelineCacheSize = 4
+    /// How the host's errors about watching start (today: "timeline not available").
+    /// `ServerMessage.error` names no session; see `applyTimelineError`.
+    static let timelineErrorPrefix = "timeline "
+
+    /// The selected session's timeline, if it was watched.
+    public var selectedTimeline: TimelineStore? {
+        selection.sessionId.flatMap { timelines[$0] }
+    }
+
+    /// The session the session view shows: the selected one, or a removed one whose ended
+    /// conversation is still open.
+    public var shownSession: SessionRowModel? {
+        selectedSession ?? selection.sessionId.flatMap { endedSessions[$0] }
+    }
+
+    /// The selected session's composer text (empty without a selection).
+    public var composerDraft: String {
+        get { selection.sessionId.flatMap { composerDrafts[$0] } ?? "" }
+        set {
+            guard let id = selection.sessionId else { return }
+            composerDrafts[id] = newValue.isEmpty ? nil : newValue
+        }
+    }
+
+    // MARK: Watching
+
+    /// The one session whose timeline should stream: the selected, live session, while the
+    /// sessions area shows its conversation and the host is connected.
+    var watchTarget: String? {
+        guard connection == .connected, selection.area == .sessions, sessionPane == .conversation,
+              let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// The single place that starts and stops watching. Called whenever the selection, the
+    /// pane, the connection or the sessions change; does nothing while the target holds.
+    /// The host forgets watches with the connection, so a reconnect watches again, from
+    /// the newest item held (`after`).
+    func syncWatch() {
+        dropLeftEndedTimelines()
+        let target = watchTarget
+        guard target != watchedSessionId else { return }
+        if let old = watchedSessionId {
+            if connection == .connected {
+                onSend(.unwatchTimeline(sessionId: old))
+            }
+            if let store = timelines[old], store.state == .loading {
+                store.state = .idle
+            }
+        }
+        watchedSessionId = target
+        guard let target else { return }
+        let store = timeline(for: target)
+        if store.state != .ready {
+            store.state = .loading
+        }
+        onSend(.watchTimeline(sessionId: target, after: store.lastId))
+    }
+
+    /// The session's store, created if needed, marked most recently used; evicts the least
+    /// recently watched beyond `timelineCacheSize`.
+    private func timeline(for id: String) -> TimelineStore {
+        timelineOrder.removeAll { $0 == id }
+        timelineOrder.append(id)
+        if let store = timelines[id] {
+            return store
+        }
+        let store = TimelineStore(sessionId: id)
+        timelines[id] = store
+        while timelineOrder.count > Self.timelineCacheSize {
+            let evicted = timelineOrder.removeFirst()
+            timelines[evicted] = nil
+            endedSessions[evicted] = nil
+        }
+        return store
+    }
+
+    /// An ended conversation is kept only while it is shown.
+    private func dropLeftEndedTimelines() {
+        let shown = selection.area == .sessions ? selection.sessionId : nil
+        for id in endedSessions.keys where id != shown {
+            endedSessions[id] = nil
+            timelines[id] = nil
+            timelineOrder.removeAll { $0 == id }
+        }
+    }
+
+    /// After the sessions change: a removed session's timeline ends (read-only, kept while
+    /// shown), one that came back is live again, and drafts of removed sessions go.
+    func reconcileTimelines() {
+        let live = Set(sessions.map(\.id))
+        for (id, store) in timelines {
+            if live.contains(id) {
+                if store.state == .ended {
+                    store.state = .idle
+                    endedSessions[id] = nil
+                }
+            } else if store.state != .ended {
+                store.markEnded()
+                endedSessions[id] = allSessionRows.first { $0.id == id }
+            }
+        }
+        let drafts = composerDrafts.filter { live.contains($0.key) }
+        if drafts.count != composerDrafts.count {
+            composerDrafts = drafts
+        }
+    }
+
+    // MARK: Host answers
+
+    /// Items for the watched session; anything else (a late answer for a session no longer
+    /// watched) is dropped, it is fetched again with `after` on the next watch.
+    func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
+        guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        if reset {
+            store.replaceAll(items)
+        } else {
+            store.merge(items)
+        }
+    }
+
+    /// The host answers a watch it cannot serve with `.error("timeline …")`, which names no
+    /// session. It is matched to the watched session while that one still waits for its
+    /// first answer (only one watch is ever outstanding); then the store is unavailable.
+    /// Timeline errors never become toasts (the session view shows the state), including
+    /// those answering an unwatch. Returns true when `text` was a timeline error.
+    func applyTimelineError(_ text: String) -> Bool {
+        guard text.hasPrefix(Self.timelineErrorPrefix) else { return false }
+        if let id = watchedSessionId, let store = timelines[id], store.state == .loading {
+            store.markUnavailable(text)
+        }
+        return true
+    }
+
+    // MARK: Composer and pane
+
+    /// Sends the selected session's draft and clears it. Refused (draft kept) when it is
+    /// blank, the session is gone, or the host is unreachable.
+    public func sendComposer() {
+        guard connection == .connected, let id = selection.sessionId,
+              sessions.contains(where: { $0.id == id }) else { return }
+        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        sendText(sessionId: id, text: text)
+        composerDrafts[id] = nil
+    }
+
+    public func toggleSessionPane() {
+        sessionPane = sessionPane == .conversation ? .terminal : .conversation
+    }
+}
