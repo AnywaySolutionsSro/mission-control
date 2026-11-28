@@ -28,15 +28,15 @@ public final class ControlServer: Sendable {
     }
 
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
+        let pushes = TimelinePushes(connection: connection)
         var subscription: Task<Void, Never>?
-        defer { subscription?.cancel() }
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
-                return
+                break
             }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message) {
+                for reply in await engine.handle(message, from: pushes.client) {
                     await send(reply, on: connection)
                 }
                 continue
@@ -54,6 +54,9 @@ public final class ControlServer: Sendable {
                 await connection.close()
             }
         }
+        subscription?.cancel()
+        pushes.finish()
+        await engine.timelineClientGone(pushes.client.id)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
@@ -81,6 +84,38 @@ public final class ControlServer: Sendable {
         } catch {
             return false
         }
+    }
+}
+
+/// One connection's timeline pushes: buffered (bounded) and written in order by their own
+/// task, so a slow client never holds up the timeline service. A client that falls more
+/// than `buffer` messages behind, or whose write fails, is disconnected.
+struct TimelinePushes: Sendable {
+    static let buffer = 256
+
+    let client: TimelineClient
+    private let continuation: AsyncStream<ServerMessage>.Continuation
+    private let writer: Task<Void, Never>
+
+    init(connection: LineConnection) {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.buffer))
+        self.continuation = continuation
+        client = TimelineClient { message in
+            if case .enqueued = continuation.yield(message) { return true }
+            continuation.finish()
+            return false
+        }
+        writer = Task {
+            var messages = stream.makeAsyncIterator()
+            while let message = await messages.next(), await ControlServer.send(message, on: connection) {}
+            await connection.close()
+        }
+    }
+
+    func finish() {
+        continuation.finish()
+        writer.cancel()
     }
 }
 

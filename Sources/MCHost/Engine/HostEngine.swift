@@ -43,6 +43,8 @@ public actor HostEngine {
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
     private let sessionPath: @Sendable () async -> String?
+    /// Serves session conversations; `nil` answers timeline requests with an error.
+    let timeline: TimelineService?
 
     var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
@@ -61,9 +63,11 @@ public actor HostEngine {
         gracePeriod: Duration = HostEngine.defaultGracePeriod,
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
-        sessionPath: @escaping @Sendable () async -> String? = { nil }
+        sessionPath: @escaping @Sendable () async -> String? = { nil },
+        timeline: TimelineService? = nil
     ) {
         self.sessionPath = sessionPath
+        self.timeline = timeline
         self.store = store
         self.rules = rules
         self.tmux = tmux
@@ -272,8 +276,9 @@ public actor HostEngine {
     // MARK: - Client messages
 
     /// Replies for the requesting client only. Broadcast events reach every client through
-    /// its subscription; `hello` is answered by `subscribe(from:)`.
-    public func handle(_ message: ClientMessage) async -> [ServerMessage] {
+    /// its subscription; `hello` is answered by `subscribe(from:)`. Timeline pushes go to
+    /// `client`, which a watch needs.
+    public func handle(_ message: ClientMessage, from client: TimelineClient? = nil) async -> [ServerMessage] {
         switch message {
         case .hello:
             return []
@@ -297,9 +302,10 @@ public actor HostEngine {
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
-        case .watchTimeline, .unwatchTimeline:
-            // The conversation timeline is not served yet (session-view plan).
-            return [.error("timeline not available")]
+        case .watchTimeline(let sessionId, let after):
+            return await watchTimeline(sessionId: sessionId, after: after, client: client)
+        case .unwatchTimeline(let sessionId):
+            return await unwatchTimeline(sessionId: sessionId, client: client)
         }
     }
 
@@ -427,13 +433,15 @@ public actor HostEngine {
             } catch {
                 self.log("host: tmux kill failed (session may already be gone): \(error)")
             }
-            try self.remove(session)
+            try await self.remove(session)
         }
     }
 
-    func remove(_ session: SessionInfo) throws(StoreFailure) {
+    func remove(_ session: SessionInfo) async throws(StoreFailure) {
         do {
             try store.removeSession(id: session.id)
+            // Before clients hear of the removal: no timeline push follows it.
+            await timeline?.remove(sessionId: session.id)
             paths.removeSettings(sessionId: session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
@@ -478,7 +486,7 @@ public actor HostEngine {
 
     // MARK: - Sessions
 
-    private func session(_ id: String) throws -> SessionInfo? {
+    func session(_ id: String) throws -> SessionInfo? {
         try store.sessions().first { $0.id == id }
     }
 

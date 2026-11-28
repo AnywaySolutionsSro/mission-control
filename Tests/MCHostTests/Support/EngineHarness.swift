@@ -131,7 +131,8 @@ struct EngineHarness {
         ntfyEnabled: Bool = true,
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
         log: @escaping @Sendable (String) -> Void = { _ in },
-        sessionPath: @escaping @Sendable () async -> String? = { nil }
+        sessionPath: @escaping @Sendable () async -> String? = { nil },
+        timeline: TimelineService? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -166,7 +167,8 @@ struct EngineHarness {
             gracePeriod: gracePeriod,
             eventsKept: eventsKept,
             log: log,
-            sessionPath: sessionPath
+            sessionPath: sessionPath,
+            timeline: timeline
         )
     }
 
