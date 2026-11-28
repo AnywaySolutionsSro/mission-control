@@ -32,7 +32,7 @@ public final class HostRuntime {
     private let http: any HTTPPosting
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
-    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock)?
+    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock, engine: HostEngine)?
 
     /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
     /// is the app's own server except in headless e2e runs.
@@ -91,7 +91,7 @@ public final class HostRuntime {
                 control.stop()
                 throw error
             }
-            servers = (control, hooks, lock)
+            servers = (control, hooks, lock, engine)
         } catch HostLockError.alreadyRunning {
             log("host: another instance holds \(paths.lock.path); not starting")
             throw .alreadyRunning
@@ -104,18 +104,35 @@ public final class HostRuntime {
 
     private func makeEngine(hookBinary: URL) throws -> HostEngine {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
-        let notifier = config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
         return HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
             tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
-            notifier: notifier,
+            notifier: makeNotifier(config),
             paths: paths,
             config: config,
             hookBinary: hookBinary,
             clock: { Date() },
             log: log
         )
+    }
+
+    private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {
+        config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
+    }
+
+    /// Re-reads the config file and applies its project roots and ntfy settings to the
+    /// running engine. False when the host is not running or the file does not load.
+    public func reloadConfig() async -> Bool {
+        guard let engine = servers?.engine else { return false }
+        do {
+            let config = try HostConfig.load(from: paths.config)
+            await engine.reconfigure(config, notifier: makeNotifier(config))
+            return true
+        } catch {
+            log("host: config reload failed: \(error)")
+            return false
+        }
     }
 
     /// Closes both sockets and removes their files.

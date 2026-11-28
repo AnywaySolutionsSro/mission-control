@@ -208,6 +208,9 @@ struct AppShellTests {
         _ = live.isAppActive()
         live.activateApp()
         live.log("live environment test")
+        live.applyAppearance(.system) // nil: follows macOS, as the app does by default
+        #expect(NSApplication.shared.appearance == nil)
+        #expect(live.fontFamilies().contains("Menlo"))
         #expect(live.appEvents === NotificationCenter.default)
         #expect(live.executable != nil)
         // The test runner's Info.plist has no update keys, so updates stay off.

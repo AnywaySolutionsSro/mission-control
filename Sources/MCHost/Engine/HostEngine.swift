@@ -33,9 +33,9 @@ public actor HostEngine {
     private let store: Store
     private let rules: RuleEngine
     private let tmux: TmuxController
-    private let notifier: NtfyNotifier?
+    private var notifier: NtfyNotifier?
     private let paths: HostPaths
-    private let config: HostConfig
+    private var config: HostConfig
     private let hookBinary: URL
     private let clock: @Sendable () -> Date
     private let gracePeriod: Duration
@@ -71,6 +71,14 @@ public actor HostEngine {
         self.gracePeriod = gracePeriod
         self.eventsKept = eventsKept
         self.log = log
+    }
+
+    /// Applies edited settings while running: the project roots and ntfy. The `claude` and
+    /// `tmux` executables stay as they were at start.
+    public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) {
+        config.projectRoots = edited.projectRoots
+        config.ntfy = edited.ntfy
+        self.notifier = notifier
     }
 
     /// Marks sessions that tmux no longer has as `done`, and gives decisions left pending by

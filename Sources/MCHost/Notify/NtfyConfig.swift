@@ -52,7 +52,7 @@ public struct NtfyConfig: Codable, Sendable, Equatable {
 
     /// The server host when the server is acceptable: https, or http only for
     /// localhost/127.0.0.1, with no credentials, path, query or fragment.
-    var validatedHost: String? {
+    public var validatedHost: String? {
         guard let components = URLComponents(url: server, resolvingAgainstBaseURL: false),
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
@@ -68,7 +68,7 @@ public struct NtfyConfig: Codable, Sendable, Equatable {
     }
 
     /// Topics become a URL path segment, so they are limited to URL-safe ASCII.
-    var hasSafeTopic: Bool {
+    public var hasSafeTopic: Bool {
         !topic.isEmpty && topic.utf8.count <= Self.maxTopicLength
             && topic.utf8.allSatisfy { byte in
                 (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x41 && byte <= 0x5A)

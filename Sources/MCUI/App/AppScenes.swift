@@ -9,7 +9,9 @@ public struct ShellView: View {
     }
 
     public var body: some View {
-        content.modifier(WindowOpenerRegistration(shell: shell))
+        content
+            .environment(\.terminalFont, shell.settings.terminalFont)
+            .modifier(WindowOpenerRegistration(shell: shell))
     }
 
     @ViewBuilder private var content: some View {

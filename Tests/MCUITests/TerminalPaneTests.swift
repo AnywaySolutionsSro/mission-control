@@ -59,6 +59,20 @@ struct TerminalPaneTests {
         #expect(recorder.commands == [command])
         #expect(view.nativeBackgroundColor == theme.background)
         #expect(view.nativeForegroundColor == theme.foreground)
+        #expect(view.font == TerminalFont.standard.resolve())
+        TerminalHostView.dismantleNSView(view, coordinator: ())
+    }
+
+    @Test func aChangedFontReachesAnOpenTerminal() {
+        let recorder = LaunchRecorder()
+        let command = try! TerminalCommand.attach(sessionName: "docs-site-9b10", host: nil, system: Self.system).get()
+        let theme = TerminalTheme.forScheme(.dark)
+        let view = TerminalHostView(command: command, launcher: recorder.launcher, theme: theme).makeTerminal()
+        let menlo = TerminalFont(family: "Menlo", size: 15)
+        TerminalHostView(command: command, launcher: recorder.launcher, theme: theme, font: menlo).applyFont(to: view)
+        #expect(view.font == menlo.resolve())
+        TerminalHostView(command: command, launcher: recorder.launcher, theme: theme, font: menlo).applyFont(to: view)
+        #expect(view.font.familyName == "Menlo")
         TerminalHostView.dismantleNSView(view, coordinator: ())
     }
 
