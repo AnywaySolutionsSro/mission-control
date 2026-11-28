@@ -97,4 +97,42 @@ struct ComposerHitTests {
         #expect(scroll.frame.height > one + 2 * line, "wrapped: \(scroll.frame.height)")
         #expect(textView.frame.width <= scroll.frame.width + 1)
     }
+
+    /// Character by character: the moment the text wraps onto a new line, the editor is tall
+    /// enough to show it (the user typed "blind" for half a line before it grew).
+    @Test func theEditorGrowsTheMomentALineWraps() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView(model: model, terminalHost: nil)
+            .environment(\.terminalLauncher, .inert)
+            .environment(\.terminalSurface, .preview))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        let textView = try #require(find(ComposerTextView.self, in: window.contentView))
+        let scroll = try #require(textView.enclosingScrollView)
+        let layout = textView.layoutManager!
+        let line = layout.defaultLineHeight(for: ComposerEditor.font)
+        var typed = 0
+        for character in String(repeating: "word ", count: 60) {
+            textView.insertText(String(character), replacementRange: textView.selectedRange())
+            typed += 1
+            for _ in 0..<3 { try await Task.sleep(for: .milliseconds(10)) }
+            layout.ensureLayout(for: textView.textContainer!)
+            let needed = layout.usedRect(for: textView.textContainer!).height
+            let shown = scroll.contentSize.height
+            if needed > shown + 1 {
+                Issue.record("after \(typed) characters the text needs \(needed) but the editor shows \(shown) (line \(line), text width \(textView.frame.width), scroll \(scroll.frame.width))")
+                return
+            }
+        }
+    }
 }

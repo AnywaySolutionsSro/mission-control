@@ -97,11 +97,27 @@ final class ComposerTextView: NSTextView {
         return scrollView
     }
 
+    /// The width text wraps at inside a scroll view `width` wide: a classic (always shown)
+    /// scroller takes its width from it, an overlay scroller nothing.
+    static func textWidth(in width: CGFloat, scrollerStyle: NSScroller.Style) -> CGFloat {
+        let scroller = scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return max(width - scroller, 1)
+    }
+
+    /// Gives `textView` exactly `width` (the text wraps at its own width: a stale, narrower one
+    /// wrapped early while the editor grew late) and returns the height it then needs.
+    static func fit(_ textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
+        textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
+        return fittingHeight(of: textView, width: width, lines: lines)
+    }
+
     /// The height `textView` needs at `width`, between `lines` lines of its font.
     static func fittingHeight(of textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
         let layout = textView.layoutManager!
         let container = textView.textContainer!
         container.containerSize = CGSize(width: max(width, 1), height: .greatestFiniteMagnitude)
+        // A new width does not re-wrap text already laid out: measure the text as it wraps now.
+        layout.invalidateLayout(forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length), actualCharacterRange: nil)
         layout.ensureLayout(for: container)
         let line = layout.defaultLineHeight(for: textView.font!)
         let used = layout.usedRect(for: container).height
@@ -190,7 +206,8 @@ struct ComposerEditor: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         let width = proposal.replacingUnspecifiedDimensions().width
-        let height = ComposerTextView.fittingHeight(of: context.coordinator.textView, width: width, lines: Self.lines)
+        let textWidth = ComposerTextView.textWidth(in: width, scrollerStyle: nsView.scrollerStyle)
+        let height = ComposerTextView.fit(context.coordinator.textView, width: textWidth, lines: Self.lines)
         return CGSize(width: width, height: height)
     }
 }

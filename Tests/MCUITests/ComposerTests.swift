@@ -271,6 +271,25 @@ struct ComposerActionTests {
         #expect(!coordinator.perform(#selector(NSResponder.moveLeft(_:))))
         #expect(coordinator.textView.accessibilityLabel() == "Message")
     }
+
+    /// Live bug: the text view kept an autoresizing margin from its first size and wrapped
+    /// ~200 pt early, while the height was measured at the full width.
+    @Test func theTextViewWrapsAtTheWidthItIsMeasuredAt() {
+        let editor = ComposerEditor(text: .constant(""), isFocused: .constant(false), isEnabled: true, onSubmit: {}, onCommand: { _ in false })
+        let coordinator = editor.makeCoordinator()
+        let scroll = ComposerTextView.scrollView(around: coordinator.textView)
+        scroll.frame = CGRect(x: 0, y: 0, width: 1000, height: 20)
+        coordinator.textView.setFrameSize(CGSize(width: 640, height: 20))
+        let line = coordinator.textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
+        coordinator.textView.string = String(repeating: "x", count: 120)
+        let width = ComposerTextView.textWidth(in: 840, scrollerStyle: .overlay)
+        let height = ComposerTextView.fit(coordinator.textView, width: width, lines: ComposerEditor.lines)
+        #expect(height > line * 1.5)
+        coordinator.textView.layoutManager!.ensureLayout(for: coordinator.textView.textContainer!)
+        let used = coordinator.textView.layoutManager!.usedRect(for: coordinator.textView.textContainer!).height
+        #expect(coordinator.textView.frame.width == 840)
+        #expect(abs(used - height) < 1, "wraps to \(used), measured \(height), line \(line)")
+        #expect(ComposerTextView.textWidth(in: 840, scrollerStyle: .legacy) < 840)
+        #expect(ComposerTextView.textWidth(in: 0, scrollerStyle: .legacy) == 1)
+    }
 }
-
-
