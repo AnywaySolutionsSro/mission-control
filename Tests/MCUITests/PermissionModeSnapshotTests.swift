@@ -19,7 +19,30 @@ struct PermissionModeSnapshotTests {
         model.beginNewSession()
         model.newSessionPrompt = "Polish the gallery grid spacing"
         model.newSessionPermissionMode = mode
+        model.goToNewSessionStep(.permissions)
         assertAppearances(of: NewSessionSheet(model: model), size: Self.sheet, named: "new-session-\(mode.rawValue)")
+    }
+
+    /// Each step as the keyboard reaches it: the current step in the accent, done steps
+    /// with a check and their choice, later steps dimmed.
+    @Test(arguments: NewSessionStep.allCases)
+    func newSessionStep(_ step: NewSessionStep) {
+        let model = Models.typical()
+        model.beginNewSession()
+        model.goToNewSessionStep(step)
+        if step == .prompt {
+            model.newSessionPrompt = "Polish the gallery grid spacing"
+        }
+        assertAppearances(of: NewSessionSheet(model: model), size: Self.sheet, named: "new-session-step-\(step.rawValue)")
+    }
+
+    /// A one-word prompt the host would refuse, explained under the prompt.
+    @Test func newSessionPromptRefused() {
+        let model = Models.typical()
+        model.beginNewSession()
+        model.newSessionPrompt = "purge"
+        model.submitNewSession()
+        assertAppearances(of: NewSessionSheet(model: model), size: Self.sheet, named: "new-session-refused")
     }
 
     @Test func sessionBadges() {

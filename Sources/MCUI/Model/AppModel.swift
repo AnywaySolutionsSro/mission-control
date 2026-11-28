@@ -59,7 +59,13 @@ public final class AppModel {
     public var replyDraft = ""
     public internal(set) var isComposingSession = false
     public var newSessionProjectPath: String?
-    public var newSessionPrompt = ""
+    public var newSessionPrompt = "" {
+        didSet { newSessionError = nil }
+    }
+    /// The New session panel's current step: the one the keyboard is in.
+    public internal(set) var newSessionStep: NewSessionStep = .project
+    /// Why the panel did not start the session (shown under the prompt), if it refused.
+    public internal(set) var newSessionError: String?
     /// The New session panel's permission mode; choosing one makes it the remembered default.
     public var newSessionPermissionMode: PermissionMode = .rules {
         didSet { sessionDefaults?.save(permissionMode: newSessionPermissionMode) }
@@ -115,6 +121,12 @@ public final class AppModel {
         selection.area == .sessions && selectedSession != nil
     }
 
+    /// Whether the window's shortcut focus takes the keyboard: not while a live terminal
+    /// shows, unless the New session panel is open over it.
+    public var rootTakesKeyboard: Bool {
+        isComposingSession || !showsLiveTerminal
+    }
+
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
@@ -122,6 +134,11 @@ public final class AppModel {
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
     @ObservationIgnored var settleUntil: Date?
+    /// The project name typed so far in the New session panel, and when it was last typed.
+    @ObservationIgnored var newSessionTypeahead = ""
+    @ObservationIgnored var newSessionTypedAt = Date.distantPast
+    /// The project the last session was started in (also kept in `sessionDefaults`).
+    @ObservationIgnored var lastProjectPath: String?
     @ObservationIgnored var sanitized: [UUID: SanitizedDecision] = [:]
     @ObservationIgnored var decidedRowCache: [UUID: (record: DecisionRecord, row: DecidedRowModel)] = [:]
     @ObservationIgnored var allSessionRows: [SessionRowModel] = []
@@ -137,6 +154,7 @@ public final class AppModel {
     /// Starts the New session panel from the remembered choices, and remembers new ones.
     public func useSessionDefaults(_ defaults: SessionDefaults) {
         newSessionPermissionMode = defaults.permissionMode
+        lastProjectPath = defaults.lastProjectPath
         sessionDefaults = defaults
     }
 
@@ -149,6 +167,9 @@ public final class AppModel {
         case .projects(let list):
             projects = list.sorted { $0.name < $1.name }
             rebuildProjects()
+            if isComposingSession, !projects.contains(where: { $0.path == newSessionProjectPath }) {
+                preselectProject()
+            }
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         }

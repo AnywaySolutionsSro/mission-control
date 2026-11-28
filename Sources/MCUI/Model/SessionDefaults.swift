@@ -5,6 +5,7 @@ import MCProtocol
 /// values read as `.rules`, the mode that asks the most.
 public struct SessionDefaults: @unchecked Sendable {
     static let permissionModeKey = "MissionControl.sessionPermissionMode"
+    static let lastProjectKey = "MissionControl.sessionLastProject"
 
     // UserDefaults is documented thread-safe.
     private let defaults: UserDefaults
@@ -19,5 +20,14 @@ public struct SessionDefaults: @unchecked Sendable {
 
     public func save(permissionMode: PermissionMode) {
         defaults.set(permissionMode.rawValue, forKey: Self.permissionModeKey)
+    }
+
+    /// The project the last session was started in, preselected next time.
+    public var lastProjectPath: String? {
+        defaults.string(forKey: Self.lastProjectKey)
+    }
+
+    public func save(lastProjectPath: String) {
+        defaults.set(lastProjectPath, forKey: Self.lastProjectKey)
     }
 }

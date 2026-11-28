@@ -105,7 +105,7 @@ struct PermissionModeSegment: View {
     }
 
     func choose() {
-        model.newSessionPermissionMode = mode
+        model.choosePermissionMode(mode)
     }
 }
 
