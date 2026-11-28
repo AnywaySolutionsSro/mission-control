@@ -32,6 +32,11 @@ extension HostEngine {
     /// the Studio's own window is always connected, and waiting for it would delay every
     /// push while the user is away.
     func notifyPhone(of record: DecisionRecord, tool: String, project: String) {
+        // A question is answered in the app only: a push without buttons, nor its text.
+        guard tool != QuestionLimits.toolName else {
+            notify(.question, sessionId: record.sessionId, headline: Headline.questionNotification(project: project))
+            return
+        }
         guard let phone else {
             notify(.approval, sessionId: record.sessionId, headline: Headline.notification(toolName: tool, project: project))
             return
@@ -55,6 +60,7 @@ extension HostEngine {
     /// `PhoneScope` still allows it. Recorded as decided by `.phone`.
     func decideFromPhone(id: UUID, verdict: Verdict) -> PhoneApprovals.Outcome {
         guard let record = pendingDecision(id) else { return .notPending }
+        guard record.toolName != QuestionLimits.toolName else { return .notApprovable }
         guard verdict == .deny || PhoneScope.mayApprove(record) else { return .notApprovable }
         let errors = decide(id: id, verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, by: .phone)
         return errors.isEmpty ? .decided : .failed

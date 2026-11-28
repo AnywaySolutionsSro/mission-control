@@ -221,7 +221,9 @@ public final class TimelineStore {
             locations[message.id] = .message(slot: slots.count)
             slots.append(.message(message))
         case .tool(let call):
-            let joined = slots.indices.last.map { last in
+            // A question stands alone: it is drawn as the exchange, not as a capsule.
+            let last = call.call.question == nil && !endsWithQuestion ? slots.indices.last : nil
+            let joined = last.map { last in
                 updateStrip(at: last) { calls in
                     locations[call.itemId] = .call(slot: last, index: calls.count)
                     calls.append(call)
@@ -232,6 +234,12 @@ public final class TimelineStore {
                 slots.append(.tools(id: call.itemId, calls: [call]))
             }
         }
+    }
+
+    /// The last row is a question's own strip.
+    private var endsWithQuestion: Bool {
+        guard case .tools(_, let calls)? = slots.last else { return false }
+        return calls.contains { $0.call.question != nil }
     }
 
     /// Replaces a held item in place; false when its row shape changed.

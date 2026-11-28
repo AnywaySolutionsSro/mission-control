@@ -38,6 +38,8 @@ public struct ClaudeTranscriptParser: TimelineParser {
         let summary: String
         let filePath: String?
         let kind: ClaudeToolKind
+        /// An `AskUserQuestion` call's question.
+        let question: QuestionPrompt?
     }
 
     private let maxLineBytes: Int
@@ -99,7 +101,8 @@ public struct ClaudeTranscriptParser: TimelineParser {
             name: ClaudeToolSummary.displayName(rawName),
             summary: ClaudeToolSummary.summary(toolName: rawName, input: input),
             filePath: ClaudeToolSummary.filePath(toolName: rawName, input: input),
-            kind: ClaudeToolKind.of(toolName: rawName, input: input)
+            kind: ClaudeToolKind.of(toolName: rawName, input: input),
+            question: ClaudeQuestion.prompt(toolName: rawName, input: input)
         )
         remember(call, id: id)
         switch call.kind {
@@ -138,9 +141,14 @@ public struct ClaudeTranscriptParser: TimelineParser {
         case .call:
             let lines = failed ? nil : ClaudeToolResult.lineCounts(toolName: call.rawName, toolUseResult: toolUseResult)
             let durationMs = max(0, Int((at.timeIntervalSince(call.startedAt) * 1000).rounded()))
+            // A skipped question fails; its answers come with a result that did not.
+            let question = failed ? call.question : call.question.map {
+                ClaudeQuestion.answered($0, toolUseResult: toolUseResult)
+            }
             return callItem(
                 id: id, call: call, status: failed ? .failed : .succeeded,
-                detail: ClaudeToolResult.detail(block["content"]), durationMs: durationMs, lines: lines
+                detail: ClaudeToolResult.detail(block["content"]), durationMs: durationMs, lines: lines,
+                question: question
             )
         case .taskCreate(let task) where !failed:
             plan.create(task, toolUseResult: toolUseResult)
@@ -161,12 +169,13 @@ public struct ClaudeTranscriptParser: TimelineParser {
         status: ToolCall.Status,
         detail: String? = nil,
         durationMs: Int? = nil,
-        lines: (added: Int, removed: Int)? = nil
+        lines: (added: Int, removed: Int)? = nil,
+        question: QuestionPrompt? = nil
     ) -> TimelineItem {
         let toolCall = ToolCall(
             toolUseId: id, name: call.name, summary: call.summary, detail: detail, status: status,
             durationMs: durationMs, filePath: call.filePath,
-            linesAdded: lines?.added, linesRemoved: lines?.removed
+            linesAdded: lines?.added, linesRemoved: lines?.removed, question: question ?? call.question
         )
         return TimelineItem(id: id, at: call.startedAt, kind: .toolCall(toolCall))
     }

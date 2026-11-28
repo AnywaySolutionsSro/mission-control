@@ -174,6 +174,9 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
     public let ruleReason: String?
     /// The host cut `detail`: the user cannot see the whole request, so it is never approved.
     public let detailTruncated: Bool
+    /// Claude's `AskUserQuestion`, parsed: answered with `ClientMessage.answerQuestion`,
+    /// never approved. `nil` for every other tool, and from a host that predates it.
+    public let question: QuestionPrompt?
 
     public init(
         id: UUID,
@@ -188,7 +191,8 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         createdAt: Date,
         decidedAt: Date?,
         ruleReason: String? = nil,
-        detailTruncated: Bool = false
+        detailTruncated: Bool = false,
+        question: QuestionPrompt? = nil
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -203,14 +207,24 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         self.decidedAt = decidedAt
         self.ruleReason = ruleReason
         self.detailTruncated = detailTruncated
+        self.question = question
+    }
+
+    /// The same record with the question's answers (or without its question).
+    public func with(question: QuestionPrompt?) -> DecisionRecord {
+        DecisionRecord(
+            id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline,
+            detail: detail, status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt,
+            decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated, question: question)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, requestId, toolName, headline, detail, status, decidedBy, reason, createdAt, decidedAt
-        case ruleReason, detailTruncated
+        case ruleReason, detailTruncated, question
     }
 
-    /// A record from a host that predates `ruleReason` and `detailTruncated` has neither.
+    /// A record from a host that predates `ruleReason` and `detailTruncated` has neither;
+    /// a question that does not decode reads as none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -226,6 +240,7 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         decidedAt = try container.decodeIfPresent(Date.self, forKey: .decidedAt)
         ruleReason = try container.decodeIfPresent(String.self, forKey: .ruleReason)
         detailTruncated = try container.decodeIfPresent(Bool.self, forKey: .detailTruncated) ?? false
+        question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
     }
 }
 

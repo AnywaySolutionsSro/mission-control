@@ -217,27 +217,38 @@ public final class Store: @unchecked Sendable {
 
     // MARK: Decisions
 
+    /// A question's prompt is kept beside its decision (`decision_questions`), in the same
+    /// transaction.
     public func insert(_ decision: DecisionRecord) throws {
         try queue.sync {
-            try database.execute(
-                """
-                INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail,
-                    status, decided_by, reason, created_at, decided_at, rule_reason, detail_truncated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    .text(decision.id.uuidString), .text(decision.sessionId), .text(decision.requestId),
-                    .text(decision.toolName), .text(decision.headline), .text(decision.detail),
-                    .text(decision.status.rawValue),
-                    Self.optional(decision.decidedBy.map(Self.encode)),
-                    Self.optional(decision.reason),
-                    .real(decision.createdAt.timeIntervalSince1970),
-                    decision.decidedAt.map { .real($0.timeIntervalSince1970) } ?? .null,
-                    Self.optional(decision.ruleReason),
-                    .int(decision.detailTruncated ? 1 : 0),
-                ]
-            )
+            try database.transaction {
+                try insertRow(decision)
+                if let question = decision.question {
+                    try insertQuestion(question, for: decision.id)
+                }
+            }
         }
+    }
+
+    private func insertRow(_ decision: DecisionRecord) throws {
+        try database.execute(
+            """
+            INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail,
+                status, decided_by, reason, created_at, decided_at, rule_reason, detail_truncated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                .text(decision.id.uuidString), .text(decision.sessionId), .text(decision.requestId),
+                .text(decision.toolName), .text(decision.headline), .text(decision.detail),
+                .text(decision.status.rawValue),
+                Self.optional(decision.decidedBy.map(Self.encode)),
+                Self.optional(decision.reason),
+                .real(decision.createdAt.timeIntervalSince1970),
+                decision.decidedAt.map { .real($0.timeIntervalSince1970) } ?? .null,
+                Self.optional(decision.ruleReason),
+                .int(decision.detailTruncated ? 1 : 0),
+            ]
+        )
     }
 
     public func decision(requestId: String) throws -> DecisionRecord? {
@@ -316,6 +327,7 @@ public final class Store: @unchecked Sendable {
                     """,
                     [.real(cutoff.timeIntervalSince1970)]
                 ) { $0.int(0) }.count
+                try deleteOrphanQuestions()
                 try database.execute("UPDATE maintenance SET active = 0 WHERE id = 1")
                 return deleted
             }
@@ -325,13 +337,14 @@ public final class Store: @unchecked Sendable {
     // MARK: Helpers
 
     /// `condition` and `order` are always constants from this file; values are bound.
-    private func fetchDecisions(
+    func fetchDecisions(
         where condition: String, _ binds: [SQLValue], order: String = "created_at, rowid"
     ) throws -> [DecisionRecord] {
         try database.query(
             """
             SELECT id, session_id, request_id, tool_name, headline, detail, status,
-                decided_by, reason, created_at, decided_at, rule_reason, detail_truncated
+                decided_by, reason, created_at, decided_at, rule_reason, detail_truncated,
+                (SELECT prompt FROM decision_questions WHERE decision_id = decisions.id)
             FROM decisions WHERE \(condition) ORDER BY \(order)
             """,
             binds
@@ -347,7 +360,8 @@ public final class Store: @unchecked Sendable {
                 createdAt: Date(timeIntervalSince1970: row.real(9)),
                 decidedAt: row.optionalReal(10).map { Date(timeIntervalSince1970: $0) },
                 ruleReason: try row.optionalText(11),
-                detailTruncated: row.int(12) != 0
+                detailTruncated: row.int(12) != 0,
+                question: try row.optionalText(13).flatMap(Self.decodeQuestion)
             )
         }
     }
@@ -370,7 +384,7 @@ public final class Store: @unchecked Sendable {
     private static let rulePrefix = "rule:"
     private static let phoneDecider = "phone"
 
-    private static func encode(_ decidedBy: DecidedBy) -> String {
+    static func encode(_ decidedBy: DecidedBy) -> String {
         switch decidedBy {
         case .user: "user"
         case .phone: phoneDecider

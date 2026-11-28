@@ -9,6 +9,9 @@ struct DecisionWaiters {
     private var waiters: [UUID: [UUID: Waiter]] = [:]
     private var graceTimers: [UUID: (generation: Int, task: Task<Void, Never>)] = [:]
     private var nextGeneration = 0
+    /// Claude's tool input of each pending question, from the hook that last attached: an
+    /// answer is sent back inside it (`QuestionPrompt.updatedInput`).
+    private var inputs: [UUID: JSONValue] = [:]
 
     func count(for decision: UUID) -> Int {
         waiters[decision]?.count ?? 0
@@ -29,9 +32,20 @@ struct DecisionWaiters {
         return waiter
     }
 
+    /// Remembers (or with nil, keeps) the tool input a question is answered inside.
+    mutating func note(input: JSONValue?, for decision: UUID) {
+        guard let input else { return }
+        inputs[decision] = input
+    }
+
+    func input(for decision: UUID) -> JSONValue? {
+        inputs[decision]
+    }
+
     /// Removes and returns every waiter of a decision, and stops its grace timer.
     mutating func removeAll(for decision: UUID) -> [Waiter] {
         cancelGrace(for: decision)
+        inputs[decision] = nil
         return Array(waiters.removeValue(forKey: decision)?.values ?? [:].values)
     }
 
@@ -46,6 +60,7 @@ struct DecisionWaiters {
     mutating func takeGrace(for decision: UUID, generation: Int) -> Bool {
         guard graceTimers[decision]?.generation == generation else { return false }
         graceTimers[decision] = nil
+        inputs[decision] = nil
         return true
     }
 

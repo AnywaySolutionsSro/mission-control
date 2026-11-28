@@ -83,7 +83,9 @@ public struct HookRunner {
             let policy = RetryPolicy(delay: retryDelay, maxAttempts: maxAttempts, maxDuration: maxRetryDuration)
             let reply = await send(envelope, via: transport, policy: policy, clock: clock)
             guard let reply, let verdict = reply.verdict else { return .noDecision }
-            return .permissionDecision(verdict, message: reply.message)
+            // Only a question's answer may rewrite the tool's input: never any other tool's.
+            let isQuestion = envelope.payload["tool_name"]?.stringValue == QuestionLimits.toolName
+            return .permissionDecision(verdict, message: reply.message, updatedInput: isQuestion ? reply.updatedInput : nil)
         case .notification, .stop, .stopFailure:
             await post(envelope(kind: hookKind, payload: object(stdin), env: env), via: transport)
             return .noDecision

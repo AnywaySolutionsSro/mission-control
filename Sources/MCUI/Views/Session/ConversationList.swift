@@ -145,7 +145,11 @@ struct TimelineRowView: View {
         case .assistant(_, let at, let text):
             AssistantBubble(text: text, at: at, agentName: agentName)
         case .tools(_, let calls):
-            ToolStrip(calls: calls)
+            if let call = calls.first, let question = call.question {
+                QuestionExchangeView(call: call, question: question)
+            } else {
+                ToolStrip(calls: calls)
+            }
         }
     }
 }

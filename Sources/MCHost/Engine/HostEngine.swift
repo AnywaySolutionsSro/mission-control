@@ -234,13 +234,17 @@ public actor HostEngine {
                 guard existing.sessionId == envelope.sessionId,
                       existing.toolName == envelope.payload["tool_name"]?.stringValue
                 else { return nil }
-                guard existing.status == .pending else { return Self.reply(for: existing) }
+                let input = envelope.payload["tool_input"]
+                guard existing.status == .pending else { return Self.reply(for: existing, input: input) }
+                waiters.note(input: existing.question == nil ? nil : input, for: existing.id)
                 return await wait(for: existing.id, requestId: envelope.requestId)
             }
             guard let session = try session(envelope.sessionId),
                   let tool = envelope.payload["tool_name"]?.stringValue, !tool.isEmpty
             else { return nil }
             let input = envelope.payload["tool_input"] ?? .null
+            // A question is the user's to answer: never the rules' (nor any mode's) to decide.
+            if tool == QuestionLimits.toolName { return try await ask(envelope, input: input, in: session) }
             let root = URL(fileURLWithPath: session.projectPath)
             let headline = Headline.make(toolName: tool, input: input, project: root.lastPathComponent)
             let now = clock()
@@ -280,7 +284,7 @@ public actor HostEngine {
         }
     }
 
-    private func announce(_ record: DecisionRecord, in session: SessionInfo) throws {
+    func announce(_ record: DecisionRecord, in session: SessionInfo) throws {
         do {
             try emit(.decisionCreated(record))
             try transition(session, to: .waitingOnMe)
@@ -293,7 +297,7 @@ public actor HostEngine {
 
     /// Suspends until the decision is resolved. Cancelling the task (the hook connection
     /// closed) detaches this waiter and, once no waiter is left, starts the grace period.
-    private func wait(for decision: UUID, requestId: UUID) async -> HookReply {
+    func wait(for decision: UUID, requestId: UUID) async -> HookReply {
         let token = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -340,9 +344,11 @@ public actor HostEngine {
         }
     }
 
-    private static func reply(for record: DecisionRecord) -> HookReply {
+    /// `input` is Claude's tool input, which an answered question's reply carries back.
+    static func reply(for record: DecisionRecord, input: JSONValue? = nil) -> HookReply {
         let requestId = UUID(uuidString: record.requestId)
         switch record.status {
+        case .allowed where record.question != nil: return answerReply(for: record, input: input)
         case .allowed: return HookReply(verdict: .allow, message: nil, requestId: requestId)
         case .denied: return HookReply(verdict: .deny, message: record.reason, requestId: requestId)
         case .pending, .expired: return HookReply(verdict: nil, message: nil, requestId: requestId)
@@ -391,7 +397,9 @@ public actor HostEngine {
             // Honoured only as a connection's first line (`ControlServer`), never here.
             return [.error("unexpected relay hello")]
         case .decide(let id, let verdict, let text):
-            return decide(id: id, verdict: verdict, message: text)
+            return decideChecked(id: id, verdict: verdict, message: text)
+        case .answerQuestion(let id, let answers):
+            return answerQuestion(id: id, answers: answers)
         case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation):
             // An older client sends no mode (its sessions ask through the rules) and no
             // agent (it starts Claude Code).
@@ -469,8 +477,9 @@ public actor HostEngine {
             }
             // Any hook still attached gets the stored verdict, even when the record was
             // resolved behind the engine's back (another process wrote the store).
+            let input = waiters.input(for: id)
             for waiter in waiters.removeAll(for: id) {
-                waiter.resume(returning: Self.reply(for: record))
+                waiter.resume(returning: Self.reply(for: record, input: input))
             }
             guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
             announceResolution(record)
@@ -483,61 +492,13 @@ public actor HostEngine {
 
     /// The decision already took effect, so a failure to announce it is only logged:
     /// clients catch up from their next snapshot.
-    private func announceResolution(_ record: DecisionRecord) {
+    func announceResolution(_ record: DecisionRecord) {
         do {
             try emit(.decisionResolved(record))
             try settle(sessionId: record.sessionId)
         } catch {
             log("host: announcing a decision failed (clients catch up on reconnect): \(error)")
         }
-    }
-
-    /// The prompt as claude's last argument, or an error. A blank prompt is no prompt.
-    /// It may not start with "-" (it would be an option) and must be more than one word:
-    /// claude dispatches a lone subcommand name (`purge`, `update`) even after `--`.
-    static func checkPrompt(_ prompt: String?) -> Result<String?, PromptError> {
-        guard let prompt else { return .success(nil) }
-        guard prompt.utf8.count <= maxTextBytes else { return .failure(PromptError("prompt too long")) }
-        guard !hasControlCharacters(prompt) else { return .failure(PromptError("invalid characters")) }
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .success(nil) }
-        // Bytes, not Characters: "-\u{301}" is one Character that is not "-".
-        guard trimmed.utf8.first != UInt8(ascii: "-") else {
-            return .failure(PromptError("prompt must not start with '-'"))
-        }
-        guard trimmed.contains(where: \.isWhitespace) else {
-            return .failure(PromptError("prompt must be more than one word"))
-        }
-        return .success(prompt)
-    }
-
-    /// `\r\n` and a lone `\r` become `\n`, so a pasted Windows or classic Mac line break is
-    /// a line break and not a refused control character.
-    static func normalizeLineBreaks(_ text: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        var afterCarriageReturn = false
-        for scalar in text.unicodeScalars {
-            defer { afterCarriageReturn = scalar == "\r" }
-            if scalar == "\n", afterCarriageReturn { continue }
-            scalars.append(scalar == "\r" ? "\n" : scalar)
-        }
-        return String(scalars)
-    }
-
-    /// NUL, the other C0 controls except newline and tab, DEL and the C1 controls.
-    static func hasControlCharacters(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x09, 0x0A: false
-            case 0x00...0x1F, 0x7F...0x9F: true
-            default: false
-            }
-        }
-    }
-
-    struct PromptError: Error, Equatable {
-        let message: String
-        init(_ message: String) { self.message = message }
     }
 
     /// What a client asks for in `startSession`, with the defaults of older clients filled in.

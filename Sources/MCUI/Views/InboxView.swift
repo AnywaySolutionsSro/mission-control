@@ -34,13 +34,21 @@ struct InboxView: View {
             ScrollView {
                 LazyVStack(spacing: Metrics.md + 2) {
                     ForEach(approvals) { card in
-                        DecisionCard(
-                            model: model,
-                            card: card,
-                            isSelected: card.id == selectedId,
-                            isReplying: model.isReplying && card.id == selectedId,
-                            canDecide: model.canDecide
-                        )
+                        Group {
+                            if let question = card.question {
+                                QuestionCardView(
+                                    model: model, card: card, question: question, showsSource: true,
+                                    isSelected: card.id == selectedId)
+                            } else {
+                                DecisionCard(
+                                    model: model,
+                                    card: card,
+                                    isSelected: card.id == selectedId,
+                                    isReplying: model.isReplying && card.id == selectedId,
+                                    canDecide: model.canDecide
+                                )
+                            }
+                        }
                         .transition(Motion.cardTransition)
                     }
                     AttentionList(model: model)
