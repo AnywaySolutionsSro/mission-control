@@ -52,7 +52,11 @@ public final class AppModel {
     public internal(set) var projects: [ProjectInfo] = []
     /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
     public internal(set) var usage: SubscriptionUsage?
+    /// Sessions whose agent reported that its sign-in ended (`SessionLifecycleState.needsLogin`).
+    public internal(set) var sessionsNeedingLogin: Set<String> = []
     public var selection = InboxSelection()
+    /// The "Needs you" queue: approvals plus every other kind of attention.
+    public let attention = AttentionQueue()
     public private(set) var toast: Toast?
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
@@ -203,8 +207,10 @@ public final class AppModel {
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
-        case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
-             .agentUpdate:
+        case .sessionLifecycle(let state):
+            // The rest of it is drawn by the session lifecycle UI (L2).
+            applyLifecycle(state)
+        case .agentInventory, .conversations, .loginPrompt, .loginCompleted, .loginFailed, .agentUpdate:
             // Drawn by the session lifecycle UI (L2); ignored until then.
             return
         }
@@ -247,8 +253,9 @@ public final class AppModel {
         case .decisionResolved(let record):
             resolve(record)
         case .usage(let latest):
-            // Nothing in the inbox or the sessions depends on it.
+            // Nothing in the inbox or the sessions depends on it; "limit reached" does.
             usage = latest
+            rebuildAttention()
             return
         case .clientConnected(let device):
             showToast(.info, Self.newDeviceMessage(device))
@@ -361,6 +368,7 @@ public final class AppModel {
     public func tick() {
         now = clock()
         pruneQueue()
+        rebuildAttention()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

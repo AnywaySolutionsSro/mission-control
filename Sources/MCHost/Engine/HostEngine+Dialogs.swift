@@ -84,6 +84,7 @@ extension HostEngine {
             guard let session = try session(sessionId) else { return }
             if flag { needsTerminal.insert(sessionId) } else { needsTerminal.remove(sessionId) }
             try emit(.sessionUpdated(session))
+            if flag { notify(.needsTerminal, session: session) }
         } catch {
             needsTerminal = previous
             log("host: announcing that session \(sessionId) needs its terminal failed: \(error)")

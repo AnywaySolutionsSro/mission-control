@@ -131,7 +131,7 @@ struct NotificationRouterTests {
         let review = try #require(center.categories.first { $0.identifier == "DECISION_REVIEW" })
         #expect(review.actions.map(\.identifier) == ["OPEN"])
         #expect(review.actions[0].options.contains(.foreground))
-        #expect(center.categories.count == 2)
+        #expect(center.categories.count == 3)
     }
 
     @Test func refusedAuthorizationIsLoggedNotFatal() async {

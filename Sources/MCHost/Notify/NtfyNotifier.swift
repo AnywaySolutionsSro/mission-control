@@ -7,7 +7,7 @@ public struct NtfyNotifier: Sendable {
     private static let maxHeadlineLength = 120
     private static let title = "AI Mission Control"
 
-    private let config: NtfyConfig
+    let config: NtfyConfig
     private let http: any HTTPPosting
     private let log: @Sendable (String) -> Void
 

@@ -20,6 +20,9 @@ public final class AppSettings {
         didSet { preferences.showsNotifications = showsNotifications }
     }
 
+    /// Which kinds of attention notify, and when a session counts as stuck.
+    public let attention: AttentionSettings
+
     public var terminalFont: TerminalFont {
         didSet { preferences.terminalFont = terminalFont }
     }
@@ -57,6 +60,7 @@ public final class AppSettings {
         listFontFamilies = fontFamilies
         appearance = preferences.appearance
         showsNotifications = preferences.showsNotifications
+        attention = AttentionSettings(preferences: preferences)
         terminalFont = preferences.terminalFont
         checksForUpdatesAutomatically = updater?.automaticallyChecksForUpdates ?? false
         applyAppearance(appearance)

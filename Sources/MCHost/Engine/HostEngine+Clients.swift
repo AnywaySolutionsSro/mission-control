@@ -15,7 +15,7 @@ extension HostEngine {
             let (device, isNew) = try store.recordClient(address: address, keyFingerprint: fingerprint, at: clock())
             log("host: client connected from \(address) with key \(fingerprint ?? "unknown")\(isNew ? " (new device)" : "")")
             guard isNew else { return }
-            notify(Self.newClientHeadline)
+            notifyAlways(headline: Self.newClientHeadline)
             try emit(.clientConnected(device))
         } catch {
             log("host: could not record the client from \(address): \(error)")

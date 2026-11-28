@@ -11,11 +11,15 @@ public struct NtfyConfig: Codable, Sendable, Equatable {
     public var server: URL
     public var topic: String
     public var enabled: Bool
+    /// The attention kinds pushed, by name (`AttentionKind`); nil (and a config written before
+    /// it existed) means the defaults. See `pushes(_:)`.
+    public var kinds: [String]?
 
-    public init(server: URL = NtfyConfig.defaultServer, topic: String, enabled: Bool = true) {
+    public init(server: URL = NtfyConfig.defaultServer, topic: String, enabled: Bool = true, kinds: [String]? = nil) {
         self.server = server
         self.topic = topic
         self.enabled = enabled
+        self.kinds = kinds
     }
 
     /// A new config with a random, unguessable topic. The topic is the only secret.

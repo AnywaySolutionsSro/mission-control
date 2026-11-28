@@ -1,5 +1,6 @@
 import Foundation
 import MCHost
+import MCProtocol
 import Observation
 
 /// The host settings a user may edit, validated before anything is written.
@@ -11,12 +12,18 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyServer: String
     public var ntfyTopic: String
     public var projectRoots: [String]
+    /// The attention kinds pushed to the phone.
+    public var ntfyKinds: Set<AttentionKind>
 
-    public init(ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String]) {
+    public init(
+        ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String],
+        ntfyKinds: Set<AttentionKind> = NtfyConfig.defaultPushKinds
+    ) {
         self.ntfyEnabled = ntfyEnabled
         self.ntfyServer = ntfyServer
         self.ntfyTopic = ntfyTopic
         self.projectRoots = projectRoots
+        self.ntfyKinds = ntfyKinds
     }
 
     public init(_ config: HostConfig) {
@@ -24,7 +31,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyEnabled: config.ntfy.enabled,
             ntfyServer: config.ntfy.server.absoluteString,
             ntfyTopic: config.ntfy.topic,
-            projectRoots: config.projectRoots
+            projectRoots: config.projectRoots,
+            ntfyKinds: config.ntfy.pushKinds
         )
     }
 
@@ -38,7 +46,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
             server: URL(string: server) ?? Self.unparsableServer,
             topic: ntfyTopic.trimmingCharacters(in: .whitespacesAndNewlines),
             enabled: ntfyEnabled
-        )
+        ).with(pushKinds: ntfyKinds)
     }
 
     /// What to fix before saving, or nil.
