@@ -155,7 +155,7 @@ extension SupervisorService {
 extension SupervisorAnswer {
     /// A chat run's text (a chat run never answers with ideas: those read as empty).
     var text: String {
-        if case .text(let value) = self { return value }
+        if case .text(let value, _) = self { return value }
         return ""
     }
 }

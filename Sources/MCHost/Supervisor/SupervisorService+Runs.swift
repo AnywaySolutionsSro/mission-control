@@ -88,14 +88,17 @@ extension SupervisorService {
         let context = await gatherer.gather(repo: repo, sessions: mine, timeline: await timeline(project.path))
         let fence = UntrustedFence()
         let prompt: String
+        let ideas: [SupervisorIdea]
         do {
-            prompt = try self.prompt(work, project: project, context: context, fence: fence)
+            // A chat may propose a session for one of these (`propose_session`).
+            ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
+            prompt = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
         } catch {
             return "store failure"
         }
         let task = SupervisorTask(
             kind: run.kind, system: SupervisorPrompts.system(run.kind, fence: fence), user: prompt, files: files,
-            fence: fence)
+            fence: fence, projectPath: project.path, ideas: ideas)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
@@ -113,7 +116,8 @@ extension SupervisorService {
     }
 
     private func prompt(
-        _ work: SupervisorWork, project: ProjectInfo, context: ProjectContext, fence: UntrustedFence
+        _ work: SupervisorWork, project: ProjectInfo, context: ProjectContext, fence: UntrustedFence,
+        ideas: [SupervisorIdea]
     ) throws -> String {
         let summary = try ledger.latestSummary(projectPath: project.path)
         switch work {
@@ -128,7 +132,8 @@ extension SupervisorService {
             let thread = try ledger.thread(projectPath: project.path).filter { $0.id != message.id }
             return SupervisorPrompts.chat(
                 project: project, context, summary: summary, thread: thread,
-                idea: try message.ideaId.flatMap { try ledger.idea(id: $0) }, latest: message.body, fence: fence)
+                idea: try message.ideaId.flatMap { try ledger.idea(id: $0) }, latest: message.body, fence: fence,
+                ideas: ideas)
         }
     }
 
@@ -155,12 +160,12 @@ extension SupervisorService {
                 broadcast(.ideaUpdated(idea), to: run.projectPath)
             }
             return nil
-        case .text(let text):
+        case .text(let text, let action):
             if case .chat(let message) = work {
                 let reply = ThreadMessage(
                     id: UUID(), projectPath: run.projectPath, role: .supervisor,
                     body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(),
-                    ideaId: message.ideaId)
+                    ideaId: message.ideaId, action: action)
                 try ledger.insert(reply, runId: run.id)
                 broadcast(.threadMessage(reply), to: run.projectPath)
             } else {

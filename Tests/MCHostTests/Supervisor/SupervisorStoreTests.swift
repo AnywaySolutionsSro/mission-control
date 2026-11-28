@@ -180,6 +180,8 @@ import Testing
         let store = try Store(path: ":memory:")
         let version = try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) }[0]
         #expect(version == Int64(Migrations.all.count))
-        #expect(Array(Migrations.all.suffix(2)) == [SupervisorStore.migration, SupervisorStore.globalThreadMigration])
+        #expect(Array(Migrations.all.suffix(3)) == [
+            SupervisorStore.migration, SupervisorStore.actionMigration, SupervisorStore.globalThreadMigration,
+        ])
     }
 }

@@ -99,7 +99,10 @@ struct ProjectPageModelTests {
         model.select(session: "s-c04e")
         #expect(sent.all.last == .watchTimeline(sessionId: "s-c04e", after: nil))
         model.apply(.timeline(sessionId: "s-c04e", items: TimelineFixtures.withPlan, reset: true))
+        // While the composer has focus, plain keys are typing; with the list focused they move.
         #expect(model.focusComposer())
+        #expect(!model.handle(key("k")))
+        model.isComposerFocused = false
         #expect(model.handle(key("k")))
         #expect(model.turnCursorId != nil)
 
@@ -179,14 +182,10 @@ struct ProjectPageModelTests {
         #expect(model.supervisorBudget?.spentUSD == 170)
     }
 
-    // MARK: Accept → draft
+    // MARK: A host's draft
 
-    @Test func acceptAsksTheHostAndItsDraftOpensNewSessionAtThePrompt() {
+    @Test func aDraftFromTheHostOpensNewSessionAtThePrompt() {
         let model = opened()
-        model.acceptIdea(Fixtures.id(101))
-        #expect(sent.all.last == .acceptIdea(id: Fixtures.id(101)))
-        #expect(!model.isComposingSession)
-
         model.apply(.newSessionDraft(projectPath: F.path, prompt: "Add an e2e test\u{1B}[8m hidden\u{202E}\n\nthat drops the host."))
         #expect(model.isComposingSession)
         #expect(model.newSessionProjectPath == F.path)
@@ -221,16 +220,16 @@ struct ProjectPageModelTests {
         #expect(model.newSessionProjectPath == "/tmp/stray-repo")
     }
 
-    @Test func acceptAndDismissNeedTheHostAndAKnownIdea() {
+    @Test func startAndDismissNeedTheHostAndAKnownIdea() {
         let model = opened()
-        model.acceptIdea(Fixtures.id(999))
+        model.startFromSupervisor(.idea(Fixtures.id(999)), mode: .rules)
         model.dismissIdea(Fixtures.id(999))
         model.apply(.reconnecting(attempt: 1))
-        model.acceptIdea(Fixtures.id(101))
+        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
         model.dismissIdea(Fixtures.id(101))
         #expect(sent.all.filter { $0 != .openProject(projectPath: F.path) }.isEmpty)
         #expect(model.projectPage?.ideas.count == 3)
-        makeModel().acceptIdea(Fixtures.id(101))
+        makeModel().startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
         makeModel().dismissIdea(Fixtures.id(101))
         #expect(sent.all.count == 1)
     }

@@ -3,8 +3,10 @@ import MCProtocol
 import SwiftUI
 
 /// The discussion with the supervisor: your messages on the right in the accent tint, the
-/// supervisor's on the left on a flat panel, as in the session view.
+/// supervisor's on the left on a flat panel, as in the session view. A session the
+/// supervisor proposes follows its message as a card the user may start.
 struct ProjectThreadView: View {
+    let model: AppModel
     let page: ProjectPageStore
 
     var body: some View {
@@ -19,6 +21,12 @@ struct ProjectThreadView: View {
             }
             ForEach(page.thread) { message in
                 ThreadBubble(message: message, about: page.idea(message.ideaId)?.title)
+                if let proposal = message.proposal {
+                    ProposalCard(
+                        model: model, messageId: message.id, proposal: proposal,
+                        ideaTitle: page.idea(proposal.ideaId)?.title)
+                        .padding(.trailing, Metrics.xxl)
+                }
             }
         }
     }

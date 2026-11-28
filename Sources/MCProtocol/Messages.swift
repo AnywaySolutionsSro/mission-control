@@ -88,8 +88,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeProject(projectPath: String)
     case refreshProjectSummary(projectPath: String)
     case requestIdeas(projectPath: String)
-    /// The host answers with `newSessionDraft` for the idea's proposed prompt.
-    case acceptIdea(id: UUID)
+    /// Marks the idea accepted. The host answers with `newSessionDraft` for the idea's
+    /// proposed prompt, unless `startsSession` is true: the client started the session
+    /// itself and wants no draft. `nil` from a client that predates it.
+    case acceptIdea(id: UUID, startsSession: Bool? = nil)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
     /// The supervisor panel (every area): subscribes this client to the thread that belongs

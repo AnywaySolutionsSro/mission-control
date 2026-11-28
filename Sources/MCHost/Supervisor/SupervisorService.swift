@@ -4,8 +4,9 @@ import MCProtocol
 
 /// The project-page supervisor: summaries, ideas and a discussion thread per project, made
 /// by the Anthropic Messages API under a hard monthly budget. Read-and-propose only: it
-/// never edits files, runs commands or starts sessions; accepting an idea only hands the
-/// requesting client a New Session draft that the user still confirms.
+/// never edits files, runs commands or starts sessions. Accepting an idea hands the client
+/// a New Session draft, or (`startsSession`) only records that the user started it; in the
+/// thread it may propose a session (`propose_session`), which the user starts, or not.
 ///
 /// One run per project at a time, on demand (a daily digest hook exists, nothing calls it
 /// by default). Clients subscribe per project with `openProject`; later updates reach them
@@ -110,8 +111,8 @@ public actor SupervisorService {
             return await start(.summary, path: path, origin: .onDemand, client: client)
         case .requestIdeas(let path):
             return await start(.ideas, path: path, origin: .onDemand, client: client)
-        case .acceptIdea(let id):
-            return accept(id)
+        case .acceptIdea(let id, let startsSession):
+            return accept(id, startsSession: startsSession == true)
         case .dismissIdea(let id, let reason):
             return dismiss(id, reason: reason)
         case .sendThreadMessage(let path, let text, let ideaId):
@@ -145,7 +146,7 @@ public actor SupervisorService {
     func state(of path: String) throws -> ProjectSupervisorState {
         var budget = Self.maxStateThreadBytes
         let thread = try ledger.thread(projectPath: path).reversed().prefix { message in
-            budget -= message.body.utf8.count
+            budget -= message.body.utf8.count + Self.actionBytes(message.action)
             return budget >= 0
         }
         return ProjectSupervisorState(
@@ -154,12 +155,19 @@ public actor SupervisorService {
             thread: thread.reversed(), busy: busy.contains(path))
     }
 
-    private func accept(_ id: UUID) -> [ServerMessage] {
+    /// The bytes an action adds to a message in the state.
+    static func actionBytes(_ action: ThreadAction?) -> Int {
+        guard case .startSession(_, let prompt)? = action else { return 0 }
+        return prompt.utf8.count
+    }
+
+    private func accept(_ id: UUID, startsSession: Bool) -> [ServerMessage] {
         do {
             guard let idea = try ledger.idea(id: id) else { return [.error("unknown idea")] }
             guard idea.status != .dismissed else { return [.error("the idea was dismissed")] }
             try ledger.setStatus(.accepted, of: id, reason: nil, at: clock())
             if let updated = try ledger.idea(id: id) { broadcast(.ideaUpdated(updated), to: idea.projectPath) }
+            guard !startsSession else { return [] }
             return [.newSessionDraft(projectPath: idea.projectPath, prompt: idea.proposedPrompt ?? idea.title)]
         } catch {
             return [.error("store failure")]

@@ -40,11 +40,10 @@ struct ProjectPageActionTests {
     @Test func ideaCardButtons() {
         let (model, page) = opened()
         let card = IdeaCard(model: model, idea: page.ideas[0], isDiscussing: false)
-        card.accept()
         card.discuss()
         #expect(page.discussingIdeaId == page.ideas[0].id)
         card.dismiss()
-        #expect(sent.all == [.acceptIdea(id: Fixtures.id(101)), .dismissIdea(id: Fixtures.id(101), reason: nil)])
+        #expect(sent.all == [.dismissIdea(id: Fixtures.id(101), reason: nil)])
     }
 
     @Test func composerButtons() {
