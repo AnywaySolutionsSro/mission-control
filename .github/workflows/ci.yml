@@ -81,5 +81,20 @@ jobs:
       - name: swift build
         run: swift build
 
+      # The runner renders text and blur slightly differently from the Mac the reference
+      # images were recorded on, so snapshots are rendered here but compared only on that
+      # macOS version (Tests/MCUITests/__Snapshots__/RECORDED_ON). The renders are
+      # uploaded so a reviewer can look at them.
       - name: swift test (no coverage)
+        env:
+          MC_SNAPSHOT_OUT: ${{ runner.temp }}/snapshots
         run: swift test --parallel
+
+      - name: Upload rendered snapshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: ${{ runner.temp }}/snapshots
+          if-no-files-found: ignore
+          retention-days: 14

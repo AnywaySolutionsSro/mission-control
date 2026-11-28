@@ -2,6 +2,7 @@ import AppKit
 import MCProtocol
 import SnapshotTesting
 import SwiftUI
+import Testing
 @testable import MCUI
 
 enum SnapshotSize {
@@ -16,8 +17,57 @@ extension TerminalLauncher {
     static let inert = TerminalLauncher { _, _ in }
 }
 
+/// Where the reference images may be compared pixel for pixel.
+///
+/// Text and blur rasterise differently between macOS releases and between
+/// machines, so the references only match on the macOS version they were
+/// recorded on (`__Snapshots__/RECORDED_ON`, "major.minor"). Elsewhere, for
+/// example on the CI runner, every view is still rendered (so it can't crash
+/// and stays measured) and written to `MC_SNAPSHOT_OUT` when that is set, but
+/// not compared. `MC_SNAPSHOT_RENDER_ONLY=1` forces that mode locally.
+enum SnapshotPolicy {
+    static let recordedOnFile = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .appendingPathComponent("__Snapshots__/RECORDED_ON")
+
+    static func currentOS() -> String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(version.majorVersion).\(version.minorVersion)"
+    }
+
+    static func recordedOn() -> String? {
+        (try? String(contentsOf: recordedOnFile, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func shouldCompare(
+        recorded: String? = recordedOn(),
+        current: String = currentOS(),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        guard environment["MC_SNAPSHOT_RENDER_ONLY"] != "1" else { return false }
+        return recorded == current
+    }
+
+    static var outputDirectory: URL? {
+        guard let path = ProcessInfo.processInfo.environment["MC_SNAPSHOT_OUT"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+}
+
+/// Renders `controller` offscreen at `size`, the same way the comparison does.
+@MainActor
+func renderPNG(_ controller: NSViewController, size: CGSize) -> Data? {
+    let view = controller.view
+    view.frame = CGRect(origin: .zero, size: size)
+    view.layoutSubtreeIfNeeded()
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    return rep.representation(using: .png, properties: [:])
+}
+
 /// Renders `view` in dark and light appearance and compares it with the
-/// reference images in `__Snapshots__/`.
+/// reference images in `__Snapshots__/` (see `SnapshotPolicy`).
 ///
 /// Liquid Glass renders blank offscreen, so glass surfaces use the material
 /// fallback unless `glass` is `.liquid`.
@@ -34,6 +84,7 @@ func assertAppearances(
     line: UInt = #line,
     column: UInt = #column
 ) {
+    let compare = SnapshotPolicy.shouldCompare()
     for appearance in appearances {
         let root = view
             .environment(\.glassRendering, glass)
@@ -44,6 +95,16 @@ func assertAppearances(
         let controller = NSHostingController(rootView: root)
         controller.view.appearance = NSAppearance(named: appearance)
         let suffix = appearance == .darkAqua ? "dark" : "light"
+        guard compare else {
+            let png = renderPNG(controller, size: size)
+            #expect(png != nil, "\(name)-\(suffix) did not render")
+            if let png, let directory = SnapshotPolicy.outputDirectory {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let base = String(testName.prefix { $0 != "(" })
+                try? png.write(to: directory.appendingPathComponent("\(base).\(name)-\(suffix).png"))
+            }
+            continue
+        }
         assertSnapshot(
             of: controller,
             as: .image(perceptualPrecision: 0.98, size: size),

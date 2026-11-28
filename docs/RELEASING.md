@@ -174,6 +174,8 @@ Create the environment under **Settings → Environments → New environment**, 
 | `MC_SPARKLE_PUBLIC_KEY` | The Sparkle public key (base64, 44 characters). `build-app.sh` embeds it as `SUPublicEDKey`, and the archive and appcast signatures are checked against it twice: once in `sign`, and again in `publish`. |
 | `MC_AUTO_PUBLISH` | Leave it unset until the first signed release has been checked by hand (see [The first signed release](#the-first-signed-release)). Then set it to `true` so `publish` publishes releases itself. Anything else leaves each release a draft. |
 
+**Expiry.** The Developer ID Application certificate in use (team `72K9YQF24J`) expires on **28 December 2027**. Before then, create a new one, re-export the `.p12`, and replace `MC_DEVELOPER_ID_P12_BASE64` and `MC_DEVELOPER_ID_P12_PASSWORD`. Apps already signed and notarised keep working after the certificate expires. The App Store Connect API key and the Sparkle key don't expire. Losing the Sparkle private key means installed copies can no longer verify updates, so back it up from your Keychain (account `mission-control`).
+
 Set each secret from a file or a prompt, never as a command-line argument, so it never lands in your shell history:
 
 ```sh
