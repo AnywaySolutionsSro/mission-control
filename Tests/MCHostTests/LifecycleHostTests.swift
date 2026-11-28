@@ -18,7 +18,7 @@ private func withLoggingHarness(_ body: (EngineHarness, Lines) async throws -> V
 }
 
 private let busyKinds: [HookKind] = [
-    .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .subagentStart, .subagentStop, .preCompact,
+    .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .preCompact,
 ]
 
 private func pendingDecision(session: String = "s-1", at date: Date) -> DecisionRecord {
@@ -238,6 +238,19 @@ private func transcript(_ name: String = "0f8e2c1a.jsonl") -> String {
             _ = await h.engine.handleHook(h.event(.sessionEnd))
             #expect(await h.engine.handle(.retire(sessionId: "s-1")).isEmpty)
             #expect(await h.engine.endedSessions.isEmpty)
+        }
+    }
+}
+
+
+/// Live test B1/M1: Claude's prompt-suggestion subagent fires SubagentStop after every Stop.
+@Suite struct SubagentHookTests {
+    @Test(arguments: [HookKind.subagentStart, .subagentStop])
+    func subagentHooksNeverMakeAnIdleSessionWorking(_ kind: HookKind) async throws {
+        try await withHarness { h in
+            try h.addSession(status: .idle)
+            _ = await h.engine.handleHook(h.event(kind))
+            #expect(try h.session()?.status == .idle)
         }
     }
 }

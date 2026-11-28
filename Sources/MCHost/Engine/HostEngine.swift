@@ -176,8 +176,12 @@ public actor HostEngine {
         case .sessionStart, .preToolUse:
             // Both agents report these two; each has its own handling.
             await sharedLifecycle(envelope)
-        case .userPromptSubmit, .postToolUse, .postToolUseFailure, .subagentStart, .subagentStop, .preCompact:
+        case .userPromptSubmit, .postToolUse, .postToolUseFailure, .preCompact:
             markWorking(envelope.sessionId)
+        case .subagentStart, .subagentStop:
+            // Not activity of the session itself: Claude runs a prompt-suggestion subagent after
+            // every Stop, which would flip an idle session back to working (live test, B1/M1).
+            break
         case .postCompact:
             // Compaction is over; the turn goes on and its next hook says what happens.
             break
