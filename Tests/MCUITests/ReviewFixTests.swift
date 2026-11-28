@@ -255,7 +255,7 @@ struct ReviewFixTests {
 
     @Test func offlineRefusesDecisions() {
         let model = makeModel()
-        model.apply(.reconnecting(attempt: 1))
+        model.apply(.failed("ssh: connect timed out"))
         #expect(!model.canDecide)
         #expect(!press(model, "a"))
         #expect(!press(model, "d"))

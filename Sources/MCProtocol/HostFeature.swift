@@ -1,0 +1,52 @@
+import Foundation
+
+/// Optional abilities a host announces in its snapshot (`"features":[…]`), so a newer
+/// client uses them only with a host that understands them. An older client ignores the
+/// field; an older host omits it.
+public enum HostFeature: String, Sendable, CaseIterable {
+    /// Answers `ClientMessage.ping` with `ServerMessage.pong`.
+    case ping
+
+    /// What a host built from this code announces.
+    public static let current: Set<HostFeature> = Set(allCases)
+
+    /// The features a snapshot line announces, read without decoding anything else.
+    /// Nil when the line is not a snapshot; unknown feature names are skipped.
+    public static func announced(in line: Data) -> Set<HostFeature>? {
+        guard let probe = try? JSONDecoder().decode(Probe.self, from: line) else { return nil }
+        return Set(probe.names.compactMap(HostFeature.init(rawValue:)))
+    }
+
+    /// `{"event":{"_1":{"snapshot":{"features":[…]}}}}`; a snapshot without the field has none.
+    private struct Probe: Decodable {
+        let names: [String]
+
+        private enum Key: String, CodingKey {
+            case event, payload = "_1", snapshot, features
+        }
+
+        init(from decoder: any Decoder) throws {
+            let event = try decoder.container(keyedBy: Key.self).nestedContainer(keyedBy: Key.self, forKey: .event)
+            let snapshot = try event.nestedContainer(keyedBy: Key.self, forKey: .payload)
+                .nestedContainer(keyedBy: Key.self, forKey: .snapshot)
+            names = try snapshot.decodeIfPresent([String].self, forKey: .features) ?? []
+        }
+    }
+}
+
+extension LineCodec {
+    /// Decodes a line like `decode`, but returns nil for a well-formed message whose single
+    /// case this side does not know (a newer peer's), so the link can go on. Anything else
+    /// that fails to decode still throws.
+    public static func decodeKnown<T: Decodable>(_ type: T.Type, from line: Data) throws -> T? {
+        do {
+            return try decode(type, from: line)
+        } catch DecodingError.typeMismatch(let type, let context) where context.codingPath.isEmpty {
+            // Synthesized enum decoding reports an unknown case as a top-level mismatch.
+            guard let object = try? decode([String: JSONValue].self, from: line), object.count == 1 else {
+                throw DecodingError.typeMismatch(type, context)
+            }
+            return nil
+        }
+    }
+}

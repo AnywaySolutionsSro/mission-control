@@ -10,6 +10,8 @@ public final class ControlServer: Sendable {
     static let shrunkDetailBytes = 256 + "…".utf8.count
     /// The detail of every decision when even shortened details do not fit.
     static let droppedDetail = "(detail too large)"
+    /// The answer to a well-formed message this host does not know.
+    static let unsupportedMessage = "unsupported message"
 
     private let server: UnixSocketServer
 
@@ -31,9 +33,17 @@ public final class ControlServer: Sendable {
         var subscription: Task<Void, Never>?
         defer { subscription?.cancel() }
         while let line = try? await connection.readLine() {
-            guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
+            let decoded: ClientMessage?
+            do {
+                decoded = try LineCodec.decodeKnown(ClientMessage.self, from: line)
+            } catch {
                 await send(.error("invalid message"), on: connection)
                 return
+            }
+            guard let message = decoded else {
+                // A newer client's message: say so and keep the link.
+                await send(.error(unsupportedMessage), on: connection)
+                continue
             }
             guard case .hello(let cursor, _) = message else {
                 for reply in await engine.handle(message) {

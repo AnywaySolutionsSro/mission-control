@@ -44,7 +44,7 @@ struct Sidebar: View {
             Spacer(minLength: Metrics.md)
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
-            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded)
+            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded, latency: model.latency)
         }
         .padding(Metrics.md)
         .frame(width: Metrics.sidebarWidth, alignment: .leading)
@@ -346,12 +346,13 @@ struct SidebarConnection: View {
     let state: ConnectionState
     let hostLabel: String
     let isExpanded: Bool
+    var latency: Duration?
 
     var body: some View {
         let description = ConnectionDescription.describe(state)
         let tile = RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
         ZStack(alignment: .bottomLeading) {
-            ConnectionView(state: state, hostLabel: hostLabel)
+            ConnectionView(state: state, hostLabel: hostLabel, latency: latency)
                 .overlay(SidebarHoverWash(cornerRadius: Metrics.tileRadius))
                 .opacity(isExpanded ? 1 : 0)
             Circle()

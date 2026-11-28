@@ -124,6 +124,8 @@ import Testing
         #expect(await states.next(4) == [
             .connecting, .reconnecting(attempt: 1), .reconnecting(attempt: 2), .reconnecting(attempt: 3),
         ])
+        // Each backoff sleep starts just after its state is announced.
+        await waitUntil { sleeper.recorded.count == 3 }
         #expect(sleeper.recorded == [.seconds(1), .seconds(2), .seconds(4)])
         await connection.stop()
     }

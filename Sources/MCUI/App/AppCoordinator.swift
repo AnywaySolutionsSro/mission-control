@@ -16,25 +16,33 @@ public enum ConnectionFactory {
         return client.map(Endpoint.ssh)
     }
 
-    /// A connection that (re)opens a channel to `endpoint` with backoff.
+    /// A connection that (re)opens a channel to `endpoint` with backoff. Over ssh it uses
+    /// `sshOptions` (with multiplexing, one shared master per Studio), and a link found
+    /// dead also closes that master, so the next attempt starts a fresh TCP connection.
     public static func connection(
         to endpoint: Endpoint,
-        launcher: any ProcessLauncher = SSHChannel.defaultLauncher
+        launcher: any ProcessLauncher = SSHChannel.defaultLauncher,
+        sshOptions: SSHOptions = .standalone
     ) -> HostConnection {
-        HostConnection(makeChannel: {
-            switch endpoint {
-            case .local(let path):
-                try LocalSocketChannel(path: path)
-            case .ssh(let config):
-                try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher)
-            }
-        })
+        switch endpoint {
+        case .local(let path):
+            return HostConnection(makeChannel: { try LocalSocketChannel(path: path) })
+        case .ssh(let config):
+            let master = SSHMaster(host: config.host, options: sshOptions, launcher: launcher)
+            return HostConnection(
+                makeChannel: {
+                    try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher, options: sshOptions)
+                },
+                resetTransport: { await master.exit() }
+            )
+        }
     }
 }
 
 /// Runs the app for one role: starts the in-process host when there is one, then pipes
-/// the connection's messages and states into the model (and new decisions into
-/// notifications), and the model's outgoing messages into the connection, in order.
+/// the connection's messages, states and latencies into the model (and new decisions into
+/// notifications), the model's outgoing messages into the connection, in order, and each
+/// reconnect trigger (wake, network change) into a check of the link.
 @MainActor
 public final class AppCoordinator {
     static let notConnectedMessage = "Not connected to the host — couldn’t send."
@@ -44,6 +52,8 @@ public final class AppCoordinator {
     private let makeConnection: @MainActor (AppRole) -> HostConnection
     private let host: HostRuntime?
     private let notifications: NotificationRouter
+    private let triggers: AsyncStream<ReconnectTrigger>?
+    private let cache: OfflineCacheKeeper?
     private let outbox: AsyncStream<ClientMessage>
     private let outboxSink: AsyncStream<ClientMessage>.Continuation
     private var connection: HostConnection?
@@ -55,13 +65,17 @@ public final class AppCoordinator {
         model: AppModel,
         makeConnection: @escaping @MainActor (AppRole) -> HostConnection,
         host: HostRuntime?,
-        notifications: NotificationRouter
+        notifications: NotificationRouter,
+        triggers: AsyncStream<ReconnectTrigger>? = nil,
+        cache: OfflineCacheKeeper? = nil
     ) {
         self.role = role
         self.model = model
         self.makeConnection = makeConnection
         self.host = host
         self.notifications = notifications
+        self.triggers = triggers
+        self.cache = cache
         (outbox, outboxSink) = AsyncStream.makeStream()
     }
 
@@ -83,6 +97,7 @@ public final class AppCoordinator {
             host?.stop()
             return
         }
+        await cache?.restore(into: model)
         let connection = makeConnection(role)
         self.connection = connection
         let sink = outboxSink
@@ -90,10 +105,20 @@ public final class AppCoordinator {
         await connection.start()
         await withDiscardingTaskGroup { group in
             group.addTask { await self.notifications.activate() }
-            group.addTask { await self.pumpStates(connection) }
             group.addTask { await self.pumpMessages(connection) }
             group.addTask { await self.pumpOutbox(connection) }
+            group.addTask { await self.pumpLatencies(connection) }
+            if let triggers {
+                group.addTask { await Self.pumpTriggers(triggers, into: connection) }
+            }
+            if let cache {
+                group.addTask { await cache.run(self.model) }
+            }
+            // The states end only when the connection stops; the rest then stops too.
+            await pumpStates(connection)
+            group.cancelAll()
         }
+        await cache?.save(model)
     }
 
     /// Stops the host at once (its sockets are removed) and keeps `start()` from starting
@@ -118,14 +143,31 @@ public final class AppCoordinator {
 
     private func pumpStates(_ connection: HostConnection) async {
         for await state in connection.states {
+            let wasConnected = model.connection == .connected
             model.apply(state)
+            if wasConnected, state != .connected {
+                await cache?.save(model)
+            }
         }
     }
 
     private func pumpMessages(_ connection: HostConnection) async {
         for await message in connection.messages {
             model.apply(message)
+            cache?.record(message, at: Date())
             await notifications.handle(message)
+        }
+    }
+
+    private func pumpLatencies(_ connection: HostConnection) async {
+        for await latency in connection.latencies {
+            model.apply(latency: latency)
+        }
+    }
+
+    private static func pumpTriggers(_ triggers: AsyncStream<ReconnectTrigger>, into connection: HostConnection) async {
+        for await _ in triggers {
+            await connection.checkNow()
         }
     }
 

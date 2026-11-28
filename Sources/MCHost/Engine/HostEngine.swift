@@ -289,6 +289,8 @@ public actor HostEngine {
         switch message {
         case .hello:
             return []
+        case .ping(let nonce):
+            return [.pong(nonce: nonce)]
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
         case .startSession(let projectPath, let prompt, let mode):

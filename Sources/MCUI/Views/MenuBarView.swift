@@ -20,8 +20,8 @@ public struct MenuBarView: View {
                     .font(Typography.title)
                     .foregroundStyle(model.waitingCount == 0 ? Palette.success : Palette.warning)
                 Spacer()
-                if !model.canDecide {
-                    Text("offline · decisions paused")
+                if !model.canDecide || model.isQueueing {
+                    Text(verbatim: model.canDecide ? "offline · sent when reconnected" : "offline · decisions paused")
                         .font(Typography.small)
                         .foregroundStyle(Palette.textTertiary)
                 }
