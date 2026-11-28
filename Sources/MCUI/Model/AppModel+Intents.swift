@@ -246,7 +246,14 @@ extension AppModel {
         if agents.login?.origin == .session {
             return handleLoginKey(input)
         }
-        guard !(showsLiveTerminal && input.modifiers.isEmpty) else { return false }
+        // Plain keys belong to whatever is taking text: the live terminal, the composer or a
+        // field (the window's shortcut handler still sees them, and swallowed `o`, `j`, `a`…
+        // while typing). Escape still reaches the window from a text input: it is how you
+        // leave it.
+        let leavesTextInput = isTextInputFocused && KeyMap.intent(for: input) == .cancel
+        guard !((showsLiveTerminal || isTextInputFocused) && input.modifiers.isEmpty) || leavesTextInput else {
+            return false
+        }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)
     }
@@ -332,6 +339,9 @@ extension AppModel {
             closeProjectPage()
         }
         if wasEditing {
+            // The field is being left: the window may take the keyboard back at once (the
+            // field's own report of losing it follows).
+            editingFields = []
             blurToken += 1
         }
         return true

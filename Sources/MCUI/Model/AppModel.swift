@@ -219,10 +219,18 @@ public final class AppModel {
         isShowingSession && selectedSession != nil && sessionPane == .terminal
     }
 
+    /// A text input has the keyboard: the session composer, or a field that reports its
+    /// editing (search, a reply, the New session prompt, a message to the supervisor). The
+    /// one check behind both the window's focus and its shortcut keys; the sign-in sheet's
+    /// code field is covered by the sheet taking every key (`handleLoginKey`).
+    public var isTextInputFocused: Bool {
+        isComposerFocused || isEditingText
+    }
+
     /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
-    /// not while the live terminal or the composer has it.
+    /// not while the live terminal or a text input has it.
     public var rootTakesKeyboard: Bool {
-        !showsLiveTerminal && !isComposerFocused
+        !showsLiveTerminal && !isTextInputFocused
     }
 
     // MARK: Plumbing

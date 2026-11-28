@@ -59,9 +59,27 @@ struct ReviewFixTests {
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.query.isEmpty)
         #expect(model.blurToken == 1)
-        // With nothing left to clear, Escape still hands focus back to the window.
+        // The window may take the keyboard back at once: no field counts as edited any more.
+        #expect(!model.isEditingText && model.rootTakesKeyboard)
+        // Back in the field with nothing left to clear, Escape still hands focus to the window.
+        model.setEditing(.search, true)
+        #expect(!model.rootTakesKeyboard)
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.blurToken == 2)
+    }
+
+    /// Typing in any text input never triggers the window's single-letter shortcuts.
+    @Test func plainKeysBelongToWhateverTakesText() {
+        for field in [TextInput.search, .reply, .threadMessage, .newSessionPrompt] {
+            let model = makeModel()
+            model.setEditing(field, true)
+            #expect(model.isTextInputFocused)
+            for key in ["o", "p", "j", "k", "a", "d", "r", "/"] as [Character] {
+                #expect(!press(model, key))
+            }
+            #expect(sent.all.isEmpty)
+            #expect(model.selection.area == .inbox && !model.isShowingProject)
+        }
     }
 
     @Test func editingIsTrackedPerField() {

@@ -99,7 +99,10 @@ struct ProjectPageModelTests {
         model.select(session: "s-c04e")
         #expect(sent.all.last == .watchTimeline(sessionId: "s-c04e", after: nil))
         model.apply(.timeline(sessionId: "s-c04e", items: TimelineFixtures.withPlan, reset: true))
+        // While the composer has focus, plain keys are typing; with the list focused they move.
         #expect(model.focusComposer())
+        #expect(!model.handle(key("k")))
+        model.isComposerFocused = false
         #expect(model.handle(key("k")))
         #expect(model.turnCursorId != nil)
 
