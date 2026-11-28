@@ -33,7 +33,7 @@ public final class HostRuntime {
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
     private let loginPath: LoginShellPath?
-    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock)?
+    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock, engine: HostEngine)?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
 
@@ -97,7 +97,7 @@ public final class HostRuntime {
                 control.stop()
                 throw error
             }
-            servers = (control, hooks, lock)
+            servers = (control, hooks, lock, engine)
             maintenance = Task { await engine.maintain() }
         } catch HostLockError.alreadyRunning {
             log("host: another instance holds \(paths.lock.path); not starting")
@@ -125,7 +125,6 @@ public final class HostRuntime {
 
     private func makeEngine(hookBinary: URL) throws -> HostEngine {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
-        let notifier = config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
         let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
@@ -133,7 +132,7 @@ public final class HostRuntime {
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
             tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
-            notifier: notifier,
+            notifier: makeNotifier(config),
             paths: paths,
             config: config,
             hookBinary: hookBinary,
@@ -141,6 +140,24 @@ public final class HostRuntime {
             log: log,
             sessionPath: { await pathTask?.value }
         )
+    }
+
+    private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {
+        config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
+    }
+
+    /// Re-reads the config file and applies its project roots and ntfy settings to the
+    /// running engine. False when the host is not running or the file does not load.
+    public func reloadConfig() async -> Bool {
+        guard let engine = servers?.engine else { return false }
+        do {
+            let config = try HostConfig.load(from: paths.config)
+            await engine.reconfigure(config, notifier: makeNotifier(config))
+            return true
+        } catch {
+            log("host: config reload failed: \(error)")
+            return false
+        }
     }
 
     /// Stops maintenance, closes both sockets and removes their files.

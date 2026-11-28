@@ -103,6 +103,11 @@ public final class AppCoordinator {
         host?.stop()
     }
 
+    /// Applies the host's edited config in place; false without a running host here.
+    public func reloadHostConfig() async -> Bool {
+        await host?.reloadConfig() ?? false
+    }
+
     /// Ends the connection and the host; `start()` then returns.
     public func stop() async {
         stopped = true

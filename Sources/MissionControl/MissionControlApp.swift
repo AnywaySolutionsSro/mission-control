@@ -26,5 +26,6 @@ struct MissionControlApp: App {
             MenuBarLabel(shell: shell)
         }
         .menuBarExtraStyle(.window)
+        Settings { SettingsView(shell: shell) }
     }
 }

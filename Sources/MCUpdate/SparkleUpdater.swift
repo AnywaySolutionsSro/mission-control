@@ -71,7 +71,8 @@ public final class SparkleUpdater: Updater {
     }
 
     public var automaticallyChecksForUpdates: Bool {
-        updater.automaticallyChecksForUpdates
+        get { updater.automaticallyChecksForUpdates }
+        set { updater.automaticallyChecksForUpdates = newValue }
     }
 
     public func checkForUpdates() {

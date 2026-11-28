@@ -31,6 +31,12 @@ public struct AppEnvironment {
     public var sidebarPreferences: SidebarPreferences
     /// Where the New session panel's permission mode is remembered.
     public var sessionDefaults: SessionDefaults
+    /// Sets the whole app's appearance (`NSApp.appearance`); tests record it instead.
+    public var applyAppearance: @MainActor (AppearanceChoice) -> Void
+    /// The installed fixed-pitch font families, for the terminal font setting.
+    public var fontFamilies: @MainActor () -> [String]
+    /// The home directory, for showing project folders as `~/…`.
+    public var home: String
 
     public init(
         store: RoleStore,
@@ -47,8 +53,14 @@ public struct AppEnvironment {
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
         versionLabel: String = AppVersion.label(info: nil),
         sidebarPreferences: SidebarPreferences = SidebarPreferences(defaults: .standard),
-        sessionDefaults: SessionDefaults = SessionDefaults(defaults: .standard)
+        sessionDefaults: SessionDefaults = SessionDefaults(defaults: .standard),
+        applyAppearance: @escaping @MainActor (AppearanceChoice) -> Void = { _ in },
+        fontFamilies: @escaping @MainActor () -> [String] = TerminalFont.installedFamilies,
+        home: String = NSHomeDirectory()
     ) {
+        self.applyAppearance = applyAppearance
+        self.fontFamilies = fontFamilies
+        self.home = home
         self.store = store
         self.options = options
         self.executable = executable
@@ -86,7 +98,8 @@ public struct AppEnvironment {
             activateApp: { NSApplication.shared.activate() },
             makeRuntime: HostRuntime.standard,
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
-            versionLabel: AppVersion.label(info: Bundle.main.infoDictionary)
+            versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
+            applyAppearance: { NSApplication.shared.appearance = $0.appearance }
         )
     }
 
@@ -185,6 +198,10 @@ public final class AppShell {
     @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
     /// The self-updater, or nil when updates are off.
     @ObservationIgnored public private(set) var updater: (any Updater)?
+    /// The Settings window's app-wide choices.
+    @ObservationIgnored public private(set) var settings: AppSettings!
+    /// The host's own settings, while this Mac runs the host.
+    public private(set) var hostSettings: HostSettings?
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -196,6 +213,12 @@ public final class AppShell {
         sidebar = SidebarLayout(preferences: environment.sidebarPreferences)
         phase = .choosingRole
         updater = environment.makeUpdater { [weak self] in self?.updateNotice }
+        settings = AppSettings(
+            preferences: store.preferences,
+            updater: updater,
+            applyAppearance: environment.applyAppearance,
+            fontFamilies: environment.fontFamilies
+        )
         // Posted on the main thread just before the app exits; the block runs synchronously.
         terminationObserver = environment.appEvents.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
@@ -252,9 +275,16 @@ public final class AppShell {
         let stopping = coordinator
         coordinator = nil
         notifications = nil
+        hostSettings = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
+    }
+
+    /// The current role, or nil while choosing one (or after a failed launch).
+    public var role: AppRole? {
+        guard case .running(let role) = phase else { return nil }
+        return role
     }
 
     /// Quitting: the host's sockets are removed before the app exits (synchronously, as
@@ -289,7 +319,8 @@ public final class AppShell {
             center: environment.notificationCenter,
             model: model,
             isAppActive: environment.isAppActive,
-            onOpen: { [weak self] in self?.openWindow() }
+            onOpen: { [weak self] in self?.openWindow() },
+            isEnabled: { [settings] in settings!.showsNotifications }
         )
         let launcher = environment.launcher
         let coordinator = AppCoordinator(
@@ -301,12 +332,17 @@ public final class AppShell {
         )
         self.coordinator = coordinator
         notifications = router
+        hostSettings = role.runsHost ? makeHostSettings(options.paths.config, coordinator: coordinator) : nil
         phase = .running(role)
         let previous = pendingStop
         running = Task {
             await previous?.value
             await coordinator.start()
         }
+    }
+
+    private func makeHostSettings(_ config: URL, coordinator: AppCoordinator) -> HostSettings {
+        HostSettings(url: config, home: environment.home, reload: coordinator.reloadHostConfig)
     }
 
     private var loginItem: LoginItem? {

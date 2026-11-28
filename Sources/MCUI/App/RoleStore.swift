@@ -87,6 +87,11 @@ public struct RoleStore: @unchecked Sendable {
         }
     }
 
+    /// The app preferences, kept in the same defaults.
+    public var preferences: AppPreferences {
+        AppPreferences(defaults: defaults)
+    }
+
     /// Forgets the role, so the next launch shows the role picker again.
     public func reset() {
         defaults.removeObject(forKey: Self.roleKey)

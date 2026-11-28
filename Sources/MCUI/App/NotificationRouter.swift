@@ -34,6 +34,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     private let model: AppModel
     private let isAppActive: @MainActor () -> Bool
     private let onOpen: @MainActor () -> Void
+    private let isEnabled: @MainActor () -> Bool
     private let log: @MainActor (String) -> Void
 
     /// `center` is nil where notifications are unavailable (an unbundled executable).
@@ -42,8 +43,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         model: AppModel,
         isAppActive: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor () -> Void,
+        isEnabled: @escaping @MainActor () -> Bool = { true },
         log: @escaping @MainActor (String) -> Void = AppLog.notice
     ) {
+        self.isEnabled = isEnabled
         self.center = center
         self.model = model
         self.isAppActive = isAppActive
@@ -79,9 +82,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         }
     }
 
-    /// False while the user is already looking at the inbox.
+    /// False when the user turned notifications off in Settings, or is already looking at
+    /// the inbox.
     public var shouldPost: Bool {
-        !(isAppActive() && model.selection.area == .inbox)
+        isEnabled() && !(isAppActive() && model.selection.area == .inbox)
     }
 
     /// Called for every message from the host, after the model has applied it.

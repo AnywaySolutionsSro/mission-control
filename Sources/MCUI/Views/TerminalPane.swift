@@ -158,6 +158,7 @@ struct TerminalPane: View {
     @Environment(\.terminalSystem) private var system
     @Environment(\.terminalSurface) private var surface
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.terminalFont) private var font
     /// The raw session name: validated as-is, never a sanitized rewrite of it.
     let sessionName: String
     let host: HostAddress?
@@ -168,7 +169,7 @@ struct TerminalPane: View {
         case .success(let command):
             switch surface {
             case .live:
-                TerminalHostView(command: command, launcher: launcher, theme: theme)
+                TerminalHostView(command: command, launcher: launcher, theme: theme, font: font)
             case .preview:
                 TerminalPreview(command: command, theme: theme)
             }
@@ -219,6 +220,7 @@ struct TerminalHostView: NSViewRepresentable {
     let command: TerminalCommand
     let launcher: TerminalLauncher
     let theme: TerminalTheme
+    var font: TerminalFont = .standard
 
     func makeNSView(context: Context) -> LocalProcessTerminalView {
         makeTerminal()
@@ -226,7 +228,7 @@ struct TerminalHostView: NSViewRepresentable {
 
     func makeTerminal() -> LocalProcessTerminalView {
         let view = FocusingTerminalView(frame: .zero)
-        view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.font = font.resolve()
         view.wantsLayer = true
         theme.apply(to: view)
         launcher.start(view, command)
@@ -235,6 +237,15 @@ struct TerminalHostView: NSViewRepresentable {
 
     func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {
         theme.apply(to: nsView)
+        applyFont(to: nsView)
+    }
+
+    /// Only on a change: setting SwiftTerm's font re-measures and resizes the terminal.
+    func applyFont(to view: LocalProcessTerminalView) {
+        let resolved = font.resolve()
+        if view.font != resolved {
+            view.font = resolved
+        }
     }
 
     static func dismantleNSView(_ nsView: LocalProcessTerminalView, coordinator: Void) {
