@@ -23,6 +23,8 @@ struct SupervisorTask: Sendable {
     var ideas: [SupervisorIdea] = []
     /// Whether the reply may carry a proposal (a project thread shows its card).
     var allowsProposals = true
+    /// Whether the reply may carry a proposal the panel shows (a clean-up).
+    var allowsPanelProposals = false
     /// The app as the host knew it when the run started, for the app's read tools.
     var projects: [ProjectInfo] = []
     var sessions: [SessionInfo] = []
@@ -32,7 +34,7 @@ struct SupervisorTask: Sendable {
     var toolContext: ToolContext {
         ToolContext(
             kind: kind, files: files, projectPath: projectPath, ideas: ideas, allowsProposals: allowsProposals,
-            projects: projects, sessions: sessions, decisions: decisions, app: app)
+            allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app)
     }
 }
 
@@ -111,12 +113,14 @@ struct SupervisorAgent: Sendable {
     static let proposalText = "Here is a session you can start. Pick how much it may do, and it starts."
     static let logoProposalText = "Here are images that could be this project's logo. Pick one to set it."
     static let replyProposalText = "Here is a message for that session. Send it if it says what you want."
+    static let cleanupProposalText = "Here is what can be removed. Nothing is removed until you confirm."
 
     static func defaultText(for action: ThreadAction) -> String {
         switch action {
         case .startSession, .unknown: proposalText
         case .chooseProjectLogo: logoProposalText
         case .replyToSession: replyProposalText
+        case .cleanUp: cleanupProposalText
         }
     }
 

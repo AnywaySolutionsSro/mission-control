@@ -42,6 +42,8 @@ extension SupervisorAppAccess {
             usage: { await engine()?.supervisorUsage() },
             git: { await engine()?.supervisorGit(projectPath: $0) },
             artifacts: { await engine()?.supervisorArtifacts(sessionId: $0) },
-            sessionTimeline: { await engine()?.supervisorTimeline(sessionId: $0) ?? [] })
+            sessionTimeline: { await engine()?.supervisorTimeline(sessionId: $0) ?? [] },
+            leftovers: { await engine()?.supervisorLeftovers() },
+            diskUsage: { await engine()?.supervisorDiskUsage(path: $0, depth: $1) })
     }
 }

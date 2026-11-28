@@ -13,13 +13,21 @@ public struct SupervisorAppAccess: Sendable {
     public var artifacts: @Sendable (_ sessionId: String) async -> [ArtifactInfo]?
     /// Recent excerpts of a session's conversation, raw (the tool cleans and fences them).
     public var sessionTimeline: @Sendable (_ sessionId: String) async -> [String]
+    /// A fresh scan for AI leftovers; nil when the host does not keep house.
+    public var leftovers: @Sendable () async -> HousekeepingReport?
+    /// Names and sizes under a folder; nil for one housekeeping may not look at.
+    public var diskUsage: @Sendable (_ path: String, _ depth: Int) async -> String?
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },
         git: @escaping @Sendable (_ projectPath: String) async -> GitInfo? = { _ in nil },
         artifacts: @escaping @Sendable (_ sessionId: String) async -> [ArtifactInfo]? = { _ in nil },
-        sessionTimeline: @escaping @Sendable (_ sessionId: String) async -> [String] = { _ in [] }
+        sessionTimeline: @escaping @Sendable (_ sessionId: String) async -> [String] = { _ in [] },
+        leftovers: @escaping @Sendable () async -> HousekeepingReport? = { nil },
+        diskUsage: @escaping @Sendable (_ path: String, _ depth: Int) async -> String? = { _, _ in nil }
     ) {
+        self.leftovers = leftovers
+        self.diskUsage = diskUsage
         self.usage = usage
         self.git = git
         self.artifacts = artifacts
@@ -38,6 +46,8 @@ struct ToolContext: Sendable {
     var ideas: [SupervisorIdea] = []
     /// Whether this run's reply can carry a proposal the user may act on (a project thread).
     var allowsProposals = false
+    /// Whether the reply can carry a proposal the panel shows (a clean-up).
+    var allowsPanelProposals = false
     var projects: [ProjectInfo] = []
     var sessions: [SessionInfo] = []
     var decisions: [DecisionRecord] = []
@@ -73,6 +83,8 @@ struct SupervisorTool: Sendable {
     let kinds: Set<SupervisorRunKind>
     /// Offered only when the run has a project to read.
     let needsProject: Bool
+    /// A proposing tool whose card the supervisor panel shows too, not only a project thread.
+    var worksInPanel = false
     let handler: Handler
 
     var isReadOnly: Bool {
@@ -82,7 +94,7 @@ struct SupervisorTool: Sendable {
 
     func isOffered(in context: ToolContext) -> Bool {
         kinds.contains(context.kind) && (!needsProject || context.files != nil)
-            && (isReadOnly || context.allowsProposals)
+            && (isReadOnly || context.allowsProposals || (worksInPanel && context.allowsPanelProposals))
     }
 
     /// The tool as the Messages API takes it.

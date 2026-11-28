@@ -79,7 +79,7 @@ extension ServerMessage {
             #expect(thread[0].contextLabel == nil && thread[1].body == "All **quiet**.")
             let request = try #require(h.http.requests.first).json
             // No project: the app's read tools only, and none that proposes.
-            #expect(request.toolNames == JSONValue.appToolNames)
+            #expect(request.toolNames == JSONValue.panelToolNames)
             #expect(request["model"]?.stringValue == "claude-sonnet-5-5")
             #expect(request["system"]?.stringValue?.contains("you cannot read files") == true)
             #expect(try #require(h.http.requests.first).text.contains("attached nothing"))
@@ -138,7 +138,7 @@ extension ServerMessage {
             let stray = SupervisorContext(area: .project, projectPath: "/nope", sessionId: "ghost", item: "nope", excerpt: "x")
             #expect(await h.sendGlobal("Hi", stray) == [])
             await h.service.waitForRuns()
-            #expect(h.http.requests.first?.json.toolNames == JSONValue.appToolNames)
+            #expect(h.http.requests.first?.json.toolNames == JSONValue.panelToolNames)
             let raw = Data(#"{"area":"hologram","item":"x","excerpt":"y"}"#.utf8)
             let unknown = try JSONDecoder().decode(SupervisorContext.self, from: raw)
             #expect(await h.sendGlobal("Hi again", unknown) == [])
@@ -158,7 +158,7 @@ extension ServerMessage {
         let context = SupervisorContext(area: .project, projectPath: gone.path, item: "gone", excerpt: "Summary")
         #expect(await h.sendGlobal("Ideas?", context) == [])
         await h.service.waitForRuns()
-        #expect(h.http.requests.first?.json.toolNames == JSONValue.appToolNames)
+        #expect(h.http.requests.first?.json.toolNames == JSONValue.panelToolNames)
         #expect(h.http.requests.first?.text.contains("Ideas?") == true)
     }
 
@@ -175,7 +175,7 @@ extension ServerMessage {
         #expect(await service.handle(.sendSupervisorMessage(text: "Hi", context: context), client: nil) == [])
         await service.waitForRuns()
         let request = try #require(h.http.requests.first)
-        #expect(request.json.toolNames == JSONValue.appToolNames)
+        #expect(request.json.toolNames == JSONValue.panelToolNames)
         #expect(request.text.contains("(none)"))
     }
 

@@ -31,6 +31,10 @@ struct ProjectThreadView: View {
                     LogoProposalCard(model: model, messageId: message.id, proposal: proposal)
                         .padding(.trailing, Metrics.xxl)
                 }
+                if let proposal = message.cleanup {
+                    CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
+                        .padding(.trailing, Metrics.xxl)
+                }
                 if let proposal = message.replyProposal {
                     ReplyProposalCard(model: model, messageId: message.id, proposal: proposal)
                         .padding(.trailing, Metrics.xxl)

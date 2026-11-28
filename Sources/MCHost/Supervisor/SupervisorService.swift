@@ -168,6 +168,7 @@ public actor SupervisorService {
         // Thumbnails travel as base64.
         case .chooseProjectLogo(_, let candidates): candidates.reduce(0) { $0 + $1.relativePath.utf8.count + $1.thumbnail.count * 4 / 3 }
         case .replyToSession(_, let text): text.utf8.count
+        case .cleanUp(let items): items.reduce(0) { $0 + $1.path.utf8.count * 2 + $1.note.utf8.count + 96 }
         case .unknown, nil: 0
         }
     }

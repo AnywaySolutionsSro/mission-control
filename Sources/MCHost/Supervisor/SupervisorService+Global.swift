@@ -32,7 +32,7 @@ extension SupervisorService {
     func globalState() throws -> [ThreadMessage] {
         var budget = Self.maxStateThreadBytes
         let thread = try ledger.globalThread().reversed().prefix { message in
-            budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0)
+            budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0) + Self.actionBytes(message.action)
             return budget >= 0
         }
         return thread.reversed()
@@ -123,10 +123,10 @@ extension SupervisorService {
         let prompt = SupervisorPrompts.global(
             turn.message, context: turn.context, thread: turn.earlier, projects: listed,
             project: await projectPart(turn, readable: files != nil), fence: fence)
-        // The panel's thread shows no cards, so nothing may be proposed from it.
+        // The panel shows only the clean-up card: nothing else may be proposed from it.
         let task = SupervisorTask(
             kind: .chat, system: SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil), user: prompt,
-            files: files, fence: fence, projectPath: turn.project?.path ?? "", allowsProposals: false, projects: listed,
+            files: files, fence: fence, projectPath: turn.project?.path ?? "", allowsProposals: false, allowsPanelProposals: true, projects: listed,
             sessions: turn.sessions, decisions: turn.decisions, app: app)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
@@ -138,7 +138,8 @@ extension SupervisorService {
             backoff = 0
             let reply = ThreadMessage(
                 id: UUID(), projectPath: Self.globalKey, role: .supervisor,
-                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil)
+                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil,
+                action: answer.action)
             do {
                 try ledger.insertGlobal(reply, context: nil, runId: run.id)
             } catch {
@@ -166,5 +167,11 @@ extension SupervisorAnswer {
     var text: String {
         if case .text(let value, _) = self { return value }
         return ""
+    }
+
+    /// What a chat run's reply proposes, if anything.
+    var action: ThreadAction? {
+        if case .text(_, let action) = self { return action }
+        return nil
     }
 }

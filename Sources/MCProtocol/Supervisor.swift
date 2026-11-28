@@ -125,14 +125,17 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     case chooseProjectLogo(projectPath: String, candidates: [ProjectLogoCandidate])
     /// Send `text` to a session, as if typed in its composer, once the user confirms.
     case replyToSession(sessionId: String, text: String)
+    /// Remove these leftovers from the Studio's disk once the user confirms. The host
+    /// checks each again then; what is listed here is only what it found safe earlier.
+    case cleanUp(items: [HousekeepingItem])
     case unknown
 
     private enum Case: String, CodingKey {
-        case startSession, chooseProjectLogo, replyToSession
+        case startSession, chooseProjectLogo, replyToSession, cleanUp
     }
 
     private enum Fields: String, CodingKey {
-        case ideaId, prompt, projectPath, candidates, sessionId, text
+        case ideaId, prompt, projectPath, candidates, sessionId, text, items
     }
 
     public init(from decoder: any Decoder) throws {
@@ -155,6 +158,8 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             self = .replyToSession(
                 sessionId: try fields.decode(String.self, forKey: .sessionId),
                 text: try fields.decode(String.self, forKey: .text))
+        case .cleanUp:
+            self = .cleanUp(items: try fields.decode([HousekeepingItem].self, forKey: .items))
         }
     }
 
@@ -173,6 +178,9 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .replyToSession)
             try fields.encode(sessionId, forKey: .sessionId)
             try fields.encode(text, forKey: .text)
+        case .cleanUp(let items):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .cleanUp)
+            try fields.encode(items, forKey: .items)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))

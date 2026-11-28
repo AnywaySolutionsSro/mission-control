@@ -77,6 +77,8 @@ public final class AppModel {
     public internal(set) var dashboardData = DashboardData()
     /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
     public let supervisorPanel = SupervisorPanelStore()
+    /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
+    public let housekeeping = HousekeepingStore()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
     public let logos = ProjectLogos()
     public private(set) var toast: Toast?
@@ -348,6 +350,10 @@ public final class AppModel {
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)
+        case .housekeeping(let report):
+            applyHousekeeping(report)
+        case .housekeepingResult(let result):
+            applyHousekeeping(result)
         case .projectLogo(let logo):
             logos.apply(logo)
         case .projectLogoCandidates(let path, let items):
@@ -430,6 +436,7 @@ public final class AppModel {
             }
         } else {
             linkLost()
+            housekeepingLinkLost()
         }
     }
 

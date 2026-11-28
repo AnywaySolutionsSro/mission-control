@@ -136,6 +136,7 @@ public final class HostRuntime {
             }
             servers = (control, hooks, lock, engine)
             try marker.markRunning()
+            await engine.configureHousekeeping(home: home)
             maintenance = Task { await engine.maintain() }
             startResilience(engine, resilience)
         } catch HostLockError.alreadyRunning {

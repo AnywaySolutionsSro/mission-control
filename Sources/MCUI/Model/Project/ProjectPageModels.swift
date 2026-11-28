@@ -64,6 +64,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let logoProposal: LogoProposalModel?
     /// A message it proposes to send to a session, for the user to confirm.
     public let replyProposal: ReplyProposalModel?
+    /// Leftovers it proposes to remove from the Studio's disk, for the user to confirm.
+    public let cleanup: CleanupProposalModel?
 
     init(_ message: ThreadMessage) {
         id = message.id
@@ -75,6 +77,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         proposal = action.flatMap(SessionProposalModel.init)
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)
+        cleanup = action.flatMap(CleanupProposalModel.init)
     }
 }
 

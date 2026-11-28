@@ -51,10 +51,14 @@ enum SupervisorPrompts {
     private static func appTools(_ kind: SupervisorRunKind) -> String {
         guard kind == .chat else { return "" }
         return " You may also look at the app: \(ProjectReadTools.gitStatus) for this project, and "
-            + "\(appToolNames) across the user's projects."
+            + "\(appToolNames) across the user's projects. " + studio
     }
 
     static let appToolNames = AppReadTools.all.map(\.name).joined(separator: ", ")
+
+    /// Where the supervisor runs and how it keeps house, for every chat.
+    static let studio =
+        "You run on the user’s Mac Studio (macOS), the machine that hosts these sessions: questions about “this machine”, its disk or its files are about that Mac. Look with your tools instead of giving general advice, and say what you found. For disk space use \(HousekeepingTools.diskOverview), \(HousekeepingTools.diskUsage) and \(HousekeepingTools.leftovers); when the user asks to free space, call \(HousekeepingTools.proposeCleanup) with ids of items the host marks safe. You never remove anything yourself: never say something was cleaned unless the user confirmed a clean-up card and its result said so."
 
     /// The project's context, fenced.
     static func context(project: ProjectInfo, _ context: ProjectContext, summary: ProjectSummary?, fence: UntrustedFence)

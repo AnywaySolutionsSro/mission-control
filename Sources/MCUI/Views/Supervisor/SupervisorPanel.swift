@@ -70,7 +70,7 @@ struct SupervisorPanel: View {
                 SupervisorPanelNotConfigured()
             } else {
                 SupervisorContextChip(model: model, panel: panel)
-                SupervisorPanelThread(panel: panel)
+                SupervisorPanelThread(model: model, panel: panel)
                 SupervisorQuickActions(model: model)
                 SupervisorPanelComposer(model: model, panel: panel)
             }
@@ -199,6 +199,7 @@ struct SupervisorContextChip: View {
 /// The global thread, bubbles as in the session view; the user's show what they were
 /// looking at when they sent them.
 struct SupervisorPanelThread: View {
+    let model: AppModel
     let panel: SupervisorPanelStore
 
     var body: some View {
@@ -212,6 +213,9 @@ struct SupervisorPanelThread: View {
                 }
                 ForEach(panel.thread) { message in
                     SupervisorBubble(message: message)
+                    if let proposal = message.cleanup {
+                        CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
+                    }
                 }
                 if panel.isAwaitingReply {
                     HStack(spacing: Metrics.sm) {

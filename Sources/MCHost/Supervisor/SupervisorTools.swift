@@ -6,7 +6,7 @@ import MCProtocol
 ///
 /// - Read tools run on the host in Swift and return text: the project's files (confined to
 ///   its root, no shell, no writes, no network), its git state and logo candidates, and the
-///   app's projects, sessions, decisions, usage and artifacts.
+///   app's projects, sessions, decisions, usage and artifacts, and the Studio's disk.
 /// - Mutating tools never act. Each returns a proposal (`ThreadAction`) that reaches the
 ///   user as a confirmation card; only the user's click does anything, through the same
 ///   request any other click sends.
@@ -22,7 +22,7 @@ enum SupervisorTools {
     /// Bytes of tool output one run may receive in total.
     static let maxRunBytes = 256 << 10
 
-    static let registry = SupervisorToolRegistry(tools: ProjectReadTools.all + AppReadTools.all + ProposalTools.all)
+    static let registry = SupervisorToolRegistry(tools: ProjectReadTools.all + AppReadTools.all + ProposalTools.all + HousekeepingTools.all)
 
     static let ideaSchema: JSONValue = try! JSONDecoder().decode(JSONValue.self, from: Data(IdeaSchema.json.utf8))
 

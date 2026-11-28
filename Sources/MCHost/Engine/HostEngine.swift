@@ -85,6 +85,8 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts = ArtifactService()
+    /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
+    var housekeeping = HousekeepingState()
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
@@ -135,6 +137,7 @@ public actor HostEngine {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
+        config.housekeeping = edited.housekeeping
         config.defaultAgent = edited.defaultAgent
         config.claudeDefaults = edited.claudeDefaults
         config.codexDefaults = edited.codexDefaults
@@ -430,6 +433,8 @@ public actor HostEngine {
             return await supervisor.handle(message, client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
+        case .scanLeftovers, .cleanUpLeftovers:
+            return await handleHousekeeping(message)
         case .watchTimeline(let sessionId, let after):
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):

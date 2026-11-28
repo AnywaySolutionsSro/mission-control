@@ -100,6 +100,9 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
 
     /// Called for every message from the host, after the model has applied it.
     public func handle(_ message: ServerMessage) async {
+        if case .housekeepingResult(let result) = message {
+            await postAutomaticCleanup(result)
+        }
         guard let center, case .event(_, let event) = message else { return }
         switch event {
         case .decisionCreated(let record) where shouldPost && kindEnabled(.approval):
@@ -136,6 +139,21 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     }
 
     static let devicesThread = "devices"
+    static let housekeepingThread = "housekeeping"
+
+    /// A clean-up the daily scan did by itself is always told; one the user clicked is not.
+    func postAutomaticCleanup(_ result: HousekeepingResult) async {
+        guard let center, result.automatic, isEnabled() else { return }
+        let content = UNMutableNotificationContent()
+        content.title = Self.title
+        content.body = HousekeepingCardModel.describe(result) + "."
+        content.threadIdentifier = Self.housekeepingThread
+        do {
+            try await center.add(UNNotificationRequest(identifier: "housekeeping", content: content, trigger: nil))
+        } catch {
+            log("notifications: posting failed")
+        }
+    }
 
     static func request(for device: ClientDevice) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()

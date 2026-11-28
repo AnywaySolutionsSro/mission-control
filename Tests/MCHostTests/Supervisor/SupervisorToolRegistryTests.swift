@@ -49,8 +49,8 @@ import Testing
         }
         // Exactly the proposing tools are not read-only, and none of them can do anything.
         let mutating = tools.filter { $0["annotations"]?["readOnlyHint"] == .bool(false) }.compactMap { $0["name"]?.stringValue }
-        #expect(mutating == Self.proposing)
-        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing)
+        #expect(mutating == Self.proposing + ["propose_cleanup"])
+        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup"])
         // Nothing serves the registry to sessions.
         #expect(!SupervisorToolRegistry.isExposedToSessions)
         let read = try #require(Self.registry.tool(named: "read_file"))
@@ -67,11 +67,13 @@ import Testing
         }
         // A project thread: everything.
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
-            == Self.projectTools + JSONValue.appToolNames + Self.proposing)
+            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"])
         // The panel with a project attached: reads only.
-        #expect(names(ToolContext(kind: .chat, files: files)) == Self.projectTools + JSONValue.appToolNames)
+        #expect(names(ToolContext(kind: .chat, files: files)) == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads)
+        // The panel may also propose a clean-up, and nothing else.
+        #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
         // The panel without one: the app only.
-        #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames)
+        #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames + JSONValue.housekeepingReads)
         // A summary and an ideas run read the project's files, nothing else.
         #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true)) == ["read_file", "list_dir", "search"])
         #expect(names(ToolContext(kind: .ideas, files: files)) == ["read_file", "list_dir", "search", "submit_ideas"])
@@ -336,7 +338,8 @@ import Testing
             #expect(SupervisorService.actionBytes(.replyToSession(sessionId: "s", text: "four")) == 4)
             // The project run was offered the proposing tools and told about them.
             let request = try #require(h.http.requests.first)
-            #expect(request.json.toolNames.suffix(3) == SupervisorToolRegistryTests.proposing[...])
+            #expect(SupervisorToolRegistryTests.proposing.allSatisfy(request.json.toolNames.contains))
+            #expect(request.json["system"]?.stringValue?.contains("Mac Studio") == true)
             #expect(request.json["system"]?.stringValue?.contains("propose_project_logo") == true)
             #expect(request.json["system"]?.stringValue?.contains("list_sessions") == true)
 
@@ -348,7 +351,8 @@ import Testing
             #expect(await h.service.handle(.sendSupervisorMessage(text: "Find a logo", context: context), client: nil) == [])
             await h.service.waitForRuns()
             let panel = h.http.requests[1].json
-            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames)
+            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.panelToolNames)
+            #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))
             #expect(try await h.service.globalState().last?.action == nil)

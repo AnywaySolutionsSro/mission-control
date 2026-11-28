@@ -179,6 +179,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// project) or from `image` (PNG or JPEG bytes the user picked); neither clears it. The
     /// host validates and rasterizes either, then sends every client the projects again.
     case setProjectLogo(projectPath: String, candidatePath: String? = nil, image: Data? = nil)
+    /// Housekeeping (`Housekeeping.swift`): the host scans its disk for AI leftovers now
+    /// and answers with `housekeeping`.
+    case scanLeftovers
+    /// Removes the leftovers with these `HousekeepingItem.id`s: the user's confirmation. The
+    /// host scans again and removes only those its own rules still call safe; answered with
+    /// `housekeepingResult`, then `housekeeping`.
+    case cleanUpLeftovers(ids: [String])
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -237,6 +244,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectLogo(ProjectLogo)
     /// The answer to `findProjectLogos`, best match first.
     case projectLogoCandidates(projectPath: String, items: [ProjectLogoCandidate])
+    /// The host's latest scan for AI leftovers (after a scan, to every client).
+    case housekeeping(HousekeepingReport)
+    /// What a clean-up removed and what it left alone.
+    case housekeepingResult(HousekeepingResult)
 }
 
 // MARK: - HostEvent coding
