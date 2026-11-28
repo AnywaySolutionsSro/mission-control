@@ -145,6 +145,16 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// whenever they change, until `unwatchPorts` or the connection ends.
     case watchPorts(sessionId: String)
     case unwatchPorts(sessionId: String)
+    // Artifacts (see Artifacts.swift).
+    case listArtifacts(sessionId: String)
+    case pinArtifact(sessionId: String, relativePath: String)
+    case unpinArtifact(sessionId: String, relativePath: String)
+    /// `length` is at most `ArtifactLimits.maxChunkBytes`.
+    case readArtifactChunk(sessionId: String, artifactId: String, offset: Int64, length: Int)
+    /// Packs a bundle or directory artifact; answered with `artifactPrepared`.
+    case prepareArtifactDownload(sessionId: String, artifactId: String)
+    case readDownloadChunk(downloadId: UUID, offset: Int64, length: Int)
+    case releaseArtifactDownload(downloadId: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -187,6 +197,12 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case health(StudioHealth)
     /// Ports: every port a watched session listens on (empty once it has none or ended).
     case ports(sessionId: String, ports: [SessionPort])
+    // Artifacts (see Artifacts.swift).
+    case artifacts(sessionId: String, items: [ArtifactInfo])
+    /// `id` is the artifact id, or the download id's `uuidString` for a prepared download.
+    case artifactChunk(id: String, offset: Int64, data: Data, eof: Bool)
+    case artifactPrepared(PreparedDownload)
+    case artifactError(id: String, code: ArtifactErrorCode, message: String)
 }
 
 // MARK: - HostEvent coding

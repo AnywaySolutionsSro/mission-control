@@ -79,6 +79,8 @@ public actor HostEngine {
     var lifecycleRuntime = LifecycleRuntime()
     /// Coalesces the phone pushes that are not approvals.
     var pushGate = PushGate()
+    /// Session artifacts (`HostEngine+Artifacts`).
+    var artifacts = ArtifactService()
 
     public init(
         store: Store,
@@ -419,6 +421,10 @@ public actor HostEngine {
             // Served by the control server's `PortWatcher`, per connection.
             return [.error("ports not available")]
 
+        case .listArtifacts, .pinArtifact, .unpinArtifact, .readArtifactChunk, .prepareArtifactDownload,
+             .readDownloadChunk, .releaseArtifactDownload:
+            // Downloads and rate limits are per connection; a caller without one shares one.
+            return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
         }
     }
 

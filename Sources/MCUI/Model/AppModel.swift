@@ -153,6 +153,8 @@ public final class AppModel {
     public let git = GitPanelModel()
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
+    /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
+    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -231,6 +233,8 @@ public final class AppModel {
         case .agentInventory, .conversations, .loginPrompt, .loginCompleted, .loginFailed, .agentUpdate:
             // Drawn by the session lifecycle UI (L2); ignored until then.
             return
+        case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
+            artifacts.apply(message)
         }
     }
 

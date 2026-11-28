@@ -60,6 +60,7 @@ struct SessionDetail: View {
             } else {
                 ReviewChangesButton(model: model, sessionId: session.id)
                 PortsButton(ports: model.ports, sessionIds: [session.id])
+                ArtifactsButton(model: model, sessionId: session.id, projectName: session.projectName, isLocal: host == nil)
                 Button(action: model.interruptSelected) {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }

@@ -68,9 +68,16 @@ public final class ControlServer: Sendable {
                 continue
             }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message, from: pushes.client) {
-                    await send(reply, on: connection)
+                // `pushes.client` names this connection: timeline pushes, and per-client
+                // artifact downloads and rate limits.
+                let client = pushes.client
+                let replying = Task {
+                    for reply in await engine.handle(message, from: client) {
+                        await send(reply, on: connection)
+                    }
                 }
+                // Packing a bundle can take minutes: it must not hold up this connection.
+                if !message.answersInBackground { await replying.value }
                 continue
             }
             guard subscription == nil else {
@@ -91,6 +98,7 @@ public final class ControlServer: Sendable {
         pushes.finish()
         await engine.timelineClientGone(pushes.client.id)
         await ports?.drop(client: pushes.client.id)
+        await engine.clientDisconnected(pushes.client.id)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
