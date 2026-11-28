@@ -110,6 +110,20 @@ bypass and accept-edits modes; subagents (sidechains); compaction; interrupt mid
 tool output; binary/image content; first-run dialogs (trust folder, browser, bypass confirm);
 host restart while sessions run; client reconnect (`after` replay); laptop client over SSH.
 
+## 5a. Session lifecycle from anywhere (user requirements)
+
+- **Agent choice** in New Session: Claude preselected; when both Claude and Codex are
+  installed a choice is shown, Claude default; the default is configurable in Settings.
+- **Model and effort:** primarily changeable **in open sessions** (composer chips → the CLI's
+  own command, confirmed by the session's live status); **optionally** at session creation
+  (collapsed by default, defaults from Settings per agent).
+- **Login expiry** (Claude `/login`, Codex login) detected and fixable from the MacBook: the
+  session shows "Login required", the app shows the login link/code, the user completes it in
+  the MacBook's browser and pastes the code back.
+- **Restart / update** from the MacBook: "Restart session" = end + resume the same
+  conversation; update the CLI from the app.
+- **Resume** a saved conversation (New Session option, and on an ended session).
+
 ## 6. Project page
 
 Per project: header (name, path, branch), its sessions (live status, agent, mode, open/resume),
@@ -137,7 +151,30 @@ Models: Haiku for summaries, Sonnet for ideas and chat. The API key lives in the
 the host and never crosses the control socket. Recommended backstops in the Console: no card,
 auto-reload off, a workspace spend limit.
 
+## 7a. Artifacts (today)
+
+Per session (and project): files the session created or changed (untracked/modified in git),
+typical build outputs (`build/`, `dist/`, `.app`, `.dmg`, `.pkg`, `.zip`, `.ipa`, `.apk`),
+files the user pins, and links to claude.ai artifacts mentioned in the conversation. Preview
+HTML (sandboxed, no network), PDF and images in the app; download anything to the MacBook.
+App bundles (directories) are packed with `ditto` on the Studio and unpacked on the laptop,
+signatures preserved. Transfer over the existing SSH connection with progress and resume.
+Only files inside the session's project are served (same file-identity rules as the rules
+engine: realpath, no symlink escapes, sensitive files refused).
+
+## 7b. Port forwarding (today)
+
+Detect dev servers listening per session (ports opened by the session's process tree on
+localhost), list them on the session/project page, and forward one to the laptop's localhost
+over the existing SSH connection in one click (same port when free, else the next free one),
+laptop-only binding, never `0.0.0.0`; open in the browser; stop forwarding.
+
+## 7c. Ship (today, with the user's go-ahead at each step)
+
+Rename the GitHub repository, update the pinned feed URL and repo references; push the branch
+and open a PR with the merge-gate label; merge → signed release; install on both Macs. Nothing
+is pushed or renamed without the user's explicit go-ahead right before.
+
 ## 8. Non-goals (now)
 
-Remote push of the branch, artifacts transfer (Step 1.1), port forwarding, Codex model routing,
-phone app.
+Codex model routing, phone app.

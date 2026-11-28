@@ -3,8 +3,8 @@ import MCProtocol
 
 /// Sessions, decisions and the append-only event log, persisted in SQLite.
 public final class Store: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "mission-control.store")
-    private let database: SQLiteDatabase
+    let queue = DispatchQueue(label: "mission-control.store")
+    let database: SQLiteDatabase
 
     /// Test-only access to the raw connection, on the store's queue.
     var rawDatabase: SQLiteDatabase { queue.sync { database } }
@@ -175,6 +175,7 @@ public final class Store: @unchecked Sendable {
     public func removeSession(id: String) throws {
         try queue.sync {
             try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
+            try database.execute("DELETE FROM session_launch WHERE session_id = ?", [.text(id)])
         }
     }
 

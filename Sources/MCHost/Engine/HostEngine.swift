@@ -35,14 +35,14 @@ public actor HostEngine {
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
     let paths: HostPaths
-    private var config: HostConfig
-    private let hookBinary: URL
+    private(set) var config: HostConfig
+    let hookBinary: URL
     let clock: @Sendable () -> Date
     private let gracePeriod: Duration
     private let eventsKept: Int
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
-    private let sessionPath: @Sendable () async -> String?
+    let sessionPath: @Sendable () async -> String?
     /// Serves session conversations; `nil` answers timeline requests with an error.
     let timeline: TimelineService?
 
@@ -63,6 +63,9 @@ public actor HostEngine {
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Agents, sign-in, restarts and updates (Lifecycle/); nil refuses those requests.
+    let lifecycle: AgentLifecycle?
+    var lifecycleRuntime = LifecycleRuntime()
 
     public init(
         store: Store,
@@ -78,8 +81,10 @@ public actor HostEngine {
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
         dialogTiming: DialogTiming = .standard,
-        timeline: TimelineService? = nil
+        timeline: TimelineService? = nil,
+        lifecycle: AgentLifecycle? = nil
     ) {
+        self.lifecycle = lifecycle
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
@@ -102,6 +107,9 @@ public actor HostEngine {
     public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
+        config.defaultAgent = edited.defaultAgent
+        config.claudeDefaults = edited.claudeDefaults
+        config.codexDefaults = edited.codexDefaults
         self.notifier = notifier
     }
 
@@ -150,6 +158,7 @@ public actor HostEngine {
             _ = setStatus(of: envelope.sessionId, to: .idle)
         case .stopFailure:
             _ = setStatus(of: envelope.sessionId, to: .errored)
+            await noteStopFailure(envelope)
         case .sessionStart:
             await sessionStarted(envelope)
         case .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .subagentStart, .subagentStop,
@@ -313,9 +322,10 @@ public actor HostEngine {
             return []
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt, let mode):
+        case .startSession(let projectPath, let prompt, let mode, let model, let effort):
             // An older client sends no mode: its sessions ask through the rules.
-            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
+            return await startSession(
+                projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, model: model, effort: effort)
         case .sendText(let sessionId, let raw):
             let text = Self.normalizeLineBreaks(raw)
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
@@ -344,6 +354,10 @@ public actor HostEngine {
             return await watchTimeline(sessionId: sessionId, after: after, client: client)
         case .unwatchTimeline(let sessionId):
             return await unwatchTimeline(sessionId: sessionId, client: client)
+
+        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .beginLogin,
+             .submitLoginCode, .cancelLogin, .updateAgent:
+            return await handleLifecycle(message)
         }
     }
 
@@ -430,8 +444,13 @@ public actor HostEngine {
     }
 
     private func startSession(
-        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode
+        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode, model: String?, effort: String?
     ) async -> [ServerMessage] {
+        let choice: LaunchChoice
+        switch await launchChoice(for: .claude, model: model, effort: effort) {
+        case .success(let checked): choice = checked
+        case .failure(let failure): return [.error(failure.message)]
+        }
         let prompt: String?
         switch Self.checkPrompt(rawPrompt) {
         case .success(let checked): prompt = checked
@@ -462,9 +481,11 @@ public actor HostEngine {
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
                     command: ClaudeCommand.arguments(
-                        claudePath: config.claudePath, sessionId: id, settings: settings, mode: mode, prompt: prompt)
+                        claudePath: config.claudePath, sessionId: id, settings: settings, mode: mode, prompt: prompt,
+                        extra: LaunchFlags.claude(choice))
                 )
                 watchLaunch(of: session)
+                await recordLaunch(of: session, conversationId: id, choice: choice)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
@@ -493,6 +514,7 @@ public actor HostEngine {
 
     func remove(_ session: SessionInfo) async throws(StoreFailure) {
         needsTerminal.remove(session.id)
+        forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil
         do {
             try store.removeSession(id: session.id)
@@ -509,7 +531,7 @@ public actor HostEngine {
     struct StoreFailure: Error {}
 
     /// Runs `body` for a known session; tmux errors become "tmux failed".
-    private func withSession(
+    func withSession(
         _ id: String,
         _ body: (SessionInfo) async throws -> Void
     ) async -> [ServerMessage] {
@@ -531,7 +553,7 @@ public actor HostEngine {
         }
     }
 
-    private func scanProjects() -> [ProjectInfo]? {
+    func scanProjects() -> [ProjectInfo]? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         do {
             return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()
@@ -587,6 +609,7 @@ public actor HostEngine {
             if let usage {
                 continuation.yield(.event(seq: lastSeq, .usage(usage)))
             }
+            for message in lifecycleGreeting() { continuation.yield(message) }
             let id = UUID()
             subscribers[id] = continuation
             continuation.onTermination = { _ in
@@ -629,7 +652,11 @@ public actor HostEngine {
             event = raw
         }
         lastSeq = try store.append(event)
-        let message = ServerMessage.event(seq: lastSeq, event)
+        broadcast(.event(seq: lastSeq, event))
+    }
+
+    /// Sends `message` to every subscriber; one that has fallen too far behind is dropped.
+    func broadcast(_ message: ServerMessage) {
         for (id, continuation) in subscribers {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil

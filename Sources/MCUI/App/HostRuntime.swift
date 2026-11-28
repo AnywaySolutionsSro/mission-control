@@ -29,6 +29,7 @@ public final class HostRuntime {
     private let tmuxServer: String
     private let home: String
     private let runner: any ProcessRunning
+    private let updateRunner: any ProcessRunning
     private let http: any HTTPPosting
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
@@ -46,6 +47,7 @@ public final class HostRuntime {
         tmuxServer: String = TerminalCommand.tmuxServer,
         home: String = NSHomeDirectory(),
         runner: any ProcessRunning = SystemProcessRunner(),
+        updateRunner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(600)),
         http: any HTTPPosting = URLSessionPoster(),
         loginItem: LoginItem? = nil,
         loginPath: LoginShellPath? = LoginShellPath.live(),
@@ -57,6 +59,7 @@ public final class HostRuntime {
         self.tmuxServer = tmuxServer
         self.home = home
         self.runner = runner
+        self.updateRunner = updateRunner
         self.http = http
         self.loginItem = loginItem
         self.log = log
@@ -128,6 +131,7 @@ public final class HostRuntime {
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
         let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
+        let searchPath: @Sendable () async -> String? = { await pathTask?.value }
         return HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
@@ -138,8 +142,11 @@ public final class HostRuntime {
             hookBinary: hookBinary,
             clock: { Date() },
             log: log,
-            sessionPath: { await pathTask?.value },
-            timeline: .agents(home: home, log: log)
+            sessionPath: searchPath,
+            timeline: .agents(home: home, log: log),
+            lifecycle: .standard(
+                runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
+                home: home, searchPath: searchPath)
         )
     }
 
