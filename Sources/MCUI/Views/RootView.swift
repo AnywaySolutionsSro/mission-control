@@ -66,8 +66,8 @@ public struct RootView: View {
     }
 }
 
-/// Blue-slate canvas with a cool blue haze at the top, and a faint amber one on the
-/// right while anything waits on you.
+/// Neutral grey canvas, a touch lighter at the top, with a faint amber haze on the
+/// right only while anything waits on you.
 struct Backdrop: View {
     let isWaiting: Bool
 
@@ -75,12 +75,6 @@ struct Backdrop: View {
         ZStack(alignment: .top) {
             Palette.canvas
             LinearGradient(colors: [Palette.canvasTop, Palette.canvas], startPoint: .top, endPoint: .center)
-            RadialGradient(
-                colors: [Palette.accentGlow, .clear],
-                center: .topLeading,
-                startRadius: 0,
-                endRadius: 720
-            )
             RadialGradient(
                 colors: [Palette.signalGlow.opacity(0.45), .clear],
                 center: .topTrailing,

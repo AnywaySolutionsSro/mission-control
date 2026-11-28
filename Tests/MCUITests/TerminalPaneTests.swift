@@ -96,6 +96,19 @@ struct TerminalPaneTests {
         #expect(TerminalTheme.forScheme(.dark) != TerminalTheme.forScheme(.light))
     }
 
+    /// Black and grey neutrals, blue only as the accent (the caret).
+    @Test(arguments: [ColorScheme.light, .dark])
+    func themeIsNeutralGreyWithABlueCaret(_ scheme: ColorScheme) throws {
+        let theme = TerminalTheme.forScheme(scheme)
+        for color in [theme.background, theme.foreground] {
+            let rgb = try #require(color.usingColorSpace(.sRGB))
+            let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+            #expect(channels.max()! - channels.min()! < 0.02)
+        }
+        let caret = try #require(theme.caret.usingColorSpace(.sRGB))
+        #expect(caret.blueComponent > caret.redComponent + 0.3)
+    }
+
     @Test func paneStartsTheTerminalWhenRendered() {
         let recorder = LaunchRecorder()
         let pane = TerminalPane(sessionName: "docs-site-9b10", host: HostAddress("studio"))

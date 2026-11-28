@@ -128,12 +128,12 @@ struct TerminalTheme: Equatable {
         scheme == .dark
             ? TerminalTheme(
                 background: Palette.nsColor(Palette.terminalDark, alpha: 1),
-                foreground: Palette.nsColor(0xDCE5F5, alpha: 1),
+                foreground: Palette.nsColor(0xE4E5E8, alpha: 1),
                 caret: Palette.nsColor(0x6AA6FF, alpha: 1)
             )
             : TerminalTheme(
                 background: Palette.nsColor(Palette.terminalLight, alpha: 1),
-                foreground: Palette.nsColor(0x0E1830, alpha: 1),
+                foreground: Palette.nsColor(0x17181B, alpha: 1),
                 caret: Palette.nsColor(0x2563EB, alpha: 1)
             )
     }
