@@ -112,6 +112,15 @@ jobs:
               echo "::notice::No release: $GITHUB_SHA does not contain the latest release $latest; its changes ship in a later release."
               exit 0
             fi
+            # Only release when the app could differ: docs, CI and test changes since the
+            # latest release ship with the next one that changes the app.
+            if [[ -n "$latest" ]]; then
+              scope="$(scripts/change-scope.sh "$latest")"
+              if [[ "$scope" != app ]]; then
+                echo "::notice::No release: only $scope changes since $latest, the app is unchanged."
+                exit 0
+              fi
+            fi
             echo "Attempt $attempt: latest ${latest:-none}, next $tag"
             tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
               -f tag="$tag" -f object="$GITHUB_SHA" -f type=commit \

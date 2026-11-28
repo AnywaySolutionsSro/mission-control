@@ -1,5 +1,7 @@
 # Cheap checks on every push and pull request: lint the scripts and workflows, then a
-# debug build and the tests without coverage. The full 100% coverage gate, the app bundle
+# debug build and the tests without coverage, unless the change can't affect them (docs
+# or CI only, see scripts/change-scope.sh). A skipped build-and-test counts as passing,
+# so the scope is decided inside the required lint job: if that fails, lint fails. The full 100% coverage gate, the app bundle
 # and the end-to-end test run in merge-gate.yml when a maintainer labels a PR.
 #
 # Security: read-only token, no secrets, `pull_request` (never pull_request_target),
@@ -33,11 +35,27 @@ jobs:
     name: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Change scope self-test
+        run: scripts/change-scope-selftest.sh
+
+      - name: Decide what this change can affect
+        id: scope
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          scope="$(scripts/change-scope.sh "origin/$BASE_REF")"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Change scope: **$scope**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: shellcheck
         run: |
@@ -60,6 +78,8 @@ jobs:
 
   build-and-test:
     name: build-and-test
+    needs: lint
+    if: needs.lint.outputs.scope == 'code' || needs.lint.outputs.scope == 'app'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
