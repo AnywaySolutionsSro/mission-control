@@ -369,6 +369,7 @@ public final class AppShell {
         lockWatch?.cancel()
         lockWatch = nil
         running = nil
+        model.ports.use(nil)
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
     }
@@ -383,6 +384,8 @@ public final class AppShell {
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
         coordinator?.stopHost()
+        // Forwards first: they ride the shared master closed next.
+        model.ports.stopAll()
         sshMaster?.exitBlocking()
         // The app's key has a master of its own (`SSHOptions.controlPath`).
         if case .app(let identity) = terminalAccess, let master = sshMaster {
@@ -426,6 +429,7 @@ public final class AppShell {
         sshMaster = remote?.master
         let shared = remote?.options ?? .standalone
         let identity = identityProvider
+        model.ports.use(PortsModel.forwarder(role: role, client: client))
         let coordinator = AppCoordinator(
             role: role,
             model: model,

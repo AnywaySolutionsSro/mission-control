@@ -151,6 +151,8 @@ public final class AppModel {
     @ObservationIgnored var authorizing: Set<UUID> = []
     /// The Git panels and the New session worktree choice.
     public let git = GitPanelModel()
+    /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
+    public let ports: PortsModel
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -169,10 +171,14 @@ public final class AppModel {
     /// A snapshot came on the current link, so queued actions can be checked and sent.
     @ObservationIgnored var hasFreshSnapshot = false
 
-    public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }, ports: PortsModel = PortsModel()
+    ) {
         self.now = now
         self.clock = clock
+        self.ports = ports
         git.send = { [unowned self] message in self.onSend(message) }
+        ports.send = { [weak self] in self?.onSend($0) }
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -186,6 +192,7 @@ public final class AppModel {
     // MARK: Inputs
 
     public func apply(_ message: ServerMessage) {
+        ports.apply(message)
         switch message {
         case .event(_, let event):
             apply(event)
@@ -202,6 +209,9 @@ public final class AppModel {
         case .timeline, .pong:
             // Timelines are drawn by the session view (session-view plan); pongs never
             // leave the connection.
+            return
+        case .ports:
+            // Kept by `ports`.
             return
         case .gitActionResult(let result):
             git.apply(message)

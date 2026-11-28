@@ -2,7 +2,8 @@ import Foundation
 import MCProtocol
 
 /// The process table as a tree, to add up what each session's pane processes use.
-struct ProcessTree {
+/// (`ProcessTree`, in Ports, is the parent links alone.)
+struct ProcessLoadTree {
     /// A session with more processes than this is counted only this far.
     static let maxProcessesPerSession = 2_048
 

@@ -415,6 +415,10 @@ public actor HostEngine {
         case .watchHealth, .unwatchHealth:
             // Served per connection by `ControlServer` when the host has a `HealthMonitor`.
             return [.error(HealthWatch.unavailable)]
+        case .watchPorts, .unwatchPorts:
+            // Served by the control server's `PortWatcher`, per connection.
+            return [.error("ports not available")]
+
         }
     }
 

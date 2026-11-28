@@ -66,7 +66,7 @@ public struct HealthSampler: Sendable {
         let rows = HealthParsers.processes(ps: await output(tools.ps, ["-axo", "pid=,ppid=,pcpu=,rss=,etime="]) ?? "")
         let paneText = await output(tools.tmux, ["-L", tools.tmuxServer, "list-panes", "-a", "-F", "#{session_name} #{pane_pid}"])
         let panes = HealthParsers.panes(tmux: paneText ?? "")
-        let tree = ProcessTree(rows)
+        let tree = ProcessLoadTree(rows)
         let loads = await sessions().compactMap { session in
             panes[session.name].flatMap { tree.load(roots: $0, sessionId: session.id, name: session.name) }
         }

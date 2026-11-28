@@ -16,9 +16,11 @@ public final class ControlServer: Sendable {
     private let server: UnixSocketServer
 
     /// `health` serves `watchHealth`; without it the host answers that health is not available.
-    public init(engine: HostEngine, path: String, health: HealthMonitor? = nil) throws {
+    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`.
+    public init(engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil) throws {
+        let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine, health: health)
+            await Self.serve(connection, engine: engine, health: health, ports: watcher)
         }
     }
 
@@ -30,7 +32,10 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
-    static func serve(_ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil) async {
+    /// Serves one connection; its timeline, health and port watches end with it.
+    static func serve(
+        _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil
+    ) async {
         let pushes = TimelinePushes(connection: connection)
         let watch = HealthWatch(monitor: health, connection: connection)
         var subscription: Task<Void, Never>?
@@ -59,6 +64,9 @@ public final class ControlServer: Sendable {
                 continue
             }
             if await watch.handle(message) { continue }
+            if let ports, await ports.intercept(message, client: pushes.client.id, connection: connection) {
+                continue
+            }
             guard case .hello(let cursor, _) = message else {
                 for reply in await engine.handle(message, from: pushes.client) {
                     await send(reply, on: connection)
@@ -82,6 +90,7 @@ public final class ControlServer: Sendable {
         watch.stop()
         pushes.finish()
         await engine.timelineClientGone(pushes.client.id)
+        await ports?.drop(client: pushes.client.id)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is

@@ -141,6 +141,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// connection closes.
     case watchHealth
     case unwatchHealth
+    /// Ports: reports the session's listening ports to this client (`ports`) now and
+    /// whenever they change, until `unwatchPorts` or the connection ends.
+    case watchPorts(sessionId: String)
+    case unwatchPorts(sessionId: String)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -181,6 +185,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case fileChunk(FileChunk)
     /// A sample of the Studio's health, for a client that watches it.
     case health(StudioHealth)
+    /// Ports: every port a watched session listens on (empty once it has none or ended).
+    case ports(sessionId: String, ports: [SessionPort])
 }
 
 // MARK: - HostEvent coding

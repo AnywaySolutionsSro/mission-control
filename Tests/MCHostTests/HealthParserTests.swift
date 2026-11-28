@@ -117,7 +117,7 @@ struct HealthParserTests {
     }
 
     @Test func treeAddsUpEachSessionOnce() throws {
-        let tree = ProcessTree(HealthParsers.processes(ps: HealthFixtures.ps))
+        let tree = ProcessLoadTree(HealthParsers.processes(ps: HealthFixtures.ps))
         let load = try #require(tree.load(roots: [100, 100], sessionId: "s-1", name: "mc-a"))
         #expect(load.cpuPercent == 120.5)
         #expect(load.rssBytes == (2_048 + 524_288 + 262_144) * 1_024)
@@ -135,11 +135,11 @@ struct HealthParserTests {
             HealthParsers.ProcessRow(pid: 11, ppid: 1, cpuPercent: 9, rssKiB: 9, elapsedSeconds: nil),
             HealthParsers.ProcessRow(pid: 12, ppid: 12, cpuPercent: 1, rssKiB: 1, elapsedSeconds: nil),
         ]
-        let load = try #require(ProcessTree(cyclic).load(roots: [10, 12], sessionId: "s", name: "n"))
+        let load = try #require(ProcessLoadTree(cyclic).load(roots: [10, 12], sessionId: "s", name: "n"))
         #expect(load.processCount == 3)
         let wide = (1...5_000).map { HealthParsers.ProcessRow(pid: Int32($0 + 1), ppid: 1, cpuPercent: 0, rssKiB: 1, elapsedSeconds: nil) }
             + [HealthParsers.ProcessRow(pid: 1, ppid: 0, cpuPercent: 0, rssKiB: 1, elapsedSeconds: nil)]
-        let big = try #require(ProcessTree(wide).load(roots: [1], sessionId: "s", name: "n"))
-        #expect(big.processCount == ProcessTree.maxProcessesPerSession)
+        let big = try #require(ProcessLoadTree(wide).load(roots: [1], sessionId: "s", name: "n"))
+        #expect(big.processCount == ProcessLoadTree.maxProcessesPerSession)
     }
 }
