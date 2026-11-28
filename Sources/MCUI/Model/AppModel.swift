@@ -55,6 +55,8 @@ public final class AppModel {
     }
     public private(set) var toast: Toast?
     public private(set) var now: Date
+    /// The supervisor's spend this billing period, once the host reports it.
+    public internal(set) var supervisorBudget: SupervisorBudget?
 
     // MARK: Session view
 
@@ -214,7 +216,9 @@ public final class AppModel {
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
+        case .supervisorBudget(let budget):
+            supervisorBudget = budget
+        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
         }

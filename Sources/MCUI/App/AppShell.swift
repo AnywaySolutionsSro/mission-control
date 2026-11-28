@@ -37,6 +37,8 @@ public struct AppEnvironment {
     public var fontFamilies: @MainActor () -> [String]
     /// The home directory, for showing project folders as `~/…`.
     public var home: String
+    /// Where the supervisor's API key is kept (the Keychain; tests give a fake).
+    public var apiKeys: any APIKeyStoring
 
     public init(
         store: RoleStore,
@@ -48,6 +50,7 @@ public struct AppEnvironment {
         isAppActive: @escaping @MainActor () -> Bool,
         activateApp: @escaping @MainActor () -> Void,
         makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime,
+        apiKeys: any APIKeyStoring,
         appEvents: NotificationCenter = .default,
         log: @escaping @MainActor (String) -> Void = AppLog.notice,
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
@@ -61,6 +64,7 @@ public struct AppEnvironment {
         self.applyAppearance = applyAppearance
         self.fontFamilies = fontFamilies
         self.home = home
+        self.apiKeys = apiKeys
         self.store = store
         self.options = options
         self.executable = executable
@@ -97,6 +101,7 @@ public struct AppEnvironment {
             isAppActive: { NSApplication.shared.isActive },
             activateApp: { NSApplication.shared.activate() },
             makeRuntime: HostRuntime.standard,
+            apiKeys: KeychainAPIKeyStore(backend: SystemKeychain()),
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
             applyAppearance: { NSApplication.shared.appearance = $0.appearance }
@@ -112,9 +117,12 @@ public struct AppEnvironment {
 }
 
 extension HostRuntime {
-    /// A runtime with the real process runner and ntfy client.
+    /// A runtime with the real process runner and ntfy client, whose supervisor reads its
+    /// API key from the Keychain (where Settings stores it).
     public static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
-        HostRuntime(paths: paths, hookBinary: hookBinary, loginItem: loginItem)
+        HostRuntime(
+            paths: paths, hookBinary: hookBinary, loginItem: loginItem,
+            keys: KeychainAPIKeyStore(backend: SystemKeychain()))
     }
 }
 
@@ -202,6 +210,8 @@ public final class AppShell {
     @ObservationIgnored public private(set) var settings: AppSettings!
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
+    /// The supervisor's API key, while this Mac runs the host (which owns the key).
+    public private(set) var supervisorKey: SupervisorKeySettings?
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -276,6 +286,7 @@ public final class AppShell {
         coordinator = nil
         notifications = nil
         hostSettings = nil
+        supervisorKey = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
@@ -333,6 +344,7 @@ public final class AppShell {
         self.coordinator = coordinator
         notifications = router
         hostSettings = role.runsHost ? makeHostSettings(options.paths.config, coordinator: coordinator) : nil
+        supervisorKey = role.runsHost ? makeSupervisorKey(coordinator: coordinator) : nil
         phase = .running(role)
         let previous = pendingStop
         running = Task {
@@ -343,6 +355,14 @@ public final class AppShell {
 
     private func makeHostSettings(_ config: URL, coordinator: AppCoordinator) -> HostSettings {
         HostSettings(url: config, home: environment.home, reload: coordinator.reloadHostConfig)
+    }
+
+    /// Storing or removing the key changes what the supervisor may do: the host looks
+    /// again and tells its clients.
+    private func makeSupervisorKey(coordinator: AppCoordinator) -> SupervisorKeySettings {
+        SupervisorKeySettings(store: environment.apiKeys) {
+            Task { _ = await coordinator.reloadHostConfig() }
+        }
     }
 
     private var loginItem: LoginItem? {

@@ -103,13 +103,28 @@ public actor HostEngine {
         self.log = log
     }
 
-    /// Applies edited settings while running: the project roots and ntfy. The `claude` and
-    /// `tmux` executables stay as they were at start.
-    public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) {
+    /// Applies edited settings while running: the project roots, ntfy and the supervisor's
+    /// limits. The `claude`, `codex` and `tmux` executables stay as they were at start.
+    /// Every client then hears the supervisor's budget again: it also changes when only
+    /// the stored API key did.
+    public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) async {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
+        config.supervisor = edited.supervisor
         self.notifier = notifier
+        guard let supervisor else { return }
+        await supervisor.reconfigure(budget: SupervisorBudgetConfig(edited.supervisor))
+        deliver(.supervisorBudget(await supervisor.budgetSnapshot()))
     }
+
+    /// The projects under the configured roots (`nil` when they cannot be scanned): the
+    /// only ones a session can start in or the supervisor can open.
+    public func knownProjects() -> [ProjectInfo]? {
+        scanProjects()
+    }
+
+    /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
+    public var supervisorConfig: SupervisorConfig { config.supervisor }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
     /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
@@ -594,7 +609,7 @@ public actor HostEngine {
 
     /// A snapshot first, then live events. Every subscription starts from a snapshot, so
     /// `cursor` is not needed to catch up: nothing pending is lost and nothing resolved repeats.
-    public func subscribe(from cursor: Int64?) -> AsyncStream<ServerMessage> {
+    public func subscribe(from cursor: Int64?) async -> AsyncStream<ServerMessage> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
@@ -607,6 +622,10 @@ public actor HostEngine {
             subscribers[id] = continuation
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
+            }
+            // Nor is the supervisor's budget: Settings shows it without a project open.
+            if let supervisor {
+                continuation.yield(.supervisorBudget(await supervisor.budgetSnapshot()))
             }
         } catch {
             log("host: building a snapshot failed: \(error)")
@@ -645,7 +664,11 @@ public actor HostEngine {
             event = raw
         }
         lastSeq = try store.append(event)
-        let message = ServerMessage.event(seq: lastSeq, event)
+        deliver(.event(seq: lastSeq, event))
+    }
+
+    /// To every subscribed client; one that has fallen behind is dropped and reconnects.
+    private func deliver(_ message: ServerMessage) {
         for (id, continuation) in subscribers {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil

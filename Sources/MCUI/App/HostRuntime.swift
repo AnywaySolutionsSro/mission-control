@@ -33,13 +33,16 @@ public final class HostRuntime {
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
     private let loginPath: LoginShellPath?
+    private let keys: any APIKeyProvider
     private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock, engine: HostEngine)?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
 
     /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
-    /// sessions get, in the background from `start()`; nil leaves tmux's own.
+    /// sessions get, in the background from `start()`; nil leaves tmux's own. `keys` is
+    /// where the supervisor reads its API key: none unless given, so only the app's own
+    /// host (`standard`) ever reads the Keychain.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
@@ -49,8 +52,10 @@ public final class HostRuntime {
         http: any HTTPPosting = URLSessionPoster(),
         loginItem: LoginItem? = nil,
         loginPath: LoginShellPath? = LoginShellPath.live(),
+        keys: any APIKeyProvider = NoAPIKey(),
         log: @escaping @Sendable (String) -> Void = AppLog.hostMessage
     ) {
+        self.keys = keys
         self.loginPath = loginPath
         self.paths = paths
         self.hookBinary = hookBinary
@@ -128,8 +133,21 @@ public final class HostRuntime {
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
         let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
-        return HostEngine(
-            store: try Store(path: paths.database.path),
+        let store = try Store(path: paths.database.path)
+        // The supervisor opens only projects the engine knows, and the engine hands it the
+        // clients' messages: each refers to the other, the supervisor weakly.
+        let link = EngineLink()
+        let supervisor = SupervisorService(
+            store: store,
+            keys: keys,
+            budget: SupervisorBudgetConfig(config.supervisor),
+            // No engine (it is gone) and a failed scan both read as "cannot list projects".
+            projects: { (await link.engine?.knownProjects()).flatMap { $0 } },
+            runner: runner,
+            log: log
+        )
+        let engine = HostEngine(
+            store: store,
             rules: RuleEngine(),
             tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
             notifier: makeNotifier(config),
@@ -139,16 +157,19 @@ public final class HostRuntime {
             clock: { Date() },
             log: log,
             sessionPath: { await pathTask?.value },
-            timeline: .agents(home: home, log: log)
+            timeline: .agents(home: home, log: log),
+            supervisor: supervisor
         )
+        link.engine = engine
+        return engine
     }
 
     private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {
         config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
     }
 
-    /// Re-reads the config file and applies its project roots and ntfy settings to the
-    /// running engine. False when the host is not running or the file does not load.
+    /// Re-reads the config file and applies its project roots, ntfy settings and supervisor
+    /// limits to the running engine. False when the host is not running or the file does not load.
     public func reloadConfig() async -> Bool {
         guard let engine = servers?.engine else { return false }
         do {
@@ -179,5 +200,16 @@ public final class HostRuntime {
         default:
             "See Console (MissionControl › host) for details."
         }
+    }
+}
+
+/// The engine, for the supervisor's project list. Weak: the engine owns the supervisor.
+private final class EngineLink: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var linked: HostEngine?
+
+    var engine: HostEngine? {
+        get { lock.withLock { linked } }
+        set { lock.withLock { linked = newValue } }
     }
 }

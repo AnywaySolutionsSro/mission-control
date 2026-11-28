@@ -370,6 +370,38 @@ struct HostReloadTests {
         return names ?? []
     }
 
+    /// What the supervisor answers to opening `project`, over the control socket.
+    func openProject(_ project: String, on path: String) async throws -> ServerMessage? {
+        let channel = try LocalSocketChannel(path: path)
+        var lines = channel.lines().makeAsyncIterator()
+        try await channel.write(LineCodec.encode(ClientMessage.openProject(projectPath: project)))
+        let reply = try await lines.next().map { try LineCodec.decode(ServerMessage.self, from: $0) }
+        await channel.close()
+        return reply
+    }
+
+    @Test func theRunningHostHasASupervisorThatOpensOnlyItsProjects() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let projects = root.base.appendingPathComponent("code")
+        let atelier = projects.appendingPathComponent("atelier")
+        try FileManager.default.createDirectory(at: atelier.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        var config = try HostConfig.load(from: root.paths.config)
+        config.projectRoots = [projects.path]
+        try config.save(to: root.paths.config)
+        let runtime = makeRuntime(root)
+        try await runtime.start()
+        defer { runtime.stop() }
+
+        guard case .projectState(let state)? = try await openProject(atelier.path, on: runtime.controlSocketPath) else {
+            Issue.record("the supervisor did not answer with the project's state")
+            return
+        }
+        #expect(state.projectPath == atelier.path)
+        #expect(state.ideas.isEmpty)
+        #expect(try await openProject("/etc", on: runtime.controlSocketPath) == .error("unknown project"))
+    }
+
     @Test func theRunningHostAppliesEditedProjectRootsAndNtfy() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }

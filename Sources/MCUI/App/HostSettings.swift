@@ -11,12 +11,17 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyServer: String
     public var ntfyTopic: String
     public var projectRoots: [String]
+    public var supervisor: SupervisorConfig
 
-    public init(ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String]) {
+    public init(
+        ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String],
+        supervisor: SupervisorConfig = .standard
+    ) {
         self.ntfyEnabled = ntfyEnabled
         self.ntfyServer = ntfyServer
         self.ntfyTopic = ntfyTopic
         self.projectRoots = projectRoots
+        self.supervisor = supervisor
     }
 
     public init(_ config: HostConfig) {
@@ -24,7 +29,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyEnabled: config.ntfy.enabled,
             ntfyServer: config.ntfy.server.absoluteString,
             ntfyTopic: config.ntfy.topic,
-            projectRoots: config.projectRoots
+            projectRoots: config.projectRoots,
+            supervisor: config.supervisor
         )
     }
 
@@ -55,7 +61,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
         if let bad = projectRoots.first(where: { !Self.isValidRoot($0) }) {
             return "“\(bad)” isn’t a usable folder path."
         }
-        return nil
+        return supervisor.problem
     }
 
     static func isValidRoot(_ root: String) -> Bool {
@@ -69,6 +75,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
         var config = current
         config.ntfy = ntfy
         config.projectRoots = projectRoots
+        config.supervisor = supervisor
         return config
     }
 
@@ -80,8 +87,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
     }
 }
 
-/// The host's config file in Settings (only where this Mac runs the host): ntfy and the
-/// project folders. Saving goes through `HostConfig`'s validation and atomic 0600 write,
+/// The host's config file in Settings (only where this Mac runs the host): ntfy, the
+/// project folders and the supervisor's limits. Saving goes through `HostConfig`'s validation and atomic 0600 write,
 /// then the running host applies the file in place.
 @MainActor
 @Observable

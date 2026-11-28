@@ -1,11 +1,19 @@
 import Foundation
 
-/// Where the supervisor's Anthropic API key comes from (the Keychain in the app). The key
-/// is read for each run and passed only in that child's environment: never in an argument,
-/// a file, a log line or a message to a client. `nil` (no key stored) leaves the supervisor
+/// Where the supervisor's Anthropic API key comes from (`KeychainAPIKeyStore` in the app).
+/// The key is read for each run and sent only to the API, as a request header: never in an
+/// argument, a file, a log line or a message to a client. `nil` (no key stored) leaves the supervisor
 /// `notConfigured`.
 public protocol APIKeyProvider: Sendable {
     func apiKey() async -> String?
+}
+
+/// No key at all: the supervisor stays `notConfigured`. For hosts that must never read the
+/// Keychain (the headless host of tests and e2e).
+public struct NoAPIKey: APIKeyProvider {
+    public init() {}
+
+    public func apiKey() async -> String? { nil }
 }
 
 /// A usable key: non-empty, printable ASCII, no whitespace, and of a sane length.
