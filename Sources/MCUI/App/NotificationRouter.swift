@@ -27,7 +27,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     public static let approveAction = "APPROVE"
     public static let denyAction = "DENY"
     public static let openAction = "OPEN"
-    static let title = "Mission Control"
+    static let title = "AI Mission Control"
     static let thread = "decisions"
 
     private let center: (any UserNotificationCentering)?

@@ -8,9 +8,17 @@ enum ConnectionDescription {
 
         var color: Color {
             switch self {
-            case .good: Palette.positive
-            case .pending: Palette.textTertiary
+            case .good: Palette.success
+            case .pending: Palette.signal
             case .bad: Palette.danger
+            }
+        }
+
+        var soft: Color {
+            switch self {
+            case .good: Palette.successSoft
+            case .pending: Palette.warningSoft
+            case .bad: Palette.dangerSoft
             }
         }
     }
@@ -54,7 +62,11 @@ struct ConnectionView: View {
             Spacer(minLength: 0)
         }
         .padding(Metrics.md)
-        .background(Palette.neutralSoft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+        .background(description.tone.soft, in: RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
+                .strokeBorder(description.tone.color.opacity(0.25), lineWidth: 1)
+        )
     }
 }
 
@@ -81,7 +93,9 @@ struct ConnectionBanner: View {
             .lineLimit(1)
             .padding(.horizontal, Metrics.lg)
             .frame(height: Metrics.pillHeight + 4)
+            .background(description.tone.soft, in: Capsule())
             .mcGlass(in: Capsule())
+            .overlay(Capsule().strokeBorder(description.tone.color.opacity(0.35), lineWidth: 1))
             .padding(.top, Metrics.md)
         }
     }
@@ -90,8 +104,8 @@ struct ConnectionBanner: View {
 // MARK: - Role picker
 
 /// First launch: how this Mac takes part. The Studio hosts sessions and is the full UI for
-/// them; a laptop connects to the Studio over ssh. Amber stays reserved for "waiting on
-/// you", so the chosen option is marked with a strong rim and a check.
+/// them; a laptop connects to the Studio over ssh. The chosen option takes the accent:
+/// a blue tint, rim and check.
 public struct RoleSetupView: View {
     let shell: AppShell
 
@@ -109,13 +123,13 @@ public struct RoleSetupView: View {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 HStack(spacing: Metrics.sm) {
                     Image(systemName: "scope").font(.system(size: 15, weight: .semibold))
-                    Text("Mission Control").font(Typography.title)
+                    Text("AI Mission Control").font(Typography.title)
                 }
                 .foregroundStyle(Palette.textPrimary)
                 Text("How does this Mac take part?")
                     .font(Typography.display)
                     .foregroundStyle(Palette.textPrimary)
-                Text("You can change this later from the Mission Control menu.")
+                Text("You can change this later from the AI Mission Control menu.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -192,11 +206,11 @@ struct RoleOption: View {
                 HStack {
                     Image(systemName: choice.symbol)
                         .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                        .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
                     Spacer()
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textTertiary)
+                        .foregroundStyle(isSelected ? Palette.accent : Palette.textTertiary)
                 }
                 .frame(height: 26)
                 Text(verbatim: choice.title)
@@ -209,8 +223,8 @@ struct RoleOption: View {
             }
             .padding(Metrics.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(isSelected ? Palette.surfaceHover : Palette.neutralSoft.opacity(0.4), in: tile)
-            .overlay(tile.strokeBorder(isSelected ? Palette.textSecondary : Palette.stroke, lineWidth: isSelected ? 1.5 : 1))
+            .background(isSelected ? Palette.accentSoft : Palette.neutralSoft.opacity(0.4), in: tile)
+            .overlay(tile.strokeBorder(isSelected ? Palette.accent.opacity(0.7) : Palette.stroke, lineWidth: isSelected ? 1.5 : 1))
             .contentShape(tile)
         }
         .buttonStyle(.plain)

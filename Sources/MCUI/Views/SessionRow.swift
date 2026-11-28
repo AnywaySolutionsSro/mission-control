@@ -32,12 +32,12 @@ struct SessionRow: View {
             .padding(Metrics.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isSelected ? Palette.surfaceHover : .clear,
+                isSelected ? Palette.accentSoft : .clear,
                 in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-                    .strokeBorder(isSelected ? Palette.strokeStrong : .clear, lineWidth: 1)
+                    .strokeBorder(isSelected ? Palette.accent.opacity(0.45) : .clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }

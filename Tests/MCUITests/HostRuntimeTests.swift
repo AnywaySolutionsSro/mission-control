@@ -165,7 +165,7 @@ struct HostRuntimeTests {
             try await second.start()
         }
         #expect(runner.calls.isEmpty)
-        #expect(HostRuntimeError.alreadyRunning.message == "Mission Control is already hosting on this Mac.")
+        #expect(HostRuntimeError.alreadyRunning.message == "AI Mission Control is already hosting on this Mac.")
         // The running host's sockets are untouched and still serve.
         #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
         second.stop()

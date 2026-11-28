@@ -167,7 +167,7 @@ struct NotificationRouterTests {
         await router.handle(created(plainRecord))
         let request = try #require(center.added.first)
         #expect(request.identifier == Fixtures.id(40).uuidString)
-        #expect(request.content.title == "Mission Control")
+        #expect(request.content.title == "AI Mission Control")
         #expect(request.content.body == SanitizedDecision(plainRecord).headline + "\nswift test")
         #expect(request.content.body.hasPrefix("Run the tests"))
         // Two lines (headline, command), neither with a control character.

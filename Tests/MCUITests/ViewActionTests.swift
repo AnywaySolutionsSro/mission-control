@@ -123,13 +123,69 @@ struct ViewActionTests {
         #expect(PillStyle.enabledOpacity(false) < PillStyle.enabledOpacity(true))
     }
 
+    /// Approve is green, deny a red tint, primary blue; bare kinds draw no fill.
+    @Test func pillKindsCarryTheirMeaning() {
+        #expect(PillStyle.fill(.primary) == Palette.primaryFill)
+        #expect(PillStyle.fill(.approve) == Palette.approveFill)
+        #expect(PillStyle.fill(.deny) == Palette.dangerSoft)
+        #expect(PillStyle.fill(.outline) == .clear)
+        #expect(PillStyle.fill(.quiet) == .clear)
+        #expect(PillStyle.foreground(.primary) == Palette.primaryText)
+        #expect(PillStyle.foreground(.approve) == Palette.primaryText)
+        #expect(PillStyle.foreground(.deny) == Palette.danger)
+        #expect(PillStyle.foreground(.outline) == Palette.textPrimary)
+        #expect(PillStyle.foreground(.quiet) == Palette.textSecondary)
+        #expect(PillStyle.border(.deny) == Palette.danger.opacity(0.35))
+        #expect(PillStyle.border(.outline) == Palette.strokeStrong)
+        for kind in [PillStyle.Kind.primary, .approve, .quiet] {
+            #expect(PillStyle.border(kind) == .clear)
+        }
+    }
+
     @Test func statusChipStyles() {
         #expect(StatusChip.style(for: .waitingOnMe).tone == .signal)
-        #expect(StatusChip.style(for: .working).label == "working")
-        #expect(StatusChip.style(for: .idle).symbol == nil)
-        #expect(StatusChip.style(for: .done).symbol == "checkmark")
+        #expect(StatusChip.style(for: .working) == (label: "working", tone: .accent, symbol: "waveform"))
+        #expect(StatusChip.style(for: .idle) == (label: "idle", tone: .neutral, symbol: nil))
+        #expect(StatusChip.style(for: .done) == (label: "done", tone: .success, symbol: "checkmark"))
         #expect(StatusChip.style(for: .errored).tone == .danger)
         #expect(StatusChip.style(for: .unknown) == (label: "unknown", tone: .neutral, symbol: nil))
+    }
+
+    /// Every tone has its own solid and soft colour from the one semantic family.
+    @Test func chipTonesMapToTheFamily() {
+        let expected: [ChipTone: (Color, Color)] = [
+            .signal: (Palette.warning, Palette.signalSoft),
+            .accent: (Palette.accent, Palette.accentSoft),
+            .success: (Palette.success, Palette.successSoft),
+            .danger: (Palette.danger, Palette.dangerSoft),
+            .neutral: (Palette.textSecondary, Palette.neutralSoft),
+            .violet: (Palette.violet, Palette.violetSoft),
+            .teal: (Palette.teal, Palette.tealSoft),
+        ]
+        for tone in ChipTone.allCases {
+            #expect(tone.foreground == expected[tone]?.0)
+            #expect(tone.background == expected[tone]?.1)
+        }
+    }
+
+    @Test func toastTones() {
+        #expect(ToastView.tone(.conflict) == .accent)
+        #expect(ToastView.tone(.error) == .danger)
+    }
+
+    @Test func searchFocusRing() {
+        #expect(SearchField.focusRing(true) == Palette.accent.opacity(0.7))
+        #expect(SearchField.focusRing(false) == .clear)
+    }
+
+    /// Connected is green, reconnecting amber, failed red, each with a soft tint.
+    @Test func connectionTones() {
+        #expect(ConnectionDescription.Tone.good.color == Palette.success)
+        #expect(ConnectionDescription.Tone.pending.color == Palette.signal)
+        #expect(ConnectionDescription.Tone.bad.color == Palette.danger)
+        #expect(ConnectionDescription.Tone.good.soft == Palette.successSoft)
+        #expect(ConnectionDescription.Tone.pending.soft == Palette.warningSoft)
+        #expect(ConnectionDescription.Tone.bad.soft == Palette.dangerSoft)
     }
 
     @Test func connectionDescriptions() {
@@ -143,6 +199,7 @@ struct ViewActionTests {
 
     @Test func decidedOutcomes() {
         #expect(DecidedRow.outcome(.allowed).label == "allowed")
+        #expect(DecidedRow.outcome(.allowed).tone == .success)
         #expect(DecidedRow.outcome(.denied).tone == .danger)
         #expect(DecidedRow.outcome(.expired).symbol == "clock")
         #expect(DecidedRow.outcome(.pending).symbol == "hourglass")

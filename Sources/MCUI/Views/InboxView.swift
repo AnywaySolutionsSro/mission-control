@@ -57,7 +57,7 @@ struct InboxSubtitle: View {
         if let oldest = model.oldestPendingDate {
             HStack(spacing: Metrics.sm) {
                 Text(verbatim: "\(model.waitingCount) waiting on you")
-                    .foregroundStyle(Palette.signal)
+                    .foregroundStyle(Palette.warning)
                 Text(verbatim: "·").foregroundStyle(Palette.textTertiary)
                 AgeText(model: model, since: oldest, prefix: "oldest blocked ")
                     .foregroundStyle(Palette.textSecondary)

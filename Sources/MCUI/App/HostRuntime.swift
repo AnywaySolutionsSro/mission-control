@@ -5,7 +5,7 @@ import MCHost
 public enum HostRuntimeError: Error, Equatable, Sendable {
     /// `mc-hook` is not next to the app's executable, so sessions could not report back.
     case hookMissing
-    /// Another Mission Control already hosts from this folder; nothing was touched.
+    /// Another AI Mission Control already hosts from this folder; nothing was touched.
     case alreadyRunning
     /// Starting failed; the message is safe to show.
     case failed(String)
@@ -13,7 +13,7 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
     public var message: String {
         switch self {
         case .hookMissing: "mc-hook is missing next to the app."
-        case .alreadyRunning: "Mission Control is already hosting on this Mac."
+        case .alreadyRunning: "AI Mission Control is already hosting on this Mac."
         case .failed(let message): message
         }
     }

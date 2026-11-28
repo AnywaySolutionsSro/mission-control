@@ -57,18 +57,30 @@ struct AgentBadgeTests {
     }
 
     @Test func badgeStyles() {
-        #expect(AgentBadge.style(for: .claude) == (label: "Claude", symbol: "asterisk"))
-        #expect(AgentBadge.style(for: .codex) == (label: "Codex", symbol: "chevron.left.forwardslash.chevron.right"))
+        #expect(AgentBadge.style(for: .claude) == (label: "Claude", symbol: "asterisk", tone: .violet))
+        #expect(
+            AgentBadge.style(for: .codex)
+                == (label: "Codex", symbol: "chevron.left.forwardslash.chevron.right", tone: .teal)
+        )
         // F7: an agent from a newer host is shown neutrally.
-        #expect(AgentBadge.style(for: .unknown) == (label: "Agent", symbol: "questionmark"))
+        #expect(AgentBadge.style(for: .unknown) == (label: "Agent", symbol: "questionmark", tone: .neutral))
     }
 
-    /// Amber is reserved for waiting; the badge never uses it.
-    @Test func sidebarDotsUseTheSignalOnlyWhileWaiting() {
+    /// Agent badges take identity tints, never a state colour.
+    @Test func badgeTonesAreIdentityOnly() {
+        let states: [ChipTone] = [.signal, .accent, .success, .danger]
+        for agent in [AgentKind.claude, .codex, .unknown] {
+            #expect(!states.contains(AgentBadge.style(for: agent).tone))
+        }
+    }
+
+    /// Dots follow the status chip: amber waits, blue works, red failed, green done.
+    @Test func sidebarDotsFollowTheStatusFamily() {
         #expect(SidebarSessionRow.dotColor(for: .waitingOnMe) == Palette.signal)
         #expect(SidebarSessionRow.dotColor(for: .errored) == Palette.danger)
-        #expect(SidebarSessionRow.dotColor(for: .working) == Palette.textSecondary)
-        for status in [SessionStatus.idle, .done, .unknown] {
+        #expect(SidebarSessionRow.dotColor(for: .working) == Palette.accent)
+        #expect(SidebarSessionRow.dotColor(for: .done) == Palette.success)
+        for status in [SessionStatus.idle, .unknown] {
             #expect(SidebarSessionRow.dotColor(for: status) == Palette.textTertiary.opacity(0.5))
         }
     }

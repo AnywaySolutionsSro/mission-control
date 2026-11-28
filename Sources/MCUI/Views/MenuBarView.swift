@@ -18,7 +18,7 @@ public struct MenuBarView: View {
             HStack {
                 Text(verbatim: model.waitingCount == 0 ? "All clear" : "\(model.waitingCount) waiting on you")
                     .font(Typography.title)
-                    .foregroundStyle(model.waitingCount == 0 ? Palette.textPrimary : Palette.signal)
+                    .foregroundStyle(model.waitingCount == 0 ? Palette.success : Palette.warning)
                 Spacer()
                 if !model.canDecide {
                     Text("offline · decisions paused")
@@ -41,7 +41,7 @@ public struct MenuBarView: View {
             Divider()
             Button(action: onOpen) {
                 HStack {
-                    Text("Open Mission Control")
+                    Text("Open AI Mission Control")
                     Spacer()
                     KeyCap(label: "⌘O")
                 }
@@ -97,18 +97,18 @@ struct MenuBarRow: View {
     private var buttons: some View {
         HStack(spacing: Metrics.xs + 2) {
             Button(action: deny) { Image(systemName: "xmark") }
-                .buttonStyle(PillStyle(kind: .outline))
+                .buttonStyle(PillStyle(kind: .deny))
                 .help("Deny")
                 .disabled(!model.canDecide)
             if card.canApproveInline {
                 Button(action: approve) { Image(systemName: "checkmark") }
-                    .buttonStyle(PillStyle(kind: .primary))
+                    .buttonStyle(PillStyle(kind: .approve))
                     .help("Approve")
                     .disabled(!model.canDecide)
             } else {
                 Button(action: open) { Text("Open") }
                     .buttonStyle(PillStyle(kind: .primary))
-                    .help("Review the full command in Mission Control")
+                    .help("Review the full command in AI Mission Control")
             }
         }
     }

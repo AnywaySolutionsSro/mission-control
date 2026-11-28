@@ -63,7 +63,8 @@ public struct RootView: View {
     }
 }
 
-/// Graphite canvas with a faint warm haze at the top while anything waits on you.
+/// Blue-slate canvas with a cool blue haze at the top, and a faint amber one on the
+/// right while anything waits on you.
 struct Backdrop: View {
     let isWaiting: Bool
 
@@ -72,10 +73,16 @@ struct Backdrop: View {
             Palette.canvas
             LinearGradient(colors: [Palette.canvasTop, Palette.canvas], startPoint: .top, endPoint: .center)
             RadialGradient(
-                colors: [Palette.signalGlow.opacity(0.5), .clear],
-                center: .top,
+                colors: [Palette.accentGlow, .clear],
+                center: .topLeading,
                 startRadius: 0,
-                endRadius: 520
+                endRadius: 720
+            )
+            RadialGradient(
+                colors: [Palette.signalGlow.opacity(0.45), .clear],
+                center: .topTrailing,
+                startRadius: 0,
+                endRadius: 560
             )
             .opacity(isWaiting ? 1 : 0)
         }
@@ -89,9 +96,10 @@ struct ToastView: View {
 
     var body: some View {
         if let toast = model.toast {
+            let tone = Self.tone(toast.kind)
             HStack(spacing: Metrics.sm + 2) {
                 Image(systemName: Self.symbol(toast.kind))
-                    .foregroundStyle(toast.kind == .error ? Palette.danger : Palette.textSecondary)
+                    .foregroundStyle(tone.foreground)
                 Text(verbatim: toast.message)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
@@ -104,8 +112,10 @@ struct ToastView: View {
             }
             .padding(.horizontal, Metrics.lg)
             .padding(.vertical, Metrics.md)
+            .background(tone.background, in: Capsule())
             .background(Palette.surface.opacity(0.85), in: Capsule())
             .mcGlass(in: Capsule())
+            .overlay(Capsule().strokeBorder(tone.foreground.opacity(0.35), lineWidth: 1))
             .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
             .padding(.bottom, Metrics.xxl)
             .transition(Motion.toastTransition)
@@ -117,6 +127,14 @@ struct ToastView: View {
         switch kind {
         case .conflict: "arrow.triangle.2.circlepath"
         case .error: "exclamationmark.triangle"
+        }
+    }
+
+    /// A conflict is information (blue); an error is red.
+    static func tone(_ kind: Toast.Kind) -> ChipTone {
+        switch kind {
+        case .conflict: .accent
+        case .error: .danger
         }
     }
 }
