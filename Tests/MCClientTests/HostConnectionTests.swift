@@ -96,6 +96,32 @@ import Testing
         await connection.stop()
     }
 
+    /// Usage is host state: a new subscription repeats it at the snapshot's seq, and it
+    /// is delivered even then; it never moves the seq back.
+    @Test func usageIsAlwaysDelivered() async throws {
+        let channel = FakeChannel()
+        let connection = connection(ChannelScript([.channel(channel)]))
+        var states = connection.states.makeAsyncIterator()
+        var messages = connection.messages.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+
+        let usage = ServerMessage.event(seq: 4, .usage(SubscriptionUsage(
+            fiveHourPercent: 1, fiveHourResetsAt: nil, sevenDayPercent: nil, sevenDayResetsAt: nil,
+            observedAt: Date(timeIntervalSince1970: 0))))
+        let later = ServerMessage.event(seq: 9, .usage(SubscriptionUsage(
+            fiveHourPercent: 2, fiveHourResetsAt: nil, sevenDayPercent: nil, sevenDayResetsAt: nil,
+            observedAt: Date(timeIntervalSince1970: 0))))
+        for message in [usage, snapshot(4), usage, event(5), usage, later, event(9), event(10)] {
+            try channel.serve(message)
+        }
+        #expect(await messages.next(8) == [
+            FakeChannel.greeting, usage, snapshot(4), usage, event(5), usage, later, event(10),
+        ])
+        #expect(await connection.lastSeq == 10)
+        await connection.stop()
+    }
+
     @Test func backsOffBetweenFailuresAndResetsAfterTheHostSpeaks() async throws {
         let first = FakeChannel()
         let second = FakeChannel()

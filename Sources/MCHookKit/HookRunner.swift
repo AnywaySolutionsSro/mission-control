@@ -41,8 +41,10 @@ public struct HookRunner {
     ///   errors are retried after `retryDelay`, at most `maxAttempts` sends (at least one) and
     ///   only while `maxRetryDuration` has not passed since the hook started or since the host
     ///   last dropped a delivered request (`noReply`); terminal errors stop at once.
-    /// - `notification`, `stop`, `stopFailure`: posted once without waiting for a reply;
-    ///   errors are ignored.
+    /// - `notification`, `stop`, `stopFailure`: the whole input, posted once without waiting
+    ///   for a reply; errors are ignored.
+    /// - The other lifecycle hooks: a `LifecycleReport` (only validated fields), posted the same way.
+    /// - `statusline`: a `StatusReport`, posted the same way, and a short status line printed.
     public static func run(
         kind: String,
         stdin: Data,
@@ -68,17 +70,36 @@ public struct HookRunner {
         maxRetryDuration: Duration,
         clock: C
     ) async -> HookOutput where C.Duration == Duration {
-        guard let envelope = envelope(kind: kind, stdin: stdin, env: env) else { return .noDecision }
-        switch envelope.kind {
+        guard let hookKind = HookKind(rawValue: kind) else { return .noDecision }
+        switch hookKind {
         case .permissionRequest:
+            guard let envelope = envelope(kind: hookKind, payload: object(stdin), env: env) else { return .noDecision }
             let policy = RetryPolicy(delay: retryDelay, maxAttempts: maxAttempts, maxDuration: maxRetryDuration)
             let reply = await send(envelope, via: transport, policy: policy, clock: clock)
             guard let reply, let verdict = reply.verdict else { return .noDecision }
             return .permissionDecision(verdict, message: reply.message)
         case .notification, .stop, .stopFailure:
-            try? await transport.post(envelope)
+            await post(envelope(kind: hookKind, payload: object(stdin), env: env), via: transport)
             return .noDecision
+        case .sessionStart, .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure,
+             .subagentStart, .subagentStop, .preCompact, .postCompact, .sessionEnd:
+            // Only the validated fields travel. Input too large or malformed to read (a huge
+            // tool response) still reports the event itself.
+            let report = LifecycleReport(payload: object(stdin) ?? .object([:]))
+            await post(envelope(kind: hookKind, payload: report.payload, env: env), via: transport)
+            return .noDecision
+        case .statusLine:
+            // The line is printed whatever happens to the relay, so the terminal keeps one.
+            let report = StatusLine.report(from: object(stdin) ?? .object([:]))
+            await post(envelope(kind: hookKind, payload: report.payload, env: env), via: transport)
+            return HookOutput(stdout: Data((StatusLine.line(for: report) + "\n").utf8), exitCode: 0)
         }
+    }
+
+    /// Posts once without waiting for a reply; errors are ignored.
+    private static func post(_ envelope: HookEnvelope?, via transport: any HookTransport) async {
+        guard let envelope else { return }
+        try? await transport.post(envelope)
     }
 
     /// Errors that retrying cannot fix: a bad socket path, a socket owned by another user,
@@ -92,13 +113,17 @@ public struct HookRunner {
         }
     }
 
-    static func envelope(kind: String, stdin: Data, env: [String: String]) -> HookEnvelope? {
-        guard let kind = HookKind(rawValue: kind),
+    /// The hook input when it is one JSON object within the line cap, otherwise `nil`.
+    static func object(_ stdin: Data) -> JSONValue? {
+        guard let payload = try? LineCodec.decode(JSONValue.self, from: stdin), case .object = payload else { return nil }
+        return payload
+    }
+
+    static func envelope(kind: HookKind, payload: JSONValue?, env: [String: String]) -> HookEnvelope? {
+        guard let payload,
               let sessionId = env[sessionVariable],
               (1...maxSessionIdBytes).contains(sessionId.utf8.count),
-              let socket = env[socketVariable], !socket.isEmpty,
-              let payload = try? LineCodec.decode(JSONValue.self, from: stdin),
-              case .object = payload
+              let socket = env[socketVariable], !socket.isEmpty
         else { return nil }
         return HookEnvelope(kind: kind, sessionId: sessionId, requestId: UUID(), payload: payload)
     }

@@ -17,15 +17,19 @@ extension HostEngine {
     /// Every stored session that tmux no longer has (claude exited or crashed, or its tmux
     /// session was closed) and that is past `sessionStartGrace` gets the same cleanup as
     /// `retire`: its pending decisions expire, then its row and settings file go and
-    /// clients hear `sessionRemoved`. A tmux server that is not running has no sessions.
+    /// clients hear `sessionRemoved`. A session whose agent reported `SessionEnd` skips the
+    /// grace. A tmux server that is not running has no sessions.
     /// Returns the ids of the sessions removed.
     @discardableResult
     func reconcileSessions() async throws -> [String] {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
-        for session in try store.sessions()
-        where !live.contains(session.name) && now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace {
+        for session in try store.sessions() where !live.contains(session.name) {
+            // A session that reported its end needs no start grace: its agent has exited.
+            guard endedSessions.contains(session.id)
+                    || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
+            else { continue }
             try await end(session)
             removed.append(session.id)
         }

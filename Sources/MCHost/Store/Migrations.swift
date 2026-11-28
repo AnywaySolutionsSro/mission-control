@@ -85,6 +85,12 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
         ],
+        // What the agent's status line last reported: model, context used, cost estimate.
+        [
+            "ALTER TABLE sessions ADD COLUMN model TEXT",
+            "ALTER TABLE sessions ADD COLUMN context_used_percent REAL",
+            "ALTER TABLE sessions ADD COLUMN cost_usd REAL",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

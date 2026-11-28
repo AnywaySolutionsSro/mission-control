@@ -128,16 +128,20 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode,
+                    model, context_used_percent, cost_usd)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, project_path = excluded.project_path,
                     status = excluded.status, last_activity = excluded.last_activity, task = excluded.task,
-                    permission_mode = excluded.permission_mode
+                    permission_mode = excluded.permission_mode, model = excluded.model,
+                    context_used_percent = excluded.context_used_percent, cost_usd = excluded.cost_usd
                 """,
                 [
                     .text(session.id), .text(session.name), .text(session.projectPath),
                     .text(session.status.rawValue), .real(session.lastActivity.timeIntervalSince1970),
                     Self.optional(session.task), .text(session.permissionMode.rawValue),
+                    Self.optional(session.model), Self.optional(session.contextUsedPercent),
+                    Self.optional(session.costUSD),
                 ]
             )
         }
@@ -147,7 +151,8 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.query(
                 """
-                SELECT id, name, project_path, status, last_activity, task, permission_mode
+                SELECT id, name, project_path, status, last_activity, task, permission_mode,
+                    model, context_used_percent, cost_usd
                 FROM sessions ORDER BY rowid
                 """
             ) { row in
@@ -156,7 +161,10 @@ public final class Store: @unchecked Sendable {
                     status: try Self.parse(try row.text(3)),
                     lastActivity: Date(timeIntervalSince1970: row.real(4)),
                     task: try row.optionalText(5),
-                    permissionMode: try Self.parse(try row.text(6))
+                    permissionMode: try Self.parse(try row.text(6)),
+                    model: try row.optionalText(7),
+                    contextUsedPercent: row.optionalReal(8),
+                    costUSD: row.optionalReal(9)
                 )
             }
         }
@@ -307,6 +315,10 @@ public final class Store: @unchecked Sendable {
 
     private static func optional(_ text: String?) -> SQLValue {
         text.map { .text($0) } ?? .null
+    }
+
+    private static func optional(_ number: Double?) -> SQLValue {
+        number.map { .real($0) } ?? .null
     }
 
     private static func parse<E: RawRepresentable<String>>(_ raw: String) throws -> E {

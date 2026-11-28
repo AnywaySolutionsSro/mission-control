@@ -132,7 +132,7 @@ extension ServerMessage {
             return .event(seq: seq, .decisionCreated(map(record)))
         case .decisionResolved(let record):
             return .event(seq: seq, .decisionResolved(map(record)))
-        case .sessionUpdated, .sessionRemoved, .unknown:
+        case .sessionUpdated, .sessionRemoved, .usage, .unknown:
             return self
         }
     }

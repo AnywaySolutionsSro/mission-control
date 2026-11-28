@@ -6,7 +6,7 @@ import MCSocket
 public protocol HookTransport: Sendable {
     /// Sends the envelope and waits for the host's reply (permission requests).
     func send(_ envelope: HookEnvelope) async throws -> HookReply
-    /// Delivers the envelope without waiting for any reply (notification, stop, stopFailure).
+    /// Delivers the envelope without waiting for any reply (every kind but permission requests).
     func post(_ envelope: HookEnvelope) async throws
 }
 

@@ -43,6 +43,8 @@ public final class AppModel {
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
     public internal(set) var projects: [ProjectInfo] = []
+    /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
+    public internal(set) var usage: SubscriptionUsage?
     public var selection = InboxSelection()
     public private(set) var toast: Toast?
     public private(set) var now: Date
@@ -209,6 +211,10 @@ public final class AppModel {
             }
         case .decisionResolved(let record):
             resolve(record)
+        case .usage(let latest):
+            // Nothing in the inbox or the sessions depends on it.
+            usage = latest
+            return
         case .unknown:
             return
         }

@@ -20,9 +20,11 @@ private final class LogLines: Sendable {
         let settings = harness.paths.settingsDir.appendingPathComponent(session.id + ".json")
         #expect(harness.runner.calls == [[
             "new-session", "-d", "-s", session.name, "-c", harness.projectPath,
+            "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
             "-e", "MC_HOOK_SOCKET=\(harness.paths.hookSocket.path)", "-e", "MC_SESSION_ID=\(session.id)",
             "-e", "PATH=/opt/homebrew/bin:/usr/bin:/bin",
             "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default",
+            "--session-id", session.id,
         ]])
     }
 
