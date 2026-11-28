@@ -18,9 +18,10 @@ enum ArtifactText {
         }
     }
 
-    /// The folder part of the path, or "project root".
-    static func folder(_ relativePath: String) -> String {
+    /// The folder part of the path, or "project root"; a scratchpad path starts "scratchpad".
+    static func folder(_ relativePath: String, root: ArtifactRoot? = nil) -> String {
         let folder = (relativePath as NSString).deletingLastPathComponent
+        guard root != .scratchpad else { return folder.isEmpty ? "scratchpad" : "scratchpad/" + folder }
         return folder.isEmpty ? "project root" : folder
     }
 
@@ -44,12 +45,13 @@ enum ArtifactText {
         case .pinned: "Pinned"
         case .changedInGit: "Changed in this project"
         case .buildOutput: "Build outputs"
+        case .mentioned: "Mentioned in the conversation"
         }
     }
 
     /// The listing grouped by origin, in display order, empty groups left out.
     static func groups(_ items: [ArtifactInfo]) -> [(origin: ArtifactOrigin, items: [ArtifactInfo])] {
-        [ArtifactOrigin.pinned, .changedInGit, .buildOutput].compactMap { origin in
+        [ArtifactOrigin.pinned, .mentioned, .changedInGit, .buildOutput].compactMap { origin in
             let group = items.filter { $0.origin == origin }
             return group.isEmpty ? nil : (origin, group)
         }

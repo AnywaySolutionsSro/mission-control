@@ -49,6 +49,8 @@ public final class ArtifactsModel {
     public struct Preview: Equatable, Identifiable, Sendable {
         public let artifact: ArtifactInfo
         public var content: PreviewContent
+        /// Opened from a chip in the conversation (its own sheet), not in the panel.
+        public var isInline = false
         public var id: String { artifact.id }
     }
 
@@ -62,6 +64,8 @@ public final class ArtifactsModel {
     /// The last refusal from the host (shown under the list).
     public internal(set) var notice: String?
     public var pinDraft = ""
+    /// When each session was last listed for paths its messages mention (A2).
+    @ObservationIgnored var mentionRefreshes: [String: Date] = [:]
 
     @ObservationIgnored let send: @MainActor @Sendable (ClientMessage) -> Void
     @ObservationIgnored let downloader: ArtifactDownloader
@@ -206,8 +210,10 @@ public final class ArtifactsModel {
 
     // MARK: Preview
 
-    public func openPreview(_ artifact: ArtifactInfo, sessionId: String, isLocal: Bool) {
+    /// `inline`: opened from a conversation chip, shown in the conversation's own sheet.
+    public func openPreview(_ artifact: ArtifactInfo, sessionId: String, isLocal: Bool, inline: Bool = false) {
         guard ArtifactPreviewKind.of(artifact) != nil else { return }
+        defer { preview?.isInline = inline }
         guard artifact.sizeBytes <= Self.maxPreviewBytes else {
             preview = Preview(artifact: artifact, content: .failed("Too large to preview — download it instead"))
             return

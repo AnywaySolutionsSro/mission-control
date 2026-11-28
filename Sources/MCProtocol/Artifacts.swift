@@ -62,6 +62,8 @@ public enum ArtifactKind: String, Codable, Sendable, Hashable, CaseIterable {
 
 public enum ArtifactOrigin: String, Codable, Sendable, Hashable, CaseIterable {
     case changedInGit, buildOutput, pinned
+    /// A path the agent wrote in one of its messages (A2).
+    case mentioned
 
     /// A newer host's origin decodes as `.buildOutput`.
     public init(from decoder: any Decoder) throws {
@@ -69,9 +71,24 @@ public enum ArtifactOrigin: String, Codable, Sendable, Hashable, CaseIterable {
     }
 }
 
+/// Which folder an artifact's `relativePath` is relative to (A2).
+public enum ArtifactRoot: String, Codable, Sendable, Hashable, CaseIterable {
+    /// The session's project (or worktree).
+    case project
+    /// The session's own Claude Code scratchpad,
+    /// `/private/tmp/claude-<uid>/<project>/<session id>/scratchpad`.
+    case scratchpad
+
+    /// A newer host's root decodes as `.project`.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .project
+    }
+}
+
 public struct ArtifactInfo: Codable, Sendable, Hashable, Identifiable {
-    /// `ArtifactInfo.id(for:)` of `relativePath`.
+    /// `ArtifactInfo.id(for:root:)` of `relativePath`.
     public let id: String
+    /// The folder `relativePath` is relative to: the project, or the scratchpad (`root`).
     public let projectPath: String
     public let relativePath: String
     public let kind: ArtifactKind
@@ -79,12 +96,15 @@ public struct ArtifactInfo: Codable, Sendable, Hashable, Identifiable {
     public let modifiedAt: Date
     public let isDirectory: Bool
     public let origin: ArtifactOrigin
+    /// Nil for the project (and from an older host), so an older client reads the same line.
+    public let root: ArtifactRoot?
 
     public init(
         projectPath: String, relativePath: String, kind: ArtifactKind, sizeBytes: Int64, modifiedAt: Date,
-        isDirectory: Bool, origin: ArtifactOrigin
+        isDirectory: Bool, origin: ArtifactOrigin, root: ArtifactRoot = .project
     ) {
-        id = Self.id(for: relativePath)
+        id = Self.id(for: relativePath, root: root)
+        self.root = root == .project ? nil : root
         self.projectPath = projectPath
         self.relativePath = relativePath
         self.kind = kind
@@ -94,10 +114,15 @@ public struct ArtifactInfo: Codable, Sendable, Hashable, Identifiable {
         self.origin = origin
     }
 
-    /// A stable id: the first 16 bytes of the SHA-256 of the relative path, in hex.
-    public static func id(for relativePath: String) -> String {
-        SHA256.hash(data: Data(relativePath.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    /// A stable id: the first 16 bytes of the SHA-256 of the relative path, in hex. A
+    /// scratchpad path is hashed as `scratchpad:<path>`, so it never takes a project path's id.
+    public static func id(for relativePath: String, root: ArtifactRoot = .project) -> String {
+        let key = root == .project ? relativePath : root.rawValue + ":" + relativePath
+        return SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// In the session's scratchpad rather than its project.
+    public var isInScratchpad: Bool { root == .scratchpad }
 
     /// The last path component (the file or bundle name).
     public var name: String { (relativePath as NSString).lastPathComponent }

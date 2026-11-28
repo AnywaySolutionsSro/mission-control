@@ -17,6 +17,7 @@ extension HostEngine {
             resolve: { [weak self] id in await self?.tmuxName(of: id) },
             // The engine does not hold its watcher, so this is no cycle.
             sessions: { await self.sessionIds() },
+            signIns: { await self.signInLinks(sessionId: $0, tmuxName: $1, ports: $2) },
             log: log
         )
     }

@@ -264,7 +264,7 @@ struct AppIdentityTests {
         rig.preferences.usesAppKey = true
         let forwarder = try #require(PortsModel.forwarder(role: .client, client: rig.client, identity: provider))
         let port = SessionPort(sessionId: "s-1", port: 4321, processName: "node", address: .loopbackV4)
-        await #expect(throws: PortForwardError.identityUnavailable) { try await forwarder.open(port) }
+        await #expect(throws: PortForwardError.identityUnavailable) { try await forwarder.open(port, exactLocalPort: false) }
         #expect(forwarder.forwards.isEmpty)
         // Set up: the port is forwarded through the relay (a loopback listener; no ssh runs
         // until something connects to it).
@@ -272,7 +272,7 @@ struct AppIdentityTests {
         await setup.generateKey()
         await setup.scanHost(rig.client.host)
         setup.confirmHostKey()
-        let local = try await forwarder.open(port)
+        let local = try await forwarder.open(port, exactLocalPort: false)
         #expect(forwarder.forwards == [ForwardKey(port): local])
         forwarder.stopAll()
     }

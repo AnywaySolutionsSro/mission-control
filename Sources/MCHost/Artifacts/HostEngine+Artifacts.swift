@@ -23,19 +23,19 @@ extension HostEngine {
         let service = artifacts
         switch message {
         case .listArtifacts(let sessionId):
-            return await inProject(sessionId) { await service.list(sessionId: sessionId, projectPath: $0) }
+            return await inProject(sessionId) { await service.list(sessionId: sessionId, roots: $0) }
         case .pinArtifact(let sessionId, let path):
-            return await inProject(sessionId) { await service.pin(sessionId: sessionId, projectPath: $0, relativePath: path) }
+            return await inProject(sessionId) { await service.pin(sessionId: sessionId, roots: $0, relativePath: path) }
         case .unpinArtifact(let sessionId, let path):
-            return await inProject(sessionId) { await service.unpin(sessionId: sessionId, projectPath: $0, relativePath: path) }
+            return await inProject(sessionId) { await service.unpin(sessionId: sessionId, roots: $0, relativePath: path) }
         case .readArtifactChunk(let sessionId, let artifactId, let offset, let length):
             return await inProject(sessionId) {
                 await service.readChunk(
-                    client: client, sessionId: sessionId, projectPath: $0, artifactId: artifactId, offset: offset, length: length)
+                    client: client, sessionId: sessionId, roots: $0, artifactId: artifactId, offset: offset, length: length)
             }
         case .prepareArtifactDownload(let sessionId, let artifactId):
             return await inProject(sessionId) {
-                await service.prepare(client: client, sessionId: sessionId, projectPath: $0, artifactId: artifactId)
+                await service.prepare(client: client, sessionId: sessionId, roots: $0, artifactId: artifactId)
             }
         case .readDownloadChunk(let downloadId, let offset, let length):
             return await service.readDownload(client: client, downloadId: downloadId, offset: offset, length: length)
@@ -47,11 +47,33 @@ extension HostEngine {
         }
     }
 
-    /// Runs `body` with the folder a known session works in: its worktree when it has one,
-    /// else its project.
-    private func inProject(_ sessionId: String, _ body: (String) async -> [ServerMessage]) async -> [ServerMessage] {
+    /// Runs `body` with where a known session's artifacts may come from: the folder it works
+    /// in (its worktree when it has one, else its project), its Claude Code transcript (which
+    /// names its scratchpad) and the paths its agent's latest messages mention.
+    private func inProject(_ sessionId: String, _ body: (ArtifactRoots) async -> [ServerMessage]) async -> [ServerMessage] {
         guard let found = try? session(sessionId) else { return [.error("unknown session")] }
-        return await body(checkoutRoot(of: found).path)
+        return await body(artifactRoots(of: found))
+    }
+
+    /// Messages read for mentioned paths, newest last.
+    static let mentionExcerpts = 200
+    static let agentExcerptPrefix = "Agent: "
+
+    func artifactRoots(of session: SessionInfo) -> ArtifactRoots {
+        let timeline = timeline
+        let transcript = session.agent == .claude ? claudeTranscript(of: session) : nil
+        return ArtifactRoots(project: checkoutRoot(of: session).path, transcript: transcript) {
+            let excerpts = await timeline?.excerpts(of: session, limit: Self.mentionExcerpts) ?? []
+            return excerpts.reversed()
+                .filter { $0.hasPrefix(Self.agentExcerptPrefix) }
+                .flatMap { MentionedPaths.extract(from: String($0.dropFirst(Self.agentExcerptPrefix.count))) }
+        }
+    }
+
+    /// The transcript a hook reported, else where Claude Code writes it by default.
+    private func claudeTranscript(of session: SessionInfo) -> String? {
+        if let reported = try? store.transcriptPath(sessionId: session.id) { return reported }
+        return ClaudeTranscriptPath.resolve(cwd: session.projectPath, sessionId: session.id, home: NSHomeDirectory())?.path
     }
 
     // MARK: - Test hooks

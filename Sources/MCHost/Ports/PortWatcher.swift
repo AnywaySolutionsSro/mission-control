@@ -7,8 +7,19 @@ import MCProtocol
 /// Each session is rescanned every `interval`. A new watcher gets the last result at once,
 /// or triggers one scan; scans of one session never overlap (a request while one runs is
 /// coalesced into it). A session that ends is reported with no ports and stops being watched.
+///
+/// With `signIns`, each scan also looks for sign-in pages the session shows whose localhost
+/// callback it listens on (R1-auth), told as `signInLinks` whenever they change.
 public actor PortWatcher {
     public typealias Send = @Sendable (ServerMessage) async -> Void
+    /// The sign-in links of a session (its id and tmux name) that listens on `ports`.
+    public typealias SignInScan = @Sendable (_ sessionId: String, _ tmuxName: String, _ ports: [SessionPort]) async -> [SignInLink]
+
+    /// What one scan found.
+    struct Report: Equatable {
+        var ports: [SessionPort]
+        var links: [SignInLink] = []
+    }
 
     public static let defaultInterval: Duration = .seconds(5)
     /// Sessions one client may watch at once; further watches are refused.
@@ -24,6 +35,7 @@ public actor PortWatcher {
     private let resolve: @Sendable (String) async -> String?
     /// The ids of every session the host knows, for authorizing forwards.
     private let sessions: @Sendable () async -> [String]
+    private let signIns: SignInScan?
     private let interval: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
     private let log: @Sendable (String) -> Void
@@ -31,8 +43,8 @@ public actor PortWatcher {
     private var clients: [UUID: Send] = [:]
     private var watchers: [String: Set<UUID>] = [:]
     /// What each client was last told, per session.
-    private var told: [UUID: [String: [SessionPort]]] = [:]
-    private var latest: [String: [SessionPort]] = [:]
+    private var told: [UUID: [String: Report]] = [:]
+    private var latest: [String: Report] = [:]
     private var scanning: Set<String> = []
     private var loop: Task<Void, Never>?
     /// Forwards each connection holds; released when it ends (`drop`).
@@ -45,6 +57,7 @@ public actor PortWatcher {
         scanner: any PortScanning,
         resolve: @escaping @Sendable (String) async -> String?,
         sessions: @escaping @Sendable () async -> [String] = { [] },
+        signIns: SignInScan? = nil,
         interval: Duration = PortWatcher.defaultInterval,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         log: @escaping @Sendable (String) -> Void = { _ in }
@@ -52,6 +65,7 @@ public actor PortWatcher {
         self.scanner = scanner
         self.resolve = resolve
         self.sessions = sessions
+        self.signIns = signIns
         self.interval = interval
         self.sleep = sleep
         self.log = log
@@ -118,7 +132,7 @@ public actor PortWatcher {
         defer { scanning.remove(sessionId) }
         guard let name = await resolve(sessionId) else {
             // The session ended: say so once, then stop watching it.
-            await publish(sessionId, [])
+            await publish(sessionId, Report(ports: []))
             watchers[sessionId] = nil
             latest[sessionId] = nil
             for client in told.keys {
@@ -133,22 +147,29 @@ public actor PortWatcher {
             log("host: scanning the ports of session \(sessionId) failed: \(error)")
             ports = []
         }
-        await publish(sessionId, ports)
+        let links = await signIns?(sessionId, name, ports) ?? []
+        await publish(sessionId, Report(ports: ports, links: links))
     }
 
-    private func publish(_ sessionId: String, _ ports: [SessionPort]) async {
+    private func publish(_ sessionId: String, _ report: Report) async {
         guard let clientIds = watchers[sessionId] else { return }
-        latest[sessionId] = ports
+        latest[sessionId] = report
         for client in clientIds.sorted(by: { $0.uuidString < $1.uuidString }) {
-            await tell(client, sessionId, ports)
+            await tell(client, sessionId, report)
         }
     }
 
-    /// Sends only what the client was not told already.
-    private func tell(_ client: UUID, _ sessionId: String, _ ports: [SessionPort]) async {
-        guard told[client]?[sessionId] != ports, let send = clients[client] else { return }
-        told[client, default: [:]][sessionId] = ports
-        await send(.ports(sessionId: sessionId, ports: ports))
+    /// Sends only what the client was not told already (no links being nothing to tell).
+    private func tell(_ client: UUID, _ sessionId: String, _ report: Report) async {
+        let before = told[client]?[sessionId]
+        guard before != report, let send = clients[client] else { return }
+        told[client, default: [:]][sessionId] = report
+        if before?.ports != report.ports {
+            await send(.ports(sessionId: sessionId, ports: report.ports))
+        }
+        if before?.links ?? [] != report.links {
+            await send(.signInLinks(sessionId: sessionId, links: report.links))
+        }
     }
 
     // MARK: - Forwards (P2)

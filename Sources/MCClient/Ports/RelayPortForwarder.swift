@@ -82,7 +82,7 @@ public final class RelayPortForwarder: Sendable {
 
     /// Listens for `port` on 127.0.0.1 and returns the local port; an existing forward of
     /// it is reused. Each connection then reaches the Studio with `identity`.
-    public func open(_ port: SessionPort, identity: SSHIdentity) throws(PortForwardError) -> Int {
+    public func open(_ port: SessionPort, identity: SSHIdentity, exactLocalPort: Bool = false) throws(PortForwardError) -> Int {
         let key = ForwardKey(port)
         guard SessionPort.isValid(port: port.port) else { throw .invalidPort(port.port) }
         let probe = probe
@@ -90,7 +90,8 @@ public final class RelayPortForwarder: Sendable {
             if entries[key] != nil { return nil }
             guard entries.count < Self.maxForwards else { throw .tooManyForwards }
             let taken = Set(entries.values.map(\.listener.port))
-            guard let local = PortSelector.choose(preferred: port.port, taken: taken, isFree: probe.isFree),
+            guard let local = PortSelector.choose(
+                preferred: port.port, taken: taken, exact: exactLocalPort, isFree: probe.isFree),
                   let listener = LoopbackListener.bind(port: local)
             else { throw .noFreePort }
             let token = UUID()

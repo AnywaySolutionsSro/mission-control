@@ -37,23 +37,33 @@ struct ArtifactLister: Sendable {
         ]
     }
 
-    /// The listing, pinned first, then changed in git, then build outputs; newest first
-    /// within each, at most `ArtifactLimits.maxListed`.
-    func list(project: String, pins: [String]) async -> [ArtifactInfo] {
-        let scope = ArtifactScope(projectRoot: project, home: home, maxBytes: maxBytes)
+    /// The listing, pinned first, then mentioned by the agent (A2: in the project or the
+    /// session's `scratchpad`), then changed in git, then build outputs; newest first within
+    /// each, at most `ArtifactLimits.maxListed`.
+    func list(project: String, pins: [String], scratchpad: String? = nil, mentions: [String] = []) async -> [ArtifactInfo] {
+        let roots = [ArtifactRoot.project: project, .scratchpad: scratchpad].compactMapValues { $0 }
+        let mentioned = mentions.compactMap {
+            ArtifactMentions.locate($0, project: project, scratchpad: scratchpad, home: home)
+        }
         var seen: Set<String> = []
         var items: [ArtifactInfo] = []
-        let groups: [(ArtifactOrigin, [String])] = [
-            (.pinned, pins),
-            (.changedInGit, await changedInGit(project)),
-            (.buildOutput, Self.buildOutputs(project)),
+        let groups: [(ArtifactOrigin, [(ArtifactRoot, String)])] = [
+            (.pinned, pins.map { (.project, $0) }),
+            (.mentioned, Array(mentioned.prefix(ArtifactMentions.maxListed))),
+            (.changedInGit, await changedInGit(project).map { (.project, $0) }),
+            (.buildOutput, Self.buildOutputs(project).map { (.project, $0) }),
         ]
         for (origin, paths) in groups {
             var group: [ArtifactInfo] = []
-            for path in paths where !seen.contains(path) {
-                guard case .success(let target) = scope.check(path) else { continue }
-                seen.insert(path)
-                group.append(Self.info(project: project, relativePath: path, target: target, origin: origin))
+            for (root, path) in paths {
+                // Every root in `paths` has a folder: mentions are only located in one.
+                let folder = roots[root]!
+                let id = ArtifactInfo.id(for: path, root: root)
+                guard !seen.contains(id),
+                      case .success(let target) = ArtifactScope(projectRoot: folder, home: home, maxBytes: maxBytes).check(path)
+                else { continue }
+                seen.insert(id)
+                group.append(Self.info(project: folder, relativePath: path, target: target, origin: origin, root: root))
             }
             items += group.sorted { $0.modifiedAt > $1.modifiedAt }
         }
@@ -70,18 +80,21 @@ struct ArtifactLister: Sendable {
         }.prefix(ArtifactLimits.maxListed))
     }
 
-    static func info(project: String, relativePath: String, target: ArtifactScope.Target, origin: ArtifactOrigin) -> ArtifactInfo {
+    static func info(
+        project: String, relativePath: String, target: ArtifactScope.Target, origin: ArtifactOrigin,
+        root: ArtifactRoot = .project
+    ) -> ArtifactInfo {
         switch target {
         case .file(_, let size, let modified, _):
             ArtifactInfo(
                 projectPath: project, relativePath: relativePath,
                 kind: ArtifactKind.classify(relativePath, isDirectory: false),
-                sizeBytes: size, modifiedAt: modified, isDirectory: false, origin: origin)
+                sizeBytes: size, modifiedAt: modified, isDirectory: false, origin: origin, root: root)
         case .bundle(_, let size, let modified):
             ArtifactInfo(
                 projectPath: project, relativePath: relativePath,
                 kind: ArtifactKind.classify(relativePath, isDirectory: true),
-                sizeBytes: size, modifiedAt: modified, isDirectory: true, origin: origin)
+                sizeBytes: size, modifiedAt: modified, isDirectory: true, origin: origin, root: root)
         }
     }
 

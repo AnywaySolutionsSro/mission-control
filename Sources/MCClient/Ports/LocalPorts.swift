@@ -68,10 +68,11 @@ public enum PortSelector {
 
     /// `preferred` when it is free, else the next free port after it, wrapping from 65535 to
     /// 1024; never one in `taken`. Nil when `preferred` is invalid or nothing free is found.
-    public static func choose(preferred: Int, taken: Set<Int>, isFree: (Int) -> Bool) -> Int? {
+    /// `exact` tries `preferred` alone (a sign-in callback must keep its port).
+    public static func choose(preferred: Int, taken: Set<Int>, exact: Bool = false, isFree: (Int) -> Bool) -> Int? {
         guard SessionPort.isValid(port: preferred) else { return nil }
         let range = SessionPort.range
-        for step in 0..<maxAttempts {
+        for step in 0..<(exact ? 1 : maxAttempts) {
             let candidate = range.lowerBound + (preferred - range.lowerBound + step) % range.count
             if !taken.contains(candidate), isFree(candidate) { return candidate }
         }
