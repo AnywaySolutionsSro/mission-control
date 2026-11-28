@@ -66,8 +66,26 @@ func renderPNG(_ controller: NSViewController, size: CGSize) -> Data? {
     return rep.representation(using: .png, properties: [:])
 }
 
+/// Runs `body` with SwiftUI, AppKit and Core Animation animations off, so a control that
+/// animates into its state (a switch knob sliding on, a fade, an expanding sidebar) is drawn
+/// where it ends and never captured mid-flight, however busy the machine is.
+@MainActor
+func withoutAnimations<Result>(_ body: () -> Result) -> Result {
+    NSAnimationContext.beginGrouping()
+    NSAnimationContext.current.duration = 0
+    NSAnimationContext.current.allowsImplicitAnimation = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer {
+        CATransaction.commit()
+        NSAnimationContext.endGrouping()
+    }
+    return body()
+}
+
 /// Renders `view` in dark and light appearance and compares it with the
-/// reference images in `__Snapshots__/` (see `SnapshotPolicy`).
+/// reference images in `__Snapshots__/` (see `SnapshotPolicy`). Every render is settled:
+/// animations are off (`withoutAnimations`).
 @MainActor
 func assertAppearances(
     of view: some View,
@@ -87,11 +105,15 @@ func assertAppearances(
             .environment(\.terminalSurface, .preview)
             .environment(\.terminalSystem, .fake())
             .frame(width: size.width, height: size.height)
+            .transaction { transaction in
+                transaction.disablesAnimations = true
+                transaction.animation = nil
+            }
         let controller = NSHostingController(rootView: root)
         controller.view.appearance = NSAppearance(named: appearance)
         let suffix = appearance == .darkAqua ? "dark" : "light"
         guard compare else {
-            let png = renderPNG(controller, size: size)
+            let png = withoutAnimations { renderPNG(controller, size: size) }
             #expect(png != nil, "\(name)-\(suffix) did not render")
             if let png, let directory = SnapshotPolicy.outputDirectory {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -100,16 +122,18 @@ func assertAppearances(
             }
             continue
         }
-        assertSnapshot(
-            of: controller,
-            as: .image(perceptualPrecision: 0.98, size: size),
-            named: name + "-" + suffix,
-            fileID: fileID,
-            file: filePath,
-            testName: testName,
-            line: line,
-            column: column
-        )
+        withoutAnimations {
+            assertSnapshot(
+                of: controller,
+                as: .image(perceptualPrecision: 0.98, size: size),
+                named: name + "-" + suffix,
+                fileID: fileID,
+                file: filePath,
+                testName: testName,
+                line: line,
+                column: column
+            )
+        }
     }
 }
 

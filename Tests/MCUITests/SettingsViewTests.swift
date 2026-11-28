@@ -31,6 +31,13 @@ struct SettingsViewTests {
         return AppShell(environment: environment)
     }
 
+    /// Waits until the Studio's host has started and the app is connected to it, so nothing
+    /// the start changes lands between the dark and the light render (the snapshot library
+    /// runs the main run loop while it compares).
+    func settle(_ shell: AppShell) async {
+        #expect(await eventually { shell.model.connection == .connected })
+    }
+
     /// Renders without comparing (for states whose content is machine specific).
     func render(_ view: some View) {
         let root = view
@@ -40,11 +47,12 @@ struct SettingsViewTests {
 
     // MARK: Snapshots
 
-    @Test func general() throws {
+    @Test func general() async throws {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .both)
+        await settle(shell)
         assertAppearances(of: SettingsView(shell: shell), size: SettingsView.size, named: "settings-general")
-        Task { await shell.shutdown() }
+        await shell.shutdown()
     }
 
     @Test func terminal() throws {
@@ -57,6 +65,7 @@ struct SettingsViewTests {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
+        await settle(shell)
         host.load()
         host.draft?.ntfyEnabled = true
         host.draft?.ntfyTopic = "mc-7k2p9qxv4m3t8w5r6y1z0abcdefghij"
@@ -68,6 +77,7 @@ struct SettingsViewTests {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
+        await settle(shell)
         host.load()
         host.draft?.projectRoots = ["~/code", "~/clients/atelier", "/Volumes/Work/src"]
         assertAppearances(of: SettingsView(shell: shell, section: .projects), size: SettingsView.size, named: "settings-projects")
@@ -178,12 +188,12 @@ struct SettingsViewTests {
         await shell.shutdown()
     }
 
-    @Test func theShellViewCarriesTheTerminalFont() throws {
+    @Test func theShellViewCarriesTheTerminalFont() async throws {
         let rig = try ShellRig()
         rig.store.save(role: .both, clientConfig: nil)
         let shell = try shell(rig)
         shell.settings.setFontFamily("Menlo")
         render(ShellView(shell: shell))
-        Task { await shell.shutdown() }
+        await shell.shutdown()
     }
 }
