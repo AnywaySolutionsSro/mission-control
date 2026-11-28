@@ -50,6 +50,8 @@ public actor HostEngine {
     private var lastSnapshotAt: Date?
 
     let dialogs: DialogWatcher
+    /// Session worktrees and the Git panel (`HostEngine+Git`).
+    let git: GitService
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
@@ -70,8 +72,10 @@ public actor HostEngine {
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = .standard
+        dialogTiming: DialogTiming = .standard,
+        git: GitService? = nil
     ) {
+        self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
@@ -104,6 +108,7 @@ public actor HostEngine {
     public func start() async throws {
         try rewriteSettings()
         try await reconcileSessions()
+        await sweepWorktrees()
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
@@ -165,7 +170,7 @@ public actor HostEngine {
             let now = clock()
             // Claude's live shell cwd from the hook payload, never the project directory.
             let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: root, cwd: cwd)
+            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: checkoutRoot(of: session), cwd: cwd)
             let (allowedBy, ruleReason) = Self.classify(outcome)
             let detail = Headline.detail(toolName: tool, input: input)
             let record = DecisionRecord(
@@ -291,9 +296,10 @@ public actor HostEngine {
             return []
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt, let mode):
+        case .startSession(let projectPath, let prompt, let mode, let isolation):
             // An older client sends no mode: its sessions ask through the rules.
-            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
+            return await startSession(
+                projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, isolation: isolation ?? .sameCheckout)
         case .sendText(let sessionId, let raw):
             let text = Self.normalizeLineBreaks(raw)
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
@@ -318,6 +324,12 @@ public actor HostEngine {
              .sendThreadMessage:
             // The supervisor is not served yet (supervisor plan).
             return [.error("supervisor not available")]
+        case .gitStatus(let target):
+            return await gitStatus(target)
+        case .previewGitAction(let target, let action):
+            return await previewGitAction(target, action)
+        case .confirmGitAction(let token):
+            return await confirmGitAction(token)
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]
@@ -407,7 +419,7 @@ public actor HostEngine {
     }
 
     private func startSession(
-        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode
+        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode, isolation: SessionIsolation
     ) async -> [ServerMessage] {
         let prompt: String?
         switch Self.checkPrompt(rawPrompt) {
@@ -432,9 +444,10 @@ public actor HostEngine {
             try store.upsert(session)
             do {
                 try emit(.sessionUpdated(session))
+                let cwd = try await checkout(for: session, isolation: isolation, title: prompt ?? project.name)
                 try await tmux.start(
                     name: name,
-                    cwd: URL(fileURLWithPath: project.path),
+                    cwd: cwd,
                     env: env,
                     command: ClaudeCommand.arguments(
                         claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
@@ -443,6 +456,7 @@ public actor HostEngine {
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
+                await git.discardWorktree(of: id)
                 try? store.removeSession(id: id)
                 try? emit(.sessionRemoved(id: id))
                 throw error
@@ -451,7 +465,8 @@ public actor HostEngine {
         } catch {
             paths.removeSettings(sessionId: id)
             log("host: starting a session failed: \(error)")
-            return [.error("could not start session")]
+            let worktree = (error as? WorktreeFailure).map { ": " + $0.message } ?? ""
+            return [.error("could not start session" + worktree)]
         }
     }
 
@@ -463,6 +478,7 @@ public actor HostEngine {
                 self.log("host: tmux kill failed (session may already be gone): \(error)")
             }
             try self.remove(session)
+            await self.git.sessionEnded(session.id)
         }
     }
 
@@ -503,7 +519,7 @@ public actor HostEngine {
         }
     }
 
-    private func scanProjects() -> [ProjectInfo]? {
+    func scanProjects() -> [ProjectInfo]? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         do {
             return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()

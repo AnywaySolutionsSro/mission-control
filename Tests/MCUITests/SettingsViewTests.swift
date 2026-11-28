@@ -96,7 +96,7 @@ struct SettingsViewTests {
         let shell = try shell(rig, role: .both)
         let host = try #require(shell.hostSettings)
         // Not loaded yet, then a missing file.
-        render(ProjectSettingsPage(host: host))
+        render(ProjectSettingsPage(host: host, git: shell.model.git))
         try FileManager.default.removeItem(at: rig.root.paths.config)
         render(NotificationSettingsPage(settings: shell.settings, host: host))
         #expect(host.loadProblem != nil)
@@ -110,7 +110,7 @@ struct SettingsViewTests {
         let host = try #require(shell.hostSettings)
         host.load()
         host.draft?.projectRoots = []
-        render(ProjectSettingsPage(host: host))
+        render(ProjectSettingsPage(host: host, git: shell.model.git))
         #expect(!shell.settings.isFontFamilyInstalled)
         render(TerminalSettingsPage(settings: shell.settings))
         await shell.shutdown()

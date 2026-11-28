@@ -69,7 +69,7 @@ public struct SettingsView: View {
         case .general: GeneralSettingsPage(shell: shell, settings: shell.settings)
         case .terminal: TerminalSettingsPage(settings: shell.settings)
         case .notifications: NotificationSettingsPage(settings: shell.settings, host: shell.hostSettings)
-        case .projects: ProjectSettingsPage(host: shell.hostSettings)
+        case .projects: ProjectSettingsPage(host: shell.hostSettings, git: shell.model.git)
         case .updates: UpdateSettingsPage(settings: shell.settings)
         }
     }

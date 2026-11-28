@@ -27,6 +27,7 @@ extension HostEngine {
         for session in try store.sessions()
         where !live.contains(session.name) && now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace {
             try end(session)
+            await git.sessionEnded(session.id)
             removed.append(session.id)
         }
         return removed
@@ -52,6 +53,7 @@ extension HostEngine {
     /// Failures are logged and retried on the next tick.
     public func maintain(every interval: Duration = HostEngine.reconcileInterval) async {
         var lastPrune = clock()
+        var lastSweep = clock()
         while (try? await Task.sleep(for: interval)) != nil {
             do {
                 try await reconcileSessions()
@@ -59,6 +61,10 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             await checkStalledSessions()
+            if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
+                await sweepWorktrees()
+                lastSweep = clock()
+            }
             if clock().timeIntervalSince(lastPrune) >= Self.pruneInterval {
                 pruneDecisions()
                 lastPrune = clock()

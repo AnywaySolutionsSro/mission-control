@@ -141,7 +141,8 @@ struct EngineHarness {
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = EngineHarness.quietDialogs
+        dialogTiming: DialogTiming = EngineHarness.quietDialogs,
+        git: ((URL) -> GitService)? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -178,7 +179,8 @@ struct EngineHarness {
             eventsKept: eventsKept,
             log: log,
             sessionPath: sessionPath,
-            dialogTiming: dialogTiming
+            dialogTiming: dialogTiming,
+            git: git?(paths.root)
         )
     }
 

@@ -124,6 +124,8 @@ public final class AppModel {
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
+    /// The Git panels and the New session worktree choice.
+    public let git = GitPanelModel()
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -143,6 +145,7 @@ public final class AppModel {
     public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
         self.clock = clock
+        git.send = { [unowned self] message in self.onSend(message) }
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -150,6 +153,7 @@ public final class AppModel {
         newSessionPermissionMode = defaults.permissionMode
         lastProjectPath = defaults.lastProjectPath
         sessionDefaults = defaults
+        git.useDefaults(defaults)
     }
 
     // MARK: Inputs
@@ -169,6 +173,11 @@ public final class AppModel {
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return
+        case .gitActionResult(let result):
+            git.apply(message)
+            showToast(result.succeeded ? .info : .error, CardText.plain(result.message, maxLength: Limits.toast))
+        case .gitInfo, .gitActionPreview:
+            git.apply(message)
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return

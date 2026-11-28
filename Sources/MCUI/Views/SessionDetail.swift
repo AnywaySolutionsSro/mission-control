@@ -14,6 +14,7 @@ struct SessionDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             header
+                .modifier(GitRefresh(model: model.git, target: .session(id: session.id)))
             TerminalPane(sessionName: session.rawName, host: host)
                 .padding(Metrics.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -35,6 +36,9 @@ struct SessionDetail: View {
                     StatusChip(status: session.status).fixedSize()
                     AgentBadge(agent: session.agent).fixedSize()
                     PermissionBadge(mode: session.permissionMode)
+                    if let git = model.git.info[.session(id: session.id)] {
+                        GitChip(model: model.git, info: git, projectPath: session.projectPath).fixedSize()
+                    }
                 }
                 Text(verbatim: session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task)
                     .font(Typography.secondary)
