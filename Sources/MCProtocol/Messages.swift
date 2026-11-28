@@ -94,6 +94,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID, startsSession: Bool? = nil)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// The supervisor panel (every area): subscribes this client to the thread that belongs
+    /// to no project; the host answers with `supervisorThread` and the budget.
+    case openSupervisor
+    case closeSupervisor
+    /// A message to that thread with what the user is looking at, if they kept it attached.
+    case sendSupervisorMessage(text: String, context: SupervisorContext?)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -112,6 +118,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// The global thread, oldest first, replacing what the client holds (on `openSupervisor`).
+    /// Its new messages come as `threadMessage` with `ThreadMessage.globalThread` as project.
+    case supervisorThread([ThreadMessage])
 }
 
 // MARK: - HostEvent coding

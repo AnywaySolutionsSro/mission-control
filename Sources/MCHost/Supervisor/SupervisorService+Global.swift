@@ -1,0 +1,161 @@
+import Foundation
+import MCProtocol
+
+/// The global thread: the supervisor panel every area shows, tied to no project. Each user
+/// message may carry what the user is looking at (`SupervisorContext`), re-checked here.
+/// Same budget, model (Sonnet, as `.chat`), per-run cap and refusals as a project thread;
+/// one global run at a time. Subscribers are kept under `ThreadMessage.globalThread`.
+extension SupervisorService {
+    static let globalKey = ThreadMessage.globalThread
+    /// Resolved decisions looked up (besides the pending ones) to re-check a context's decision.
+    static let contextDecisionLookup = 200
+
+    func handleGlobal(_ message: ClientMessage, client: ClientOutbox?) async -> [ServerMessage] {
+        switch message {
+        case .openSupervisor:
+            guard let client else { return [.error("no client channel")] }
+            subscribers[Self.globalKey, default: [:]][client.id] = client
+            do {
+                return [.supervisorThread(try globalState()), .supervisorBudget(await budget())]
+            } catch {
+                return [.error("store failure")]
+            }
+        case .sendSupervisorMessage(let text, let context):
+            return await sendGlobal(text, context: context, client: client)
+        default:
+            subscribers[Self.globalKey]?[client?.id ?? UUID()] = nil
+            return []
+        }
+    }
+
+    /// The global thread, bounded like a project's so it fits one protocol line.
+    func globalState() throws -> [ThreadMessage] {
+        var budget = Self.maxStateThreadBytes
+        let thread = try ledger.globalThread().reversed().prefix { message in
+            budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0)
+            return budget >= 0
+        }
+        return thread.reversed()
+    }
+
+    private func sendGlobal(_ text: String, context raw: SupervisorContext?, client: ClientOutbox?) async -> [ServerMessage] {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [.error("empty message")] }
+        guard text.utf8.count <= Self.maxThreadMessageBytes else { return [.error("message too long")] }
+        guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
+        let checked: SupervisorContextCheck.Checked
+        let running: [SessionInfo]
+        do {
+            let decisions = try sessions.pendingDecisions() + sessions.recentResolved(limit: Self.contextDecisionLookup)
+            running = try sessions.sessions()
+            checked = SupervisorContextCheck.validate(
+                raw, projects: await projects() ?? [], sessions: running, decisions: decisions)
+        } catch {
+            return [.error("store failure")]
+        }
+        guard !busy.contains(Self.globalKey) else { return [.error("the supervisor is still answering")] }
+        // From here to the launch nothing suspends but the refusal check itself.
+        if let refusal = await refusal(path: Self.globalKey, origin: .onDemand) { return [.error(refusal)] }
+        let message = ThreadMessage(
+            id: UUID(), projectPath: Self.globalKey, role: .user, body: text, at: clock(), ideaId: nil,
+            contextLabel: checked.context?.label)
+        let earlier: [ThreadMessage]
+        do {
+            try ledger.insertGlobal(message, context: checked.context, runId: nil)
+            earlier = try ledger.globalThread().filter { $0.id != message.id }
+        } catch {
+            return [.error("store failure")]
+        }
+        broadcast(.threadMessage(message), to: Self.globalKey)
+        let turn = GlobalTurn(
+            message: message, context: checked.context, project: checked.project, earlier: earlier,
+            projectSessions: running.filter { $0.projectPath == checked.project?.path })
+        return launchGlobal(turn, client: client)
+    }
+
+    /// The user's message, what it was sent with, the thread before it, and the project the
+    /// run may read.
+    struct GlobalTurn: Sendable {
+        let message: ThreadMessage
+        let context: SupervisorContext?
+        let project: ProjectInfo?
+        let earlier: [ThreadMessage]
+        /// The attached project's sessions, as the host knew them when the message came.
+        let projectSessions: [SessionInfo]
+    }
+
+    private func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
+        let run = SupervisorStore.Run(
+            id: UUID(), projectPath: Self.globalKey, kind: .chat, origin: .onDemand, startedAt: clock())
+        do {
+            try ledger.begin(run)
+        } catch {
+            return [.error("store failure")]
+        }
+        busy.insert(Self.globalKey)
+        runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
+        return []
+    }
+
+    private func executeGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn, client: ClientOutbox?) async {
+        let failure = await performGlobal(run, turn: turn)
+        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        do {
+            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
+        } catch {
+            log("supervisor: cannot finish run \(run.id): \(error)")
+        }
+        busy.remove(Self.globalKey)
+        await broadcastBudget()
+        runs[run.id] = nil
+    }
+
+    /// Nil on success, else why the run produced nothing.
+    private func performGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn) async -> String? {
+        let fence = UntrustedFence()
+        let files = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let prompt = SupervisorPrompts.global(
+            turn.message, context: turn.context, thread: turn.earlier, projects: await projects() ?? [],
+            project: await projectPart(turn, readable: files != nil), fence: fence)
+        let task = SupervisorTask(
+            kind: .chat, system: SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil), user: prompt,
+            files: files, fence: fence)
+        let gate = SupervisorSpendGate(
+            reserve: { amount in await self.reserve(amount, for: run) },
+            settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
+        switch await agent.run(task, gate: gate) {
+        case .failure(let error):
+            return await note(error)
+        case .success(let answer):
+            backoff = 0
+            let reply = ThreadMessage(
+                id: UUID(), projectPath: Self.globalKey, role: .supervisor,
+                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil)
+            do {
+                try ledger.insertGlobal(reply, context: nil, runId: run.id)
+            } catch {
+                return "store failure"
+            }
+            broadcast(.threadMessage(reply), to: Self.globalKey)
+            return nil
+        }
+    }
+
+    /// The attached project's git, sessions and summary, when it can be read. (A summary that
+    /// cannot be read is left out.)
+    private func projectPart(_ turn: GlobalTurn, readable: Bool) async
+        -> (info: ProjectInfo, context: ProjectContext, summary: ProjectSummary?)?
+    {
+        guard let project = turn.project, readable else { return nil }
+        let context = await gatherer.gather(
+            repo: URL(fileURLWithPath: project.path), sessions: turn.projectSessions, timeline: await timeline(project.path))
+        return (project, context, (try? ledger.latestSummary(projectPath: project.path)) ?? nil)
+    }
+}
+
+extension SupervisorAnswer {
+    /// A chat run's text (a chat run never answers with ideas: those read as empty).
+    var text: String {
+        if case .text(let value, _) = self { return value }
+        return ""
+    }
+}

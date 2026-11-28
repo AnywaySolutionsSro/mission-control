@@ -8,7 +8,7 @@ public struct SessionDefaults: @unchecked Sendable {
     static let lastProjectKey = "MissionControl.sessionLastProject"
 
     // UserDefaults is documented thread-safe.
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults

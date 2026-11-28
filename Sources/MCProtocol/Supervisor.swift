@@ -75,9 +75,13 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
     /// start). Only a proposal: nothing happens until the user acts on it. `nil` from a
     /// host that predates it, and for an action this version does not know.
     public let action: ThreadAction?
+    /// What the user was looking at when they wrote it (the global thread only; one line,
+    /// `SupervisorContext.label`). Absent from older peers.
+    public let contextLabel: String?
 
     public init(
-        id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?, action: ThreadAction? = nil
+        id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?, action: ThreadAction? = nil,
+        contextLabel: String? = nil
     ) {
         self.id = id
         self.projectPath = projectPath
@@ -86,10 +90,11 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
         self.at = at
         self.ideaId = ideaId
         self.action = action
+        self.contextLabel = contextLabel
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectPath, role, body, at, ideaId, action
+        case id, projectPath, role, body, at, ideaId, action, contextLabel
     }
 
     /// Tolerant of the action: a malformed or unknown one reads as none, so the message
@@ -104,6 +109,7 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
         ideaId = try container.decodeIfPresent(UUID.self, forKey: .ideaId)
         let decoded = (try? container.decodeIfPresent(ThreadAction.self, forKey: .action)) ?? nil
         action = decoded == .unknown ? nil : decoded
+        contextLabel = try container.decodeIfPresent(String.self, forKey: .contextLabel)
     }
 }
 

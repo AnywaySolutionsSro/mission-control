@@ -104,6 +104,8 @@ enum Migrations {
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
         SupervisorStore.actionMigration,
+        // The supervisor panel's global thread: the context each message was sent with.
+        SupervisorStore.globalThreadMigration,
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

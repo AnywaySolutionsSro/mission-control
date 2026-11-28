@@ -1,0 +1,150 @@
+import Foundation
+import MCProtocol
+
+/// Builds what the supervisor panel attaches about what is on screen. Every piece is
+/// sanitized and bounded here, and the whole again by `SupervisorContext` (≤ 16 KiB). The
+/// command of a decision flagged as touching secrets (`SupervisorContext.isSecretRelated`)
+/// is never included: such a decision is told by its tool, headline and rule only.
+enum SupervisorContextBuilder {
+    enum Limits {
+        static let turns = 20
+        static let turnBytes = 600
+        static let toolsPerTurn = 8
+        static let detailBytes = 4_096
+        static let summaryBytes = 6_144
+        static let planSteps = 20
+        static let ideas = 20
+        static let decided = 20
+        static let sessions = 20
+        static let headlines = 10
+        static let line = 200
+    }
+
+    static let withheld = "The command is withheld: it touches secrets."
+
+    // MARK: Decisions
+
+    static func decision(_ record: DecisionRecord, session: SessionInfo?) -> SupervisorContext {
+        var lines = [
+            "Approval request (\(record.status.rawValue))",
+            "Tool: " + line(record.toolName),
+            "Headline: " + line(record.headline),
+            "Rule: " + line(record.ruleReason ?? "none"),
+        ]
+        if let session {
+            lines.append("Session: " + line(session.task ?? session.name) + " in " + line(CardText.projectName(session.projectPath)))
+        }
+        if SupervisorContext.isSecretRelated(record) {
+            lines.append(withheld)
+        } else {
+            lines.append("Command:")
+            lines.append(TextSanitizer.multiline(record.detail, maxBytes: Limits.detailBytes))
+            if record.detailTruncated {
+                lines.append("(The host cut this command: it is longer than shown.)")
+            }
+        }
+        return SupervisorContext(
+            area: .inbox, projectPath: session?.projectPath, sessionId: record.sessionId, decisionId: record.id,
+            item: record.headline, excerpt: lines.joined(separator: "\n"))
+    }
+
+    /// The inbox with no card selected: how many wait, and their headlines.
+    static func inbox(pending: [DecisionRecord]) -> SupervisorContext {
+        let headlines = pending.prefix(Limits.headlines).map { "- " + line($0.headline) }
+        let lines = ["\(pending.count) approval request(s) waiting."] + headlines
+        return SupervisorContext(area: .inbox, item: "\(pending.count) waiting", excerpt: lines.joined(separator: "\n"))
+    }
+
+    /// The latest resolved decisions: verdict, who decided, headline (never a command).
+    static func decided(_ records: [DecisionRecord]) -> SupervisorContext {
+        let shown = records.prefix(Limits.decided)
+        let lines = shown.map { record in
+            "- \(record.status.rawValue) by \(decider(record.decidedBy)): " + line(record.headline)
+        }
+        let excerpt = (["The latest \(shown.count) decisions, newest first:"] + lines).joined(separator: "\n")
+        return SupervisorContext(area: .decided, item: "last \(shown.count)", excerpt: excerpt)
+    }
+
+    static func decider(_ by: DecidedBy?) -> String {
+        switch by {
+        case .rule(let name): "rule " + line(name)
+        case .user: "you"
+        case nil: "nobody (expired)"
+        }
+    }
+
+    // MARK: Sessions
+
+    static func session(_ info: SessionInfo, rows: [TimelineRow], plan: [PlanStep]) -> SupervisorContext {
+        var lines = [
+            "Session: " + line(info.name),
+            "Project: " + line(CardText.projectName(info.projectPath)),
+            "Status: " + info.status.rawValue,
+            "Agent: " + info.agent.rawValue,
+            "Model: " + line(info.model ?? "unknown"),
+            "Task: " + line(info.task ?? "none"),
+        ]
+        if !plan.isEmpty {
+            lines.append("Plan:")
+            lines += plan.prefix(Limits.planSteps).map { "- [\($0.state.rawValue)] " + line($0.title) }
+        }
+        lines.append("Recent conversation, oldest first:")
+        lines += rows.suffix(Limits.turns).map(turn)
+        return SupervisorContext(
+            area: .sessions, projectPath: info.projectPath, sessionId: info.id, item: info.name,
+            excerpt: lines.joined(separator: "\n"))
+    }
+
+    static func turn(_ row: TimelineRow) -> String {
+        switch row {
+        case .user(_, _, let text): "user: " + TextSanitizer.multiline(text, maxBytes: Limits.turnBytes)
+        case .assistant(_, _, let text): "assistant: " + TextSanitizer.multiline(text, maxBytes: Limits.turnBytes)
+        case .tools(_, let calls):
+            "tools: " + calls.prefix(Limits.toolsPerTurn).map { call in
+                line(call.name) + " " + line(call.summary) + " (" + call.status.rawValue + ")"
+            }.joined(separator: "; ")
+        }
+    }
+
+    /// The Sessions area with none open: each session's name, status and project.
+    static func sessions(_ list: [SessionInfo]) -> SupervisorContext {
+        let lines = list.prefix(Limits.sessions).map { session in
+            "- " + line(session.name) + " · " + session.status.rawValue + " · " + line(CardText.projectName(session.projectPath))
+        }
+        let excerpt = (["\(list.count) session(s):"] + lines).joined(separator: "\n")
+        return SupervisorContext(area: .sessions, item: "\(list.count) sessions", excerpt: excerpt)
+    }
+
+    // MARK: Project and dashboard
+
+    static func project(path: String, name: String, summary: String?, ideas: [String]) -> SupervisorContext {
+        var lines = ["Project: " + line(name)]
+        if let summary {
+            lines += ["Summary:", TextSanitizer.multiline(summary, maxBytes: Limits.summaryBytes)]
+        }
+        if !ideas.isEmpty {
+            lines.append("Ideas on the page:")
+            lines += ideas.prefix(Limits.ideas).map { "- " + line($0) }
+        }
+        return SupervisorContext(area: .project, projectPath: path, item: name, excerpt: lines.joined(separator: "\n"))
+    }
+
+    /// The dashboard's numbers: subscription usage and the Studio's health, as label/value.
+    static func dashboard(usage: SubscriptionUsage?, health: [(label: String, value: String)]) -> SupervisorContext {
+        var lines = [
+            "Claude 5-hour limit used: " + percent(usage?.fiveHourPercent),
+            "Claude 7-day limit used: " + percent(usage?.sevenDayPercent),
+        ]
+        lines += health.prefix(Limits.sessions).map { line($0.label) + ": " + line($0.value) }
+        return SupervisorContext(area: .dashboard, item: "usage and health", excerpt: lines.joined(separator: "\n"))
+    }
+
+    static func percent(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "unknown" }
+        return "\(Int(min(max(value, 0), 100).rounded())) %"
+    }
+
+    static func line(_ text: String) -> String {
+        TextSanitizer.plain(text, maxLength: Limits.line)
+    }
+}
