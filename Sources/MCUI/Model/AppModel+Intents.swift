@@ -12,7 +12,7 @@ extension AppModel {
         switch selection.area {
         case .inbox: return attention.showsApprovals ? selectedCard : nil
         case .sessions: return sessionDecisionCard
-        case .decided: return nil
+        case .decided, .dashboard: return nil
         }
     }
 
@@ -152,7 +152,7 @@ extension AppModel {
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
         case .sessions:
             selection.sessionId = Self.step(sessionRows.map(\.id), from: selection.sessionId, by: offset)
-        case .decided:
+        case .decided, .dashboard:
             break
         }
     }

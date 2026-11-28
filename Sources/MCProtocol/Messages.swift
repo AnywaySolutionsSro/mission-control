@@ -137,6 +137,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case fileDiff(sessionId: String, path: String, base: ReviewBase)
     /// A text file under the session's directory, from line `startLine` (1-based) (`fileChunk`).
     case readFile(sessionId: String, path: String, startLine: Int)
+    /// Dashboard: the host sends `health` now and every 10 s until `unwatchHealth` or the
+    /// connection closes.
+    case watchHealth
+    case unwatchHealth
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -175,6 +179,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case changes(ChangeList)
     case fileDiff(FileDiff)
     case fileChunk(FileChunk)
+    /// A sample of the Studio's health, for a client that watches it.
+    case health(StudioHealth)
 }
 
 // MARK: - HostEvent coding

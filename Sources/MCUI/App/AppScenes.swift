@@ -98,6 +98,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("2")
             Button("Decided for You", action: actions.showDecided)
                 .keyboardShortcut("3")
+            Button("Dashboard", action: actions.showDashboard)
+                .keyboardShortcut("4")
         }
         CommandGroup(after: .sidebar) {
             Toggle("Keep Sidebar Open", isOn: actions.keepSidebarOpen)
@@ -127,6 +129,7 @@ struct CommandActions {
     func showInbox() { perform(.showArea(.inbox)) }
     func showSessions() { perform(.showArea(.sessions)) }
     func showDecided() { perform(.showArea(.decided)) }
+    func showDashboard() { perform(.showArea(.dashboard)) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

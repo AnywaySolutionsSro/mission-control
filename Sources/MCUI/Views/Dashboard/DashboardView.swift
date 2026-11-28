@@ -1,0 +1,199 @@
+import MCProtocol
+import SwiftUI
+
+/// The Dashboard (⌘4): usage limits, the Studio's health and what each session uses,
+/// on flat cards. The host samples health only while this shows.
+struct DashboardView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let dashboard = model.dashboard
+        VStack(alignment: .leading, spacing: Metrics.xl) {
+            AreaHeader(model: model, title: "Dashboard") {
+                Text(verbatim: dashboard.healthFacts)
+                    .foregroundStyle(dashboard.healthIsStale ? Palette.warning : Palette.textSecondary)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.lg) {
+                    HStack(alignment: .top, spacing: Metrics.lg) {
+                        DashboardCard(title: "Usage", note: nil) {
+                            MeterList(meters: dashboard.usage)
+                        }
+                        DashboardCard(title: "Studio health", note: dashboard.healthIsStale ? "stale" : nil) {
+                            MeterList(meters: dashboard.health)
+                        }
+                    }
+                    DashboardCard(title: "Sessions", note: DashboardModel.costNote) {
+                        SessionLoadList(rows: dashboard.sessions)
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(Metrics.contentInset)
+    }
+}
+
+/// A flat card: a section label, an optional note on the right, and its content.
+struct DashboardCard<Content: View>: View {
+    let title: String
+    let note: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack {
+                SectionLabel(title: title)
+                Spacer(minLength: Metrics.sm)
+                if let note {
+                    Text(verbatim: note)
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textTertiary)
+                }
+            }
+            content
+        }
+        .padding(Metrics.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Palette.surface, in: shape)
+        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+    }
+}
+
+struct MeterList: View {
+    let meters: [MeterModel]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.md + 2) {
+            ForEach(meters) { meter in
+                MeterRow(meter: meter)
+            }
+        }
+    }
+}
+
+/// Title and value, a thin bar coloured by level, and a caption. Stale readings are dimmed.
+struct MeterRow: View {
+    let meter: MeterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs + 1) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: meter.title)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                Spacer(minLength: Metrics.sm)
+                Text(verbatim: meter.value)
+                    .font(Typography.numeric)
+                    .foregroundStyle(meter.level.textColor)
+            }
+            if let fraction = meter.fraction {
+                MeterBar(fraction: fraction, level: meter.level)
+            }
+            Text(verbatim: meter.caption)
+                .font(Typography.small)
+                .foregroundStyle(meter.isStale ? Palette.warning : Palette.textTertiary)
+        }
+        .lineLimit(1)
+        .opacity(meter.isStale ? 0.6 : 1)
+    }
+}
+
+/// A flat capsule track with the used share filled.
+struct MeterBar: View {
+    let fraction: Double
+    let level: UsageLevel
+    var height: CGFloat = 5
+
+    var body: some View {
+        Capsule()
+            .fill(Palette.neutralSoft)
+            .frame(height: height)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(level.barColor)
+                        .frame(width: max(height, proxy.size.width * fraction))
+                }
+            }
+            .accessibilityElement()
+            .accessibilityValue(Text(verbatim: "\(Int((fraction * 100).rounded())) percent"))
+    }
+}
+
+/// The sessions, trouble first: CPU, memory, running time, context and cost.
+struct SessionLoadList: View {
+    let rows: [SessionLoadRow]
+
+    var body: some View {
+        if rows.isEmpty {
+            Text(verbatim: "No sessions running")
+                .font(Typography.secondary)
+                .foregroundStyle(Palette.textTertiary)
+        } else {
+            VStack(spacing: Metrics.xs) {
+                ForEach(rows) { row in
+                    SessionLoadRowView(row: row)
+                }
+            }
+        }
+    }
+}
+
+struct SessionLoadRowView: View {
+    let row: SessionLoadRow
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Circle()
+                .fill(row.level.barColor)
+                .frame(width: Metrics.dotSize, height: Metrics.dotSize)
+            Text(verbatim: row.name)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+            Spacer(minLength: Metrics.md)
+            if let uptime = row.uptime {
+                Text(verbatim: uptime)
+                    .foregroundStyle(row.isLongRunning ? Palette.warning : Palette.textTertiary)
+            }
+            if let context = row.context {
+                Text(verbatim: context).foregroundStyle(row.contextLevel.textColor)
+            }
+            if let cost = row.cost {
+                Text(verbatim: cost).foregroundStyle(Palette.textSecondary)
+            }
+            Text(verbatim: row.cpu)
+                .foregroundStyle(row.cpuLevel.textColor)
+                .frame(minWidth: 52, alignment: .trailing)
+            Text(verbatim: row.memory)
+                .foregroundStyle(row.memoryLevel.textColor)
+                .frame(minWidth: 72, alignment: .trailing)
+        }
+        .font(Typography.numeric)
+        .lineLimit(1)
+        .padding(.vertical, Metrics.xs + 1)
+    }
+}
+
+extension UsageLevel {
+    /// Bars and dots: accent, the vivid amber, red; grey with nothing to show.
+    var barColor: Color {
+        switch self {
+        case .unavailable: Palette.textTertiary
+        case .normal: Palette.accent
+        case .warning: Palette.signal
+        case .critical: Palette.danger
+        }
+    }
+
+    /// Values: the text-safe amber for warnings.
+    var textColor: Color {
+        switch self {
+        case .unavailable: Palette.textTertiary
+        case .normal: Palette.textSecondary
+        case .warning: Palette.warning
+        case .critical: Palette.danger
+        }
+    }
+}

@@ -54,9 +54,13 @@ public final class AppModel {
     public internal(set) var usage: SubscriptionUsage?
     /// Sessions whose agent reported that its sign-in ended (`SessionLifecycleState.needsLogin`).
     public internal(set) var sessionsNeedingLogin: Set<String> = []
-    public var selection = InboxSelection()
+    public var selection = InboxSelection() {
+        didSet { healthAreaChanged(from: oldValue.area) }
+    }
     /// The "Needs you" queue: approvals plus every other kind of attention.
     public let attention = AttentionQueue()
+    /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).
+    public internal(set) var dashboardData = DashboardData()
     public private(set) var toast: Toast?
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
@@ -204,7 +208,11 @@ public final class AppModel {
             showToast(result.succeeded ? .info : .error, CardText.plain(result.message, maxLength: Limits.toast))
         case .gitInfo, .gitActionPreview:
             git.apply(message)
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
+        case .health(let health):
+            dashboardData.health = health
+        case .supervisorBudget(let budget):
+            dashboardData.budget = budget
+        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
         case .sessionLifecycle(let state):
@@ -235,15 +243,19 @@ public final class AppModel {
             retryLostVerdicts(newPending)
             hostSnapshotArrived(sessions: newSessions, pending: newPending)
             pending = newPending.filter { inFlight[$0.id] == nil && !queue.decisionIds.contains($0.id) }
+            newSessions.forEach(noteSessionUsage)
+            rewatchHealth()
         case .sessionUpdated(let session):
             let isNew = !sessions.contains { $0.id == session.id }
             sessions.removeAll { $0.id == session.id }
             sessions.append(session)
+            noteSessionUsage(session)
             if isNew {
                 openIfJustStarted(session)
             }
         case .sessionRemoved(let id):
             sessions.removeAll { $0.id == id }
+            dashboardData.sessionUsage[id] = nil
             pruneQueue()
         case .decisionCreated(let record):
             pending.removeAll { $0.id == record.id }
@@ -253,8 +265,10 @@ public final class AppModel {
         case .decisionResolved(let record):
             resolve(record)
         case .usage(let latest):
-            // Nothing in the inbox or the sessions depends on it; "limit reached" does.
+            // Nothing in the inbox or the sessions depends on it; "limit reached" and the
+            // dashboard do.
             usage = latest
+            applySubscriptionUsage(latest)
             rebuildAttention()
             return
         case .clientConnected(let device):

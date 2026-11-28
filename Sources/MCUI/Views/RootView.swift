@@ -65,6 +65,7 @@ public struct RootView: View {
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)
         case .decided: DecidedFeed(model: model)
+        case .dashboard: DashboardView(model: model)
         }
     }
 

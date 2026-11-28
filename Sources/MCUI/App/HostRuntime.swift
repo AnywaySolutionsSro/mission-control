@@ -117,7 +117,10 @@ public final class HostRuntime {
             let (engine, config) = try makeEngine(hookBinary: installHook(hookBinary))
             try await engine.start(after: marker.previousCause())
             await engine.setPhone(makePhone(config))
-            let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
+            let health = HealthMonitor.forHost(
+                engine: engine, runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), tmuxServer: tmuxServer,
+                home: home)
+            let control = try ControlServer(engine: engine, path: paths.controlSocket.path, health: health)
             let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
             do {
@@ -203,6 +206,8 @@ public final class HostRuntime {
         await servers?.engine.clients() ?? []
     }
 
+    /// The engine and the config it was made from (phone approvals and the health monitor
+    /// read it).
     private func makeEngine(hookBinary: URL) throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
@@ -236,6 +241,7 @@ public final class HostRuntime {
     /// Sends the test push and waits for its button to come back verified.
     public func testPhone() async -> PhoneApprovals.TestOutcome {
         await servers?.engine.testPhone() ?? .unavailable
+
     }
 
     private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {

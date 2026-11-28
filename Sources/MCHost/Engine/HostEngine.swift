@@ -411,6 +411,10 @@ public actor HostEngine {
 
         case .listChanges, .fileDiff, .readFile:
             return await handleReview(message)
+
+        case .watchHealth, .unwatchHealth:
+            // Served per connection by `ControlServer` when the host has a `HealthMonitor`.
+            return [.error(HealthWatch.unavailable)]
         }
     }
 

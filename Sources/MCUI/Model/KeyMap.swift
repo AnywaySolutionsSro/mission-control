@@ -58,6 +58,7 @@ public enum KeyMap {
         "1": .showArea(.inbox),
         "2": .showArea(.sessions),
         "3": .showArea(.decided),
+        "4": .showArea(.dashboard),
     ]
 
     public static func intent(for input: KeyInput) -> KeyIntent? {
