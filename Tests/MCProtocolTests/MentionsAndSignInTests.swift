@@ -83,6 +83,59 @@ struct SignInLinkTests {
         #expect(SignInLinks.find(in: many, sessionId: "s").count == SignInLinks.maxPerText)
     }
 
+    /// Claude Code 2.1.332's MCP sign-in screen in an 80-column pane (live, V3): Claude Code
+    /// breaks the URL into lines itself, so a joined tmux capture still has it in pieces.
+    static let wrappedScreen = """
+          Browser didn't open? Use the URL below to sign in (c to copy)
+
+        https://auth.example.invalid/authorize?response_type=code&client_id=v3-fake-clie
+        nt&code_challenge=MAhO47Rlv8eWetMCEUX5EYAZYjUAbT24Jee1EfvySZs&code_challenge_met
+        hod=S256&redirect_uri=http%3A%2F%2Flocalhost%3A57420%2Fcallback&state=_q5455nl7n
+        Sr2NbWPdxPaNyE0SlUD076zVPHOLWdCz8&resource=http%3A%2F%2F127.0.0.1%3A61723%2Fmcp
+
+          Hold Option while selecting to use your terminal's native copy
+        """
+
+    @Test func findsALinkTheAgentWrappedOverLines() throws {
+        let links = SignInLinks.find(in: Self.wrappedScreen, sessionId: "s-1", width: 80)
+        let link = try #require(links.first)
+        #expect(link.port == 57420)
+        #expect(link.url.hasSuffix("&state=_q5455nl7nSr2NbWPdxPaNyE0SlUD076zVPHOLWdCz8&resource=http%3A%2F%2F127.0.0.1%3A61723%2Fmcp"))
+        #expect(links.count == 1)
+        // Without the pane's width nothing is joined, and the first line alone is no link.
+        #expect(SignInLinks.find(in: Self.wrappedScreen, sessionId: "s-1").isEmpty)
+    }
+
+    @Test func aWrapInsideTheCallbackPortKeepsBothReadings() {
+        // Cut inside the port: the first line alone reads as port 5742, joined as 57420. Both
+        // are offered; the host keeps the one the session listens on.
+        let first = "https://a.example.com/authorize?client_id=abcdefgh&redirect_uri=http://localhost:5742"
+        let screen = first + "\n0/callback&state=s\n"
+        #expect(SignInLinks.find(in: screen, sessionId: "s", width: first.count).map(\.port) == [57420, 5742])
+    }
+
+    @Test func aWrapAfterTheCallbackOffersOnlyTheWholeLink() {
+        // Cut inside `state`: the first line alone is a link to the same port, but a broken one.
+        let first = "https://a.example.com/authorize?client_id=abcdefghij&redirect_uri=http://localhost:5555/cb&state=ab"
+        let links = SignInLinks.find(in: first + "\ncdef\n  next", sessionId: "s", width: first.count)
+        #expect(links.map(\.url) == [first + "cdef"])
+    }
+
+    @Test func onlyAFullLineFollowedByAPieceIsJoined() {
+        let width = Self.mcp.count
+        // Shorter than the pane: not wrapped.
+        #expect(SignInLinks.find(in: Self.mcp + "\nmore", sessionId: "s", width: width + 1).map(\.url) == [Self.mcp])
+        // An indented next line is text of its own; so is a URL of its own.
+        #expect(SignInLinks.find(in: Self.mcp + "\n  more", sessionId: "s", width: width).map(\.url) == [Self.mcp])
+        let other = "https://a.b/x?redirect_uri=http://localhost:5000/cb"
+        #expect(SignInLinks.find(in: Self.mcp + "\n" + other, sessionId: "s", width: width).map(\.port) == [54321, 5000])
+        // A URL in the middle of a line is never joined.
+        #expect(SignInLinks.find(in: Self.mcp + " (copied)\nmore", sessionId: "s", width: width + 9).map(\.url) == [Self.mcp])
+        // A full continuation line wraps on until the text ends.
+        let filler = String(repeating: "x", count: width)
+        #expect(SignInLinks.find(in: Self.mcp + "\n" + filler, sessionId: "s", width: width).first?.url == Self.mcp + filler)
+    }
+
     @Test func aTamperedLinkIsNotValid() throws {
         let link = try #require(SignInLink(sessionId: "s-1", url: Self.mcp))
         var json = String(decoding: try JSONEncoder().encode(link), as: UTF8.self)

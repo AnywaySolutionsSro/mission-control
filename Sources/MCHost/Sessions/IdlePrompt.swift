@@ -14,9 +14,11 @@ enum IdlePrompt {
     /// Shown by both agents while a turn runs.
     static let working = "esc to interrupt"
     /// Footers of Claude Code's main screen at rest: its permission mode (2.1.332 shows
-    /// `⏸ manual mode on`), or the shortcut hint of older builds. A dialog replaces them.
+    /// `⏸ manual mode on`; Shift-Tab also reaches `auto mode on`), or the shortcut hint of
+    /// older builds. A dialog replaces them.
     static let claudeFooters = [
-        "manual mode on", "accept edits on", "bypass permissions on", "plan mode on", "? for shortcuts",
+        "manual mode on", "accept edits on", "bypass permissions on", "plan mode on", "auto mode on", "don't ask on",
+        "? for shortcuts",
     ]
 
     static func isShowing(_ raw: String, agent: AgentKind) -> Bool {
