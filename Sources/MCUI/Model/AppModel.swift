@@ -128,6 +128,8 @@ public final class AppModel {
     @ObservationIgnored public weak var approvalGate: (any ApprovalGate)?
     /// Approvals waiting for the user to authenticate.
     @ObservationIgnored var authorizing: Set<UUID> = []
+    /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
+    public let ports: PortsModel
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -144,9 +146,13 @@ public final class AppModel {
     /// snapshots, so a reconnect never resurrects a card or sends a different verdict.
     @ObservationIgnored var inFlight: [UUID: InFlightVerdict] = [:]
 
-    public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }, ports: PortsModel = PortsModel()
+    ) {
         self.now = now
         self.clock = clock
+        self.ports = ports
+        ports.send = { [weak self] in self?.onSend($0) }
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -159,6 +165,7 @@ public final class AppModel {
     // MARK: Inputs
 
     public func apply(_ message: ServerMessage) {
+        ports.apply(message)
         switch message {
         case .event(_, let event):
             apply(event)
@@ -170,6 +177,9 @@ public final class AppModel {
             }
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+        case .ports:
+            // Kept by `ports`.
+            return
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return

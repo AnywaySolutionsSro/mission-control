@@ -322,6 +322,7 @@ public final class AppShell {
         lockWatch?.cancel()
         lockWatch = nil
         running = nil
+        model.ports.use(nil)
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
     }
@@ -336,6 +337,7 @@ public final class AppShell {
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
         coordinator?.stopHost()
+        model.ports.stopAll()
         Task { await shutdown() }
     }
 
@@ -369,6 +371,7 @@ public final class AppShell {
         )
         let launcher = environment.launcher
         let identity = identityProvider
+        model.ports.use(PortsModel.forwarder(role: role, client: client))
         let coordinator = AppCoordinator(
             role: role,
             model: model,

@@ -321,6 +321,9 @@ public actor HostEngine {
              .sendThreadMessage:
             // The supervisor is not served yet (supervisor plan).
             return [.error("supervisor not available")]
+        case .watchPorts, .unwatchPorts:
+            // Served by the control server's `PortWatcher`, per connection.
+            return [.error("ports not available")]
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]

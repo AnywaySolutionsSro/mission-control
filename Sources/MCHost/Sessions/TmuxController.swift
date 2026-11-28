@@ -143,6 +143,14 @@ public struct TmuxController: Sendable {
         return try Self.decode(result.stdout)
     }
 
+    /// The PID of each pane's process in the session (ports: the roots of its process tree).
+    /// Lines that are not a positive number are skipped.
+    public func panePIDs(name: String) async throws -> [Int32] {
+        try Self.validate(name: name)
+        let result = try await execute(["list-panes", "-s", "-t", Self.sessionTarget(name), "-F", "#{pane_pid}"])
+        return try Self.decode(result.stdout).split(separator: "\n").compactMap { Int32($0) }.filter { $0 > 0 }
+    }
+
     @discardableResult
     private func execute(_ args: [String], stdin: Data? = nil) async throws -> ProcessResult {
         let result = try await runner.run(tmux, ["-L", server] + args, stdin: stdin)
