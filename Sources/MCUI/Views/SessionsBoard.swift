@@ -2,26 +2,19 @@ import MCProtocol
 import SwiftUI
 
 /// Sessions grouped by project. While a session is open its view fills the area and the
-/// list folds into the session rail; the rail's button brings the full list back beside it.
+/// list folds away: the sidebar's rail of session tiles is the quick switcher, and the
+/// header's list button brings the full list back beside the session.
 struct SessionsBoard: View {
     @Bindable var model: AppModel
     let host: HostAddress?
 
-    /// The inset around an open session (as in the mockup), tighter than a list's.
-    static let sessionInset: CGFloat = Metrics.md + 2
+    /// The inset around an open session, tighter than a list's.
+    static let sessionInset: CGFloat = Metrics.lg
 
     var body: some View {
         if let session = model.shownSession, !model.isSessionListShown {
-            HStack(alignment: .top, spacing: Self.sessionInset) {
-                SessionRail(
-                    sessions: model.sessionRows,
-                    selectedID: model.selection.sessionId,
-                    onSelect: model.select(session:),
-                    onShowList: model.showSessionList
-                )
-                SessionView(model: model, session: session, host: host)
-            }
-            .padding(Self.sessionInset)
+            SessionView(model: model, session: session, host: host)
+                .padding(Self.sessionInset)
         } else {
             board
         }

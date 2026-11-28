@@ -16,7 +16,7 @@ struct InlineApprovals: View {
 
     var body: some View {
         let cards = cards
-        VStack(alignment: .leading, spacing: Metrics.sm - 2) {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
             if let front = cards.first {
                 InlineApprovalCard(
                     model: model,
@@ -29,7 +29,7 @@ struct InlineApprovals: View {
                 }
             }
         }
-        .frame(maxWidth: InlineApprovalCard.maxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityRotor("Approvals", entries: cards, entryLabel: \.headline)
         .onAppear(perform: announceOnAppear)
         .onChange(of: cards.map(\.id), announceIfNew)
@@ -65,9 +65,8 @@ struct InlineApprovals: View {
 /// Approve follows the inbox rule exactly (`AppModel.canApprove`): a card whose well hides
 /// anything offers "Open full command" first, and a request the host cut is never approvable
 /// here. Every untrusted string is pre-sanitized in `card` and drawn with `Text(verbatim:)`.
+/// It spans the reading column, as wide as the composer under it.
 struct InlineApprovalCard: View {
-    static let maxWidth: CGFloat = 680
-
     @Bindable var model: AppModel
     let card: DecisionCardModel
     /// "1 of 3" when more approvals wait behind this one.
@@ -75,7 +74,7 @@ struct InlineApprovalCard: View {
     let isReplying: Bool
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous)
     }
 
     var body: some View {
@@ -95,8 +94,8 @@ struct InlineApprovalCard: View {
             }
             actions
         }
-        .padding(.horizontal, Metrics.lg + 2)
-        .padding(.vertical, Metrics.lg)
+        .padding(Metrics.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .flatLayer(shape, fill: Layers.waitingFill, stroke: Palette.signal.opacity(0.35))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: card)))

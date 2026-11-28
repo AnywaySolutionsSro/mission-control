@@ -7,6 +7,9 @@ struct ConversationList: View {
     /// The reading column, as in the mockup.
     static let maxContentWidth: CGFloat = 880
     static let rowSpacing: CGFloat = Metrics.lg
+    /// Room beside the rows for the turn cursor's hairline. The session view pulls the
+    /// list out by as much, so the rows' edges stay on the reading column.
+    static let gutter: CGFloat = Metrics.sm
 
     let rows: [TimelineRow]
     let hasEarlier: Bool
@@ -19,6 +22,7 @@ struct ConversationList: View {
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var phase: ScrollPhase = .idle
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.vertical) {
@@ -29,9 +33,11 @@ struct ConversationList: View {
                 ForEach(rows, content: markedRow)
             }
             .scrollTargetLayout()
-            .padding(.horizontal, Metrics.sm)
-            .padding(.vertical, Metrics.md)
-            .frame(maxWidth: Self.maxContentWidth)
+            .animation(Interaction.rowAnimation(reduceMotion: reduceMotion), value: rows.last?.id)
+            // Room above for a hovered bubble's copy button, and beside for the cursor.
+            .padding(.vertical, Metrics.sm)
+            .padding(.horizontal, Self.gutter)
+            .frame(maxWidth: Self.maxContentWidth + 2 * Self.gutter)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
@@ -55,12 +61,13 @@ struct ConversationList: View {
     /// The row, with the turn cursor's accent hairline on its leading edge.
     func markedRow(_ row: TimelineRow) -> some View {
         self.row(row)
+            .transition(Interaction.rowTransition(reduceMotion: reduceMotion))
             .overlay(alignment: .leading) {
                 if row.id == cursorId {
                     Capsule()
                         .fill(Palette.accent)
                         .frame(width: 2)
-                        .padding(.leading, -Metrics.sm)
+                        .offset(x: -Self.gutter + 1)
                         .accessibilityHidden(true)
                 }
             }

@@ -144,6 +144,8 @@ struct AppViewTests {
         actions.toggleTerminal()
         actions.focusComposer()
         actions.interrupt()
+        actions.endSession()
+        #expect(running.model.endingSessionId == nil)
         #expect(running.model.sessionPane == .conversation && !running.model.isComposerFocused)
         actions.newSession()
         #expect(running.model.isComposingSession)

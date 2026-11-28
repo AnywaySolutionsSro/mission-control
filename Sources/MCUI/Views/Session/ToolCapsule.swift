@@ -69,6 +69,8 @@ struct ToolStrip: View {
 /// for an edit. Clicking it opens the call's detail in a popover.
 struct ToolCapsule: View {
     static let maxTitleWidth: CGFloat = 340
+    /// One height for every capsule, so wrapped lines keep an even rhythm.
+    static let height: CGFloat = 28
 
     let call: ToolCallRow
     @State private var isShowingDetail = false
@@ -93,11 +95,9 @@ struct ToolCapsule: View {
             }
             .font(Typography.secondary)
             .padding(.horizontal, Metrics.md)
-            .padding(.vertical, Metrics.sm - 1)
-            .flatLayer(Capsule(), fill: tone.fill, stroke: tone.stroke)
-            .contentShape(Capsule())
+            .frame(height: Self.height)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolCapsuleStyle(tone: tone))
         .help(ToolText.help(call))
         .popover(isPresented: $isShowingDetail, arrowEdge: .bottom, content: detail)
     }

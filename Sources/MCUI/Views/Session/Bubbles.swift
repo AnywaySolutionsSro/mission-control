@@ -8,6 +8,9 @@ enum BubbleText {
     static let assistantWidthFraction: CGFloat = 0.78
     /// Extra leading between lines, for the mockup's airy reading rhythm.
     static let lineSpacing: CGFloat = 4
+    /// Both speakers' bubbles share one inset, on the 8-point grid.
+    static let horizontalPadding: CGFloat = Metrics.lg
+    static let verticalPadding: CGFloat = Metrics.md
 
     static func userLabel(_ text: String) -> String {
         "You: \(text)"
@@ -62,10 +65,11 @@ struct UserBubble: View {
                 .foregroundStyle(Palette.textPrimary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Metrics.lg + 2)
-                .padding(.vertical, Metrics.md + 2)
+                .padding(.horizontal, BubbleText.horizontalPadding)
+                .padding(.vertical, BubbleText.verticalPadding)
                 .flatLayer(BubbleShape.user(), fill: Palette.accentSoft, stroke: Palette.accent.opacity(0.25))
                 .help(BubbleText.timestamp(at))
+                .modifier(CopyOnHover(text: text, alignment: .topLeading))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: BubbleText.userLabel(text)))
@@ -81,10 +85,11 @@ struct AssistantBubble: View {
     var body: some View {
         BubbleColumn(fraction: BubbleText.assistantWidthFraction, alignment: .leading) {
             AssistantText(text: text)
-                .padding(.horizontal, Metrics.xl)
-                .padding(.vertical, Metrics.lg)
+                .padding(.horizontal, BubbleText.horizontalPadding)
+                .padding(.vertical, BubbleText.verticalPadding)
                 .flatLayer(BubbleShape.assistant())
                 .help(BubbleText.timestamp(at))
+                .modifier(CopyOnHover(text: text, alignment: .topTrailing))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: BubbleText.assistantLabel(text, agentName: agentName)))
