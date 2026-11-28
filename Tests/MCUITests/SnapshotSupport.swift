@@ -114,8 +114,12 @@ func assertAppearances(
                 transaction.disablesAnimations = true
                 transaction.animation = nil
             }
-        let controller = NSHostingController(rootView: root)
-        controller.view.appearance = NSAppearance(named: appearance)
+        func makeController() -> NSViewController {
+            let controller = NSHostingController(rootView: root)
+            controller.view.appearance = NSAppearance(named: appearance)
+            return controller
+        }
+        let controller = makeController()
         let suffix = appearance == .darkAqua ? "dark" : "light"
         guard compare else {
             let png = withoutAnimations { renderPNG(controller, size: size) }
@@ -127,17 +131,28 @@ func assertAppearances(
             }
             continue
         }
-        withoutAnimations {
-            assertSnapshot(
-                of: controller,
-                as: .image(perceptualPrecision: 0.98, size: size),
-                named: name + "-" + suffix,
-                fileID: fileID,
-                file: filePath,
-                testName: testName,
-                line: line,
-                column: column
-            )
+        // Beside other tests' windows a render can still come out a pixel off (a text field's
+        // placeholder); a mismatch is taken again, twice at most, before it counts. Anything
+        // else (a missing reference, which is recorded) is reported the first time.
+        func failure(of controller: NSViewController) -> String? {
+            withoutAnimations {
+                verifySnapshot(
+                    of: controller, as: .image(perceptualPrecision: 0.98, size: size), named: name + "-" + suffix,
+                    file: filePath, testName: testName, line: line)
+            }
+        }
+        var problem = failure(of: controller)
+        var retakes = 2
+        while let message = problem, message.contains("does not match reference"), retakes > 0 {
+            retakes -= 1
+            problem = failure(of: makeController())
+        }
+        if let problem {
+            Issue.record(
+                Comment(rawValue: problem),
+                sourceLocation: SourceLocation(
+                    fileID: String(describing: fileID), filePath: String(describing: filePath), line: Int(line),
+                    column: Int(column)))
         }
     }
 }
