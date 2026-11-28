@@ -112,6 +112,9 @@ extension AppModel {
                 inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
             }
             onSend(item.message)
+            if case .sendText(let sessionId, let text) = item.kind {
+                noteQueued(text, for: sessionId)
+            }
         }
     }
 

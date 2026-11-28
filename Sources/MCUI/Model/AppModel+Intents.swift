@@ -196,6 +196,7 @@ extension AppModel {
             return
         }
         onSend(.sendText(sessionId: sessionId, text: text))
+        noteQueued(text, for: sessionId)
     }
 
     /// Sends Escape to the session and confirms it with a toast: the agent may take a

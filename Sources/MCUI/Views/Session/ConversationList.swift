@@ -18,6 +18,9 @@ struct ConversationList: View {
     /// The turn cursor's row (`j`/`k`): marked with an accent hairline and scrolled to the
     /// centre; nil follows the tail again.
     var cursorId: String?
+    /// Messages sent but not yet in the conversation, drawn below its rows.
+    var queued: [QueuedBubbleModel] = []
+    var onOpenTerminal: () -> Void = {}
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -31,6 +34,9 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
+                ForEach(queued) { message in
+                    QueuedBubble(message: message, agentName: agentName, onOpenTerminal: onOpenTerminal)
+                }
             }
             .scrollTargetLayout()
             .animation(Interaction.rowAnimation(reduceMotion: reduceMotion), value: rows.last?.id)
@@ -46,6 +52,7 @@ struct ConversationList: View {
         .onScrollPhaseChange(phaseChanged)
         .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
+        .onChange(of: queued.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
