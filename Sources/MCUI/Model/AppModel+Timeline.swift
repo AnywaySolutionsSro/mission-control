@@ -116,6 +116,7 @@ extension AppModel {
         if drafts.count != composerDrafts.count {
             composerDrafts = drafts
         }
+        attachments.prune(keeping: live)
     }
 
     // MARK: Host answers
@@ -172,6 +173,7 @@ extension AppModel {
     public func sendComposer() {
         guard canWriteToSession, let id = selection.sessionId,
               sessions.contains(where: { $0.id == id }) else { return }
+        guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
         let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         sendText(sessionId: id, text: text)

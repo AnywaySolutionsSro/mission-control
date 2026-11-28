@@ -92,8 +92,11 @@ struct SessionView: View {
             // Hidden until the agent's status line has reported them.
             modelName: session.modelName,
             contextUsed: session.contextUsed,
+            isSending: model.isUploadingAttachments,
             disabledReason: disabledReason,
             menus: menus,
+            attachments: model.composerAttachments,
+            attachmentActions: AttachmentActions(add: model.addComposerAttachments, remove: model.removeComposerAttachment),
             onSend: model.sendComposer
         )
     }
@@ -228,6 +231,7 @@ struct ConversationBody: View {
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
+            attachments: model.sentAttachments,
             onShowEarlier: store.showEarlier
         )
     }

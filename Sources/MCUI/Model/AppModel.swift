@@ -249,6 +249,8 @@ public final class AppModel {
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
     @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
+    /// The composer's attachments and their uploads (`AppModel+Attachments`).
+    @ObservationIgnored public internal(set) lazy var attachments = ComposerAttachmentsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -344,6 +346,8 @@ public final class AppModel {
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)
+        case .attachmentProgress, .attachmentStored, .attachmentError:
+            attachments.apply(message)
         }
     }
 

@@ -13,9 +13,10 @@ extension HostEngine {
         return await handle(message)
     }
 
-    /// Deletes what `client` prepared; called when its connection ends.
+    /// Deletes what `client` prepared or was uploading; called when its connection ends.
     public func clientDisconnected(_ client: UUID) async {
         await artifacts.disconnected(client)
+        await attachments?.disconnected(client)
     }
 
     /// Nil for a message that is not about artifacts.

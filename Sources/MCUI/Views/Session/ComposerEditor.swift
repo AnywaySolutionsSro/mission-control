@@ -64,6 +64,50 @@ final class ComposerTextView: NSTextView {
         keyFlags = nil
     }
 
+    // MARK: Attachments (the composer only)
+
+    /// Takes a paste's or a drop's attachments; true when it did. Nil: plain text only.
+    var onPasteboard: ((NSPasteboard) -> Bool)?
+    /// The pasteboard ⌘V reads (tests use their own).
+    var pasteboard: NSPasteboard = .general
+
+    /// The view takes attachments and `pasteboard` offers some.
+    func takesAttachments(from pasteboard: NSPasteboard) -> Bool {
+        onPasteboard != nil && isEditable && AttachmentPasteboard.offersAttachments(pasteboard)
+    }
+
+    /// A screenshot or copied files become attachments; anything else pastes as text, read
+    /// from `pasteboard` (what `NSTextView.paste` does with the general one).
+    override func paste(_ sender: Any?) {
+        if takesAttachments(from: pasteboard), onPasteboard?(pasteboard) == true { return }
+        _ = readSelection(from: pasteboard)
+    }
+
+    /// Paste stays enabled for a pasteboard that holds only an image (a plain-text view
+    /// would otherwise grey it out, and ⌘V would do nothing).
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), takesAttachments(from: pasteboard) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + AttachmentPasteboard.dragTypes
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        takesAttachments(from: sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        takesAttachments(from: sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let dragged = sender.draggingPasteboard
+        if takesAttachments(from: dragged), onPasteboard?(dragged) == true { return true }
+        return super.performDragOperation(sender)
+    }
+
     /// A plain-text, TextKit 1 view (so its height can be measured), sized by its scroll view.
     static func make(font: NSFont, width: CGFloat, height: CGFloat) -> ComposerTextView {
         let textView = ComposerTextView(usingTextLayoutManager: false)
@@ -184,6 +228,8 @@ struct ComposerEditor: NSViewRepresentable {
     var isEnabled = true
     let onSubmit: () -> Void
     let onCommand: (EditorCommand) -> Bool
+    /// Paste and drop hand the pasteboard here first (attachments); nil keeps plain text.
+    var onPasteboard: ((NSPasteboard) -> Bool)?
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -201,6 +247,7 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.parent = self
         coordinator.show(text)
         coordinator.textView.isEditable = isEnabled
+        coordinator.textView.onPasteboard = onPasteboard
         coordinator.applyFocusRequest(isFocused && isEnabled)
     }
 

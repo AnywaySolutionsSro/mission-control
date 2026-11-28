@@ -170,6 +170,16 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    // Composer attachments (see Attachments.swift). Each step is answered with
+    // `attachmentProgress`, the last with `attachmentStored`, any refusal with `attachmentError`.
+    /// Starts an upload into the session's folder: the file's name (only a sanitized part is
+    /// kept), its size and the SHA-256 (lowercase hex) of all its bytes.
+    case beginAttachment(uploadId: UUID, sessionId: String, name: String, sizeBytes: Int64, sha256: String)
+    /// The upload's chunk `index` (0, 1, 2, … in order), at most `AttachmentLimits.chunkBytes`.
+    case attachmentChunk(uploadId: UUID, index: Int, data: Data)
+    case endAttachment(uploadId: UUID)
+    /// Drops an unfinished upload; answered with nothing.
+    case cancelAttachment(uploadId: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -224,6 +234,11 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The global thread, oldest first, replacing what the client holds (on `openSupervisor`).
     /// Its new messages come as `threadMessage` with `ThreadMessage.globalThread` as project.
     case supervisorThread([ThreadMessage])
+    // Composer attachments, to the uploading client only.
+    /// The host has `receivedBytes` of the upload (0 after `beginAttachment`).
+    case attachmentProgress(uploadId: UUID, receivedBytes: Int64)
+    case attachmentStored(AttachmentStored)
+    case attachmentError(uploadId: UUID, code: AttachmentErrorCode, message: String)
 }
 
 // MARK: - HostEvent coding
