@@ -30,21 +30,21 @@ public actor HostEngine {
     public static let maxSnapshotResolved = 50
     static let attentionTypes: Set<String> = ["idle_prompt", "agent_needs_input", "elicitation_dialog"]
 
-    private let store: Store
+    let store: Store
     private let rules: RuleEngine
-    private let tmux: TmuxController
+    let tmux: TmuxController
     private let notifier: NtfyNotifier?
-    private let paths: HostPaths
+    let paths: HostPaths
     private let config: HostConfig
     private let hookBinary: URL
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
     private let gracePeriod: Duration
     private let eventsKept: Int
-    private let log: @Sendable (String) -> Void
+    let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
     private let sessionPath: @Sendable () async -> String?
 
-    private var waiters = DecisionWaiters()
+    var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
@@ -77,15 +77,16 @@ public actor HostEngine {
         self.log = log
     }
 
-    /// Points the settings of earlier sessions at `hookBinary`, marks sessions that tmux no
-    /// longer has as `done`, and gives decisions left pending by an earlier run a grace
-    /// period in which their hooks can re-attach.
+    /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
+    /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
+    /// files, prunes old resolved decisions, and gives decisions left pending by an earlier
+    /// run a grace period in which their hooks can re-attach. Runs before any client can
+    /// start a session.
     public func start() async throws {
         try rewriteSettings()
-        let live = Set(try await tmux.list())
-        for session in try store.sessions() where session.status != .done && !live.contains(session.name) {
-            try transition(session, to: .done)
-        }
+        try await reconcileSessions()
+        removeOrphanSettings()
+        pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
             startGrace(for: decision.id)
         }
@@ -417,7 +418,7 @@ public actor HostEngine {
         }
     }
 
-    private func remove(_ session: SessionInfo) throws(StoreFailure) {
+    func remove(_ session: SessionInfo) throws(StoreFailure) {
         do {
             try store.removeSession(id: session.id)
             paths.removeSettings(sessionId: session.id)
@@ -427,7 +428,7 @@ public actor HostEngine {
         }
     }
 
-    private struct StoreFailure: Error {}
+    struct StoreFailure: Error {}
 
     /// Runs `body` for a known session; tmux errors become "tmux failed".
     private func withSession(
@@ -541,7 +542,7 @@ public actor HostEngine {
         subscribers[id] = nil
     }
 
-    private func emit(_ event: HostEvent) throws {
+    func emit(_ event: HostEvent) throws {
         lastSeq = try store.append(event)
         let message = ServerMessage.event(seq: lastSeq, event)
         for (id, continuation) in subscribers {

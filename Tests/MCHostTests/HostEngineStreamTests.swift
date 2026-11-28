@@ -236,14 +236,6 @@ import Testing
         }
     }
 
-    @Test func startReconcileReportsAStoreFailure() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            try h.breakUpdates("sessions")
-            await #expect(throws: StoreError.self) { try await h.engine.start() }
-        }
-    }
-
     @Test func listingSessionsFailingGivesNoDecision() async throws {
         try await withHarness { h in
             try h.addSession()

@@ -1,0 +1,93 @@
+import Foundation
+import MCProtocol
+
+/// Cleaning up after sessions that ended on their own, settings files nobody owns and
+/// decision history past its retention.
+extension HostEngine {
+    /// How often `maintain()` compares the stored sessions with tmux.
+    public static let reconcileInterval: Duration = .seconds(5)
+    /// A session whose last activity is more recent than this is never reconciled away:
+    /// `startSession` stores a session before tmux has created it.
+    public static let sessionStartGrace: TimeInterval = 30
+    /// Resolved decisions are kept this long after they were decided.
+    public static let decisionRetention: TimeInterval = 30 * 24 * 60 * 60
+    /// How often `maintain()` prunes decisions.
+    public static let pruneInterval: TimeInterval = 24 * 60 * 60
+
+    /// Every stored session that tmux no longer has (claude exited or crashed, or its tmux
+    /// session was closed) and that is past `sessionStartGrace` gets the same cleanup as
+    /// `retire`: its pending decisions expire, then its row and settings file go and
+    /// clients hear `sessionRemoved`. A tmux server that is not running has no sessions.
+    /// Returns the ids of the sessions removed.
+    @discardableResult
+    func reconcileSessions() async throws -> [String] {
+        let live = Set(try await tmux.list())
+        let now = clock()
+        var removed: [String] = []
+        for session in try store.sessions()
+        where !live.contains(session.name) && now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace {
+            try end(session)
+            removed.append(session.id)
+        }
+        return removed
+    }
+
+    private func end(_ session: SessionInfo) throws {
+        for decision in try store.pendingDecisions() where decision.sessionId == session.id {
+            try store.expire(id: decision.id, at: clock(), reason: Self.expiredReason)
+            let reply = HookReply(verdict: nil, message: nil, requestId: UUID(uuidString: decision.requestId))
+            for waiter in waiters.removeAll(for: decision.id) {
+                waiter.resume(returning: reply)
+            }
+            if let expired = try store.decision(requestId: decision.requestId) {
+                try emit(.decisionResolved(expired))
+            }
+        }
+        try remove(session)
+        log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
+    }
+
+    /// Runs until its task is cancelled: every `interval` reconciles sessions with tmux,
+    /// and once `pruneInterval` has passed on the engine's clock, prunes decisions.
+    /// Failures are logged and retried on the next tick.
+    public func maintain(every interval: Duration = HostEngine.reconcileInterval) async {
+        var lastPrune = clock()
+        while (try? await Task.sleep(for: interval)) != nil {
+            do {
+                try await reconcileSessions()
+            } catch {
+                log("host: reconciling sessions with tmux failed: \(error)")
+            }
+            if clock().timeIntervalSince(lastPrune) >= Self.pruneInterval {
+                pruneDecisions()
+                lastPrune = clock()
+            }
+        }
+    }
+
+    /// Deletes settings files no stored session owns. Only safe while no session is being
+    /// started (its file is written before its row), so only `start()` calls it.
+    func removeOrphanSettings() {
+        do {
+            let owned = Set(try store.sessions().map(\.id))
+            for id in try paths.removeOrphanSettings(keeping: owned) {
+                log("host: removed the orphaned settings of session \(id)")
+            }
+        } catch {
+            log("host: removing orphaned settings failed: \(error)")
+        }
+    }
+
+    /// Deletes resolved decisions older than `decisionRetention`; pending ones stay.
+    func pruneDecisions() {
+        do {
+            let cutoff = clock().addingTimeInterval(-Self.decisionRetention)
+            let pruned = try store.pruneDecisions(resolvedBefore: cutoff)
+            if pruned > 0 {
+                log("host: pruned \(pruned) decisions resolved before \(cutoff)")
+            }
+        } catch {
+            log("host: pruning decisions failed: \(error)")
+        }
+    }
+}

@@ -71,6 +71,16 @@ enum Migrations {
             "ALTER TABLE decisions ADD COLUMN rule_reason TEXT",
             "ALTER TABLE decisions ADD COLUMN detail_truncated INTEGER NOT NULL DEFAULT 0",
         ],
+        // Old resolved decisions may be pruned, only by `pruneDecisions` (inside its own
+        // transaction, while `maintenance.active` is 1). Pending ones are never deleted.
+        [
+            "DROP TRIGGER decisions_no_delete",
+            """
+            CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions
+            WHEN OLD.status = 'pending' OR (SELECT active FROM maintenance WHERE id = 1) = 0
+            BEGIN SELECT RAISE(ABORT, 'decisions are an audit trail'); END
+            """,
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

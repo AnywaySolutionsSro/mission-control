@@ -60,6 +60,7 @@ struct SessionDetail: View {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
+                .disabled(!session.canInterrupt)
                 .help("Stop the agent's current task (Escape); the session stays")
                 Button(action: model.requestEndSelected) {
                     PillLabel(title: "End session", symbol: "xmark.circle", key: nil)

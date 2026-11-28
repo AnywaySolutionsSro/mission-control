@@ -135,13 +135,14 @@ struct ToastView: View {
         switch kind {
         case .conflict: "arrow.triangle.2.circlepath"
         case .error: "exclamationmark.triangle"
+        case .info: "checkmark.circle"
         }
     }
 
-    /// A conflict is information (blue); an error is red.
+    /// A conflict or a confirmation is information (blue); an error is red.
     static func tone(_ kind: Toast.Kind) -> ChipTone {
         switch kind {
-        case .conflict: .accent
+        case .conflict, .info: .accent
         case .error: .danger
         }
     }

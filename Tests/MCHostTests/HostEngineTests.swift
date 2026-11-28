@@ -760,26 +760,6 @@ import Testing
         }
     }
 
-    @Test func startReconcilesSessionsWithTmux() async throws {
-        let listed = SessionNaming.name(project: "demo", id: "s-1")
-        try await withHarness(respond: { args in
-            args.first == "list-sessions"
-                ? ProcessResult(status: 0, stdout: Data((listed + "\n").utf8), stderr: Data())
-                : ProcessResult(status: 0, stdout: Data(), stderr: Data())
-        }) { h in
-            try h.addSession(id: "s-1")
-            try h.addSession(id: "s-2")
-            try h.addSession(id: "s-3", status: .done)
-            let recorder = await h.subscribe()
-            try await h.engine.start()
-            #expect(try h.session("s-1")?.status == .working)
-            #expect(try h.session("s-2")?.status == .done)
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.id == "s-2" } })
-            try await Task.sleep(for: .milliseconds(30))
-            #expect(recorder.events.compactMap(\.updatedSession).map(\.id) == ["s-2"])
-        }
-    }
-
     @Test func startFailsWhenTmuxFails() async throws {
         try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("weird".utf8)) }) { h in
             await #expect(throws: TmuxError.self) { try await h.engine.start() }

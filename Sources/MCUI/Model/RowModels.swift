@@ -94,6 +94,11 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         agent = session.agent
     }
 
+    /// Only an agent at work (or waiting on you) has something to interrupt.
+    public var canInterrupt: Bool {
+        status == .working || status == .waitingOnMe
+    }
+
     /// The name without its project's prefix (`atelier-7f3a` → `7f3a`), for lists that
     /// already sit under the project. Display only.
     public var shortName: String {
@@ -155,7 +160,7 @@ public struct ProjectChoiceModel: Identifiable, Equatable, Sendable {
 
 public struct Toast: Identifiable, Equatable, Sendable {
     public enum Kind: Sendable {
-        case conflict, error
+        case conflict, error, info
     }
 
     public let id: UUID
