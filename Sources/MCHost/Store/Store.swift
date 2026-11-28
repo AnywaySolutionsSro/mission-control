@@ -9,6 +9,12 @@ public final class Store: @unchecked Sendable {
     /// Test-only access to the raw connection, on the store's queue.
     var rawDatabase: SQLiteDatabase { queue.sync { database } }
 
+    /// Runs `body` with the connection on the store's queue: for the tables of other host
+    /// features (the supervisor's), which keep their own queries in their own files.
+    func withDatabase<T>(_ body: (SQLiteDatabase) throws -> T) throws -> T {
+        try queue.sync { try body(database) }
+    }
+
     /// `path` may be ":memory:" for tests. A file store is a regular file owned by the
     /// caller, created (or tightened) to mode 0600; symlinks and other types are refused.
     public init(path: String) throws {

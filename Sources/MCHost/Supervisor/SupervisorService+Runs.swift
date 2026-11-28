@@ -1,0 +1,243 @@
+import Foundation
+import MCProtocol
+
+/// What a run is for.
+enum SupervisorWork: Sendable {
+    case summary, ideas
+    /// A reply to this (stored) user message.
+    case chat(ThreadMessage)
+
+    var kind: SupervisorRunKind {
+        switch self {
+        case .summary: .summary
+        case .ideas: .ideas
+        case .chat: .chat
+        }
+    }
+}
+
+extension SupervisorService {
+    /// Why no run may start for `path` now, or nil. The busy check comes after the only
+    /// suspension point, so a caller that launches without awaiting again cannot race another.
+    func refusal(path: String, origin: SupervisorRunOrigin) async -> String? {
+        let inputs = await budgetInputs()
+        if let until = backoffUntil, clock() < until {
+            return "the API is rate limited; try again after \(Int(until.timeIntervalSince(clock()).rounded(.up))) s"
+        }
+        if case .refuse(let reason) = BudgetPolicy.admit(inputs, origin: origin, reservationUSD: 0) { return reason }
+        guard !busy.contains(path) else { return "the supervisor is busy with this project" }
+        return nil
+    }
+
+    /// Starts a run in the background; the reply is an error or nothing.
+    func start(_ work: SupervisorWork, path: String, origin: SupervisorRunOrigin, client: ClientOutbox?) async
+        -> [ServerMessage]
+    {
+        guard let project = await project(path) else { return [.error("unknown project")] }
+        if let refusal = await refusal(path: path, origin: origin) { return [.error(refusal)] }
+        return launch(work, project: project, origin: origin, client: client)
+    }
+
+    /// Marks the project busy and runs `work` in the background. Synchronous: called right
+    /// after `refusal` admitted it, with no suspension in between.
+    func launch(_ work: SupervisorWork, project: ProjectInfo, origin: SupervisorRunOrigin, client: ClientOutbox?)
+        -> [ServerMessage]
+    {
+        let path = project.path
+        let run = SupervisorStore.Run(id: UUID(), projectPath: path, kind: work.kind, origin: origin, startedAt: clock())
+        do {
+            try ledger.begin(run)
+        } catch {
+            return [.error("store failure")]
+        }
+        busy.insert(path)
+        pushState(path)
+        runs[run.id] = Task { await self.execute(run, work: work, project: project, client: client) }
+        return []
+    }
+
+    private func pushState(_ path: String) {
+        do {
+            broadcast(.projectState(try state(of: path)), to: path)
+        } catch {
+            log("supervisor: cannot read the state of a project: \(error)")
+        }
+    }
+
+    private func execute(
+        _ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo, client: ClientOutbox?
+    ) async {
+        let failure = await perform(run, work: work, project: project)
+        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        do {
+            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
+        } catch {
+            log("supervisor: cannot finish run \(run.id): \(error)")
+        }
+        busy.remove(run.projectPath)
+        pushState(run.projectPath)
+        await broadcastBudget()
+        runs[run.id] = nil
+    }
+
+    /// Nil on success, else why the run produced nothing.
+    private func perform(_ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo) async -> String? {
+        let repo = URL(fileURLWithPath: project.path)
+        guard let files = ProjectFiles(root: repo) else { return "the project cannot be read" }
+        let mine = ((try? sessions.sessions()) ?? []).filter { $0.projectPath == project.path }
+        let context = await gatherer.gather(repo: repo, sessions: mine, timeline: await timeline(project.path))
+        let fence = UntrustedFence()
+        let prompt: String
+        do {
+            prompt = try self.prompt(work, project: project, context: context, fence: fence)
+        } catch {
+            return "store failure"
+        }
+        let task = SupervisorTask(
+            kind: run.kind, system: SupervisorPrompts.system(run.kind, fence: fence), user: prompt, files: files,
+            fence: fence)
+        let gate = SupervisorSpendGate(
+            reserve: { amount in await self.reserve(amount, for: run) },
+            settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
+        switch await agent.run(task, gate: gate) {
+        case .failure(let error):
+            return await note(error)
+        case .success(let answer):
+            backoff = 0
+            do {
+                return try store(answer, of: run, work: work, headSha: context.headSha)
+            } catch {
+                return "store failure"
+            }
+        }
+    }
+
+    private func prompt(
+        _ work: SupervisorWork, project: ProjectInfo, context: ProjectContext, fence: UntrustedFence
+    ) throws -> String {
+        let summary = try ledger.latestSummary(projectPath: project.path)
+        switch work {
+        case .summary:
+            return SupervisorPrompts.summary(project: project, context, fence: fence)
+        case .ideas:
+            return SupervisorPrompts.ideas(
+                project: project, context, summary: summary, existing: try ledger.allIdeas(projectPath: project.path),
+                fence: fence)
+        case .chat(let message):
+            // The thread without the message being answered, which goes last on its own.
+            let thread = try ledger.thread(projectPath: project.path).filter { $0.id != message.id }
+            return SupervisorPrompts.chat(
+                project: project, context, summary: summary, thread: thread,
+                idea: try message.ideaId.flatMap { try ledger.idea(id: $0) }, latest: message.body, fence: fence)
+        }
+    }
+
+    /// Persists and pushes the answer. Nil on success, else why it was not usable. (The
+    /// agent answers an ideas run only with ideas and other runs only with text.)
+    private func store(_ answer: SupervisorAnswer, of run: SupervisorStore.Run, work: SupervisorWork, headSha: String?)
+        throws -> String?
+    {
+        switch answer {
+        case .ideas(let value):
+            let drafts: [IdeaDraft]
+            do {
+                drafts = try IdeaSchema.validate(value)
+            } catch {
+                return "the ideas were invalid (\(error.reason))"
+            }
+            var seen = Set(try ledger.allIdeas(projectPath: run.projectPath).map { IdeaSchema.dedupeKey($0.idea.title) })
+            for draft in drafts where seen.insert(IdeaSchema.dedupeKey(draft.title)).inserted {
+                let idea = SupervisorIdea(
+                    id: UUID(), projectPath: run.projectPath, kind: draft.kind, title: draft.title,
+                    rationale: draft.rationale, proposedPrompt: draft.proposedPrompt, businessLogic: draft.businessLogic,
+                    status: .new, createdAt: clock())
+                try ledger.insert(idea, runId: run.id)
+                broadcast(.ideaUpdated(idea), to: run.projectPath)
+            }
+            return nil
+        case .text(let text):
+            if case .chat(let message) = work {
+                let reply = ThreadMessage(
+                    id: UUID(), projectPath: run.projectPath, role: .supervisor,
+                    body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(),
+                    ideaId: message.ideaId)
+                try ledger.insert(reply, runId: run.id)
+                broadcast(.threadMessage(reply), to: run.projectPath)
+            } else {
+                let summary = ProjectSummary(
+                    projectPath: run.projectPath, generatedAt: clock(), headSha: headSha,
+                    body: SupervisorText.clean(text, maxBytes: Self.maxSummaryBytes))
+                try ledger.insert(summary, runId: run.id)
+                broadcast(.projectSummary(summary), to: run.projectPath)
+            }
+            return nil
+        }
+    }
+
+    // MARK: - Spending
+
+    /// Nil when the request may start (its worst case is now held by the run), else why not.
+    func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
+        if let until = backoffUntil, clock() < until { return "the API is rate limited" }
+        let inputs = await budgetInputs()
+        guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }
+        do {
+            let decision = try ledger.reserve(amount, for: run.id, in: period) { spent in
+                var current = inputs
+                current.spentUSD = spent
+                return BudgetPolicy.admit(current, origin: run.origin, reservationUSD: amount)
+            }
+            guard case .refuse(let reason) = decision else { return nil }
+            return reason
+        } catch {
+            log("supervisor: cannot reserve budget: \(error)")
+            return "store failure"
+        }
+    }
+
+    func settle(_ runId: UUID, reserved: Double, charged: Double, usage: SupervisorUsage) async {
+        do {
+            try ledger.settle(runId, reserved: reserved, charged: charged, usage: usage)
+        } catch {
+            log("supervisor: cannot settle a request of run \(runId): \(error)")
+        }
+        await broadcastBudget()
+    }
+
+    /// Records what an error says about the key, the rate limit or billing; returns its text.
+    private func note(_ error: SupervisorAgentError) async -> String {
+        switch error {
+        case .missingAPIKey:
+            return "no API key stored"
+        case .refused(let reason):
+            return reason
+        case .runCap:
+            return "the run reached its own spending cap"
+        case .noAnswer(let reason):
+            return reason
+        case .api(let failure):
+            return await note(failure)
+        }
+    }
+
+    private func note(_ failure: AnthropicError) async -> String {
+        switch failure {
+        case .keyRejected:
+            if let key = await keys.apiKey() { rejectedKey = Self.fingerprint(key) }
+            return "API key rejected"
+        case .rateLimited:
+            backoff = min(max(backoff * 2, Self.minBackoff), Self.maxBackoff)
+            backoffUntil = clock().addingTimeInterval(backoff)
+            return "the API is rate limited; backing off \(Int(backoff)) s"
+        case .billing(let message):
+            billingStop = (message, currentPeriod()?.end ?? .distantFuture)
+            return "the API refused for billing: \(message)"
+        case .rejected(let status, let message):
+            return "the API refused the request (\(status)): \(message)"
+        case .transport:
+            return "the API could not be reached"
+        case .badResponse(let reason):
+            return "the API answered unexpectedly: \(reason)"
+        }
+    }
+}

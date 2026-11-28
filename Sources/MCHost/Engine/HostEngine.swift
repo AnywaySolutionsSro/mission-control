@@ -43,6 +43,8 @@ public actor HostEngine {
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
     private let sessionPath: @Sendable () async -> String?
+    /// The project-page supervisor; nil leaves its messages unanswered ("not available").
+    let supervisor: SupervisorService?
 
     var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
@@ -61,9 +63,11 @@ public actor HostEngine {
         gracePeriod: Duration = HostEngine.defaultGracePeriod,
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
-        sessionPath: @escaping @Sendable () async -> String? = { nil }
+        sessionPath: @escaping @Sendable () async -> String? = { nil },
+        supervisor: SupervisorService? = nil
     ) {
         self.sessionPath = sessionPath
+        self.supervisor = supervisor
         self.store = store
         self.rules = rules
         self.tmux = tmux
@@ -273,7 +277,8 @@ public actor HostEngine {
 
     /// Replies for the requesting client only. Broadcast events reach every client through
     /// its subscription; `hello` is answered by `subscribe(from:)`.
-    public func handle(_ message: ClientMessage) async -> [ServerMessage] {
+    /// `client` is the requesting connection's outbox, for replies that come later.
+    public func handle(_ message: ClientMessage, client: ClientOutbox? = nil) async -> [ServerMessage] {
         switch message {
         case .hello:
             return []
@@ -299,8 +304,8 @@ public actor HostEngine {
             return [.projects(projects)]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
              .sendThreadMessage:
-            // The supervisor is not served yet (supervisor plan).
-            return [.error("supervisor not available")]
+            guard let supervisor else { return [.error("supervisor not available")] }
+            return await supervisor.handle(message, client: client)
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]

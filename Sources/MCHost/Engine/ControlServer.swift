@@ -29,14 +29,26 @@ public final class ControlServer: Sendable {
 
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
         var subscription: Task<Void, Never>?
-        defer { subscription?.cancel() }
+        // Messages for this client alone that come after its request's reply (supervisor runs).
+        let outbox = ClientOutbox()
+        // A failed write needs no handling here: the read loop below ends with the connection.
+        let pump = Task {
+            for await message in outbox.messages {
+                await send(message, on: connection)
+            }
+        }
+        defer {
+            subscription?.cancel()
+            outbox.finish()
+            pump.cancel()
+        }
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
                 return
             }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message) {
+                for reply in await engine.handle(message, client: outbox) {
                     await send(reply, on: connection)
                 }
                 continue
