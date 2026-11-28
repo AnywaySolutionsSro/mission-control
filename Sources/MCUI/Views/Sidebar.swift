@@ -123,7 +123,7 @@ struct SidebarItem: View {
                 Image(systemName: area.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: Metrics.sidebarIconWidth)
-                    .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(SidebarInk(rest: Palette.textSecondary)))
                     .overlay(alignment: .topTrailing) {
                         railBadge
                             .fixedSize()
@@ -132,7 +132,7 @@ struct SidebarItem: View {
                     }
                 Text(verbatim: area.title)
                     .font(isSelected ? Typography.bodyEmphasis : Typography.body)
-                    .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                    .foregroundStyle(SidebarInk(rest: isSelected ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
                     .fixedSize()
                     .opacity(isExpanded ? 1 : 0)
@@ -142,12 +142,11 @@ struct SidebarItem: View {
             }
             .padding(.horizontal, Metrics.md)
             .frame(height: 34)
-            .background(alignment: .leading) {
-                SidebarHighlight(isSelected: isSelected, isExpanded: isExpanded)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarHoverStyle(
+            target: .area(area),
+            highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
+        ))
         .help(area.title)
     }
 
@@ -191,18 +190,6 @@ struct SidebarItem: View {
     }
 }
 
-/// The selected row's tint: the whole row, or the icon's tile in the rail.
-struct SidebarHighlight: View {
-    let isSelected: Bool
-    let isExpanded: Bool
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-            .fill(isSelected ? Palette.accentSoft : .clear)
-            .frame(width: isExpanded ? nil : Metrics.sidebarRailItem)
-    }
-}
-
 /// A project with an amber dot while one of its sessions waits on you. In the rail it is
 /// its initial, with the same dot.
 struct ProjectRow: View {
@@ -217,7 +204,7 @@ struct ProjectRow: View {
                     .frame(width: Metrics.dotSize, height: Metrics.dotSize)
                 Text(verbatim: project.name)
                     .font(Typography.body)
-                    .foregroundStyle(project.isWaiting ? Palette.textPrimary : Palette.textSecondary)
+                    .foregroundStyle(SidebarInk(rest: project.isWaiting ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
             }
             .padding(.horizontal, Metrics.md)
@@ -226,7 +213,8 @@ struct ProjectRow: View {
                 .frame(width: Metrics.sidebarRailItem)
                 .opacity(isExpanded ? 0 : 1)
         }
-        .frame(height: 30)
+        .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
+        .sidebarHover(.project(project.id), highlight: .row(isSelected: false, isExpanded: isExpanded))
         .help(project.name)
     }
 }
@@ -239,7 +227,7 @@ struct ProjectMonogram: View {
         let tile = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Text(verbatim: Self.initial(of: project.name))
             .font(Typography.railBadge)
-            .foregroundStyle(project.isWaiting ? Palette.textPrimary : Palette.textSecondary)
+            .foregroundStyle(SidebarInk(rest: project.isWaiting ? Palette.textPrimary : Palette.textSecondary))
             .frame(width: 22, height: 22)
             .background(Palette.neutralSoft, in: tile)
             .overlay(tile.strokeBorder(Palette.stroke, lineWidth: 1))
@@ -275,7 +263,7 @@ struct SidebarSessionRow: View {
                         .frame(width: 5, height: 5)
                     Text(verbatim: row.shortName)
                         .font(Typography.monoSmall)
-                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                        .foregroundStyle(SidebarInk(rest: isSelected ? Palette.textPrimary : Palette.textSecondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: Metrics.xs)
@@ -292,12 +280,11 @@ struct SidebarSessionRow: View {
                     .opacity(isExpanded ? 0 : 1)
             }
             .frame(height: 26)
-            .background(alignment: .leading) {
-                SidebarHighlight(isSelected: isSelected, isExpanded: isExpanded)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarHoverStyle(
+            target: .session(row.id),
+            highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
+        ))
         .help(row.shortName)
     }
 
@@ -329,10 +316,10 @@ struct SidebarPinButton: View {
                     .font(.system(size: 12, weight: .medium))
                     .rotationEffect(.degrees(layout.isPinned ? 0 : 45))
                     .frame(width: Metrics.sidebarIconWidth)
-                    .foregroundStyle(layout.isPinned ? Palette.accent : Palette.textTertiary)
+                    .foregroundStyle(layout.isPinned ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(SidebarInk(rest: Palette.textTertiary)))
                 Text(verbatim: "Keep sidebar open")
                     .font(Typography.small)
-                    .foregroundStyle(layout.isPinned ? Palette.textSecondary : Palette.textTertiary)
+                    .foregroundStyle(SidebarInk(rest: layout.isPinned ? Palette.textSecondary : Palette.textTertiary))
                     .lineLimit(1)
                     .fixedSize()
                     .opacity(layout.isExpanded ? 1 : 0)
@@ -340,9 +327,8 @@ struct SidebarPinButton: View {
             }
             .padding(.horizontal, Metrics.md)
             .frame(height: 30)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarHoverStyle(target: .pin, highlight: .row(isSelected: false, isExpanded: layout.isExpanded)))
         .help(Self.help(isPinned: layout.isPinned))
     }
 
@@ -366,6 +352,7 @@ struct SidebarConnection: View {
         let tile = RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
         ZStack(alignment: .bottomLeading) {
             ConnectionView(state: state, hostLabel: hostLabel)
+                .overlay(SidebarHoverWash(cornerRadius: Metrics.tileRadius))
                 .opacity(isExpanded ? 1 : 0)
             Circle()
                 .fill(description.tone.color)
@@ -373,8 +360,10 @@ struct SidebarConnection: View {
                 .frame(width: Metrics.sidebarRailItem, height: Metrics.sidebarRailItem)
                 .background(description.tone.soft, in: tile)
                 .overlay(tile.strokeBorder(description.tone.color.opacity(0.25), lineWidth: 1))
+                .overlay(SidebarHoverWash(cornerRadius: Metrics.tileRadius))
                 .opacity(isExpanded ? 0 : 1)
         }
+        .sidebarHover(.connection)
         .help("\(hostLabel) · \(description.status)")
     }
 }
