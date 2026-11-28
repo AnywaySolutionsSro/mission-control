@@ -36,7 +36,7 @@ let package = Package(
         .testTarget(name: "MCProtocolTests", dependencies: ["MCProtocol"]),
         .testTarget(name: "MCSocketTests", dependencies: ["MCSocket"]),
         .testTarget(name: "MCCoreTests", dependencies: ["MCCore"]),
-        .testTarget(name: "MCHostTests", dependencies: ["MCHost"]),
+        .testTarget(name: "MCHostTests", dependencies: ["MCHost"], exclude: ["Fixtures"]),
         .testTarget(name: "MCHookKitTests", dependencies: ["MCHookKit"]),
         .testTarget(name: "MCClientTests", dependencies: ["MCClient"]),
         .testTarget(
