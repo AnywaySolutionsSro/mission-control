@@ -263,12 +263,12 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
             await service.watch(session, after: nil, client: client.client)
             let next = dir.project.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl")
             try dir.append("x cleared\n", to: next)
-            await service.move(session, to: next)
+            #expect(await service.move(session, to: next.path))
             await service.tick("s-1")
             #expect(client.batches.last?.ids == ["x"])
             #expect(client.batches.last?.reset == true)
             // A move before any watch is kept for the first watch.
-            await service.move(timelineSession("s-2"), to: next)
+            #expect(await service.move(timelineSession("s-2"), to: next.path))
             let later = TimelineRecorder()
             await service.watch(timelineSession("s-2"), after: nil, client: later.client)
             #expect(later.batches.map(\.ids) == [["x"]])
@@ -281,7 +281,7 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
         var settings = TimelineService.Settings()
         settings.interval = .milliseconds(5)
         let service = TimelineService(
-            allowedRoot: dir.root, locate: { _ in dir.transcript }, makeParser: { _ in FakeParser() }, settings: settings,
+            roots: [.claude: dir.root], locate: { _ in dir.transcript }, makeParser: { _ in FakeParser() }, settings: settings,
             log: { _ in })
         let client = TimelineRecorder()
         await service.watch(session, after: nil, client: client.client)
@@ -295,8 +295,9 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
         let dir = try TranscriptDir()
         defer { dir.cleanup() }
         let home = dir.base.path
-        let service = TimelineService.claude(home: home, makeParser: { _ in FakeParser() }, log: { _ in })
-        #expect(await service.allowedRoot.path == home + "/.claude/projects")
+        let service = TimelineService.agents(home: home, makeParser: { _ in FakeParser() }, log: { _ in })
+        #expect(service.roots[.claude]?.path == home + "/.claude/projects")
+        #expect(service.roots[.codex]?.path == home + "/.codex/sessions")
         let cwd = dir.base.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
         let id = UUID().uuidString.lowercased()

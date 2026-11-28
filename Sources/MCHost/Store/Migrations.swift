@@ -91,6 +91,10 @@ enum Migrations {
             "ALTER TABLE sessions ADD COLUMN context_used_percent REAL",
             "ALTER TABLE sessions ADD COLUMN cost_usd REAL",
         ],
+        // Which agent runs each session (its transcripts live elsewhere); older ones ran Claude.
+        [
+            "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

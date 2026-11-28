@@ -39,7 +39,9 @@ public actor TimelineService {
 
     public typealias ParserFactory = @Sendable (SessionInfo) -> any TimelineParser
 
-    let allowedRoot: URL
+    /// Each agent's transcript directory; transcripts are only read from under their
+    /// session's agent's root. An agent without a root has no timeline.
+    nonisolated let roots: [AgentKind: URL]
     private let locate: @Sendable (SessionInfo) -> URL?
     private let makeParser: ParserFactory
     let settings: Settings
@@ -48,18 +50,18 @@ public actor TimelineService {
     private var sessions: [String: SessionTimeline] = [:]
 
     /// - Parameters:
-    ///   - allowedRoot: transcripts are only read from under this directory.
+    ///   - roots: per agent, the directory its transcripts are read from.
     ///   - locate: a session's transcript before any hook reported one (`nil`: unknown).
     ///   - sleep: waits between reads; throws when cancelled.
     public init(
-        allowedRoot: URL,
+        roots: [AgentKind: URL],
         locate: @escaping @Sendable (SessionInfo) -> URL?,
         makeParser: @escaping ParserFactory,
         settings: Settings = Settings(),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         log: @escaping @Sendable (String) -> Void
     ) {
-        self.allowedRoot = allowedRoot
+        self.roots = roots
         self.locate = locate
         self.makeParser = makeParser
         self.settings = settings
@@ -67,18 +69,33 @@ public actor TimelineService {
         self.log = log
     }
 
-    /// Claude Code sessions: transcripts under `~/.claude/projects`, found by the path rule.
-    public static func claude(
+    /// Claude Code sessions read `~/.claude/projects` (found by the path rule), Codex
+    /// sessions `~/.codex/sessions` (found only through a reported rollout path).
+    public static func agents(
         home: String,
-        makeParser: @escaping ParserFactory,
+        makeParser: @escaping ParserFactory = TimelineService.parser(for:),
         log: @escaping @Sendable (String) -> Void
     ) -> TimelineService {
         TimelineService(
-            allowedRoot: ClaudeTranscriptPath.allowedRoot(home: home),
-            locate: { ClaudeTranscriptPath.resolve(cwd: $0.projectPath, sessionId: $0.id, home: home) },
+            roots: [.claude: ClaudeTranscriptPath.allowedRoot(home: home), .codex: CodexRolloutPath.allowedRoot(home: home)],
+            locate: { session in
+                guard session.agent == .claude else { return nil }
+                return ClaudeTranscriptPath.resolve(cwd: session.projectPath, sessionId: session.id, home: home)
+            },
             makeParser: makeParser,
             log: log
         )
+    }
+
+    /// The parser for the session's agent: Codex rollouts, else Claude Code transcripts.
+    @Sendable public static func parser(for session: SessionInfo) -> any TimelineParser {
+        session.agent == .codex ? CodexRolloutParser() : ClaudeTranscriptParser()
+    }
+
+    /// `path` when it is a transcript `agent` may have written: under its `root` and named
+    /// the way the agent names them. Else `nil`.
+    static func validate(_ path: String, agent: AgentKind, root: URL) -> URL? {
+        agent == .codex ? CodexRolloutPath.validate(path, root: root) : ClaudeTranscriptPath.validate(path, root: root)
     }
 
     // MARK: - Watches
@@ -113,28 +130,32 @@ public actor TimelineService {
         sessions.removeValue(forKey: sessionId)?.loop?.cancel()
     }
 
-    /// The session's agent now writes `transcript` (after `/clear`, a fork or a resume):
-    /// reading restarts there, and watchers get the new conversation with `reset`.
-    /// The caller checked the path (`ClaudeTranscriptPath.validate`).
-    public func move(_ session: SessionInfo, to transcript: URL) {
+    /// The session's agent now writes `path` (after `/clear`, a fork or a resume, or the
+    /// rollout a Codex session reported): reading restarts there, and watchers get the new
+    /// conversation with `reset`. False, and nothing changes, when the agent has no root or
+    /// `validate` refuses the path.
+    public func move(_ session: SessionInfo, to path: String) -> Bool {
+        guard let root = roots[session.agent], let transcript = Self.validate(path, agent: session.agent, root: root)
+        else { return false }
         let timeline = timeline(for: session)
-        timeline.restart(tailer: makeTailer(transcript), parser: makeParser(session))
+        timeline.restart(tailer: makeTailer(transcript, root: root), parser: makeParser(session))
+        return true
     }
 
     // MARK: - Reading and pushing
 
     private func timeline(for session: SessionInfo) -> SessionTimeline {
         if let existing = sessions[session.id] { return existing }
+        let tailer = roots[session.agent].flatMap { root in locate(session).map { makeTailer($0, root: root) } }
         let created = SessionTimeline(
-            session: session, tailer: locate(session).map(makeTailer), parser: makeParser(session),
-            capacity: settings.maxItems)
+            session: session, tailer: tailer, parser: makeParser(session), capacity: settings.maxItems)
         sessions[session.id] = created
         return created
     }
 
-    private func makeTailer(_ transcript: URL) -> TranscriptTailer {
+    private func makeTailer(_ transcript: URL, root: URL) -> TranscriptTailer {
         TranscriptTailer(
-            path: transcript.path, allowedRoot: allowedRoot.path,
+            path: transcript.path, allowedRoot: root.path,
             maxLineBytes: settings.maxLineBytes, readBudget: settings.readBudget)
     }
 

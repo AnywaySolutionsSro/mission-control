@@ -31,18 +31,16 @@ extension HostEngine {
     }
 
     /// The session's agent moved to another transcript (Claude Code's SessionStart hook
-    /// reports `transcript_path` after `/clear`, a fork or a resume). Accepted only for a
-    /// known session and a path of the form `<allowed root>/<project>/<uuid>.jsonl`.
+    /// reports `transcript_path` after `/clear`, a fork or a resume; a Codex session reports
+    /// its rollout). Accepted only for a known session and a path its agent may write:
+    /// `~/.claude/projects/<project>/<uuid>.jsonl`, or for Codex an existing
+    /// `~/.codex/sessions/…/rollout-*.jsonl` regular file owned by this user.
     @discardableResult
     public func transcriptMoved(sessionId: String, path: String) async -> Bool {
-        guard let timeline,
-              let transcript = ClaudeTranscriptPath.validate(path, root: timeline.allowedRoot),
-              let session = try? session(sessionId)
-        else {
+        guard let timeline, let session = try? session(sessionId), await timeline.move(session, to: path) else {
             log("host: ignored a transcript path for session \(sessionId)")
             return false
         }
-        await timeline.move(session, to: transcript)
         return true
     }
 }

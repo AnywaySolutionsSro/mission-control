@@ -150,7 +150,7 @@ private func transcript(_ name: String = "0f8e2c1a.jsonl") -> String {
 
     @Test func aValidTranscriptPathIsFollowed() async throws {
         let lines = Lines()
-        let service = TimelineService.claude(home: NSHomeDirectory(), makeParser: { _ in FakeParser() }, log: { _ in })
+        let service = TimelineService.agents(home: NSHomeDirectory(), makeParser: { _ in FakeParser() }, log: { _ in })
         let h = try EngineHarness(log: { lines.append($0) }, timeline: service)
         defer { h.cleanup() }
         try h.addSession()

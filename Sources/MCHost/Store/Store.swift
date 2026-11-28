@@ -129,19 +129,20 @@ public final class Store: @unchecked Sendable {
             try database.execute(
                 """
                 INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode,
-                    model, context_used_percent, cost_usd)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    model, context_used_percent, cost_usd, agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, project_path = excluded.project_path,
                     status = excluded.status, last_activity = excluded.last_activity, task = excluded.task,
                     permission_mode = excluded.permission_mode, model = excluded.model,
-                    context_used_percent = excluded.context_used_percent, cost_usd = excluded.cost_usd
+                    context_used_percent = excluded.context_used_percent, cost_usd = excluded.cost_usd,
+                    agent = excluded.agent
                 """,
                 [
                     .text(session.id), .text(session.name), .text(session.projectPath),
                     .text(session.status.rawValue), .real(session.lastActivity.timeIntervalSince1970),
                     Self.optional(session.task), .text(session.permissionMode.rawValue),
                     Self.optional(session.model), Self.optional(session.contextUsedPercent),
-                    Self.optional(session.costUSD),
+                    Self.optional(session.costUSD), .text(session.agent.rawValue),
                 ]
             )
         }
@@ -152,7 +153,7 @@ public final class Store: @unchecked Sendable {
             try database.query(
                 """
                 SELECT id, name, project_path, status, last_activity, task, permission_mode,
-                    model, context_used_percent, cost_usd
+                    model, context_used_percent, cost_usd, agent
                 FROM sessions ORDER BY rowid
                 """
             ) { row in
@@ -161,6 +162,7 @@ public final class Store: @unchecked Sendable {
                     status: try Self.parse(try row.text(3)),
                     lastActivity: Date(timeIntervalSince1970: row.real(4)),
                     task: try row.optionalText(5),
+                    agent: try Self.parse(try row.text(10)),
                     permissionMode: try Self.parse(try row.text(6)),
                     model: try row.optionalText(7),
                     contextUsedPercent: row.optionalReal(8),

@@ -110,7 +110,7 @@ func manualService(
 ) -> TimelineService {
     let transcript = locate ?? dir.transcript
     return TimelineService(
-        allowedRoot: dir.root,
+        roots: [.claude: dir.root],
         locate: { _ in transcript },
         makeParser: { _ in FakeParser() },
         settings: settings,
@@ -119,8 +119,8 @@ func manualService(
     )
 }
 
-func timelineSession(_ id: String = "s-1") -> SessionInfo {
-    SessionInfo(id: id, name: "mc-demo", projectPath: "/tmp/demo", status: .working, lastActivity: Date(), task: nil)
+func timelineSession(_ id: String = "s-1", agent: AgentKind = .claude) -> SessionInfo {
+    SessionInfo(id: id, name: "mc-demo", projectPath: "/tmp/demo", status: .working, lastActivity: Date(), task: nil, agent: agent)
 }
 
 /// Collects log lines.

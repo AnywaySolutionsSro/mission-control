@@ -138,7 +138,8 @@ public final class HostRuntime {
             hookBinary: hookBinary,
             clock: { Date() },
             log: log,
-            sessionPath: { await pathTask?.value }
+            sessionPath: { await pathTask?.value },
+            timeline: .agents(home: home, log: log)
         )
     }
 
