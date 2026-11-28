@@ -8,16 +8,46 @@ public enum TmuxError: Error, Equatable, Sendable {
     case undecodableOutput
 }
 
+/// The named keys the host ever presses on its own. Nothing else is sent as a key name.
+public enum TmuxKey: String, Sendable, Equatable {
+    case up = "Up"
+    case down = "Down"
+    case enter = "Enter"
+    case escape = "Escape"
+}
+
 /// Drives one dedicated tmux server. Every call is an argument array.
+///
+/// Everything that types into a pane (text, interrupts, dialog answers) runs through one
+/// `KeystrokeQueue`, per session, so two of them never interleave.
 public struct TmuxController: Sendable {
+    /// Between the text and its `Enter`: an `Enter` sent at once does not submit.
+    public static let defaultEnterDelay: Duration = .milliseconds(500)
+
     private let runner: ProcessRunning
     private let tmux: URL
     private let server: String
+    private let enterDelay: Duration
+    let sleep: @Sendable (Duration) async throws -> Void
+    private let bufferName: @Sendable () -> String
+    private let keystrokes: KeystrokeQueue
 
-    public init(runner: ProcessRunning, tmux: URL, server: String = "mission-control") {
+    public init(
+        runner: ProcessRunning,
+        tmux: URL,
+        server: String = "mission-control",
+        enterDelay: Duration = TmuxController.defaultEnterDelay,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        bufferName: @escaping @Sendable () -> String = { "mc-" + UUID().uuidString.lowercased() },
+        keystrokes: KeystrokeQueue = KeystrokeQueue()
+    ) {
         self.runner = runner
         self.tmux = tmux
         self.server = server
+        self.enterDelay = enterDelay
+        self.sleep = sleep
+        self.bufferName = bufferName
+        self.keystrokes = keystrokes
     }
 
     public func start(name: String, cwd: URL, env: [String: String], command: [String]) async throws {
@@ -33,19 +63,59 @@ public struct TmuxController: Sendable {
         try await execute(args)
     }
 
-    /// Sends `text` literally, then `Enter` in a separate call (a combined call does not submit).
+    /// Types `text`, waits `enterDelay`, then presses `Enter` in a separate call (a combined
+    /// call does not submit). One line goes as literal keys; text with a line break goes
+    /// through a tmux buffer as one bracketed paste, because a typed newline submits early.
     /// Empty text presses only `Enter`, for answering a prompt in the session.
     public func sendText(name: String, text: String) async throws {
-        try Self.validate(name: name)
-        if !text.isEmpty {
-            try await execute(["send-keys", "-t", Self.paneTarget(name), "-l", "--", text])
+        let enterDelay = enterDelay
+        try await withKeyboard(name: name) { keyboard in
+            if !text.isEmpty {
+                try await keyboard.type(text)
+                try await keyboard.pause(enterDelay)
+            }
+            try await keyboard.press(.enter)
         }
-        try await execute(["send-keys", "-t", Self.paneTarget(name), "Enter"])
     }
 
     public func interrupt(name: String) async throws {
+        try await withKeyboard(name: name) { try await $0.press(.escape) }
+    }
+
+    /// Runs `body` with this session's keyboard to itself: no other keystrokes reach the
+    /// pane until it returns.
+    func withKeyboard<T: Sendable>(
+        name: String, _ body: @escaping @Sendable (PaneKeyboard) async throws -> T
+    ) async throws -> T {
         try Self.validate(name: name)
-        try await execute(["send-keys", "-t", Self.paneTarget(name), "Escape"])
+        let keyboard = PaneKeyboard(controller: self, name: name)
+        return try await keystrokes.run(name) { try await body(keyboard) }
+    }
+
+    fileprivate func pressKey(_ key: TmuxKey, name: String) async throws {
+        try await execute(["send-keys", "-t", Self.paneTarget(name), key.rawValue])
+    }
+
+    fileprivate func typeText(_ text: String, name: String) async throws {
+        guard text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else {
+            try await execute(["send-keys", "-t", Self.paneTarget(name), "-l", "--", text])
+            return
+        }
+        // On stdin, never an argument or a temporary file; `-d` deletes the buffer once pasted.
+        let buffer = bufferName()
+        try await execute(["load-buffer", "-b", buffer, "-"], stdin: Data(text.utf8))
+        do {
+            try await execute(["paste-buffer", "-p", "-d", "-b", buffer, "-t", Self.paneTarget(name)])
+        } catch {
+            _ = try? await execute(["delete-buffer", "-b", buffer])
+            throw error
+        }
+    }
+
+    /// The pane's visible screen, without history.
+    fileprivate func screen(name: String) async throws -> String {
+        let result = try await execute(["capture-pane", "-p", "-t", Self.paneTarget(name)])
+        return try Self.decode(result.stdout)
     }
 
     public func kill(name: String) async throws {
@@ -74,8 +144,8 @@ public struct TmuxController: Sendable {
     }
 
     @discardableResult
-    private func execute(_ args: [String]) async throws -> ProcessResult {
-        let result = try await runner.run(tmux, ["-L", server] + args, stdin: nil)
+    private func execute(_ args: [String], stdin: Data? = nil) async throws -> ProcessResult {
+        let result = try await runner.run(tmux, ["-L", server] + args, stdin: stdin)
         guard result.status == 0 else {
             throw TmuxError.commandFailed(status: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))
         }
@@ -119,4 +189,16 @@ public struct TmuxController: Sendable {
             || (zero...nine).contains(byte)
             || byte == UInt8(ascii: "_")
     }
+}
+
+/// One session's pane, handed out by `TmuxController.withKeyboard` while the caller holds
+/// that session's keystroke queue. Not serialized itself: use it only inside that block.
+struct PaneKeyboard: Sendable {
+    let controller: TmuxController
+    let name: String
+
+    func type(_ text: String) async throws { try await controller.typeText(text, name: name) }
+    func press(_ key: TmuxKey) async throws { try await controller.pressKey(key, name: name) }
+    func screen() async throws -> String { try await controller.screen(name: name) }
+    func pause(_ duration: Duration) async throws { try await controller.sleep(duration) }
 }

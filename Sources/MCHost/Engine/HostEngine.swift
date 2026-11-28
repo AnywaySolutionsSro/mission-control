@@ -49,6 +49,14 @@ public actor HostEngine {
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
 
+    let dialogs: DialogWatcher
+    let dialogTiming: DialogTiming
+    /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
+    /// Kept in memory: after a restart the next stall check finds them again.
+    var needsTerminal: Set<String> = []
+    /// When each session last had a hook or input from the user.
+    var lastSeen: [String: Date] = [:]
+
     public init(
         store: Store,
         rules: RuleEngine,
@@ -61,8 +69,11 @@ public actor HostEngine {
         gracePeriod: Duration = HostEngine.defaultGracePeriod,
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
-        sessionPath: @escaping @Sendable () async -> String? = { nil }
+        sessionPath: @escaping @Sendable () async -> String? = { nil },
+        dialogTiming: DialogTiming = .standard
     ) {
+        self.dialogs = DialogWatcher(tmux: tmux)
+        self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
         self.store = store
         self.rules = rules
@@ -120,6 +131,7 @@ public actor HostEngine {
 
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
+        noteActivity(of: envelope.sessionId)
         switch envelope.kind {
         case .permissionRequest:
             return await permission(envelope) ?? none
@@ -282,16 +294,21 @@ public actor HostEngine {
         case .startSession(let projectPath, let prompt, let mode):
             // An older client sends no mode: its sessions ask through the rules.
             return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
-        case .sendText(let sessionId, let text):
+        case .sendText(let sessionId, let raw):
+            let text = Self.normalizeLineBreaks(raw)
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
             return await withSession(sessionId) { session in
                 try await self.tmux.sendText(name: session.name, text: text)
+                self.noteActivity(of: session.id)
                 // The agent has new input, so it is working again (a failure here is only logged).
                 _ = self.setStatus(of: session.id, to: .working)
             }
         case .interrupt(let sessionId):
-            return await withSession(sessionId) { try await self.tmux.interrupt(name: $0.name) }
+            return await withSession(sessionId) { session in
+                try await self.tmux.interrupt(name: session.name)
+                self.noteActivity(of: session.id)
+            }
         case .retire(let sessionId):
             return await retire(sessionId)
         case .listProjects:
@@ -356,6 +373,19 @@ public actor HostEngine {
         return .success(prompt)
     }
 
+    /// `\r\n` and a lone `\r` become `\n`, so a pasted Windows or classic Mac line break is
+    /// a line break and not a refused control character.
+    static func normalizeLineBreaks(_ text: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        var afterCarriageReturn = false
+        for scalar in text.unicodeScalars {
+            defer { afterCarriageReturn = scalar == "\r" }
+            if scalar == "\n", afterCarriageReturn { continue }
+            scalars.append(scalar == "\r" ? "\n" : scalar)
+        }
+        return String(scalars)
+    }
+
     /// NUL, the other C0 controls except newline and tab, DEL and the C1 controls.
     static func hasControlCharacters(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
@@ -405,6 +435,7 @@ public actor HostEngine {
                     command: ClaudeCommand.arguments(
                         claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
                 )
+                watchLaunch(of: session)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
@@ -432,6 +463,8 @@ public actor HostEngine {
     }
 
     func remove(_ session: SessionInfo) throws(StoreFailure) {
+        needsTerminal.remove(session.id)
+        lastSeen[session.id] = nil
         do {
             try store.removeSession(id: session.id)
             paths.removeSettings(sessionId: session.id)
@@ -478,7 +511,7 @@ public actor HostEngine {
 
     // MARK: - Sessions
 
-    private func session(_ id: String) throws -> SessionInfo? {
+    func session(_ id: String) throws -> SessionInfo? {
         try store.sessions().first { $0.id == id }
     }
 
@@ -537,7 +570,7 @@ public actor HostEngine {
         // "Decided for you" shows no detail, so resolved records travel without it: their
         // details must never push pending ones over the line cap (which would shorten them).
         let resolved = try store.recentResolved(limit: Self.maxSnapshotResolved).map { $0.withDetail("") }
-        let event = HostEvent.snapshot(sessions: try store.sessions(), pending: pending, resolved: resolved)
+        let event = HostEvent.snapshot(sessions: try store.sessions().map(flagged), pending: pending, resolved: resolved)
         let now = clock()
         if let last = lastSnapshotAt, now.timeIntervalSince(last) < Self.snapshotInterval {
             return .event(seq: lastSeq, event)
@@ -552,7 +585,13 @@ public actor HostEngine {
         subscribers[id] = nil
     }
 
-    func emit(_ event: HostEvent) throws {
+    func emit(_ raw: HostEvent) throws {
+        let event: HostEvent
+        if case .sessionUpdated(let session) = raw {
+            event = .sessionUpdated(flagged(session))
+        } else {
+            event = raw
+        }
         lastSeq = try store.append(event)
         let message = ServerMessage.event(seq: lastSeq, event)
         for (id, continuation) in subscribers {
