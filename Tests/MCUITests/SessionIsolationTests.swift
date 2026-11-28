@@ -102,7 +102,7 @@ struct SessionIsolationTests {
         model.conversationJumpedToLatest(in: "s-gone")
     }
 
-    @Test func attachmentsDroppedOnALeftComposerStayWithItsSession() throws {
+    @Test func attachmentsDroppedOnALeftComposerStayWithItsSession() async throws {
         let bench = AttachmentBench()
         let model = makeModel()
         bench.attach(to: model, sent: sent)
@@ -110,6 +110,7 @@ struct SessionIsolationTests {
         // The drop loads in the background; the user opens the other session meanwhile.
         model.select(session: Self.live.id)
         model.addComposerAttachments([.file(file)], to: Self.ended.id)
+        #expect(await until { !model.attachments.attachments(for: Self.ended.id).isEmpty })
         #expect(model.composerAttachments.isEmpty)
         let attached = try #require(model.attachments.attachments(for: Self.ended.id).first)
         model.removeComposerAttachment(attached.id, from: Self.live.id)
@@ -142,7 +143,7 @@ struct SessionIsolationTests {
     }
 
     /// The session view's own actions name its session, whatever is selected by then.
-    @Test func theSessionViewsActionsNameItsSession() throws {
+    @Test func theSessionViewsActionsNameItsSession() async throws {
         let bench = AttachmentBench()
         let model = makeModel()
         bench.attach(to: model, sent: sent)
@@ -151,6 +152,8 @@ struct SessionIsolationTests {
         let body = ConversationBody(model: model, session: row, store: model.timelines[row.id])
         model.select(session: Self.live.id)
         view.addAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        // Files are read off the main actor: the chip appears once that is done.
+        #expect(await until { !model.attachments.attachments(for: row.id).isEmpty })
         let attached = try #require(model.attachments.attachments(for: row.id).first)
         view.removeAttachment(attached.id)
         #expect(model.attachments.attachments(for: row.id).isEmpty)
