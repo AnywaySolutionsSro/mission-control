@@ -34,9 +34,11 @@ public enum KeyIntent: Equatable, Sendable {
     case focusSearch
     case cancel
     case showArea(AppArea)
+    case openProject
 }
 
-/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`.
+/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`, plus `p`
+/// for the selection's project page.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -49,6 +51,7 @@ public enum KeyMap {
         "o": .openLiveView,
         KeyEquivalent.return.character: .openLiveView,
         "/": .focusSearch,
+        "p": .openProject,
         KeyEquivalent.escape.character: .cancel,
     ]
 

@@ -1,0 +1,202 @@
+import MCProtocol
+import SwiftUI
+
+/// A project's page: its sessions and the supervisor's summary on the left, the
+/// supervisor's ideas and the discussion thread on the right. Drawn on flat layers.
+struct ProjectPage: View {
+    let model: AppModel
+    let page: ProjectPageStore
+
+    static let leftWidth: CGFloat = 380
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xl) {
+            ProjectHeader(model: model, page: page)
+            HStack(alignment: .top, spacing: Metrics.lg) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Metrics.lg) {
+                        ProjectSessionsSection(model: model)
+                        ProjectSummaryCard(model: model, page: page)
+                    }
+                }
+                .scrollIndicators(.never)
+                .frame(width: Self.leftWidth)
+                ProjectSupervisorColumn(model: model, page: page)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(Metrics.contentInset)
+    }
+}
+
+/// Name, path and the supervisor's state, with a way back.
+struct ProjectHeader: View {
+    let model: AppModel
+    let page: ProjectPageStore
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Metrics.lg) {
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                Text(verbatim: page.name)
+                    .font(Typography.display)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                Text(verbatim: page.displayPath)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: Metrics.lg)
+            if let budget = page.budget {
+                BudgetPill(budget: budget)
+            }
+            Button(action: close) {
+                PillLabel(title: "Back", symbol: "chevron.left", key: "esc")
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .help("Leave the project page (Escape)")
+        }
+    }
+
+    func close() {
+        model.closeProjectPage()
+    }
+}
+
+/// "Supervisor · Active", "Limited · $162 of $200", "Stopped", or "Not configured" with a
+/// way into Settings. The reason is the tooltip.
+struct BudgetPill: View {
+    let budget: BudgetPillModel
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Chip(text: "Supervisor · " + budget.label, tone: Self.tone(budget.tone))
+                .help(budget.reason)
+            if budget.state == .notConfigured {
+                SettingsLink {
+                    Text("Set up in Settings")
+                        .font(Typography.small.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(height: Metrics.pillHeight)
+    }
+
+    static func tone(_ tone: BudgetPillModel.Tone) -> ChipTone {
+        switch tone {
+        case .success: .success
+        case .neutral: .neutral
+        case .danger: .danger
+        }
+    }
+}
+
+/// The project's sessions: the board's rows, `j`/`k` to move, Open (or `o`) to watch one.
+struct ProjectSessionsSection: View {
+    let model: AppModel
+
+    var body: some View {
+        let rows = model.projectPageSessions
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            SectionLabel(title: "Sessions")
+                .padding(.horizontal, Metrics.md)
+                .padding(.bottom, Metrics.xs)
+            if rows.isEmpty {
+                Text("No sessions in this project. Start one with New session (⌘N).")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .padding(Metrics.md)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(rows) { row in
+                ProjectSessionRow(model: model, row: row, isSelected: row.id == model.selection.sessionId)
+            }
+        }
+        .padding(Metrics.sm)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+    }
+}
+
+/// A session row with an Open button beside it.
+struct ProjectSessionRow: View {
+    let model: AppModel
+    let row: SessionRowModel
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: Metrics.xs) {
+            SessionRow(model: model, row: row, isSelected: isSelected)
+            Button(action: open) {
+                Text("Open")
+            }
+            .buttonStyle(PillStyle(kind: .quiet))
+            .help("Watch this session live")
+        }
+    }
+
+    func open() {
+        model.openLiveView(sessionId: row.id)
+    }
+}
+
+/// The supervisor's summary of the project, as of a commit and a time, with Refresh.
+struct ProjectSummaryCard: View {
+    let model: AppModel
+    let page: ProjectPageStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(spacing: Metrics.sm) {
+                SectionLabel(title: "Summary")
+                Spacer(minLength: Metrics.sm)
+                if page.busy {
+                    ProgressView().controlSize(.small)
+                }
+                Button(action: refresh) {
+                    PillLabel(title: "Refresh", symbol: "arrow.clockwise", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .disabled(!model.canRefreshProject)
+            }
+            content
+        }
+        .padding(Metrics.lg)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+    }
+
+    @ViewBuilder private var content: some View {
+        if let summary = page.summary {
+            Text(verbatim: Self.asOf(summary, now: model.now))
+                .font(Typography.small)
+                .foregroundStyle(Palette.textTertiary)
+            ProjectMarkdown(text: summary.body, font: Typography.secondary, color: Palette.textPrimary)
+        } else {
+            Text(verbatim: Self.placeholder(page))
+                .font(Typography.secondary)
+                .foregroundStyle(Palette.textSecondary)
+        }
+    }
+
+    func refresh() {
+        model.refreshProjectSummary()
+    }
+
+    static func asOf(_ summary: SummaryCardModel, now: Date) -> String {
+        let age = Age.format(from: summary.generatedAt, to: now)
+        let when = age == "now" ? "just now" : age + " ago"
+        return summary.sha.map { "As of " + $0 + " · " + when } ?? "As of " + when
+    }
+
+    static func placeholder(_ page: ProjectPageStore) -> String {
+        if page.isNotConfigured {
+            return "The supervisor writes a summary of this project once it is set up."
+        }
+        if !page.hasLoaded {
+            return "Loading the supervisor’s summary…"
+        }
+        return page.busy ? "The supervisor is writing a summary…" : "No summary yet. Refresh asks the supervisor for one."
+    }
+}

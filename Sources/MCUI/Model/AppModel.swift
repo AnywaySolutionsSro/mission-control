@@ -4,7 +4,7 @@ import Observation
 
 /// A text field that, while focused, takes the keyboard away from the decision keys.
 public enum TextInput: Hashable, Sendable {
-    case search, reply, newSessionPrompt
+    case search, reply, newSessionPrompt, threadMessage
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -43,7 +43,17 @@ public final class AppModel {
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
     public internal(set) var projects: [ProjectInfo] = []
-    public var selection = InboxSelection()
+    public var selection = InboxSelection() {
+        didSet {
+            if selection.projectPath != oldValue.projectPath {
+                projectSelectionChanged(from: oldValue.projectPath)
+            }
+        }
+    }
+    /// The open project page's supervisor state (see `AppModel+ProjectPage`).
+    public internal(set) var projectPage: ProjectPageStore?
+    /// The supervisor's latest budget, which every project page starts from.
+    public internal(set) var supervisorBudget: SupervisorBudget?
     public private(set) var toast: Toast?
     public private(set) var now: Date
 
@@ -118,7 +128,7 @@ public final class AppModel {
     /// A session's live terminal is on screen. Plain keys then belong to the terminal, so
     /// the window's shortcut focus steps aside; ⌘-shortcuts (menu commands) still work.
     public var showsLiveTerminal: Bool {
-        selection.area == .sessions && selectedSession != nil
+        selection.area == .sessions && selection.projectPath == nil && selectedSession != nil
     }
 
     // MARK: Plumbing
@@ -169,9 +179,18 @@ public final class AppModel {
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
-            // Drawn by the project page (supervisor plan); ignored until then.
-            return
+        case .projectState(let state):
+            projectPage?.apply(state)
+        case .ideaUpdated(let idea):
+            projectPage?.apply(idea)
+        case .threadMessage(let message):
+            projectPage?.apply(message)
+        case .projectSummary(let summary):
+            projectPage?.apply(summary)
+        case .supervisorBudget(let budget):
+            applySupervisor(budget: budget)
+        case .newSessionDraft(let path, let prompt):
+            applyDraft(projectPath: path, prompt: prompt)
         }
     }
 
@@ -183,6 +202,7 @@ public final class AppModel {
         guard clock().timeIntervalSince(awaiting.since) <= Self.startOpenWindow else { return }
         selection.area = .sessions
         selection.sessionId = session.id
+        selection.projectPath = nil
     }
 
     public func apply(_ event: HostEvent) {
@@ -216,7 +236,11 @@ public final class AppModel {
     }
 
     public func apply(_ state: ConnectionState) {
+        let wasConnected = connection == .connected
         connection = state
+        if state == .connected, !wasConnected {
+            resubscribeProjectPage()
+        }
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.

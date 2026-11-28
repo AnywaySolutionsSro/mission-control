@@ -24,7 +24,7 @@ struct Sidebar: View {
                         model: model,
                         area: area,
                         count: count(for: area),
-                        isSelected: model.selection.area == area,
+                        isSelected: model.selection.area == area && !model.isShowingProject,
                         isExpanded: expanded
                     )
                 }
@@ -33,7 +33,12 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.sidebarProjects) { project in
-                        ProjectRow(project: project, isExpanded: expanded)
+                        ProjectRow(
+                            model: model,
+                            project: project,
+                            isSelected: model.selection.projectPath == project.id,
+                            isExpanded: expanded
+                        )
                         ForEach(project.sessions) { row in
                             SidebarSessionRow(model: model, row: row, isSelected: isSelected(row), isExpanded: expanded)
                         }
@@ -94,7 +99,7 @@ struct Sidebar: View {
     }
 
     private func isSelected(_ row: SessionRowModel) -> Bool {
-        model.selection.area == .sessions && model.selection.sessionId == row.id
+        model.selection.area == .sessions && !model.isShowingProject && model.selection.sessionId == row.id
     }
 
     private func count(for area: AppArea) -> Int {
@@ -191,12 +196,25 @@ struct SidebarItem: View {
 }
 
 /// A project with an amber dot while one of its sessions waits on you. In the rail it is
-/// its initial, with the same dot.
+/// its initial, with the same dot. Opens the project's page.
 struct ProjectRow: View {
+    let model: AppModel
     let project: SidebarProject
+    let isSelected: Bool
     let isExpanded: Bool
 
     var body: some View {
+        Button(action: open) {
+            label
+        }
+        .buttonStyle(SidebarHoverStyle(
+            target: .project(project.id),
+            highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
+        ))
+        .help(project.name)
+    }
+
+    private var label: some View {
         ZStack(alignment: .leading) {
             HStack(spacing: Metrics.sm + 2) {
                 Circle()
@@ -204,7 +222,7 @@ struct ProjectRow: View {
                     .frame(width: Metrics.dotSize, height: Metrics.dotSize)
                 Text(verbatim: project.name)
                     .font(Typography.body)
-                    .foregroundStyle(SidebarInk(rest: project.isWaiting ? Palette.textPrimary : Palette.textSecondary))
+                    .foregroundStyle(SidebarInk(rest: project.isWaiting || isSelected ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
             }
             .padding(.horizontal, Metrics.md)
@@ -214,8 +232,10 @@ struct ProjectRow: View {
                 .opacity(isExpanded ? 0 : 1)
         }
         .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
-        .sidebarHover(.project(project.id), highlight: .row(isSelected: false, isExpanded: isExpanded))
-        .help(project.name)
+    }
+
+    func open() {
+        model.openProject(project.id)
     }
 }
 

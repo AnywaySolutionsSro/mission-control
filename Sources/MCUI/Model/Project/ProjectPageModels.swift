@@ -1,0 +1,115 @@
+import Foundation
+import MCProtocol
+
+/// The project summary, sanitized once for display.
+public struct SummaryCardModel: Equatable, Sendable {
+    public let body: String
+    public let generatedAt: Date
+    /// The short git sha it was made from, when known.
+    public let sha: String?
+
+    init(_ summary: ProjectSummary) {
+        body = SupervisorText.multiline(summary.body, maxLength: SupervisorText.Limits.summary)
+        generatedAt = summary.generatedAt
+        sha = summary.headSha.map(SupervisorText.shortSha).flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+/// One idea, recommendation, opinion or question, sanitized once for display.
+public struct IdeaCardModel: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let kind: SupervisorIdea.Kind
+    public let status: SupervisorIdea.Status
+    public let title: String
+    public let rationale: String
+    /// The start of the proposed prompt (the New session panel shows all of it).
+    public let promptPreview: String?
+    public let businessLogic: Bool
+    public let createdAt: Date
+
+    init(_ idea: SupervisorIdea) {
+        id = idea.id
+        kind = idea.kind
+        status = idea.status
+        title = SupervisorText.line(idea.title, maxLength: SupervisorText.Limits.title)
+        rationale = SupervisorText.multiline(idea.rationale, maxLength: SupervisorText.Limits.rationale)
+        promptPreview = idea.proposedPrompt
+            .map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.promptPreview) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        businessLogic = idea.businessLogic
+        createdAt = idea.createdAt
+    }
+
+    /// Newest first; equal times keep a stable order.
+    static func newestFirst(_ a: IdeaCardModel, _ b: IdeaCardModel) -> Bool {
+        a.createdAt != b.createdAt ? a.createdAt > b.createdAt : a.id.uuidString < b.id.uuidString
+    }
+}
+
+/// One message of the project thread, sanitized once for display.
+public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let role: ThreadMessage.Role
+    public let body: String
+    public let at: Date
+    public let ideaId: UUID?
+
+    init(_ message: ThreadMessage) {
+        id = message.id
+        role = message.role
+        body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
+        at = message.at
+        ideaId = message.ideaId
+    }
+}
+
+/// The supervisor state pill in the page header.
+public struct BudgetPillModel: Equatable, Sendable {
+    public enum Tone: Sendable {
+        case success, neutral, danger
+    }
+
+    public let state: SupervisorBudget.State
+    public let label: String
+    public let tone: Tone
+    /// Why the state is what it is, sanitized (the pill's tooltip).
+    public let reason: String
+
+    init(_ budget: SupervisorBudget) {
+        state = budget.state
+        let spent = SupervisorText.dollars(budget.spentUSD) + " of " + SupervisorText.dollars(budget.monthlyCapUSD)
+        switch budget.state {
+        case .active: (label, tone) = ("Active", .success)
+        case .limited: (label, tone) = ("Limited · " + spent, .neutral)
+        case .stopped: (label, tone) = ("Stopped", .danger)
+        case .notConfigured: (label, tone) = ("Not configured", .neutral)
+        }
+        let why = budget.reason.map { SupervisorText.line($0, maxLength: SupervisorText.Limits.reason) } ?? ""
+        reason = why.isEmpty ? spent + " this month" : why
+    }
+
+    /// The supervisor may do on-demand work (refresh, ideas, replies).
+    var allowsWork: Bool {
+        state == .active || state == .limited
+    }
+}
+
+extension SupervisorIdea.Kind {
+    var label: String {
+        switch self {
+        case .idea: "Idea"
+        case .recommendation: "Recommendation"
+        case .opinion: "Opinion"
+        case .question: "Question"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .idea: "lightbulb"
+        case .recommendation: "wrench.and.screwdriver"
+        case .opinion: "text.bubble"
+        case .question: "questionmark.bubble"
+        }
+    }
+}
