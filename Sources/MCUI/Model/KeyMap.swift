@@ -41,10 +41,14 @@ public enum KeyIntent: Equatable, Sendable {
     case openProject
     /// Opens or closes the supervisor panel (`⌘J`), in every area.
     case toggleSupervisor
+    /// The next or previous session of the current project (`⌘]` / `⌘[`), and the next
+    /// session that needs you in any project (`⌃Tab`).
+    case nextSession, previousSession, nextNeedingYou
 }
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
-/// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, and `p` for the selection's project page.
+/// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, `p` for the selection's project page, and the
+/// session switch keys `⌘]`, `⌘[` and `⌃Tab`.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -74,12 +78,19 @@ public enum KeyMap {
         "4": .showArea(.dashboard),
         "e": .endSession,
         "j": .toggleSupervisor,
+        "]": .nextSession,
+        "[": .previousSession,
+    ]
+
+    private static let control: [Character: KeyIntent] = [
+        KeyEquivalent.tab.character: .nextNeedingYou,
     ]
 
     public static func intent(for input: KeyInput) -> KeyIntent? {
         switch input.modifiers {
         case []: plain[input.key]
         case .command: command[input.key]
+        case .control: control[input.key]
         default: nil
         }
     }

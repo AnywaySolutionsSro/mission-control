@@ -48,7 +48,10 @@ public final class SidebarLayout {
 
     public private(set) var isPinned: Bool
     public private(set) var isHoverExpanded = false
-    @ObservationIgnored public private(set) var isPointerInside = false
+    /// The pointer is on the sidebar, or on a project's sessions popover beside it.
+    public var isPointerInside: Bool { isPointerOnSidebar || isPointerOnPeek }
+    @ObservationIgnored private var isPointerOnSidebar = false
+    @ObservationIgnored private var isPointerOnPeek = false
     @ObservationIgnored let delays: Delays
     @ObservationIgnored private let sleep: Sleep
     @ObservationIgnored private let persist: (Bool) -> Void
@@ -87,7 +90,19 @@ public final class SidebarLayout {
     /// The pointer entered or left the sidebar. Settles after the matching delay, unless
     /// the pointer changes its mind first.
     public func setPointerInside(_ inside: Bool) {
-        isPointerInside = inside
+        isPointerOnSidebar = inside
+        pointerMoved()
+    }
+
+    /// The pointer entered or left a project's sessions popover: the sidebar stays open
+    /// while the pointer is on it, as if it were part of the sidebar.
+    public func setPeekHovered(_ inside: Bool) {
+        isPointerOnPeek = inside
+        pointerMoved()
+    }
+
+    private func pointerMoved() {
+        let inside = isPointerInside
         pendingHover?.cancel()
         pendingHover = nil
         guard inside != isHoverExpanded else { return }

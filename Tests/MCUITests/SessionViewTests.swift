@@ -97,11 +97,11 @@ struct SessionViewTests {
         #expect(model.sessionPane == .conversation)
     }
 
-    @Test func jkMoveSessionsWhenTheListOrTheTerminalShows() {
+    @Test func jkMoveSessionsWhenTheTerminalShows() {
+        // The list beside the conversation does not take j/k from it (⌘] / ⌘[ switch).
         let listed = makeModel()
-        listed.showSessionList()
-        #expect(press(listed, "j"))
-        #expect(listed.selection.sessionId != "s-9b10")
+        #expect(listed.isSessionListShown)
+        #expect(listed.drivesConversation)
 
         let terminal = makeModel()
         terminal.sessionPane = .terminal
@@ -259,13 +259,14 @@ struct SessionViewTests {
 
     // MARK: List and rail
 
-    @Test func theListUnfoldsAndAPickFoldsItAgain() {
+    @Test func theListShowsByDefaultAndAPickKeepsIt() {
         let model = makeModel()
-        #expect(!model.isSessionListShown)
-        model.showSessionList()
         #expect(model.isSessionListShown)
         model.select(session: "s-7f3a")
-        #expect(!model.isSessionListShown)
+        #expect(model.isSessionListShown)
+        model.toggleSessionList()
+        model.showSessionList()
+        #expect(model.isSessionListShown)
     }
 
     // MARK: View logic

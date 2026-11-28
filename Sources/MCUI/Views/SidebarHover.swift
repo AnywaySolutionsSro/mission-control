@@ -5,6 +5,7 @@ import SwiftUI
 enum SidebarHoverTarget: Hashable {
     case area(AppArea)
     case project(String)
+    case session(String)
     case pin
     case theme
     case connection

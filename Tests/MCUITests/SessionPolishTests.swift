@@ -43,11 +43,11 @@ struct SessionPolishTests {
 
     @Test func theHeaderTogglesTheList() {
         let model = makeModel()
-        #expect(!model.isSessionListShown)
-        SessionListToggle(isListShown: false, onToggle: model.toggleSessionList).toggle()
         #expect(model.isSessionListShown)
-        model.toggleSessionList()
+        SessionListToggle(isListShown: true, onToggle: model.toggleSessionList).toggle()
         #expect(!model.isSessionListShown)
+        model.toggleSessionList()
+        #expect(model.isSessionListShown)
         #expect(SessionListToggle.title(isListShown: false) == "Show all sessions")
         #expect(SessionListToggle.title(isListShown: true) == "Hide the sessions list")
     }

@@ -161,6 +161,9 @@ final class ComposerTextView: NSTextView {
     /// wrapped early while the editor grew late) and returns the height it then needs.
     static func fit(_ textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
         textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
+        // SwiftUI may measure at a width it does not place the editor at (beside a list, it
+        // probes wider ones): the scroll view puts the text back to its own width on layout.
+        textView.enclosingScrollView?.needsLayout = true
         return fittingHeight(of: textView, width: width, lines: lines)
     }
 
