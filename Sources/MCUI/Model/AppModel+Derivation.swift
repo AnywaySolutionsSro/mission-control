@@ -50,6 +50,7 @@ extension AppModel {
             .map { SessionGroup(id: $0.key, name: $0.value[0].projectName, sessions: $0.value) }
             .sorted { $0.name < $1.name }
         clampSelection(previous: previous)
+        rebuildAttention()
     }
 
     /// Reuses each decided row while its record is unchanged.

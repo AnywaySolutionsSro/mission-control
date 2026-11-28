@@ -44,6 +44,8 @@ public final class AppModel {
     public private(set) var connection: ConnectionState = .connecting
     public internal(set) var projects: [ProjectInfo] = []
     public var selection = InboxSelection()
+    /// The "Needs you" queue: approvals plus every other kind of attention.
+    public let attention = AttentionQueue()
     public private(set) var toast: Toast?
     public private(set) var now: Date
 
@@ -303,6 +305,7 @@ public final class AppModel {
 
     public func tick() {
         now = clock()
+        rebuildAttention()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

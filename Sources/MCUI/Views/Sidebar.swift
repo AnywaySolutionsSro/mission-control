@@ -99,7 +99,7 @@ struct Sidebar: View {
 
     private func count(for area: AppArea) -> Int {
         switch area {
-        case .inbox: model.waitingCount
+        case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
         case .decided: model.decided.count
         }

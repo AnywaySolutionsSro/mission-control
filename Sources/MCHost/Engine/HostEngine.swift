@@ -56,6 +56,8 @@ public actor HostEngine {
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Coalesces the phone pushes that are not approvals.
+    var pushGate = PushGate()
 
     public init(
         store: Store,
@@ -138,9 +140,13 @@ public actor HostEngine {
         case .notification:
             notification(envelope)
         case .stop:
-            _ = setStatus(of: envelope.sessionId, to: .idle)
+            if let session = setStatus(of: envelope.sessionId, to: .idle) {
+                notify(.finished, session: session)
+            }
         case .stopFailure:
-            _ = setStatus(of: envelope.sessionId, to: .errored)
+            if let session = setStatus(of: envelope.sessionId, to: .errored) {
+                notify(AttentionPush.kind(forStopError: envelope.payload["error"]?.stringValue), session: session)
+            }
         }
         return none
     }
@@ -182,7 +188,7 @@ public actor HostEngine {
                 return Self.reply(for: record)
             }
             try announce(record, in: session)
-            notify(Headline.notification(toolName: tool, project: root.lastPathComponent))
+            notify(.approval, sessionId: session.id, headline: Headline.notification(toolName: tool, project: root.lastPathComponent))
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
@@ -273,12 +279,18 @@ public actor HostEngine {
               Self.attentionTypes.contains(type),
               let session = setStatus(of: envelope.sessionId, to: .waitingOnMe)
         else { return }
-        notify(URL(fileURLWithPath: session.projectPath).lastPathComponent + " needs you")
+        notify(.question, session: session)
     }
 
-    private func notify(_ headline: String) {
-        guard let notifier else { return }
-        Task { await notifier.notify(headline: headline) }
+    /// The phone push for `kind` in `session`: "<project> …".
+    func notify(_ kind: AttentionKind, session: SessionInfo) {
+        let project = URL(fileURLWithPath: session.projectPath).lastPathComponent
+        notify(kind, sessionId: session.id, headline: AttentionPush.headline(kind, project: project))
+    }
+
+    private func notify(_ kind: AttentionKind, sessionId: String, headline: String) {
+        guard let notifier, pushGate.admit(kind, sessionId: sessionId, at: clock()) else { return }
+        Task { await notifier.notify(kind, headline: headline) }
     }
 
     // MARK: - Client messages

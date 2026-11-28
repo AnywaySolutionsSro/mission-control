@@ -219,6 +219,8 @@ public final class AppShell {
             applyAppearance: environment.applyAppearance,
             fontFamilies: environment.fontFamilies
         )
+        model.attention.use(store: store.preferences.attentionMarks)
+        model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
         // Posted on the main thread just before the app exits; the block runs synchronously.
         terminationObserver = environment.appEvents.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
@@ -320,7 +322,8 @@ public final class AppShell {
             model: model,
             isAppActive: environment.isAppActive,
             onOpen: { [weak self] in self?.openWindow() },
-            isEnabled: { [settings] in settings!.showsNotifications }
+            isEnabled: { [settings] in settings!.showsNotifications },
+            kindEnabled: { [settings] kind in settings!.attention.notifies(kind) }
         )
         let launcher = environment.launcher
         let coordinator = AppCoordinator(

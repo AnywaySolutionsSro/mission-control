@@ -10,7 +10,7 @@ extension AppModel {
     var decidableCard: DecisionCardModel? {
         guard canDecide, !isSettling else { return nil }
         switch selection.area {
-        case .inbox: return selectedCard
+        case .inbox: return attention.showsApprovals ? selectedCard : nil
         case .sessions: return sessionDecisionCard
         case .decided: return nil
         }

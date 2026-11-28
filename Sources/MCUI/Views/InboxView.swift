@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The hero: decisions waiting on you, oldest first, with the session strip below.
+/// The hero, the "Needs you" queue: decisions waiting on you (oldest first), then every
+/// other session that needs you, by priority, with the session strip below.
 struct InboxView: View {
     @Bindable var model: AppModel
 
@@ -10,6 +11,8 @@ struct InboxView: View {
                 InboxSubtitle(model: model)
             }
             .padding(.horizontal, Metrics.contentInset)
+            AttentionFilterBar(queue: model.attention)
+                .padding(.horizontal, Metrics.contentInset)
             cards
             SessionStrip(model: model)
                 .padding(.horizontal, Metrics.contentInset)
@@ -19,7 +22,8 @@ struct InboxView: View {
     }
 
     @ViewBuilder private var cards: some View {
-        if model.cards.isEmpty {
+        let approvals = model.attention.showsApprovals ? model.cards : []
+        if approvals.isEmpty && model.attention.others.isEmpty {
             if model.query.isEmpty {
                 EmptyStates.allClear
             } else {
@@ -29,7 +33,7 @@ struct InboxView: View {
             let selectedId = model.selectedCard?.id
             ScrollView {
                 LazyVStack(spacing: Metrics.md + 2) {
-                    ForEach(model.cards) { card in
+                    ForEach(approvals) { card in
                         DecisionCard(
                             model: model,
                             card: card,
@@ -39,6 +43,7 @@ struct InboxView: View {
                         )
                         .transition(Motion.cardTransition)
                     }
+                    AttentionList(model: model)
                 }
                 .padding(.horizontal, Metrics.contentInset)
                 .padding(.vertical, Metrics.xs)

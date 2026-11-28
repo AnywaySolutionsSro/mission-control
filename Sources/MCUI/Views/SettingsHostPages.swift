@@ -18,6 +18,8 @@ struct NotificationSettingsPage: View {
                     SettingsSwitch(isOn: $settings.showsNotifications)
                 }
             }
+            AttentionNotificationCard(settings: settings.attention)
+                .opacity(settings.showsNotifications ? 1 : 0.55)
             if let host {
                 HostSettingsGate(host: host) { draft in
                     NtfyCard(host: host, draft: draft)
@@ -60,6 +62,8 @@ struct NtfyCard: View {
                 SettingsNote(symbol: "key.fill", text: "The topic is the only secret: anyone who knows it can read the pushes.")
             }
             .opacity(draft.ntfyEnabled ? 1 : 0.55)
+            NtfyKindRows(draft: $draft)
+                .opacity(draft.ntfyEnabled ? 1 : 0.55)
         }
     }
 }

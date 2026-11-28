@@ -43,7 +43,7 @@ public struct AppPreferences: @unchecked Sendable {
     static let fontSizeKey = "MissionControl.terminalFontSize"
 
     // UserDefaults is documented thread-safe.
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
