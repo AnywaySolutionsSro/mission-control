@@ -3,7 +3,8 @@ import MCProtocol
 
 /// The New session panel: choose a project, then (with two usable agents) an agent, then a
 /// permission mode, then write a first prompt. Return confirms each step and moves on;
-/// Return in the prompt starts the session. In resume mode the project is followed by the
+/// Return in the prompt starts the session. An optional Name step sits before the prompt:
+/// Tab reaches it, Return passes it by, and Return in it starts the session. In resume mode the project is followed by the
 /// project's saved conversations, and Return resumes the highlighted one.
 extension AppModel {
     /// How long typed letters keep adding to one project name before a new one starts.
@@ -36,6 +37,14 @@ extension AppModel {
             submitResume(projectPath: path)
             return
         }
+        let title: String?
+        switch SessionTitle.check(newSessionName) {
+        case .success(let checked): title = checked
+        case .failure(let refusal):
+            goToNewSessionStep(.name)
+            newSessionNameError = refusal.message
+            return
+        }
         if let problem = NewSessionPrompt.problem(newSessionPrompt) {
             goToNewSessionStep(.prompt)
             newSessionError = problem
@@ -46,7 +55,7 @@ extension AppModel {
         startSession(
             projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode,
             agent: newSessionAgent, model: choice.model, effort: choice.effort,
-            isolation: isGitProject(path) ? git.newSessionIsolation : .sameCheckout)
+            isolation: isGitProject(path) ? git.newSessionIsolation : .sameCheckout, title: title)
         newSessionPrompt = ""
         endComposing()
     }
@@ -69,12 +78,15 @@ extension AppModel {
     private func endComposing() {
         isComposingSession = false
         editingFields.remove(.newSessionPrompt)
+        editingFields.remove(.newSessionName)
+        newSessionName = ""
         resetNewSessionSteps()
     }
 
     private func resetNewSessionSteps() {
         newSessionStep = .project
         newSessionError = nil
+        newSessionNameError = nil
         newSessionTypeahead = ""
     }
 
@@ -91,17 +103,19 @@ extension AppModel {
         newSessionMode.steps(showsAgent: showsAgentStep)
     }
 
-    /// Return: confirms the current step and moves to the next; in the last, starts.
+    /// Return: confirms the current step and moves to the next; in the last, starts. The
+    /// optional Name step is passed by (Tab reaches it); Return in it starts.
     public func confirmNewSessionStep() {
         if newSessionStep == .project, newSessionProjectPath == nil {
             return
         }
         let steps = newSessionSteps
-        guard let index = steps.firstIndex(of: newSessionStep), index + 1 < steps.count else {
+        guard newSessionStep != .name, let index = steps.firstIndex(of: newSessionStep), index + 1 < steps.count else {
             submitNewSession()
             return
         }
-        goToNewSessionStep(steps[index + 1])
+        let next = steps[index + 1]
+        goToNewSessionStep(next == .name ? .prompt : next)
     }
 
     /// Tab and Shift-Tab, wrapping at both ends.
@@ -167,6 +181,14 @@ extension AppModel {
         projectChoices.first { $0.name.lowercased().hasPrefix(prefix) }?.id
     }
 
+    /// The Name field gained or lost the keyboard; clicking into it makes it the step.
+    public func nameFocusChanged(_ focused: Bool) {
+        setEditing(.newSessionName, focused)
+        if focused {
+            newSessionStep = .name
+        }
+    }
+
     /// The prompt editor gained or lost the keyboard; clicking into it makes it the step.
     public func promptFocusChanged(_ focused: Bool) {
         setEditing(.newSessionPrompt, focused)
@@ -199,7 +221,7 @@ extension AppModel {
         case .project: moveProjectHighlight(by: offset)
         case .agent: moveAgent(by: offset)
         case .conversation: moveConversationHighlight(by: offset)
-        case .permissions, .prompt: movePermissionMode(by: offset)
+        case .permissions, .prompt, .name: movePermissionMode(by: offset)
         }
     }
 }

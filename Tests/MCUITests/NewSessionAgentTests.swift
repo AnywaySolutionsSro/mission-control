@@ -28,7 +28,7 @@ struct NewSessionAgentTests {
     @Test func oneUsableAgentHasNoAgentStep() {
         let model = AgentFixtures.model(inventory: [AgentFixtures.claude(), AgentFixtures.codex(usable: false)], sent: sent)
         model.beginNewSession()
-        #expect(model.newSessionSteps == [.project, .permissions, .prompt])
+        #expect(model.newSessionSteps == [.project, .permissions, .name, .prompt])
         #expect(model.newSessionAgents == [.claude])
         model.goToNewSessionStep(.agent)
         #expect(model.newSessionStep == .project)
@@ -40,7 +40,7 @@ struct NewSessionAgentTests {
     @Test func twoUsableAgentsShowTheStepWithClaudePreselected() {
         let model = AgentFixtures.model(sent: sent)
         model.beginNewSession()
-        #expect(model.newSessionSteps == [.project, .agent, .permissions, .prompt])
+        #expect(model.newSessionSteps == [.project, .agent, .permissions, .name, .prompt])
         #expect(model.newSessionAgents == [.claude, .codex])
         #expect(model.newSessionAgent == .claude)
         // Return, Return, Return, Return: project, agent, permissions, then start.
@@ -227,7 +227,7 @@ struct NewSessionAgentTests {
         // Back to a new conversation: the steps come back.
         model.setNewSessionMode(.start)
         #expect(model.newSessionStep == .project)
-        #expect(model.newSessionSteps == [.project, .agent, .permissions, .prompt])
+        #expect(model.newSessionSteps == [.project, .agent, .permissions, .name, .prompt])
     }
 
     @Test func offlineTheListIsNotAskedFor() {

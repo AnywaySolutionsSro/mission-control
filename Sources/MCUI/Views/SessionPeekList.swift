@@ -44,64 +44,6 @@ struct SessionPeekList: View {
     }
 }
 
-/// The session header's name. With sibling sessions in its project it is a button that
-/// drops down their list (a second way to switch, beside the sidebar and ⌘] / ⌘[).
-struct SessionNameSwitcher: View {
-    let model: AppModel
-    let session: SessionRowModel
-    let siblings: [SessionRowModel]
-    @State private var isOpen = false
-
-    var body: some View {
-        if siblings.count > 1 {
-            Button(action: toggle) {
-                HStack(spacing: Metrics.xs + 1) {
-                    name
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Palette.textTertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(Self.help(count: siblings.count))
-            .popover(isPresented: $isOpen, arrowEdge: .bottom, content: list)
-        } else {
-            name.help(session.name)
-        }
-    }
-
-    private var name: some View {
-        Text(verbatim: session.name)
-            .font(Typography.mono.weight(.semibold))
-            .foregroundStyle(Palette.textPrimary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-    }
-
-    func list() -> some View {
-        SessionPeekList(
-            model: model, projectPath: session.projectPath, title: session.projectName,
-            rows: siblings, currentId: session.id, onPick: pick
-        )
-        .presentationBackground(Layers.sheet)
-    }
-
-    func toggle() {
-        isOpen.toggle()
-    }
-
-    func pick(_ id: String) {
-        isOpen = false
-        model.switchToSession(id)
-    }
-
-    /// "Switch to another of this project's 3 sessions (⌘] / ⌘[)".
-    static func help(count: Int) -> String {
-        "Switch to another of this project's \(count) sessions (⌘] / ⌘[)"
-    }
-}
-
 /// One session in the list: dot, name, status chip and agent. Opens it.
 struct SessionPeekRow: View {
     let row: SessionRowModel
@@ -115,10 +57,10 @@ struct SessionPeekRow: View {
                     .fill(SidebarSessionLook.dot(for: row))
                     .frame(width: Metrics.dotSize, height: Metrics.dotSize)
                 Text(verbatim: row.shortName)
-                    .font(Typography.monoSmall)
+                    .font(SessionNameStyle.font(row, mono: Typography.monoSmall, text: Typography.small))
                     .foregroundStyle(SidebarInk(rest: isCurrent ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(SessionNameStyle.truncation(row))
                 Spacer(minLength: Metrics.xs)
                 StatusChip(row: row).fixedSize()
                 AgentBadge(agent: row.agent)

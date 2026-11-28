@@ -38,7 +38,7 @@ struct NoGitAndDismissTests {
         model.goToNewSessionStep(.prompt)
         model.submitNewSession()
         #expect(sent.all.contains { message in
-            if case .startSession(Self.cad, _, _, _, _, _, let isolation, _, _) = message { return isolation == nil }
+            if case .startSession(Self.cad, _, _, _, _, _, let isolation, _, _, _) = message { return isolation == nil }
             return false
         })
     }

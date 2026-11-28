@@ -84,7 +84,7 @@ struct StartFromSupervisorTests {
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: mode,
-                origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))),
+                origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"),
             .acceptIdea(id: Fixtures.id(101), startsSession: true),
         ])
         #expect(model.newSessionPermissionMode == mode)
@@ -163,7 +163,7 @@ struct StartFromSupervisorTests {
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: "Add an e2e test that drops the host connection mid-approval.",
-                permissionMode: .rules, origin: StartOrigin(messageId: Fixtures.id(202), ideaId: Fixtures.id(101))),
+                permissionMode: .rules, origin: StartOrigin(messageId: Fixtures.id(202), ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"),
             .acceptIdea(id: Fixtures.id(101), startsSession: true),
         ])
         #expect(page.started.contains(target))
@@ -199,7 +199,7 @@ struct StartFromSupervisorTests {
         #expect(model.handleStartKey(key("3"), target: target))
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .bypass,
-            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))))
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
         // Started: `s` does nothing more.
         #expect(!model.handleStartKey(key("s"), target: target))
     }
@@ -220,7 +220,7 @@ struct StartFromSupervisorTests {
         #expect(model.handleStartKey(key("2"), target: .idea(Fixtures.id(102))))
         #expect(starts == [.startSession(
             projectPath: F.path, prompt: model.projectPage!.idea(Fixtures.id(102))!.startPrompt, permissionMode: .acceptEdits,
-            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(102)))])
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(102)), title: "Should ended sessions stay listed for a day?")])
     }
 
     @Test func keysNeedAPageAndAConnection() {
@@ -249,7 +249,7 @@ struct StartFromSupervisorTests {
         keys.focusWhenOpened()
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
-            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101))))
+            origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
         #expect(PermissionMode.allCases.map(StartModePill.key) == ["1", "2", "3"])
     }
 }

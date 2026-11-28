@@ -23,13 +23,16 @@ extension HostEngine {
             return decideChecked(id: id, verdict: verdict, message: text)
         case .answerQuestion(let id, let answers):
             return answerQuestion(id: id, answers: answers)
-        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation, _, let origin):
+        case .startSession(
+            let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation, _, let origin, let title):
             // An older client sends no mode (its sessions ask through the rules) and no
             // agent (it starts Claude Code).
             return await startSession(
                 NewSession(
                     projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude,
-                    model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin))
+                    model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin, title: title))
+        case .renameSession(let sessionId, let title):
+            return renameSession(sessionId, title: title)
         case .sendText(let sessionId, let raw):
             return await send(raw, to: sessionId, now: false)
         case .sendNow(let sessionId, let raw):

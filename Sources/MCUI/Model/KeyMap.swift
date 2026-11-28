@@ -44,11 +44,13 @@ public enum KeyIntent: Equatable, Sendable {
     /// The next or previous session of the current project (`⌘]` / `⌘[`), and the next
     /// session that needs you in any project (`⌃Tab`).
     case nextSession, previousSession, nextNeedingYou
+    /// Names the open session (`⌘⇧R`, W4-NAME).
+    case renameSession
 }
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
 /// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, `p` for the selection's project page, and the
-/// session switch keys `⌘]`, `⌘[` and `⌃Tab`.
+/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, and `⌘⇧R` to name the open session.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -82,6 +84,12 @@ public enum KeyMap {
         "[": .previousSession,
     ]
 
+    /// With Shift a letter may arrive in either case.
+    private static let commandShift: [Character: KeyIntent] = [
+        "r": .renameSession,
+        "R": .renameSession,
+    ]
+
     private static let control: [Character: KeyIntent] = [
         KeyEquivalent.tab.character: .nextNeedingYou,
     ]
@@ -91,6 +99,7 @@ public enum KeyMap {
         case []: plain[input.key]
         case .command: command[input.key]
         case .control: control[input.key]
+        case [.command, .shift]: commandShift[input.key]
         default: nil
         }
     }

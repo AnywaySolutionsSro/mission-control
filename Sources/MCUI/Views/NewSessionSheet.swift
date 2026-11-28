@@ -57,6 +57,7 @@ struct NewSessionSheet: View {
         case .project: projectSummary
         case .agent: AgentBadge.style(for: model.newSessionAgent).label
         case .permissions: PermissionModeStyle.of(model.newSessionPermissionMode).title
+        case .name: model.newSessionName.isEmpty ? nil : model.newSessionName
         case .prompt, .conversation: nil
         }
     }
@@ -69,6 +70,11 @@ struct NewSessionSheet: View {
             }
         case .agent: NewSessionAgentPicker(model: model)
         case .permissions: PermissionModePicker(model: model)
+        case .name:
+            // Optional: a header line (with the name, once typed) until Tab or a click reaches it.
+            if model.newSessionStep == .name {
+                NewSessionNameField(model: model)
+            }
         case .prompt: promptField
         case .conversation: ResumeList(model: model)
         }
@@ -173,6 +179,7 @@ struct NewSessionSheet: View {
 
     func endEditing() {
         model.setEditing(.newSessionPrompt, false)
+        model.setEditing(.newSessionName, false)
     }
 }
 

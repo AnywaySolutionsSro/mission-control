@@ -90,10 +90,18 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `effort` are `nil` for the host's defaults (Settings); the host refuses values outside
     /// the agent's list. `isolation` nil means `.sameCheckout`. `origin` names the supervisor
     /// proposal it starts, if any: the host records the start and refuses a second one.
+    /// `title` is the name the user gave it (`SessionInfo.title`), nil for none; the host
+    /// refuses one it would not accept in `renameSession`, and a host that predates it
+    /// ignores it.
     case startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil,
         model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil,
-        proof: PresenceProof? = nil, origin: StartOrigin? = nil)
+        proof: PresenceProof? = nil, origin: StartOrigin? = nil, title: String? = nil)
+    /// Names the session (`SessionInfo.title`, W4-NAME); nil or blank clears the name. The
+    /// host answers an unknown session with "unknown session" and a name it refuses with an
+    /// error, and otherwise with the session's `sessionUpdated`. A host that predates it
+    /// skips the line.
+    case renameSession(sessionId: String, title: String?)
     case sendText(sessionId: String, text: String)
     /// "Send now": Claude Code sends its queued messages, and `text` (empty: none) with
     /// them, without waiting for the current step. Other agents get an ordinary send. A host

@@ -9,6 +9,9 @@ public enum TextInput: Hashable, Sendable {
     case questionOther
     /// Settings › Projects: the path of a source to add.
     case projectSourcePath
+    /// The open session's name in its header (W4-NAME), New session's Name step, and the
+    /// name a supervisor proposal starts its session with.
+    case sessionName, newSessionName, startName
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -223,6 +226,20 @@ public final class AppModel {
     /// Why the pasted code was not sent, if it was refused here.
     public internal(set) var loginCodeError: String?
 
+    /// The session whose name is being edited in its header (W4-NAME), the text typed so
+    /// far, and why the host would refuse it.
+    public internal(set) var renamingSessionId: String?
+    public var renameDraft = "" {
+        didSet { renameError = nil }
+    }
+    public internal(set) var renameError: String?
+    /// New session's optional Name step (W4-NAME).
+    public var newSessionName = "" {
+        didSet { newSessionNameError = nil }
+    }
+    /// Why the host would refuse the name typed in New session's Name step.
+    public internal(set) var newSessionNameError: String?
+
     /// The session whose "End session" is waiting for confirmation, if any.
     public internal(set) var endingSessionId: String? {
         didSet { endRequestedAt = endingSessionId == nil ? nil : clock() }
@@ -244,8 +261,9 @@ public final class AppModel {
     }
 
     /// A text input has the keyboard: the session composer, or a field that reports its
-    /// editing (search, a reply, the New session prompt, a message to the supervisor on a
-    /// project page), or the supervisor panel's input. The one check behind both the
+    /// editing (search, a reply, the New session prompt and name, a session's name in its
+    /// header or a supervisor picker, a message to the supervisor on a project page), or the
+    /// supervisor panel's input. The one check behind both the
     /// window's focus and its shortcut keys; the sign-in sheet's code field is covered by
     /// the sheet taking every key (`handleLoginKey`).
     public var isTextInputFocused: Bool {

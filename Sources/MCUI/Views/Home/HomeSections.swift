@@ -134,7 +134,7 @@ struct HomeSessionLineView: View {
                 StatusChip(row: line.row)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: line.row.shortName)
-                        .font(Typography.monoSmall.weight(.semibold))
+                        .font(SessionNameStyle.font(line.row, mono: Typography.monoSmall, text: Typography.small).weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
                     Text(verbatim: line.activity)
                         .font(Typography.secondary)

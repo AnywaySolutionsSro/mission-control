@@ -15,7 +15,7 @@ struct LifecycleEdgeViewTests {
         let model = AgentFixtures.model(inventory: [AgentFixtures.claude(usable: false), AgentFixtures.codex()])
         model.beginNewSession()
         #expect(model.newSessionAgent == .codex)
-        #expect(model.newSessionSteps == [.project, .permissions, .prompt])
+        #expect(model.newSessionSteps == [.project, .permissions, .name, .prompt])
     }
 
     @Test func clearingTheModelChecksTheEffortAgainstTheDefault() {

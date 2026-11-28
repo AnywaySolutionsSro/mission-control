@@ -53,6 +53,22 @@ struct NewSessionWindowTests {
         return window.firstResponder === view
     }
 
+    /// Waits up to 5 s for a view of `type` to appear in `window` (SwiftUI can add it late).
+    func appears<View: NSView>(_ type: View.Type, in window: NSWindow) async -> View? {
+        for _ in 0..<500 where find(type, in: window.contentView) == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return find(type, in: window.contentView)
+    }
+
+    /// Waits up to 5 s for `field` to be edited (its field editor has the keyboard).
+    func editing(_ field: NSTextField) async -> Bool {
+        for _ in 0..<500 where field.currentEditor() == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return field.currentEditor() != nil
+    }
+
     static let down = String(KeyEquivalent.downArrow.character)
     static let enter = String(KeyEquivalent.return.character)
 
@@ -81,7 +97,18 @@ struct NewSessionWindowTests {
         try await settle()
         #expect(await firstResponder(of: window, becomes: prompt))
 
-        // Shift-Tab in the prompt goes back to permissions, and the keyboard with it.
+        // Shift-Tab in the prompt goes back to the optional Name, and the keyboard with it:
+        // typed letters are the name's.
+        window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
+        #expect(model.newSessionStep == .name)
+        try await settle()
+        let name = try #require(await appears(NSTextField.self, in: window))
+        #expect(await editing(name))
+        window.sendEvent(try key("x", code: 7, in: window))
+        #expect(model.newSessionName == "x")
+        #expect(model.isTextInputFocused)
+
+        // Shift-Tab again goes back to permissions, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .permissions)
         try await settle()
@@ -94,7 +121,7 @@ struct NewSessionWindowTests {
 
         window.sendEvent(try key(Self.enter, code: 36, .command, in: window))
         #expect(sent.all.last == .startSession(
-            projectPath: "/Users/me/code/billing-api", prompt: nil, permissionMode: .bypass))
+            projectPath: "/Users/me/code/billing-api", prompt: nil, permissionMode: .bypass, title: "x"))
         #expect(!model.isComposingSession)
     }
 

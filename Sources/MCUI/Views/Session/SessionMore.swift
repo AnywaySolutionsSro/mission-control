@@ -29,7 +29,7 @@ struct SessionMoreButton: View {
         _panel = State(initialValue: panel)
     }
 
-    static let title = "Review changes, ports and artifacts"
+    static let title = "Rename, review changes, ports and artifacts"
 
     var body: some View {
         Button(action: toggle) {
@@ -69,7 +69,7 @@ struct SessionMoreButton: View {
             SessionMoreMenu(
                 reviewTitle: model.reviewButtonTitle(sessionId: session.id),
                 portsTitle: PortsButton.title(count: portCount),
-                onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts)
+                onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts, onRename: rename)
         case .ports:
             PortsPopover(ports: model.ports, sessionIds: [session.id])
         }
@@ -94,6 +94,11 @@ struct SessionMoreButton: View {
 
     func showPorts() {
         panel = .ports
+    }
+
+    func rename() {
+        isOpen = false
+        model.beginRename(sessionId: session.id)
     }
 
     func openArtifacts() {
@@ -124,9 +129,16 @@ struct SessionMoreMenu: View {
     let onReview: () -> Void
     let onPorts: () -> Void
     let onArtifacts: () -> Void
+    /// Names the session (W4-NAME); nil leaves the row out.
+    var onRename: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
+            if let onRename {
+                MenuRow(
+                    title: "Rename", detail: "Give it a name of your own (⌘⇧R)", symbol: "pencil",
+                    isChecked: false, isEnabled: true, action: onRename)
+            }
             MenuRow(
                 title: reviewTitle, detail: "The diff and files this session changed",
                 symbol: "doc.text.magnifyingglass", isChecked: false, isEnabled: true, action: onReview)

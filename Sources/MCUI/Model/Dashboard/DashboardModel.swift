@@ -215,7 +215,7 @@ public struct DashboardModel: Equatable, Sendable {
         let context = usage?.contextPercent
         return SessionLoadRow(
             id: session.id,
-            name: CardText.plain(session.name, maxLength: AppModel.Limits.name),
+            name: CardText.plain(session.displayName, maxLength: AppModel.Limits.name),
             cpu: load.map { DashboardFormat.percent($0.cpuPercent) } ?? "—",
             cpuLevel: .of(load?.cpuPercent, warning: Thresholds.sessionCPU.warning, critical: Thresholds.sessionCPU.critical),
             memory: load.map { DashboardFormat.bytes($0.rssBytes) } ?? "—",

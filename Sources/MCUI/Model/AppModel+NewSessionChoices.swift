@@ -125,7 +125,7 @@ extension AppModel {
     public func startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules, agent: AgentKind = .claude,
         model: String? = nil, effort: String? = nil, isolation: SessionIsolation = .sameCheckout,
-        origin: StartOrigin? = nil
+        origin: StartOrigin? = nil, title: String? = nil
     ) {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
@@ -136,7 +136,7 @@ extension AppModel {
                 projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
                 // Claude and the same checkout are what a host that knows neither field does.
                 agent: agent == .claude ? nil : agent, model: model, effort: effort,
-                isolation: isolation == .worktree ? .worktree : nil, proof: proof, origin: origin)
+                isolation: isolation == .worktree ? .worktree : nil, proof: proof, origin: origin, title: title)
         }
     }
 

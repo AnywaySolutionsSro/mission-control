@@ -7,7 +7,7 @@ import SwiftUI
 /// the root when the panel opens (over a live terminal, or after a click), and AppKit's key
 /// view loop would then walk the panel's controls in its own order. This view becomes the
 /// first responder whenever a step other than the prompt is current (the prompt's editor
-/// takes it in that step) and sends every key to `AppModel.handle`.
+/// takes it in that step, and the Name field in its own) and sends every key to `AppModel.handle`.
 struct NewSessionKeyCatcher: NSViewRepresentable {
     let model: AppModel
     let step: NewSessionStep
@@ -30,7 +30,7 @@ final class NewSessionKeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     var isActive: Bool {
-        model.map { $0.isComposingSession && $0.newSessionStep != .prompt } == true
+        model.map { $0.isComposingSession && ![.prompt, .name].contains($0.newSessionStep) } == true
     }
 
     override func viewDidMoveToWindow() {

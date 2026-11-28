@@ -76,6 +76,11 @@ struct SidebarSessionRow: View {
         .help(SidebarSessionLook.tooltip(for: row))
         .accessibilityLabel(Text(verbatim: SidebarSessionLook.tooltip(for: row)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu(menuItems: menu)
+    }
+
+    func menu() -> SessionContextMenu {
+        SessionContextMenu(model: model, sessionId: row.id)
     }
 
     /// Indented under the project's name, its dot where the name starts.
@@ -85,10 +90,10 @@ struct SidebarSessionRow: View {
                 .fill(SidebarSessionLook.dot(for: row))
                 .frame(width: Metrics.dotSize, height: Metrics.dotSize)
             Text(verbatim: row.shortName)
-                .font(Typography.monoSmall)
+                .font(SessionNameStyle.font(row, mono: Typography.monoSmall, text: Typography.small))
                 .foregroundStyle(SidebarInk(rest: isSelected ? Palette.textPrimary : Palette.textSecondary))
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .truncationMode(SessionNameStyle.truncation(row))
             Spacer(minLength: Metrics.xs)
             SidebarSessionNote(row: row)
         }

@@ -71,7 +71,7 @@ enum AttentionDerivation {
     private static func item(for session: SessionInfo, input: Input) -> AttentionItem? {
         guard let kind = kind(of: session, now: input.now, stuckAfter: input.stuckAfter, signals: input.signals)
         else { return nil }
-        let name = CardText.plain(session.name, maxLength: AppModel.Limits.name)
+        let name = CardText.plain(session.displayName, maxLength: AppModel.Limits.name)
         let project = CardText.projectName(session.projectPath)
         let trust = TrustQuestion(session)
         let reason = trust.map { Self.reason($0, session: session) } ?? reason(kind, session: session, stuckAfter: input.stuckAfter)

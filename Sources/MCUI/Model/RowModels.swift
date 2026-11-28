@@ -75,8 +75,13 @@ struct SanitizedDecision: Equatable {
 
 public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let id: String
-    /// Sanitized, for display only.
+    /// What the session is called, sanitized, for display only: the name the user gave it
+    /// (`title`), else its tmux name (`handle`).
     public let name: String
+    /// The name the user gave it (W4-NAME), sanitized; nil when it has none.
+    public let title: String?
+    /// Its tmux name (`atelier-7f3a2c`), sanitized, for display only.
+    public let handle: String
     /// Exactly as the host sent it: what the live view validates and attaches to,
     /// so a name that sanitizing would change is refused rather than rewritten.
     public let rawName: String
@@ -99,7 +104,10 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
 
     init(_ session: SessionInfo) {
         id = session.id
-        name = CardText.plain(session.name, maxLength: AppModel.Limits.name)
+        handle = CardText.plain(session.name, maxLength: AppModel.Limits.name)
+        let title = session.title.map { CardText.plain($0, maxLength: SessionTitle.maxLength) }
+        self.title = title?.isEmpty == false ? title : nil
+        name = self.title ?? handle
         rawName = session.name
         projectName = CardText.projectName(session.projectPath)
         projectPath = session.projectPath
@@ -137,12 +145,17 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         status == .working || status == .waitingOnMe
     }
 
-    /// The name without its project's prefix (`atelier-7f3a` → `7f3a`), for lists that
-    /// already sit under the project. Display only.
+    /// For lists that already sit under the project: the name the user gave it, else the
+    /// tmux name without the project's prefix (`shortHandle`). Display only.
     public var shortName: String {
+        title ?? shortHandle
+    }
+
+    /// The tmux name without its project's prefix (`atelier-7f3a` → `7f3a`). Display only.
+    public var shortHandle: String {
         let prefix = projectName + "-"
-        guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
-        return String(name.dropFirst(prefix.count))
+        guard handle.hasPrefix(prefix), handle.count > prefix.count else { return handle }
+        return String(handle.dropFirst(prefix.count))
     }
 }
 

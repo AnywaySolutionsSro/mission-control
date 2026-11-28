@@ -110,6 +110,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button("Interrupt", action: actions.interrupt)
                 .keyboardShortcut(".")
+            Button("Rename Session…", action: actions.renameSession)
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
             Button("Next Session in Project", action: actions.nextSession)
                 .keyboardShortcut("]")
@@ -159,6 +161,7 @@ struct CommandActions {
     func toggleTerminal() { perform(.toggleTerminal) }
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
+    func renameSession() { perform(.renameSession) }
     func showDashboard() { perform(.showArea(.dashboard)) }
     func nextSession() { perform(.nextSession) }
     func previousSession() { perform(.previousSession) }
