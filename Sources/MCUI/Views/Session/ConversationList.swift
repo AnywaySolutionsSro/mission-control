@@ -12,6 +12,9 @@ struct ConversationList: View {
     let hasEarlier: Bool
     let follow: TailFollowInput
     var agentName = "Claude"
+    /// The turn cursor's row (`j`/`k`): marked with an accent hairline and scrolled to the
+    /// centre; nil follows the tail again.
+    var cursorId: String?
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -23,7 +26,7 @@ struct ConversationList: View {
                 if hasEarlier {
                     showEarlier
                 }
-                ForEach(rows, content: row)
+                ForEach(rows, content: markedRow)
             }
             .scrollTargetLayout()
             .padding(.horizontal, Metrics.sm)
@@ -37,6 +40,7 @@ struct ConversationList: View {
         .onScrollPhaseChange(phaseChanged)
         .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
+        .onChange(of: cursorId, cursorMoved)
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
                 newItemsPill
@@ -46,6 +50,29 @@ struct ConversationList: View {
 
     func row(_ row: TimelineRow) -> TimelineRowView {
         TimelineRowView(row: row, agentName: agentName)
+    }
+
+    /// The row, with the turn cursor's accent hairline on its leading edge.
+    func markedRow(_ row: TimelineRow) -> some View {
+        self.row(row)
+            .overlay(alignment: .leading) {
+                if row.id == cursorId {
+                    Capsule()
+                        .fill(Palette.accent)
+                        .frame(width: 2)
+                        .padding(.leading, -Metrics.sm)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    /// The cursor moved: centre its row, or back to the newest row when it was cleared.
+    func cursorMoved() {
+        if let cursorId {
+            position.scrollTo(id: cursorId, anchor: .center)
+        } else {
+            position.scrollTo(edge: .bottom)
+        }
     }
 
     private var showEarlier: some View {

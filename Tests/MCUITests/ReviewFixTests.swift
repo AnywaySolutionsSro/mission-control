@@ -88,7 +88,10 @@ struct ReviewFixTests {
         let raw = SessionInfo(id: "s-z", name: "prod\u{200B}", projectPath: "/p/prod", status: .idle, lastActivity: Fixtures.now, task: nil)
         let model = makeModel()
         model.apply(.event(seq: 2, .sessionUpdated(raw)))
-        let detail = SessionDetail(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
+        model.show(.sessions)
+        model.select(session: "s-z")
+        model.sessionPane = .terminal
+        let detail = SessionView(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
             .environment(\.terminalLauncher, recorder.launcher)
             .environment(\.terminalSystem, .fake())
         let controller = NSHostingController(rootView: detail.frame(width: 600, height: 400))

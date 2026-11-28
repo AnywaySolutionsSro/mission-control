@@ -82,6 +82,10 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let lastActivity: Date
     public let agent: AgentKind
     public let permissionMode: PermissionMode
+    /// The agent's model as its status line names it, sanitized; nil until reported.
+    public let modelName: String?
+    /// How much of the context window is used (0…1); nil until reported.
+    public let contextUsed: Double?
 
     init(_ session: SessionInfo) {
         id = session.id
@@ -94,6 +98,20 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         lastActivity = session.lastActivity
         agent = session.agent
         permissionMode = session.permissionMode
+        modelName = Self.modelName(session.model)
+        contextUsed = Self.contextUsed(percent: session.contextUsedPercent)
+    }
+
+    /// The host's model name for display, or nil when nothing printable is left of it.
+    static func modelName(_ raw: String?) -> String? {
+        let name = raw.map { CardText.plain($0, maxLength: AppModel.Limits.modelName) } ?? ""
+        return name.isEmpty ? nil : name
+    }
+
+    /// The host's 0…100 percentage as a 0…1 fraction; nil when it is not a finite number.
+    static func contextUsed(percent: Double?) -> Double? {
+        guard let percent, percent.isFinite else { return nil }
+        return min(1, max(0, percent / 100))
     }
 
     /// Only an agent at work (or waiting on you) has something to interrupt.

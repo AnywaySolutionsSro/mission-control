@@ -34,9 +34,13 @@ public enum KeyIntent: Equatable, Sendable {
     case focusSearch
     case cancel
     case showArea(AppArea)
+    /// The session view: focus the composer (⌘L), switch Conversation / Terminal (⌘T),
+    /// interrupt the agent (⌘.). Escape never interrupts.
+    case focusComposer, toggleTerminal, interrupt
 }
 
-/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`.
+/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`, plus the
+/// session view's `⌘L`, `⌘T` and `⌘.`.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -58,6 +62,9 @@ public enum KeyMap {
         "1": .showArea(.inbox),
         "2": .showArea(.sessions),
         "3": .showArea(.decided),
+        "l": .focusComposer,
+        "t": .toggleTerminal,
+        ".": .interrupt,
     ]
 
     public static func intent(for input: KeyInput) -> KeyIntent? {

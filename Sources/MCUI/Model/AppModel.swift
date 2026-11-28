@@ -23,6 +23,7 @@ public final class AppModel {
         public static let inlineDetail = 56
         public static let tool = 24
         public static let name = 64
+        public static let modelName = 32
         public static let path = 160
         public static let task = 120
         public static let toast = 160
@@ -45,9 +46,44 @@ public final class AppModel {
     public internal(set) var projects: [ProjectInfo] = []
     /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
     public internal(set) var usage: SubscriptionUsage?
-    public var selection = InboxSelection()
+    /// Every change may change the watched timeline (see `syncWatch`).
+    public var selection = InboxSelection() {
+        didSet {
+            selectionChanged(from: oldValue)
+            syncWatch()
+        }
+    }
     public private(set) var toast: Toast?
     public private(set) var now: Date
+
+    // MARK: Session view
+
+    /// Conversations of recently watched sessions, at most `timelineCacheSize`.
+    public internal(set) var timelines: [String: TimelineStore] = [:]
+    /// The open session shows its conversation or its raw terminal.
+    public var sessionPane: SessionPane = .conversation {
+        didSet {
+            if sessionPane == .terminal {
+                isComposerFocused = false
+            }
+            syncWatch()
+        }
+    }
+    /// While a session is open the sessions list folds into the rail, unless this is true.
+    public internal(set) var isSessionListShown = false
+    /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
+    /// live terminal. Set by the composer itself, and by `focusComposer()`.
+    public internal(set) var isComposerFocused = false
+    /// The conversation's turn cursor (`j`/`k`): a user or assistant row of the shown session.
+    public internal(set) var turnCursorId: String?
+    /// The composer's text per session; it survives switching sessions.
+    public var composerDrafts: [String: String] = [:]
+    /// The row of a removed session whose ended conversation is still shown.
+    public internal(set) var endedSessions: [String: SessionRowModel] = [:]
+    /// The session whose timeline the host is streaming to us, if any.
+    @ObservationIgnored var watchedSessionId: String?
+    /// `timelines` keys, least recently watched first.
+    @ObservationIgnored var timelineOrder: [String] = []
 
     // MARK: Drafts and modes
 
@@ -117,10 +153,17 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
-    /// A session's live terminal is on screen. Plain keys then belong to the terminal, so
-    /// the window's shortcut focus steps aside; ⌘-shortcuts (menu commands) still work.
+    /// A session's live terminal is on screen (its pane is `.terminal`). Plain keys then
+    /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
+    /// (menu commands) still work. In the conversation pane the keys stay the app's.
     public var showsLiveTerminal: Bool {
-        selection.area == .sessions && selectedSession != nil
+        selection.area == .sessions && selectedSession != nil && sessionPane == .terminal
+    }
+
+    /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
+    /// not while the live terminal or the composer has it.
+    public var rootTakesKeyboard: Bool {
+        !showsLiveTerminal && !isComposerFocused
     }
 
     // MARK: Plumbing
@@ -167,10 +210,10 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            guard !applyTimelineError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
-        case .timeline:
-            // Drawn by the session view (session-view plan); ignored until then.
-            return
+        case .timeline(let sessionId, let items, let reset):
+            applyTimeline(sessionId: sessionId, items: items, reset: reset)
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
@@ -218,11 +261,14 @@ public final class AppModel {
         case .unknown:
             return
         }
+        reconcileTimelines()
         rebuild(userInitiated: false)
+        syncWatch()
     }
 
     public func apply(_ state: ConnectionState) {
         connection = state
+        syncWatch()
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.
