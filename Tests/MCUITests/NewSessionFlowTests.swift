@@ -299,8 +299,7 @@ struct NewSessionFlowTests {
         #expect(NewSessionStepState(.project, current: .permissions) == .done)
         #expect(NewSessionStepState(.permissions, current: .permissions) == .current)
         #expect(NewSessionStepState(.prompt, current: .permissions) == .upcoming)
-        #expect(NewSessionStep.allCases.map(\.number) == [1, 2, 3])
-        #expect(NewSessionStep.allCases.map(\.title) == ["Project", "Permissions", "First prompt"])
+        #expect(NewSessionMode.start.steps(showsAgent: false).map(\.title) == ["Project", "Permissions", "First prompt"])
         #expect(NewSessionStep.prompt.keyHint == "↩ start · ⇧↩ new line")
     }
 

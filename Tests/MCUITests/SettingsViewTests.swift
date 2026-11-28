@@ -85,7 +85,7 @@ struct SettingsViewTests {
     @Test func aLaptopShowsNoHostSettings() throws {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .client)
-        #expect(SettingsSection.available(hostsHere: false) == [.general, .terminal, .notifications, .updates])
+        #expect(SettingsSection.available(hostsHere: false) == [.general, .agents, .terminal, .notifications, .updates])
         render(SettingsView(shell: shell, section: .projects)) // falls back to General
         render(SettingsView(shell: shell, section: .notifications))
         render(SettingsView(shell: shell, section: .updates)) // no updater

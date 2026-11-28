@@ -105,6 +105,17 @@ public final class AppModel {
     public var newSessionPermissionMode: PermissionMode = .rules {
         didSet { sessionDefaults?.save(permissionMode: newSessionPermissionMode) }
     }
+    /// The agent the New session panel starts (its step shows only with two usable agents).
+    public internal(set) var newSessionAgent: AgentKind = .claude
+    /// The panel starts a new conversation or resumes a saved one.
+    public internal(set) var newSessionMode: NewSessionMode = .start
+    /// The collapsed "Options" row (model, effort) is open.
+    public internal(set) var isNewSessionOptionsOpen = false
+    /// The model and effort chosen under Options; nil keeps the default.
+    public internal(set) var newSessionModel: String?
+    public internal(set) var newSessionEffort: String?
+    /// The highlighted saved conversation while resuming.
+    public internal(set) var newSessionConversationId: String?
     public internal(set) var editingFields: Set<TextInput> = []
     /// Cards whose full detail the user opened (only those may need it to be approved).
     public internal(set) var openedDetails: Set<UUID> = []
@@ -142,6 +153,22 @@ public final class AppModel {
     @ObservationIgnored var awaitingStart: (projectPath: String, since: Date)?
     /// How long a started session may take to appear before it's no longer opened for you.
     static let startOpenWindow: TimeInterval = 30
+
+    // MARK: Agents
+
+    /// The host's agents and each session's lifecycle (model, effort, restart, sign-in).
+    public let agents = AgentStore()
+    /// The open composer chip menu, if any.
+    public internal(set) var composerMenu: ComposerMenu?
+    /// Settings → Agents: the agent New session preselects (nil: the host's), and each
+    /// agent's model and effort for new sessions (nil fields: the host's).
+    public internal(set) var defaultAgentSetting: AgentKind?
+    public internal(set) var agentDefaults: [AgentKind: ModelChange] = [:]
+    /// The code pasted into the sign-in sheet; cleared as soon as it is sent.
+
+    public var loginCode = ""
+    /// Why the pasted code was not sent, if it was refused here.
+    public internal(set) var loginCodeError: String?
 
     /// The session whose "End session" is waiting for confirmation, if any.
     public internal(set) var endingSessionId: String?
@@ -192,6 +219,10 @@ public final class AppModel {
         newSessionPermissionMode = defaults.permissionMode
         lastProjectPath = defaults.lastProjectPath
         sessionDefaults = defaults
+        defaultAgentSetting = defaults.defaultAgent
+        agentDefaults = Dictionary(uniqueKeysWithValues: [AgentKind.claude, .codex].map { agent in
+            (agent, ModelChange(model: defaults.model(for: agent), effort: defaults.effort(for: agent)))
+        })
     }
 
     // MARK: Inputs
@@ -207,6 +238,7 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            agents.requestFailed()
             guard !applyTimelineError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
@@ -216,8 +248,7 @@ public final class AppModel {
             return
         case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
              .agentUpdate:
-            // Drawn by the session lifecycle UI (L2); ignored until then.
-            return
+            applyAgentMessage(message)
         }
     }
 
@@ -258,6 +289,7 @@ public final class AppModel {
         case .unknown:
             return
         }
+        agents.keepLifecycles(of: Set(sessions.map(\.id)))
         reconcileTimelines()
         rebuild(userInitiated: false)
         syncWatch()

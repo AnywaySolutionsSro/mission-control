@@ -1,0 +1,184 @@
+import Foundation
+import MCProtocol
+import Observation
+
+/// What the host says about its coding agents and the sessions' lifecycle: the inventory,
+/// each session's model, effort and restart state, saved conversations per project, the
+/// sign-in in progress and agent updates. Filled only by `apply(_:)` from server messages
+/// (and the few local marks the intents set while a request is on its way).
+@MainActor
+@Observable
+public final class AgentStore {
+    /// Display limits, in Characters, for host-provided text.
+    public enum Limits {
+        public static let reason = 200
+        public static let prompt = 140
+        public static let label = 40
+        public static let version = 40
+    }
+
+    /// Claude first, then Codex, then anything newer.
+    public internal(set) var inventory: [AgentStatus] = []
+    /// The latest lifecycle state per session id.
+    public internal(set) var lifecycles: [String: SessionLifecycleState] = [:]
+    /// Resumable conversations per project path, newest first.
+    public internal(set) var conversations: [String: [ConversationSummary]] = [:]
+    /// Projects whose conversations were asked for and have not arrived yet.
+    public internal(set) var loadingConversations: Set<String> = []
+    /// Model or effort changes sent and not yet confirmed by `sessionLifecycle`.
+    public internal(set) var switching: [String: ModelChange] = [:]
+    /// Restarts and resumes sent and not yet confirmed.
+    public internal(set) var restarting: Set<String> = []
+    /// The sign-in in progress (one at a time), if any.
+    public internal(set) var login: LoginFlow?
+    /// The latest update progress per agent.
+    public internal(set) var updates: [AgentKind: AgentUpdateProgress] = [:]
+
+    public init() {}
+
+    // MARK: Reading
+
+    public func status(of agent: AgentKind) -> AgentStatus? {
+        inventory.first { $0.agent == agent }
+    }
+
+    /// Agents a session can be started with: installed and answering.
+    public var usableAgents: [AgentKind] {
+        inventory.filter { $0.installed && $0.usable }.map(\.agent)
+    }
+
+    /// The host's preselected agent, Claude when it names none.
+    public var hostDefaultAgent: AgentKind {
+        inventory.first { $0.isDefault && $0.usable }?.agent ?? .claude
+    }
+
+    public func models(of agent: AgentKind) -> [AgentModelOption] {
+        status(of: agent)?.models ?? []
+    }
+
+    /// The model's label ("Opus 5.5"), or the id itself when the host does not list it.
+    public func modelLabel(_ id: String?, agent: AgentKind) -> String? {
+        guard let id else { return nil }
+        let label = models(of: agent).first { $0.id == id }?.label ?? id
+        return CardText.plain(label, maxLength: Limits.label)
+    }
+
+    /// The efforts a model accepts; the union over every model when it is unknown.
+    public func efforts(of agent: AgentKind, model: String?) -> [String] {
+        let all = models(of: agent)
+        if let match = all.first(where: { $0.id == model }) {
+            return match.efforts
+        }
+        var seen: [String] = []
+        for effort in all.flatMap(\.efforts) where !seen.contains(effort) {
+            seen.append(effort)
+        }
+        return seen
+    }
+
+    // MARK: Server messages
+
+    /// Applies a lifecycle message; false for every other message.
+    @discardableResult
+    public func apply(_ message: ServerMessage) -> Bool {
+        switch message {
+        case .agentInventory(let statuses):
+            inventory = statuses.sorted { Self.order($0.agent) < Self.order($1.agent) }
+        case .conversations(let path, let items):
+            conversations[path] = items.sorted { $0.modifiedAt > $1.modifiedAt }
+            loadingConversations.remove(path)
+        case .sessionLifecycle(let state):
+            applyLifecycle(state)
+        case .loginPrompt(let agent, let url, let userCode, let expiresAt):
+            let prompt = LoginPrompt(link: LoginLink(url), userCode: LoginPrompt.cleanCode(userCode), expiresAt: expiresAt)
+            login = LoginFlow(agent: agent, origin: login?.origin ?? .session, phase: .prompt(prompt))
+        case .loginCompleted(let agent):
+            guard let flow = login, flow.agent == agent else { return true }
+            login = flow.with(phase: .succeeded)
+        case .loginFailed(let agent, let reason):
+            guard let flow = login, flow.agent == agent else { return true }
+            login = flow.with(phase: .failed(CardText.plain(reason, maxLength: Limits.reason)))
+        case .agentUpdate(let agent, let phase, let text):
+            updates[agent] = AgentUpdateProgress(phase: phase, message: text.map { CardText.plain($0, maxLength: Limits.reason) })
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// A state that is not busy confirms (or ends) any switch, restart or resume in flight.
+    private func applyLifecycle(_ state: SessionLifecycleState) {
+        lifecycles[state.sessionId] = state
+        guard !state.busy else { return }
+        switching[state.sessionId] = nil
+        restarting.remove(state.sessionId)
+    }
+
+    /// An error from the host ends every request still waiting on it (its toast explains).
+    func requestFailed() {
+        switching = [:]
+        restarting = []
+        loadingConversations = []
+        if let flow = login, flow.phase == .starting || flow.phase == .submitting {
+            login = flow.with(phase: .failed("The host refused the sign-in."))
+        }
+    }
+
+    /// Lifecycle states of sessions that no longer exist are dropped.
+    func keepLifecycles(of ids: Set<String>) {
+        lifecycles = lifecycles.filter { ids.contains($0.key) }
+        switching = switching.filter { ids.contains($0.key) }
+        restarting = restarting.filter { ids.contains($0) }
+    }
+
+    // MARK: Local marks (set by the intents)
+
+    func markSwitching(_ sessionId: String, _ change: ModelChange) {
+        switching[sessionId] = change
+    }
+
+    func markRestarting(_ sessionId: String) {
+        restarting.insert(sessionId)
+    }
+
+    func markLoadingConversations(_ path: String) {
+        loadingConversations.insert(path)
+    }
+
+    func startLogin(_ agent: AgentKind, origin: LoginOrigin) {
+        login = LoginFlow(agent: agent, origin: origin, phase: .starting)
+    }
+
+    func markLoginSubmitting() {
+        guard let flow = login else { return }
+        login = flow.with(phase: .submitting)
+    }
+
+    func endLogin() {
+        login = nil
+    }
+
+    func markUpdating(_ agent: AgentKind) {
+        updates[agent] = AgentUpdateProgress(phase: .started, message: nil)
+    }
+
+    static func order(_ agent: AgentKind) -> Int {
+        switch agent {
+        case .claude: 0
+        case .codex: 1
+        case .unknown: 2
+        }
+    }
+}
+
+/// A model or effort change sent for a session.
+public struct ModelChange: Equatable, Sendable {
+    public let model: String?
+    public let effort: String?
+}
+
+/// The latest `agentUpdate` for an agent.
+public struct AgentUpdateProgress: Equatable, Sendable {
+    public let phase: AgentUpdatePhase
+    public let message: String?
+}

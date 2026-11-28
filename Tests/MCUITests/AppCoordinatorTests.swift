@@ -84,8 +84,9 @@ struct AppCoordinatorTests {
 
         model.approveSelected()
         model.interrupt(sessionId: Fixtures.sessions[0].id)
-        #expect(await eventually { channel.writes.count == 3 })
+        #expect(await eventually { channel.writes.count == 4 })
         #expect(channel.writes.dropFirst() == [
+            .listAgents,
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .interrupt(sessionId: Fixtures.sessions[0].id),
         ])

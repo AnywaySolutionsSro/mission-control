@@ -1,8 +1,10 @@
 import Foundation
 import MCProtocol
 
-/// The New session panel: choose a project, then a permission mode, then write a first
-/// prompt. Return confirms each step and moves on; Return in the prompt starts the session.
+/// The New session panel: choose a project, then (with two usable agents) an agent, then a
+/// permission mode, then write a first prompt. Return confirms each step and moves on;
+/// Return in the prompt starts the session. In resume mode the project is followed by the
+/// project's saved conversations, and Return resumes the highlighted one.
 extension AppModel {
     /// How long typed letters keep adding to one project name before a new one starts.
     static let typeaheadWindow: TimeInterval = 1
@@ -11,7 +13,9 @@ extension AppModel {
         if projects.isEmpty {
             onSend(.listProjects)
         }
+        newSessionMode = .start
         resetNewSessionSteps()
+        resetNewSessionChoices()
         preselectProject()
         isComposingSession = true
     }
@@ -20,11 +24,16 @@ extension AppModel {
         endComposing()
     }
 
-    /// Starts the session from any step. Refused (with the reason under the prompt) when the
-    /// host would refuse the prompt; an empty prompt starts the session without one.
+    /// Starts the session from any step (or resumes the highlighted conversation). Refused
+    /// (with the reason under the prompt) when the host would refuse the prompt; an empty
+    /// prompt starts the session without one.
     public func submitNewSession() {
         guard let path = newSessionProjectPath else {
             goToNewSessionStep(.project)
+            return
+        }
+        if newSessionMode == .resume {
+            submitResume(projectPath: path)
             return
         }
         if let problem = NewSessionPrompt.problem(newSessionPrompt) {
@@ -32,11 +41,28 @@ extension AppModel {
             newSessionError = problem
             return
         }
-        lastProjectPath = path
-        sessionDefaults?.save(lastProjectPath: path)
-        startSession(projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode)
+        rememberProject(path)
+        let choice = newSessionLaunchChoice
+        startSession(
+            projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode,
+            agent: newSessionAgent, model: choice.model, effort: choice.effort)
         newSessionPrompt = ""
         endComposing()
+    }
+
+    private func submitResume(projectPath: String) {
+        guard let conversation = newSessionConversation else {
+            goToNewSessionStep(.conversation)
+            return
+        }
+        rememberProject(projectPath)
+        resume(projectPath: projectPath, agent: conversation.agent, conversationId: conversation.id)
+        endComposing()
+    }
+
+    private func rememberProject(_ path: String) {
+        lastProjectPath = path
+        sessionDefaults?.save(lastProjectPath: path)
     }
 
     private func endComposing() {
@@ -59,37 +85,46 @@ extension AppModel {
 
     // MARK: Steps
 
-    /// Return: confirms the current step and moves to the next; in the prompt, starts.
+    /// The steps the keyboard walks now.
+    public var newSessionSteps: [NewSessionStep] {
+        newSessionMode.steps(showsAgent: showsAgentStep)
+    }
+
+    /// Return: confirms the current step and moves to the next; in the last, starts.
     public func confirmNewSessionStep() {
-        switch newSessionStep {
-        case .project:
-            guard newSessionProjectPath != nil else { return }
-            goToNewSessionStep(.permissions)
-        case .permissions:
-            goToNewSessionStep(.prompt)
-        case .prompt:
-            submitNewSession()
+        if newSessionStep == .project, newSessionProjectPath == nil {
+            return
         }
+        let steps = newSessionSteps
+        guard let index = steps.firstIndex(of: newSessionStep), index + 1 < steps.count else {
+            submitNewSession()
+            return
+        }
+        goToNewSessionStep(steps[index + 1])
     }
 
     /// Tab and Shift-Tab, wrapping at both ends.
     public func moveNewSessionStep(by offset: Int) {
-        if let step = Self.step(NewSessionStep.allCases, from: newSessionStep, by: offset) {
+        if let step = Self.step(newSessionSteps, from: newSessionStep, by: offset) {
             goToNewSessionStep(step)
         }
     }
 
     /// The keyboard follows the step: `PromptEditor` takes it for the prompt,
-    /// `NewSessionKeyCatcher` for the others.
+    /// `NewSessionKeyCatcher` for the others. A step this mode does not show is ignored.
     public func goToNewSessionStep(_ step: NewSessionStep) {
+        guard newSessionSteps.contains(step) else { return }
         newSessionStep = step
         newSessionTypeahead = ""
+        if step == .conversation {
+            loadConversations()
+        }
     }
 
-    /// Choosing a project (a click, or Return on the highlighted one) moves to permissions.
+    /// Choosing a project (a click, or Return on the highlighted one) moves to the next step.
     public func chooseProject(_ path: String) {
         newSessionProjectPath = path
-        goToNewSessionStep(.permissions)
+        goToNewSessionStep(newSessionSteps[1])
     }
 
     /// Choosing a mode (a click or 1–3) moves to the prompt.
@@ -150,11 +185,20 @@ extension AppModel {
         case .confirm: confirmNewSessionStep()
         case .nextStep: moveNewSessionStep(by: 1)
         case .previousStep: moveNewSessionStep(by: -1)
-        case .move(let offset) where newSessionStep == .project: moveProjectHighlight(by: offset)
-        case .move(let offset): movePermissionMode(by: offset)
+        case .move(let offset): moveNewSessionHighlight(by: offset)
         case .typeAhead(let character): typeProjectName(character)
         case .pickMode(let mode): choosePermissionMode(mode)
+        case .pickAgent(let index): pickAgent(at: index)
         }
         return true
+    }
+
+    private func moveNewSessionHighlight(by offset: Int) {
+        switch newSessionStep {
+        case .project: moveProjectHighlight(by: offset)
+        case .agent: moveAgent(by: offset)
+        case .conversation: moveConversationHighlight(by: offset)
+        case .permissions, .prompt: movePermissionMode(by: offset)
+        }
     }
 }

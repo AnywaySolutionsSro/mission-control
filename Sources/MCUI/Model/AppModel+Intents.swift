@@ -152,13 +152,6 @@ extension AppModel {
 
     // MARK: Sessions
 
-    public func startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules) {
-        let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else { return }
-        let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        awaitingStart = (path, clock())
-        onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode))
-    }
 
     public func sendText(sessionId: String, text: String) {
         guard sessions.contains(where: { $0.id == sessionId }),
@@ -208,6 +201,9 @@ extension AppModel {
     public func handle(_ input: KeyInput) -> Bool {
         if isComposingSession {
             return handleNewSessionKey(input)
+        }
+        if agents.login?.origin == .session {
+            return handleLoginKey(input)
         }
         guard !(showsLiveTerminal && input.modifiers.isEmpty) else { return false }
         guard let intent = KeyMap.intent(for: input) else { return false }
@@ -263,8 +259,11 @@ extension AppModel {
         let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
+        } else if composerMenu != nil {
+            composerMenu = nil
         } else if isReplying {
             cancelReply()
+
         } else if turnCursorId != nil {
             conversationJumpedToLatest()
         } else if !query.isEmpty {

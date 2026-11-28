@@ -119,6 +119,10 @@ public final class AppCoordinator {
     private func pumpStates(_ connection: HostConnection) async {
         for await state in connection.states {
             model.apply(state)
+            // Each connection asks for the agents (New session, Settings → Agents).
+            if state == .connected {
+                outboxSink.yield(.listAgents)
+            }
         }
     }
 

@@ -69,12 +69,17 @@ struct SessionHeader: View {
                 .disabled(!session.canInterrupt)
                 .help("Stop the agent's current task (⌘.); the session stays")
             }
+            RestartAction(lifecycle: model.lifecycle(for: session), onRestart: restart)
             Button(action: model.requestEndSelected) {
                 PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
             }
             .buttonStyle(PillStyle(kind: .outline))
             .help("Stop the agent and close the session")
         }
+    }
+
+    func restart() {
+        model.restartSession(session.id)
     }
 
     /// "project · task", or the project alone.

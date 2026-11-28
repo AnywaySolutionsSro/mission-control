@@ -2,13 +2,14 @@ import SwiftUI
 
 /// One page of the Settings window.
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case general, terminal, notifications, projects, updates
+    case general, agents, terminal, notifications, projects, updates
 
     public var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
+        case .agents: "Agents"
         case .terminal: "Terminal"
         case .notifications: "Notifications"
         case .projects: "Projects"
@@ -19,6 +20,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .agents: "cpu"
         case .terminal: "terminal"
         case .notifications: "bell.badge"
         case .projects: "folder"
@@ -60,13 +62,23 @@ public struct SettingsView: View {
             }
             .scrollIndicators(.automatic)
         }
+        .overlay { signIn }
         .frame(width: Self.size.width, height: Self.size.height)
         .background { Backdrop(isWaiting: false) }
+    }
+
+    /// The sign-in Settings → Agents started.
+    @ViewBuilder private var signIn: some View {
+        if let flow = shell.model.agents.login, flow.origin == .settings {
+            SignInSheet(model: shell.model, flow: flow)
+        }
     }
 
     @ViewBuilder private func page(_ section: SettingsSection) -> some View {
         switch section {
         case .general: GeneralSettingsPage(shell: shell, settings: shell.settings)
+        case .agents: AgentSettingsPage(model: shell.model)
+
         case .terminal: TerminalSettingsPage(settings: shell.settings)
         case .notifications: NotificationSettingsPage(settings: shell.settings, host: shell.hostSettings)
         case .projects: ProjectSettingsPage(host: shell.hostSettings)

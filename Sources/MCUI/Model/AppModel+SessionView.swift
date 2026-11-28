@@ -22,6 +22,7 @@ extension AppModel {
         guard old.area != selection.area || old.sessionId != selection.sessionId else { return }
         isComposerFocused = false
         turnCursorId = nil
+        composerMenu = nil
     }
 
     // MARK: Composer
