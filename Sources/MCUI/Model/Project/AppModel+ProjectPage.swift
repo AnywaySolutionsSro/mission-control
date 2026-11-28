@@ -57,7 +57,7 @@ extension AppModel {
     /// `p`: the project of the selected card (inbox) or session (sessions).
     func openSelectedProject() -> Bool {
         let path: String? = switch selection.area {
-        case .inbox: selectedCard.flatMap { card in sessions.first { $0.id == card.sessionId }?.projectPath }
+        case .inbox, .home: selectedCard.flatMap { card in sessions.first { $0.id == card.sessionId }?.projectPath }
         case .sessions: selectedSession?.projectPath
         case .decided, .dashboard: nil
         }

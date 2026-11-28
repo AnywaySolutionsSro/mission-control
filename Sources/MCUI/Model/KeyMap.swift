@@ -43,7 +43,7 @@ public enum KeyIntent: Equatable, Sendable {
     case toggleSupervisor
 }
 
-/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘4`, plus the
+/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
 /// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, and `p` for the selection's project page.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
@@ -64,6 +64,7 @@ public enum KeyMap {
     private static let command: [Character: KeyIntent] = [
         "n": .newSession,
         "f": .focusSearch,
+        "0": .showArea(.home),
         "1": .showArea(.inbox),
         "2": .showArea(.sessions),
         "3": .showArea(.decided),

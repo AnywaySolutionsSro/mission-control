@@ -7,6 +7,8 @@ import SwiftUI
 struct SupervisorPanelComposer: View {
     @Bindable var model: AppModel
     @Bindable var panel: SupervisorPanelStore
+    /// Docked on Home: Escape only hands the keyboard back; the panel stays.
+    var isDocked = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
@@ -53,10 +55,14 @@ struct SupervisorPanelComposer: View {
         model.sendSupervisorMessage()
     }
 
-    /// Escape closes the panel; the editor then hands the keyboard back itself.
+    /// Escape closes the panel (docked: leaves it); the editor then hands the keyboard back itself.
     func command(_ command: EditorCommand) -> Bool {
         if command == .cancel {
-            model.closeSupervisorPanel()
+            if isDocked {
+                model.leaveDockedSupervisor()
+            } else {
+                model.closeSupervisorPanel()
+            }
         }
         return false
     }

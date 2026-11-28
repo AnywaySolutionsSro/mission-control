@@ -35,6 +35,7 @@ struct KeyMapTests {
 
     @Test func commandShortcuts() {
         #expect(KeyMap.intent(for: KeyInput(key: "n", modifiers: .command)) == .newSession)
+        #expect(KeyMap.intent(for: KeyInput(key: "0", modifiers: .command)) == .showArea(.home))
         #expect(KeyMap.intent(for: KeyInput(key: "1", modifiers: .command)) == .showArea(.inbox))
         #expect(KeyMap.intent(for: KeyInput(key: "2", modifiers: .command)) == .showArea(.sessions))
         #expect(KeyMap.intent(for: KeyInput(key: "3", modifiers: .command)) == .showArea(.decided))

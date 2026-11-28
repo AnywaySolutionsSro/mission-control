@@ -10,15 +10,20 @@ extension AppModel {
     }
 
     func healthAreaChanged(from old: AppArea) {
-        let showing = selection.area == .dashboard
-        guard showing != (old == .dashboard) else { return }
+        let showing = Self.watchesHealth(selection.area)
+        guard showing != Self.watchesHealth(old) else { return }
         onSend(showing ? .watchHealth : .unwatchHealth)
     }
 
     func rewatchHealth() {
-        if selection.area == .dashboard {
+        if Self.watchesHealth(selection.area) {
             onSend(.watchHealth)
         }
+    }
+
+    /// The Dashboard and Home (whose usage card shows Codex's limits, which come with health).
+    static func watchesHealth(_ area: AppArea) -> Bool {
+        area == .dashboard || area == .home
     }
 
     /// The host's subscription limits (`HostEvent.usage`) as the dashboard's windows.

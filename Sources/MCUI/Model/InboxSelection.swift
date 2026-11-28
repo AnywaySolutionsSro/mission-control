@@ -1,7 +1,8 @@
 import Foundation
 
-/// The areas of the main window, in `⌘1`–`⌘4` order.
+/// The areas of the main window, in `⌘0`–`⌘4` order. Home (`⌘0`) is the landing page.
 public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
+    case home = 0
     case inbox = 1
     case sessions = 2
     case decided = 3
@@ -11,6 +12,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
 
     var title: String {
         switch self {
+        case .home: "Home"
         case .inbox: "Inbox"
         case .sessions: "Sessions"
         case .decided: "Decided for you"
@@ -20,6 +22,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .home: "house"
         case .inbox: "tray.full"
         case .sessions: "square.stack.3d.up"
         case .decided: "checkmark.seal"

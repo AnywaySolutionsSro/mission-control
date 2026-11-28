@@ -12,6 +12,8 @@ extension AppModel {
         guard !isShowingProject, canDecide, !isSettling else { return nil }
         switch selection.area {
         case .inbox: return attention.showsApprovals ? selectedCard : nil
+        // Home's "Needs you" shows every card, whatever the inbox's filter.
+        case .home: return selectedCard
         case .sessions: return sessionDecisionCard
         case .decided, .dashboard: return nil
         }
@@ -175,7 +177,7 @@ extension AppModel {
             return
         }
         switch selection.area {
-        case .inbox:
+        case .inbox, .home:
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
         case .sessions:
             selection.sessionId = Self.step(sessionRows.map(\.id), from: selection.sessionId, by: offset)
@@ -312,7 +314,7 @@ extension AppModel {
             default: return performOnSession(intent)
             }
         }
-        guard selection.area == .inbox, let card = selectedCard else { return false }
+        guard selection.area == .inbox || selection.area == .home, let card = selectedCard else { return false }
         if intent != .openLiveView, decidableCard == nil {
             return false
         }

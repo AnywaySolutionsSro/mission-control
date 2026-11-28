@@ -169,9 +169,9 @@ struct SecurityShellTests {
         let shell = rig.shell(role: .client)
         let actions = CommandActions(shell: shell)
         #expect(!actions.canLock) // already locked
-        // Locked: the Go menu does nothing.
+        // Locked: the Go menu does nothing (the app started on Home).
         actions.showSessions()
-        #expect(shell.model.selection.area == .inbox)
+        #expect(shell.model.selection.area == .home)
 
         await shell.lock.unlock()
         #expect(actions.canLock)

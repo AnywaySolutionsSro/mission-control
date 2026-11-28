@@ -350,6 +350,9 @@ struct SessionLifecycleTests {
         rig.store.save(role: .both, clientConfig: nil)
         let model = openClaude(AgentFixtures.lifecycle("s-e5d2", restart: true))
         let running = AppShell(environment: rig.environment(), model: model)
+        // Starting lands on Home; the session is opened again.
+        #expect(model.selection.area == .home)
+        model.show(.sessions)
         let live = CommandActions(shell: running)
         #expect(live.canRestartSession)
         live.restartSession()

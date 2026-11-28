@@ -66,6 +66,7 @@ public final class AppModel {
             selectionChanged(from: oldValue)
             syncWatch()
             healthAreaChanged(from: oldValue.area)
+            supervisorDockChanged()
         }
     }
     /// The open project page's supervisor state (see `AppModel+ProjectPage`).

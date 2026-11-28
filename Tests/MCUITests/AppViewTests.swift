@@ -132,6 +132,11 @@ struct AppViewTests {
         let running = shell(rig)
         let actions = CommandActions(shell: running)
         #expect(actions.isRunning)
+        // A running role lands on Home; ⌘0 comes back to it.
+        #expect(running.model.selection.area == .home)
+        actions.showSessions()
+        actions.showHome()
+        #expect(running.model.selection.area == .home)
         actions.showSessions()
         #expect(running.model.selection.area == .sessions)
         actions.showDecided()

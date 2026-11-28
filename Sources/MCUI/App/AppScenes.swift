@@ -92,6 +92,8 @@ public struct AppCommands: Commands {
                 .disabled(!actions.isRunning)
         }
         CommandMenu("Go") {
+            Button("Home", action: actions.showHome)
+                .keyboardShortcut("0")
             Button("Inbox", action: actions.showInbox)
                 .keyboardShortcut("1")
             Button("Sessions", action: actions.showSessions)
@@ -143,6 +145,7 @@ struct CommandActions {
     }
 
     func newSession() { perform(.newSession) }
+    func showHome() { perform(.showArea(.home)) }
     func showInbox() { perform(.showArea(.inbox)) }
     func showSessions() { perform(.showArea(.sessions)) }
     func showDecided() { perform(.showArea(.decided)) }
