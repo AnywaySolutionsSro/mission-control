@@ -25,9 +25,11 @@ extension HostEngine {
         return []
     }
 
-    /// The connection of `clientId` closed: its watches end.
-    public func timelineClientGone(_ clientId: UUID) async {
+    /// The connection of `clientId` closed: its timeline watches and its supervisor
+    /// subscriptions end.
+    public func clientGone(_ clientId: UUID) async {
         await timeline?.clientGone(clientId)
+        await supervisor?.clientGone(clientId)
     }
 
     /// The session's agent moved to another transcript (Claude Code's SessionStart hook

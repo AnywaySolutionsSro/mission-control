@@ -23,29 +23,38 @@ private func withTimelineEngine(
     try await body(harness, dir, service)
 }
 
+/// The ids of the items in every timeline message an outbox was sent, in order.
+private func batches(_ messages: [ServerMessage]) -> [[String]] {
+    messages.compactMap { message in
+        guard case .timeline(_, let items, _) = message else { return nil }
+        return items.map(\.id)
+    }
+}
+
 @Suite struct HostEngineTimelineTests {
     @Test func aWatchIsAnsweredThroughTheClient() async throws {
         try await withTimelineEngine { h, dir, service in
             try h.addSession()
             try dir.append("a hello\n")
-            let client = TimelineRecorder()
-            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), from: client.client) == [])
-            #expect(client.batches.map(\.ids) == [["a"]])
-            #expect(await h.engine.handle(.unwatchTimeline(sessionId: "s-1"), from: client.client) == [])
+            let client = OutboxRecorder()
+            defer { client.stop() }
+            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox) == [])
+            #expect(await client.waitFor { batches($0) == [["a"]] })
+            #expect(await h.engine.handle(.unwatchTimeline(sessionId: "s-1"), client: client.outbox) == [])
             #expect(await service.watcherCount("s-1") == 0)
         }
     }
 
     @Test func watchErrors() async throws {
         try await withTimelineEngine { h, _, _ in
-            let client = TimelineRecorder()
-            #expect(await h.engine.handle(.watchTimeline(sessionId: "nope", after: nil), from: client.client)
+            let client = ClientOutbox()
+            #expect(await h.engine.handle(.watchTimeline(sessionId: "nope", after: nil), client: client)
                 == [.error("unknown session")])
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil)) == [.error("timeline not available")])
             #expect(await h.engine.handle(.unwatchTimeline(sessionId: "s-1")) == [.error("timeline not available")])
-            #expect(await h.engine.handle(.unwatchTimeline(sessionId: "nope"), from: client.client) == [])
+            #expect(await h.engine.handle(.unwatchTimeline(sessionId: "nope"), client: client) == [])
             try h.store.rawDatabase.execute("DROP TABLE sessions")
-            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), from: client.client)
+            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client)
                 == [.error("store failure")])
         }
     }
@@ -53,11 +62,15 @@ private func withTimelineEngine(
     @Test func retiringASessionEndsItsTimeline() async throws {
         try await withTimelineEngine { h, dir, service in
             try h.addSession()
-            let client = TimelineRecorder()
-            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), from: client.client)
+            let client = OutboxRecorder()
+            defer { client.stop() }
+            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox)
+            #expect(await client.waitFor { $0.count == 1 })
             #expect(await h.engine.handle(.retire(sessionId: "s-1")) == [])
             try dir.append("a late\n")
             await service.tick("s-1")
+            // A push that was sent would arrive well within this.
+            try await Task.sleep(for: .milliseconds(50))
             #expect(client.messages.count == 1)
             #expect(await service.itemCount("s-1") == nil)
         }
@@ -66,9 +79,10 @@ private func withTimelineEngine(
     @Test func aGoneClientIsForgotten() async throws {
         try await withTimelineEngine { h, _, service in
             try h.addSession()
-            let client = TimelineRecorder()
-            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), from: client.client)
-            await h.engine.timelineClientGone(client.id)
+            let client = ClientOutbox()
+            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client)
+            #expect(await service.watcherCount("s-1") == 1)
+            await h.engine.clientGone(client.id)
             #expect(await service.watcherCount("s-1") == 0)
         }
     }
@@ -76,13 +90,14 @@ private func withTimelineEngine(
     @Test func aMovedTranscriptIsFollowedWhenValid() async throws {
         try await withTimelineEngine { h, dir, service in
             try h.addSession()
-            let client = TimelineRecorder()
-            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), from: client.client)
+            let client = OutboxRecorder()
+            defer { client.stop() }
+            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox)
             let next = dir.project.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl")
             try dir.append("x fresh\n", to: next)
             #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: next.path))
             await service.tick("s-1")
-            #expect(client.batches.last?.ids == ["x"])
+            #expect(await client.waitFor { batches($0).last == ["x"] })
             #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: "/etc/passwd") == false)
             #expect(await h.engine.transcriptMoved(sessionId: "nope", path: next.path) == false)
         }
@@ -92,7 +107,7 @@ private func withTimelineEngine(
         try await withHarness { h in
             try h.addSession()
             #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: "/x/y.jsonl") == false)
-            await h.engine.timelineClientGone(UUID())
+            await h.engine.clientGone(UUID())
         }
     }
 
@@ -127,13 +142,24 @@ private func withTimelineEngine(
         }
     }
 
-    @Test func pushesAfterTheConnectionEndedAreRefused() async throws {
-        try await withTimelineEngine(servers: true) { h, _, _ in
-            let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
-            let pushes = TimelinePushes(connection: connection)
-            pushes.finish()
-            #expect(pushes.client.deliver(.error("late")) == false)
-            await connection.close()
-        }
+    /// A client that falls behind its outbox is disconnected, so it starts again from a
+    /// snapshot instead of missing a push.
+    @Test func aClientThatFallsBehindIsCutOff() async throws {
+        let outbox = ClientOutbox(buffer: 2)
+        #expect(outbox.send(.error("1")))
+        #expect(outbox.send(.error("2")))
+        #expect(outbox.send(.error("3")) == false)
+        #expect(outbox.timelineClient.deliver(.error("4")) == false)
+        #expect(outbox.timelineClient.id == outbox.id)
+        var received: [ServerMessage] = []
+        for await message in outbox.messages { received.append(message) }
+        #expect(received == [.error("1"), .error("2")])
+    }
+
+    @Test func pushesAfterTheConnectionEndedAreRefused() {
+        let outbox = ClientOutbox()
+        outbox.finish()
+        #expect(outbox.send(.error("late")) == false)
+        #expect(outbox.timelineClient.deliver(.error("late")) == false)
     }
 }

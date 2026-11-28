@@ -95,6 +95,8 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
         ],
+        // The supervisor: its ledger of runs, summaries, ideas and thread messages.
+        SupervisorStore.migration,
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

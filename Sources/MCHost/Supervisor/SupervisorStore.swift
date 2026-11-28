@@ -1,0 +1,292 @@
+import Foundation
+import MCProtocol
+
+/// The supervisor's tables in the host's SQLite store: the ledger of runs (what each one
+/// holds and was charged), summaries, ideas and thread messages.
+struct SupervisorStore: Sendable {
+    /// Appended to `Migrations.all`. Idempotent (`IF NOT EXISTS`), so a database whose
+    /// version was set back re-applies it safely.
+    static let migration = [
+        // The ledger: `reserved_usd` is held by requests in flight, `charged_usd` is what
+        // finished requests cost (margin included). Rows are never deleted.
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_runs (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_path TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            model TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            ended_at REAL,
+            status TEXT NOT NULL,
+            reserved_usd REAL NOT NULL DEFAULT 0,
+            charged_usd REAL NOT NULL DEFAULT 0,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+            cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+            error TEXT
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS supervisor_runs_started ON supervisor_runs (started_at)",
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_runs_no_delete BEFORE DELETE ON supervisor_runs
+        BEGIN SELECT RAISE(ABORT, 'the supervisor ledger is an audit trail'); END
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_summaries (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_path TEXT NOT NULL,
+            generated_at REAL NOT NULL,
+            head_sha TEXT,
+            body TEXT NOT NULL,
+            run_id TEXT NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS supervisor_summaries_project ON supervisor_summaries (project_path, generated_at)",
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_ideas (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_path TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            dedupe_key TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            proposed_prompt TEXT,
+            business_logic INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            dismiss_reason TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            run_id TEXT NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS supervisor_ideas_project ON supervisor_ideas (project_path, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_messages (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_path TEXT NOT NULL,
+            role TEXT NOT NULL,
+            body TEXT NOT NULL,
+            at REAL NOT NULL,
+            idea_id TEXT,
+            run_id TEXT
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS supervisor_messages_project ON supervisor_messages (project_path, at)",
+    ]
+
+    static let threadLimit = 200
+
+    let store: Store
+
+    // MARK: - Ledger
+
+    struct Run: Equatable, Sendable {
+        let id: UUID
+        let projectPath: String
+        let kind: SupervisorRunKind
+        let origin: SupervisorRunOrigin
+        let startedAt: Date
+    }
+
+    func begin(_ run: Run) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                """
+                INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'running')
+                """,
+                [.text(run.id.uuidString), .text(run.projectPath), .text(run.kind.rawValue), .text(run.origin.rawValue),
+                 .text(run.kind.model), .real(run.startedAt.timeIntervalSince1970)])
+        }
+    }
+
+    /// What runs started in `period` hold or were charged.
+    func spent(in period: DateInterval) throws -> Double {
+        try store.withDatabase { db in try Self.spent(db, period) }
+    }
+
+    private static func spent(_ db: SQLiteDatabase, _ period: DateInterval) throws -> Double {
+        try db.query(
+            "SELECT COALESCE(SUM(reserved_usd + charged_usd), 0) FROM supervisor_runs WHERE started_at >= ? AND started_at < ?",
+            [.real(period.start.timeIntervalSince1970), .real(period.end.timeIntervalSince1970)]
+        ) { $0.real(0) }[0]
+    }
+
+    /// Atomically: `decide` sees the period's spending, and an admitted amount is held by the run.
+    func reserve(
+        _ amount: Double, for runId: UUID, in period: DateInterval, decide: (Double) -> BudgetPolicy.Decision
+    ) throws -> BudgetPolicy.Decision {
+        try store.withDatabase { db in
+            try db.transaction {
+                let decision = decide(try Self.spent(db, period))
+                if decision == .admit {
+                    try db.execute(
+                        "UPDATE supervisor_runs SET reserved_usd = reserved_usd + ? WHERE id = ?",
+                        [.real(amount), .text(runId.uuidString)])
+                }
+                return decision
+            }
+        }
+    }
+
+    /// Replaces `reserved` of the run's holding with `charged`, and adds the tokens.
+    func settle(_ runId: UUID, reserved: Double, charged: Double, usage: SupervisorUsage) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                """
+                UPDATE supervisor_runs SET reserved_usd = MAX(reserved_usd - ?, 0), charged_usd = charged_usd + ?,
+                    input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
+                    cache_read_tokens = cache_read_tokens + ?, cache_creation_tokens = cache_creation_tokens + ?
+                WHERE id = ?
+                """,
+                [.real(reserved), .real(charged), .int(Int64(usage.inputTokens)), .int(Int64(usage.outputTokens)),
+                 .int(Int64(usage.cacheReadTokens)), .int(Int64(usage.cacheCreationTokens)), .text(runId.uuidString)])
+        }
+    }
+
+    func finish(_ runId: UUID, status: String, error: String?, at: Date) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "UPDATE supervisor_runs SET status = ?, error = ?, ended_at = ? WHERE id = ?",
+                [.text(status), error.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(runId.uuidString)])
+        }
+    }
+
+    /// Runs left in flight by an earlier host (it stopped mid-request): whatever they held
+    /// is charged, since the requests may have been billed.
+    func abandonInFlight(at: Date) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                """
+                UPDATE supervisor_runs SET charged_usd = charged_usd + reserved_usd, reserved_usd = 0,
+                    status = 'abandoned', ended_at = ? WHERE status = 'running'
+                """,
+                [.real(at.timeIntervalSince1970)])
+        }
+    }
+
+    // MARK: - Summaries
+
+    func insert(_ summary: ProjectSummary, runId: UUID) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "INSERT INTO supervisor_summaries (id, project_path, generated_at, head_sha, body, run_id) VALUES (?, ?, ?, ?, ?, ?)",
+                [.text(UUID().uuidString), .text(summary.projectPath), .real(summary.generatedAt.timeIntervalSince1970),
+                 summary.headSha.map(SQLValue.text) ?? .null, .text(summary.body), .text(runId.uuidString)])
+        }
+    }
+
+    func latestSummary(projectPath: String) throws -> ProjectSummary? {
+        try store.withDatabase { db in
+            try db.query(
+                """
+                SELECT project_path, generated_at, head_sha, body FROM supervisor_summaries
+                WHERE project_path = ? ORDER BY generated_at DESC, rowid DESC LIMIT 1
+                """,
+                [.text(projectPath)]
+            ) { row in
+                ProjectSummary(
+                    projectPath: try row.text(0), generatedAt: Date(timeIntervalSince1970: row.real(1)),
+                    headSha: try row.optionalText(2), body: try row.text(3))
+            }.first
+        }
+    }
+
+    // MARK: - Ideas
+
+    func insert(_ idea: SupervisorIdea, runId: UUID) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                """
+                INSERT INTO supervisor_ideas (id, project_path, kind, title, dedupe_key, rationale, proposed_prompt,
+                    business_logic, status, created_at, updated_at, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [.text(idea.id.uuidString), .text(idea.projectPath), .text(idea.kind.rawValue), .text(idea.title),
+                 .text(IdeaSchema.dedupeKey(idea.title)), .text(idea.rationale),
+                 idea.proposedPrompt.map(SQLValue.text) ?? .null, .int(idea.businessLogic ? 1 : 0),
+                 .text(idea.status.rawValue), .real(idea.createdAt.timeIntervalSince1970),
+                 .real(idea.createdAt.timeIntervalSince1970), .text(runId.uuidString)])
+        }
+    }
+
+    private static let ideaColumns =
+        "id, project_path, kind, title, rationale, proposed_prompt, business_logic, status, created_at, dismiss_reason"
+
+    func idea(id: UUID) throws -> SupervisorIdea? {
+        try ideas(where: "id = ?", [.text(id.uuidString)]).first?.idea
+    }
+
+    /// Newest first; dismissed ones left out.
+    func openIdeas(projectPath: String) throws -> [SupervisorIdea] {
+        try ideas(where: "project_path = ? AND status != 'dismissed'", [.text(projectPath)]).map(\.idea)
+    }
+
+    /// Every idea of the project, newest first, with its dismissal reason.
+    func allIdeas(projectPath: String) throws -> [(idea: SupervisorIdea, dismissReason: String?)] {
+        try ideas(where: "project_path = ?", [.text(projectPath)])
+    }
+
+    private func ideas(where condition: String, _ binds: [SQLValue]) throws
+        -> [(idea: SupervisorIdea, dismissReason: String?)]
+    {
+        try store.withDatabase { db in
+            try db.query(
+                "SELECT \(Self.ideaColumns) FROM supervisor_ideas WHERE \(condition) ORDER BY created_at DESC, rowid DESC",
+                binds
+            ) { row in
+                guard let id = UUID(uuidString: try row.text(0)),
+                      let kind = SupervisorIdea.Kind(rawValue: try row.text(2)),
+                      let status = SupervisorIdea.Status(rawValue: try row.text(7))
+                else { throw StoreError.corrupt("bad supervisor idea row") }
+                let idea = SupervisorIdea(
+                    id: id, projectPath: try row.text(1), kind: kind, title: try row.text(3), rationale: try row.text(4),
+                    proposedPrompt: try row.optionalText(5), businessLogic: row.int(6) != 0, status: status,
+                    createdAt: Date(timeIntervalSince1970: row.real(8)))
+                return (idea, try row.optionalText(9))
+            }
+        }
+    }
+
+    func setStatus(_ status: SupervisorIdea.Status, of id: UUID, reason: String?, at: Date) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "UPDATE supervisor_ideas SET status = ?, dismiss_reason = ?, updated_at = ? WHERE id = ?",
+                [.text(status.rawValue), reason.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970),
+                 .text(id.uuidString)])
+        }
+    }
+
+    // MARK: - Thread
+
+    func insert(_ message: ThreadMessage, runId: UUID?) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "INSERT INTO supervisor_messages (id, project_path, role, body, at, idea_id, run_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [.text(message.id.uuidString), .text(message.projectPath), .text(message.role.rawValue),
+                 .text(message.body), .real(message.at.timeIntervalSince1970),
+                 message.ideaId.map { .text($0.uuidString) } ?? .null, runId.map { .text($0.uuidString) } ?? .null])
+        }
+    }
+
+    /// The latest `limit` messages, oldest first.
+    func thread(projectPath: String, limit: Int = SupervisorStore.threadLimit) throws -> [ThreadMessage] {
+        try store.withDatabase { db in
+            try db.query(
+                """
+                SELECT id, project_path, role, body, at, idea_id FROM supervisor_messages
+                WHERE project_path = ? ORDER BY at DESC, rowid DESC LIMIT ?
+                """,
+                [.text(projectPath), .int(Int64(limit))]
+            ) { row in
+                guard let id = UUID(uuidString: try row.text(0)), let role = ThreadMessage.Role(rawValue: try row.text(2)) else {
+                    throw StoreError.corrupt("bad supervisor message row")
+                }
+                return ThreadMessage(
+                    id: id, projectPath: try row.text(1), role: role, body: try row.text(3),
+                    at: Date(timeIntervalSince1970: row.real(4)), ideaId: try row.optionalText(5).flatMap(UUID.init(uuidString:)))
+            }.reversed()
+        }
+    }
+}

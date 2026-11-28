@@ -45,6 +45,8 @@ public actor HostEngine {
     private let sessionPath: @Sendable () async -> String?
     /// Serves session conversations; `nil` answers timeline requests with an error.
     let timeline: TimelineService?
+    /// The project-page supervisor; `nil` answers its messages with an error.
+    let supervisor: SupervisorService?
 
     var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
@@ -80,12 +82,14 @@ public actor HostEngine {
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
         dialogTiming: DialogTiming = .standard,
-        timeline: TimelineService? = nil
+        timeline: TimelineService? = nil,
+        supervisor: SupervisorService? = nil
     ) {
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
         self.timeline = timeline
+        self.supervisor = supervisor
         self.store = store
         self.rules = rules
         self.tmux = tmux
@@ -308,9 +312,10 @@ public actor HostEngine {
     // MARK: - Client messages
 
     /// Replies for the requesting client only. Broadcast events reach every client through
-    /// its subscription; `hello` is answered by `subscribe(from:)`. Timeline pushes go to
-    /// `client`, which a watch needs.
-    public func handle(_ message: ClientMessage, from client: TimelineClient? = nil) async -> [ServerMessage] {
+    /// its subscription; `hello` is answered by `subscribe(from:)`. `client` is the requesting
+    /// connection's outbox, for what comes later than the reply: timeline pushes (a watch
+    /// needs it) and supervisor updates.
+    public func handle(_ message: ClientMessage, client: ClientOutbox? = nil) async -> [ServerMessage] {
         switch message {
         case .hello:
             return []
@@ -343,12 +348,12 @@ public actor HostEngine {
             return [.projects(projects)]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
              .sendThreadMessage:
-            // The supervisor is not served yet (supervisor plan).
-            return [.error("supervisor not available")]
+            guard let supervisor else { return [.error("supervisor not available")] }
+            return await supervisor.handle(message, client: client)
         case .watchTimeline(let sessionId, let after):
-            return await watchTimeline(sessionId: sessionId, after: after, client: client)
+            return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
-            return await unwatchTimeline(sessionId: sessionId, client: client)
+            return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
         }
     }
 
