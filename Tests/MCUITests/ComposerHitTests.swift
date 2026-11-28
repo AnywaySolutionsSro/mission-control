@@ -95,7 +95,7 @@ struct ComposerHitTests {
         textView.insertText(String(repeating: "word ", count: 400), replacementRange: textView.selectedRange())
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(30)) }
         #expect(scroll.frame.height > one + 2 * line, "wrapped: \(scroll.frame.height)")
-        #expect(textView.frame.width <= scroll.frame.width + 1)
+        #expect(textView.frame.width <= scroll.frame.width + 1, "text \(textView.frame.width) scroll \(scroll.frame.width)")
     }
 
     /// Character by character: the moment the text wraps onto a new line, the editor is tall

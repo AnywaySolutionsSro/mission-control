@@ -4,8 +4,9 @@ import SwiftUI
 /// new rows while the user is at the bottom and offers "↓ N new" while they read history.
 /// The rows are the store's tail window; "Show earlier" asks it to grow.
 struct ConversationList: View {
-    /// The reading column, as in the mockup.
-    static let maxContentWidth: CGFloat = 880
+    /// The reading column fills the window (the user wants the room a wide window gives);
+    /// only the session view's side margins hold it in.
+    static let maxContentWidth: CGFloat = .infinity
     static let rowSpacing: CGFloat = Metrics.lg
     /// Room beside the rows for the turn cursor's hairline. The session view pulls the
     /// list out by as much, so the rows' edges stay on the reading column.

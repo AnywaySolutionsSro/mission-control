@@ -279,7 +279,9 @@ struct ComposerActionTests {
         let editor = ComposerEditor(text: .constant(""), isFocused: .constant(false), isEnabled: true, onSubmit: {}, onCommand: { _ in false })
         let coordinator = editor.makeCoordinator()
         let scroll = ComposerTextView.scrollView(around: coordinator.textView)
-        scroll.frame = CGRect(x: 0, y: 0, width: 1000, height: 20)
+        scroll.scrollerStyle = .overlay
+        scroll.frame = CGRect(x: 0, y: 0, width: 840, height: 20)
+        // A stale, narrower text view (the old autoresizing margin) is made as wide as measured.
         coordinator.textView.setFrameSize(CGSize(width: 640, height: 20))
         let line = coordinator.textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
         coordinator.textView.string = String(repeating: "x", count: 120)
@@ -290,6 +292,12 @@ struct ComposerActionTests {
         let used = coordinator.textView.layoutManager!.usedRect(for: coordinator.textView.textContainer!).height
         #expect(coordinator.textView.frame.width == 840)
         #expect(abs(used - height) < 1, "wraps to \(used), measured \(height), line \(line)")
+        // When the editor ends up narrower than proposed, the text view follows its real width.
+        scroll.frame.size.width = 700
+        scroll.tile()
+        #expect(coordinator.textView.frame.width == scroll.contentSize.width)
+        scroll.tile()
+        #expect(coordinator.textView.frame.width == 700)
         #expect(ComposerTextView.textWidth(in: 840, scrollerStyle: .legacy) < 840)
         #expect(ComposerTextView.textWidth(in: 0, scrollerStyle: .legacy) == 1)
     }

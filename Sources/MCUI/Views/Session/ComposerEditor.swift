@@ -136,7 +136,7 @@ final class ComposerTextView: NSTextView {
 
     /// A borderless, transparent scroll view around `textView` (it scrolls past the cap).
     static func scrollView(around textView: NSTextView) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = ComposerScrollView()
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
@@ -336,5 +336,16 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
             return false
         }
         return true
+    }
+}
+
+/// Keeps its text view exactly as wide as its visible area whenever it lays out, so the text
+/// always wraps at the width the editor really has (a proposal SwiftUI later narrows, or an
+/// autoresizing margin from the first size, wrapped it wider or narrower than shown).
+final class ComposerScrollView: NSScrollView {
+    override func tile() {
+        super.tile()
+        guard let textView = documentView, textView.frame.width != contentSize.width else { return }
+        textView.setFrameSize(CGSize(width: contentSize.width, height: textView.frame.height))
     }
 }
