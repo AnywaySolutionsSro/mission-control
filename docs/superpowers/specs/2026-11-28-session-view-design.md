@@ -110,6 +110,20 @@ bypass and accept-edits modes; subagents (sidechains); compaction; interrupt mid
 tool output; binary/image content; first-run dialogs (trust folder, browser, bypass confirm);
 host restart while sessions run; client reconnect (`after` replay); laptop client over SSH.
 
+## 5a. Session lifecycle from anywhere (user requirements)
+
+- **Agent choice** in New Session: Claude preselected; when both Claude and Codex are
+  installed a choice is shown, Claude default; the default is configurable in Settings.
+- **Model and effort:** primarily changeable **in open sessions** (composer chips → the CLI's
+  own command, confirmed by the session's live status); **optionally** at session creation
+  (collapsed by default, defaults from Settings per agent).
+- **Login expiry** (Claude `/login`, Codex login) detected and fixable from the MacBook: the
+  session shows "Login required", the app shows the login link/code, the user completes it in
+  the MacBook's browser and pastes the code back.
+- **Restart / update** from the MacBook: "Restart session" = end + resume the same
+  conversation; update the CLI from the app.
+- **Resume** a saved conversation (New Session option, and on an ended session).
+
 ## 6. Project page
 
 Per project: header (name, path, branch), its sessions (live status, agent, mode, open/resume),
