@@ -59,6 +59,7 @@ public struct ClaudeTranscriptParser: TimelineParser {
         guard line.utf8.count <= maxLineBytes, let typeRange = ClaudeRecordPeek.typeRange(in: line) else { return [] }
         let type = line[typeRange]
         if type == "system" { return turnEnded(line) }
+        if type == "attachment" { return queuedPrompt(line) }
         guard type == "assistant" || type == "user",
               let record = ClaudeJSON.object(from: line),
               !ClaudeJSON.isTrue(record["isSidechain"]),
@@ -141,6 +142,28 @@ public struct ClaudeTranscriptParser: TimelineParser {
     }
 
     // MARK: - User records
+
+    /// A message the person typed while Claude worked: Claude Code absorbs it mid-turn and
+    /// records it as a `queued_command` attachment, never as a `user` record. Only cheap-
+    /// to-spot lines are decoded (attachments are often large and of other kinds).
+    private func queuedPrompt(_ line: Substring) -> [TimelineItem] {
+        guard line.contains(Self.queuedCommandMarker),
+              let record = ClaudeJSON.object(from: line),
+              !ClaudeJSON.isTrue(record["isSidechain"]),
+              let attachment = record["attachment"] as? ClaudeJSON.Object,
+              attachment["type"] as? String == "queued_command",
+              (attachment["commandMode"] as? String ?? "prompt") == "prompt",
+              ClaudeUserPrompt.isFromPerson(attachment),
+              let uuid = ClaudeJSON.identifier(record["uuid"]),
+              let at = ClaudeJSON.timestamp(record["timestamp"]),
+              let raw = attachment["prompt"] as? String ?? ClaudeUserPrompt.text(of: attachment["prompt"]),
+              !ClaudeUserPrompt.isInjected(raw)
+        else { return [] }
+        let text = TextSanitizer.multiline(raw, maxBytes: Self.maxUserTextBytes)
+        return text.isEmpty ? [] : [TimelineItem(id: uuid, at: at, kind: .userMessage(text: text))]
+    }
+
+    static let queuedCommandMarker = "\"queued_command\""
 
     private mutating func userItems(_ record: ClaudeJSON.Object, content: Any?, header: Header) -> [TimelineItem] {
         let results = ClaudeJSON.blocks(content)

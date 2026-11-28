@@ -315,3 +315,40 @@ private func parse(_ lines: Substring..., maxLineBytes: Int = 4 << 20) -> [Timel
         #expect(parse(Line.json(["type": "summary", "summary": "x"])).isEmpty)
     }
 }
+
+/// Live: a message typed while Claude worked stayed "Queued" forever; Claude Code records it
+/// as a `queued_command` attachment (shape from Claude Code 2.1.332), never a `user` record.
+@Suite struct ClaudeQueuedPromptTests {
+    static func attachment(_ fields: String, uuid: String = "q-1", sidechain: Bool = false) -> Substring {
+        Substring(#"{"parentUuid":"p","isSidechain":\#(sidechain),"attachment":{"type":"queued_command",\#(fields)},"type":"attachment","uuid":"\#(uuid)","timestamp":"2026-11-28T15:34:19.121Z","rendered":[{"content":"<system-reminder>x</system-reminder>"}]}"#)
+    }
+
+    @Test func aMessageAbsorbedMidTurnIsTheUsersMessage() throws {
+        let items = parse(
+            Self.attachment(#""prompt":"Then I can manually disable","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true"#),
+            #"{"type":"queue-operation","operation":"remove","content":"Then I can manually disable"}"#,
+            Self.attachment(#""prompt":[{"type":"text","text":"block form"}]"#, uuid: "q-2"))
+        #expect(items.map(\.id) == ["q-1", "q-2"])
+        #expect(items[0].kind == .userMessage(text: "Then I can manually disable"))
+        #expect(items[1].kind == .userMessage(text: "block form"))
+        let expected = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse("2026-11-28T15:34:19.121Z")
+        #expect(items[0].at == expected)
+    }
+
+    @Test func otherAttachmentsAndNonHumanOrHiddenOnesAreSkipped() {
+        let items = parse(
+            #"{"type":"attachment","uuid":"x","timestamp":"2026-11-28T15:34:19.121Z","attachment":{"type":"file","prompt":"no"}}"#,
+            #"{"type":"attachment","uuid":"y","timestamp":"2026-11-28T15:34:19.121Z","attachment":{"type":"todo","note":"\"queued_command\""}}"#,
+            Self.attachment(#""prompt":"bash","commandMode":"bash""#),
+            Self.attachment(#""prompt":"auto","origin":{"kind":"task-notification"}"#),
+            Self.attachment(#""prompt":"<command-name>/clear</command-name>""#),
+            Self.attachment(#""prompt":"   ""#),
+            Self.attachment(#""prompt":"side""#, sidechain: true),
+            Self.attachment(#""prompt":"no time""#).replacingOccurrences(of: #""timestamp""#, with: #""t""#)[...],
+            Self.attachment(#""prompt":"no id""#).replacingOccurrences(of: #""uuid""#, with: #""u""#)[...],
+            Self.attachment(#""prompt":42"#),
+            #"{"type":"attachment","attachment":"queued_command"}"#,
+            "{\"type\":\"attachment\",\"queued_command\" broken")
+        #expect(items.isEmpty)
+    }
+}
