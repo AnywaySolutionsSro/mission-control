@@ -62,6 +62,8 @@ public final class AppModel {
     /// The supervisor's latest budget (its spend this billing period), once the host
     /// reports it. Settings shows it, and every project page starts from it.
     public internal(set) var supervisorBudget: SupervisorBudget?
+    /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
+    public let supervisorPanel = SupervisorPanelStore()
     public private(set) var toast: Toast?
     public private(set) var now: Date
 
@@ -172,7 +174,7 @@ public final class AppModel {
     /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
     /// not while the live terminal or the composer has it.
     public var rootTakesKeyboard: Bool {
-        !showsLiveTerminal && !isComposerFocused
+        !showsLiveTerminal && !isComposerFocused && !supervisorPanel.isFocused
     }
 
     // MARK: Plumbing
@@ -204,6 +206,7 @@ public final class AppModel {
         newSessionPermissionMode = defaults.permissionMode
         lastProjectPath = defaults.lastProjectPath
         sessionDefaults = defaults
+        useSupervisorPanelMemory(SupervisorPanelMemory(defaults: defaults.defaults))
     }
 
     // MARK: Inputs
@@ -219,6 +222,7 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            supervisorPanel.noteError()
             guard !applyTimelineError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
@@ -229,6 +233,9 @@ public final class AppModel {
             projectPage?.apply(idea)
         case .threadMessage(let message):
             projectPage?.apply(message)
+            supervisorPanel.apply(message)
+        case .supervisorThread(let messages):
+            applySupervisorThread(messages)
         case .projectSummary(let summary):
             projectPage?.apply(summary)
         case .supervisorBudget(let budget):
@@ -292,6 +299,7 @@ public final class AppModel {
         syncWatch()
         if state == .connected, !wasConnected {
             resubscribeProjectPage()
+            resubscribeSupervisorPanel()
         }
     }
 

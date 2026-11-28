@@ -1,0 +1,152 @@
+import Foundation
+import MCProtocol
+import Observation
+
+/// What the supervisor panel can be about: the item or area on screen.
+public enum SupervisorContextTarget: Hashable, Sendable {
+    case inbox
+    case decision(UUID)
+    case sessions
+    case session(String)
+    case decided
+    case dashboard
+    case project(String)
+}
+
+/// A one-tap question above the panel's composer, chosen by what the panel is about.
+public struct SupervisorQuickAction: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let symbol: String
+    /// What is sent, as if typed.
+    public let prompt: String
+
+    static let secondOpinion = SupervisorQuickAction(
+        id: "second-opinion", title: "Second opinion: is this safe to approve?", symbol: "checkmark.shield",
+        prompt: "Second opinion: is this safe to approve? What could go wrong?")
+    static let sessionDoing = SupervisorQuickAction(
+        id: "session-doing", title: "What is this session doing / stuck on?", symbol: "questionmark.circle",
+        prompt: "What is this session doing, and is it stuck on anything?")
+    static let sessionProgress = SupervisorQuickAction(
+        id: "session-progress", title: "Summarise progress", symbol: "list.bullet",
+        prompt: "Summarise this session's progress so far.")
+    static let decidedToday = SupervisorQuickAction(
+        id: "decided-today", title: "Summarise today's decisions", symbol: "checkmark.seal",
+        prompt: "Summarise today's decisions. Is there anything I should look at again?")
+    static let projectIdeas = SupervisorQuickAction(
+        id: "project-ideas", title: "Ideas for this project", symbol: "lightbulb",
+        prompt: "What ideas do you have for this project?")
+    static let dashboardWorry = SupervisorQuickAction(
+        id: "dashboard-worry", title: "Anything worrying?", symbol: "exclamationmark.triangle",
+        prompt: "Is there anything worrying in these numbers?")
+}
+
+/// One message of the global thread, sanitized once for display.
+public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let role: ThreadMessage.Role
+    public let body: String
+    public let at: Date
+    /// What the user was looking at when they sent it.
+    public let contextLabel: String?
+
+    init(_ message: ThreadMessage) {
+        id = message.id
+        role = message.role
+        body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
+        at = message.at
+        contextLabel = message.contextLabel
+            .map { SupervisorText.line($0, maxLength: SupervisorText.Limits.reason) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+/// Whether the panel was open, kept in `UserDefaults` across launches.
+public struct SupervisorPanelMemory: @unchecked Sendable {
+    static let openKey = "MissionControl.supervisorPanelOpen"
+
+    // UserDefaults is documented thread-safe.
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    public var isOpen: Bool {
+        defaults.bool(forKey: Self.openKey)
+    }
+
+    public func save(isOpen: Bool) {
+        defaults.set(isOpen, forKey: Self.openKey)
+    }
+}
+
+/// The supervisor panel available in every area: open or not, the global thread (sanitized
+/// as it arrives; any project's messages are ignored), the draft, and what the next message
+/// is about.
+@MainActor
+@Observable
+public final class SupervisorPanelStore {
+    public enum ContextMode: Hashable, Sendable {
+        /// The message is about whatever is on screen when it is sent.
+        case following
+        /// The user removed the context: messages go without one.
+        case removed
+        /// The user pinned this item: messages stay about it wherever they go.
+        case pinned(SupervisorContextTarget)
+    }
+
+    static let threadLimit = 200
+
+    public internal(set) var isOpen = false
+    /// The panel's editor has (or is asked to take) the keyboard; the window's root then
+    /// steps aside (`AppModel.rootTakesKeyboard`).
+    public var isFocused = false
+    public private(set) var hasLoaded = false
+    /// Oldest first.
+    public private(set) var thread: [SupervisorBubbleModel] = []
+    /// A message was sent and no answer (or error) has come back yet.
+    public internal(set) var isAwaitingReply = false
+    public var draft = ""
+    public internal(set) var contextMode: ContextMode = .following
+    @ObservationIgnored var memory: SupervisorPanelMemory?
+
+    init() {}
+
+    // MARK: Reducers
+
+    func apply(_ messages: [ThreadMessage]) {
+        hasLoaded = true
+        thread = Array(messages.filter(\.isGlobal).map(SupervisorBubbleModel.init).suffix(Self.threadLimit))
+        if thread.last?.role == .supervisor {
+            isAwaitingReply = false
+        }
+    }
+
+    func apply(_ message: ThreadMessage) {
+        guard message.isGlobal else { return }
+        let bubble = SupervisorBubbleModel(message)
+        thread = Array((thread.filter { $0.id != message.id } + [bubble]).suffix(Self.threadLimit))
+        if message.role == .supervisor {
+            isAwaitingReply = false
+        }
+    }
+
+    /// Any error ends the wait: the host refused, or the run failed.
+    func noteError() {
+        isAwaitingReply = false
+    }
+
+    /// The trimmed draft, clearing it; nil when there is nothing to send.
+    func takeDraft() -> String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        draft = ""
+        return text
+    }
+
+    func setOpen(_ open: Bool) {
+        isOpen = open
+        memory?.save(isOpen: open)
+    }
+}

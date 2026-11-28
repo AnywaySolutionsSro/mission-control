@@ -172,7 +172,7 @@ import Testing
             INSERT INTO supervisor_ideas VALUES ('nope', '/p', 'idea', 't', 't', 'r', NULL, 0, 'new', NULL, 0, 0, 'r')
             """)
         #expect(throws: StoreError.self) { try ledger.openIdeas(projectPath: "/p") }
-        try store.rawDatabase.execute("INSERT INTO supervisor_messages VALUES ('x', '/p', 'robot', 'b', 0, NULL, NULL)")
+        try store.rawDatabase.execute("INSERT INTO supervisor_messages (id, project_path, role, body, at) VALUES ('x', '/p', 'robot', 'b', 0)")
         #expect(throws: StoreError.self) { try ledger.thread(projectPath: "/p") }
     }
 
@@ -180,6 +180,6 @@ import Testing
         let store = try Store(path: ":memory:")
         let version = try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) }[0]
         #expect(version == Int64(Migrations.all.count))
-        #expect(Migrations.all.last == SupervisorStore.migration)
+        #expect(Array(Migrations.all.suffix(2)) == [SupervisorStore.migration, SupervisorStore.globalThreadMigration])
     }
 }

@@ -104,6 +104,8 @@ public struct AppCommands: Commands {
         CommandGroup(after: .sidebar) {
             Toggle("Keep Sidebar Open", isOn: actions.keepSidebarOpen)
                 .keyboardShortcut("s", modifiers: [.control, .command])
+            Button("Supervisor", action: actions.toggleSupervisor)
+                .keyboardShortcut("j")
         }
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
@@ -129,6 +131,7 @@ struct CommandActions {
     func toggleTerminal() { perform(.toggleTerminal) }
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
+    func toggleSupervisor() { perform(.toggleSupervisor) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

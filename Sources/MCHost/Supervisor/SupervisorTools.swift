@@ -55,9 +55,10 @@ enum SupervisorTools {
 
     /// Runs one read tool. The text is untrusted (repository content); `remaining` is the
     /// run's tool-output allowance, reduced by what is returned.
-    static func execute(_ name: String, input: JSONValue, files: ProjectFiles, remaining: inout Int)
+    static func execute(_ name: String, input: JSONValue, files: ProjectFiles?, remaining: inout Int)
         -> (text: String, isError: Bool)
     {
+        guard let files else { return ("refused: no project is attached, so nothing can be read", true) }
         guard remaining > 0 else { return ("refused: this run has read all it may", true) }
         let result: Result<String, ProjectFiles.Failure>
         switch (name, input["path"]?.stringValue, input["pattern"]?.stringValue) {

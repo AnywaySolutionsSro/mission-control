@@ -71,14 +71,20 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
     public let at: Date
     /// The idea this message discusses, if any.
     public let ideaId: UUID?
+    /// What the user was looking at when they wrote it (the global thread only; one line,
+    /// `SupervisorContext.label`). Absent from older peers.
+    public let contextLabel: String?
 
-    public init(id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?) {
+    public init(
+        id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?, contextLabel: String? = nil
+    ) {
         self.id = id
         self.projectPath = projectPath
         self.role = role
         self.body = body
         self.at = at
         self.ideaId = ideaId
+        self.contextLabel = contextLabel
     }
 }
 

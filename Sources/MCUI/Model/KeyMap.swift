@@ -39,6 +39,8 @@ public enum KeyIntent: Equatable, Sendable {
     case focusComposer, toggleTerminal, interrupt
     /// The project page of the selected card's or session's project (`p`).
     case openProject
+    /// Opens or closes the supervisor panel (`⌘J`), in every area.
+    case toggleSupervisor
 }
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘1`–`⌘3`, plus the
@@ -68,6 +70,7 @@ public enum KeyMap {
         "l": .focusComposer,
         "t": .toggleTerminal,
         ".": .interrupt,
+        "j": .toggleSupervisor,
     ]
 
     public static func intent(for input: KeyInput) -> KeyIntent? {
