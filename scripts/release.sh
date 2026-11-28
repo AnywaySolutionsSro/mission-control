@@ -375,6 +375,11 @@ cmd_pin_sparkle() {
         elif is_mach_o "$theirs"; then
             [[ "$(lipo -archs "$ours")" == "$(lipo -archs "$theirs")" ]] \
                 || fail "Sparkle.framework binary $entry has other architectures than Sparkle $SPARKLE_VERSION"
+        elif [[ "$entry" == *.nib ]]; then
+            # Compiled interface files, built separately for each Sparkle distribution: the
+            # Swift package's differ from the .tar.xz's. Like the binaries, they are replaced
+            # by the pinned copy below, so only their presence is checked.
+            [[ -f "$ours" && -f "$theirs" ]] || fail "Sparkle.framework nib $entry is not a file in both"
         else
             cmp -s "$ours" "$theirs" || fail "Sparkle.framework file $entry differs from Sparkle $SPARKLE_VERSION"
         fi
