@@ -125,7 +125,7 @@ extension AppModel {
         }
     }
 
-    private static func step<ID: Equatable>(_ ids: [ID], from current: ID?, by offset: Int) -> ID? {
+    static func step<ID: Equatable>(_ ids: [ID], from current: ID?, by offset: Int) -> ID? {
         guard !ids.isEmpty else { return nil }
         guard let current, let index = ids.firstIndex(of: current) else {
             return offset >= 0 ? ids.first : ids.last
@@ -195,34 +195,13 @@ extension AppModel {
         interrupt(sessionId: id)
     }
 
-    public func beginNewSession() {
-        if projects.isEmpty {
-            onSend(.listProjects)
-        }
-        newSessionProjectPath = newSessionProjectPath ?? projects.first?.path
-        isComposingSession = true
-    }
-
-    public func cancelNewSession() {
-        endComposing()
-    }
-
-    public func submitNewSession() {
-        guard let path = newSessionProjectPath else { return }
-        startSession(projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode)
-        newSessionPrompt = ""
-        endComposing()
-    }
-
-    private func endComposing() {
-        isComposingSession = false
-        editingFields.remove(.newSessionPrompt)
-    }
-
     // MARK: Keyboard
 
     /// Performs the intent for a key. Returns false when the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
+        if isComposingSession {
+            return handleNewSessionKey(input)
+        }
         guard !(showsLiveTerminal && input.modifiers.isEmpty) else { return false }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)

@@ -1,0 +1,120 @@
+import MCProtocol
+import SwiftUI
+
+/// The New session panel's steps, in the order the keyboard walks them.
+public enum NewSessionStep: String, CaseIterable, Sendable {
+    case project, permissions, prompt
+
+    var number: Int {
+        switch self {
+        case .project: 1
+        case .permissions: 2
+        case .prompt: 3
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .project: "Project"
+        case .permissions: "Permissions"
+        case .prompt: "First prompt"
+        }
+    }
+
+    /// The keys that work in this step, shown while it is the current one.
+    var keyHint: String {
+        switch self {
+        case .project: "↑↓ choose · type to jump · ↩ next"
+        case .permissions: "←→ or 1–3 choose · ↩ next"
+        case .prompt: "↩ start · ⇧↩ new line"
+        }
+    }
+}
+
+/// What a key does in the New session panel.
+public enum NewSessionKey: Equatable, Sendable {
+    case cancel, start, confirm, nextStep, previousStep
+    case move(Int)
+    case typeAhead(Character)
+    case pickMode(PermissionMode)
+}
+
+/// The New session panel's keys. Return confirms a step, Tab and Shift-Tab move between
+/// steps, ⌘↩ starts from any step and Escape cancels. The project step moves with ↑↓ (or
+/// `j`/`k` unless a name is being typed) and jumps to a typed name; the permission step
+/// moves with the arrows and picks with 1–3. In the prompt step the text editor has the keys.
+public enum NewSessionKeyMap {
+    static let backtab: Character = "\u{19}"
+
+    public static func key(for input: KeyInput, step: NewSessionStep, isTyping: Bool) -> NewSessionKey? {
+        let key = input.key
+        if input.modifiers == .command {
+            return key == KeyEquivalent.return.character ? .start : nil
+        }
+        if key == backtab || (key == KeyEquivalent.tab.character && input.modifiers == .shift) {
+            return .previousStep
+        }
+        if input.modifiers.isEmpty, let common = common[key] {
+            return common
+        }
+        guard input.modifiers.isEmpty || input.modifiers == .shift else { return nil }
+        switch step {
+        case .project: return projectKey(key, plain: input.modifiers.isEmpty, isTyping: isTyping)
+        case .permissions: return input.modifiers.isEmpty ? permissionKey(key) : nil
+        case .prompt: return nil
+        }
+    }
+
+    private static let common: [Character: NewSessionKey] = [
+        KeyEquivalent.escape.character: .cancel,
+        KeyEquivalent.return.character: .confirm,
+        KeyEquivalent.tab.character: .nextStep,
+    ]
+
+    private static func projectKey(_ key: Character, plain: Bool, isTyping: Bool) -> NewSessionKey? {
+        if plain, let offset = projectMoves[key], !(isTyping && key.isLetter) {
+            return .move(offset)
+        }
+        return key.isLetter || key.isNumber || "-_.".contains(key) ? .typeAhead(key) : nil
+    }
+
+    private static let projectMoves: [Character: Int] = [
+        KeyEquivalent.upArrow.character: -1,
+        KeyEquivalent.downArrow.character: 1,
+        "k": -1,
+        "j": 1,
+    ]
+
+    private static func permissionKey(_ key: Character) -> NewSessionKey? {
+        if let offset = permissionMoves[key] {
+            return .move(offset)
+        }
+        guard let digit = key.wholeNumberValue, PermissionMode.allCases.indices.contains(digit - 1) else { return nil }
+        return .pickMode(PermissionMode.allCases[digit - 1])
+    }
+
+    private static let permissionMoves: [Character: Int] = [
+        KeyEquivalent.leftArrow.character: -1,
+        KeyEquivalent.upArrow.character: -1,
+        KeyEquivalent.rightArrow.character: 1,
+        KeyEquivalent.downArrow.character: 1,
+    ]
+}
+
+/// Checks a first prompt the way the host does (`HostEngine.checkPrompt`), so a prompt it
+/// would refuse is explained in the panel instead of failing after the panel closed.
+public enum NewSessionPrompt {
+    public static func problem(_ prompt: String) -> String? {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return nil
+        }
+        if trimmed.utf8.first == UInt8(ascii: "-") {
+            return "A prompt can’t start with “-”: Claude would read it as an option."
+        }
+        if !trimmed.contains(where: \.isWhitespace) {
+            return "Write at least two words: Claude reads a single word as a command."
+        }
+        return nil
+    }
+}

@@ -72,13 +72,13 @@ struct ViewActionTests {
         #expect(model.selection.area == .decided)
         ProjectChoice(model: model, project: model.projectChoices[0], isSelected: false).choose()
         #expect(model.newSessionProjectPath == model.projectChoices[0].id)
+        #expect(model.newSessionStep == .permissions)
     }
 
     @Test func focusHelpersAreSafeOutsideAWindow() {
         let model = makeModel()
         SearchField(model: model).focus()
         ReplyField(model: model).focus()
-        NewSessionSheet(model: model).focusPrompt()
         RootView(model: model, terminalHost: nil).focusKeyboard()
     }
 
@@ -90,7 +90,7 @@ struct ViewActionTests {
         }
         SearchField(model: model).reportFocus()
         ReplyField(model: model).reportFocus()
-        NewSessionSheet(model: model).reportFocus()
+        model.promptFocusChanged(false)
         #expect(!model.isEditingText)
         for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)

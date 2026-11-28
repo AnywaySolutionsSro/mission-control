@@ -124,7 +124,10 @@ struct KeyboardTests {
         let model = makeModel()
         #expect(press(model, "n", .command))
         #expect(model.isComposingSession)
-        #expect(!press(model, "j"))
+        // The panel's keys are its own; the window's shortcuts wait.
+        #expect(!press(model, "n", .command))
+        #expect(!press(model, "2", .command))
+        #expect(model.selection.area == .inbox)
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(!model.isComposingSession)
     }
