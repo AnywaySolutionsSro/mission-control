@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The composer's attachment intents: paste (⌘V of a screenshot or of files copied in
-/// Finder), drop, the paperclip's file picker, and a chip's ×.
+/// Finder), a drop on its text, the paperclip's file picker, and a chip's ×.
 extension Composer {
     func removeAttachment(_ id: UUID) {
         attachmentActions?.remove(id)
@@ -17,19 +17,6 @@ extension Composer {
     func picked(_ result: Result<[URL], any Error>) {
         guard case .success(let urls) = result, !urls.isEmpty else { return }
         attachmentActions?.add(urls.map(AttachmentCandidate.file))
-    }
-
-    /// Items dropped on the composer, outside the text view. The items load in the background;
-    /// true when some might be attachments.
-    func drop(_ providers: [NSItemProvider]) -> Bool {
-        guard let actions = attachmentActions, isEnabled, !providers.isEmpty else { return false }
-        Task { @MainActor in
-            let candidates = await AttachmentDrop.candidates(from: providers)
-            if !candidates.isEmpty {
-                actions.add(candidates)
-            }
-        }
-        return true
     }
 
     /// The editor's paste and drop handler; nil keeps plain text (no attachment actions).

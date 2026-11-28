@@ -27,13 +27,14 @@ struct AttachmentChipRow: View {
     }
 }
 
-/// One attachment: its thumbnail (or a document symbol), its name, and its size, progress
-/// or problem; a refused or failed one is outlined in red. The × removes it.
+/// One attachment: a file shows a symbol, its name, and its size, progress or problem; an
+/// image shows only its thumbnail; a refused or failed one is outlined in red. The × removes it.
 struct AttachmentChip: View {
     let attachment: ComposerAttachment
     let onRemove: (UUID) -> Void
 
     static let thumbnailSize: CGFloat = 36
+    static let imageSize: CGFloat = 60
     static let maxNameWidth: CGFloat = 150
 
     var hasProblem: Bool {
@@ -43,7 +44,19 @@ struct AttachmentChip: View {
         }
     }
 
+    /// An image shows only its picture: its name lives in the tooltip and the accessibility label.
+    var showsName: Bool { attachment.kind != .image }
+
     var body: some View {
+        Group {
+            if showsName { namedChip } else { imageChip }
+        }
+        .help(showsName ? attachment.caption : attachment.name + ", " + attachment.caption)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(attachment.name + ", " + attachment.caption)
+    }
+
+    private var namedChip: some View {
         HStack(spacing: Metrics.sm) {
             AttachmentThumbnail(attachment: attachment, size: Self.thumbnailSize)
             VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -58,22 +71,40 @@ struct AttachmentChip: View {
             }
             .lineLimit(1)
             .frame(maxWidth: Self.maxNameWidth, alignment: .leading)
-            Button(action: remove) {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Palette.textSecondary)
-                    .frame(width: 18, height: 18)
-                    .background(Palette.neutralSoft, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove " + attachment.name)
+            removeButton(solid: false)
         }
         .padding(Metrics.xs + 2)
         .flatLayer(
             RoundedRectangle(cornerRadius: Metrics.rowRadius + 2, style: .continuous), fill: Palette.surface,
             stroke: hasProblem ? Palette.danger.opacity(0.6) : Palette.strokeStrong)
-        .help(attachment.caption)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(attachment.name + ", " + attachment.caption)
+    }
+
+    /// The thumbnail alone, with the × on its corner and a problem marked in red.
+    private var imageChip: some View {
+        AttachmentThumbnail(attachment: attachment, size: Self.imageSize)
+            .overlay {
+                if hasProblem {
+                    RoundedRectangle(cornerRadius: Metrics.xs + 2, style: .continuous)
+                        .strokeBorder(Palette.danger.opacity(0.8), lineWidth: 2)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.danger)
+                }
+            }
+            .overlay(alignment: .topTrailing) { removeButton(solid: true).padding(Metrics.xxs) }
+    }
+
+    /// The ×; over a picture it has a solid backing so it reads on any image.
+    private func removeButton(solid: Bool) -> some View {
+        Button(action: remove) {
+            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Palette.textSecondary)
+                .frame(width: 18, height: 18)
+                .background(solid ? Palette.surface : Palette.neutralSoft, in: Circle())
+                .overlay(Circle().strokeBorder(solid ? Palette.strokeStrong : .clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove " + attachment.name)
     }
 
     func remove() {
