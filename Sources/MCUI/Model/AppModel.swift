@@ -4,7 +4,7 @@ import Observation
 
 /// A text field that, while focused, takes the keyboard away from the decision keys.
 public enum TextInput: Hashable, Sendable {
-    case search, reply, newSessionPrompt
+    case search, reply, newSessionPrompt, threadMessage
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -46,17 +46,24 @@ public final class AppModel {
     public internal(set) var projects: [ProjectInfo] = []
     /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
     public internal(set) var usage: SubscriptionUsage?
-    /// Every change may change the watched timeline (see `syncWatch`).
+    /// Every change may open or leave a project page and change the watched timeline (see
+    /// `projectSelectionChanged` and `syncWatch`).
     public var selection = InboxSelection() {
         didSet {
+            if selection.projectPath != oldValue.projectPath {
+                projectSelectionChanged(from: oldValue.projectPath)
+            }
             selectionChanged(from: oldValue)
             syncWatch()
         }
     }
+    /// The open project page's supervisor state (see `AppModel+ProjectPage`).
+    public internal(set) var projectPage: ProjectPageStore?
+    /// The supervisor's latest budget (its spend this billing period), once the host
+    /// reports it. Settings shows it, and every project page starts from it.
+    public internal(set) var supervisorBudget: SupervisorBudget?
     public private(set) var toast: Toast?
     public private(set) var now: Date
-    /// The supervisor's spend this billing period, once the host reports it.
-    public internal(set) var supervisorBudget: SupervisorBudget?
 
     // MARK: Session view
 
@@ -159,7 +166,7 @@ public final class AppModel {
     /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
     /// (menu commands) still work. In the conversation pane the keys stay the app's.
     public var showsLiveTerminal: Bool {
-        selection.area == .sessions && selectedSession != nil && sessionPane == .terminal
+        isShowingSession && selectedSession != nil && sessionPane == .terminal
     }
 
     /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
@@ -216,11 +223,18 @@ public final class AppModel {
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
+        case .projectState(let state):
+            projectPage?.apply(state)
+        case .ideaUpdated(let idea):
+            projectPage?.apply(idea)
+        case .threadMessage(let message):
+            projectPage?.apply(message)
+        case .projectSummary(let summary):
+            projectPage?.apply(summary)
         case .supervisorBudget(let budget):
-            supervisorBudget = budget
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
-            // Drawn by the project page (supervisor plan); ignored until then.
-            return
+            applySupervisor(budget: budget)
+        case .newSessionDraft(let path, let prompt):
+            applyDraft(projectPath: path, prompt: prompt)
         }
     }
 
@@ -232,6 +246,7 @@ public final class AppModel {
         guard clock().timeIntervalSince(awaiting.since) <= Self.startOpenWindow else { return }
         selection.area = .sessions
         selection.sessionId = session.id
+        selection.projectPath = nil
     }
 
     public func apply(_ event: HostEvent) {
@@ -271,8 +286,12 @@ public final class AppModel {
     }
 
     public func apply(_ state: ConnectionState) {
+        let wasConnected = connection == .connected
         connection = state
         syncWatch()
+        if state == .connected, !wasConnected {
+            resubscribeProjectPage()
+        }
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.

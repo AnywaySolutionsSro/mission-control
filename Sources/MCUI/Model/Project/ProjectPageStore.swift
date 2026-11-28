@@ -1,0 +1,128 @@
+import Foundation
+import MCProtocol
+import Observation
+
+/// The supervisor's state for one open project page, sanitized as it arrives. Messages for
+/// any other project are ignored.
+@MainActor
+@Observable
+public final class ProjectPageStore {
+    /// The thread keeps at most this many messages (the host sends the latest 200).
+    static let threadLimit = 200
+    /// Ideas kept on the page.
+    static let ideaLimit = 50
+
+    public let projectPath: String
+    /// Sanitized, for display.
+    public let name: String
+    public let displayPath: String
+
+    /// False until the host sent the project's supervisor state.
+    public private(set) var hasLoaded = false
+    public private(set) var summary: SummaryCardModel?
+    /// Newest first, never dismissed ones.
+    public private(set) var ideas: [IdeaCardModel] = []
+    /// Oldest first.
+    public private(set) var thread: [ThreadBubbleModel] = []
+    public private(set) var busy = false
+    public private(set) var budget: BudgetPillModel?
+
+    /// The thread composer's text.
+    public var draft = ""
+    /// The idea the next message is about ("Discuss"), if any.
+    public internal(set) var discussingIdeaId: UUID?
+    /// Bumped to move the keyboard into the thread composer.
+    public internal(set) var composerFocusToken = 0
+
+    init(projectPath: String, name: String, budget: SupervisorBudget?) {
+        self.projectPath = projectPath
+        self.name = name
+        displayPath = CardText.plain(projectPath, maxLength: AppModel.Limits.path)
+        self.budget = budget.map(BudgetPillModel.init)
+    }
+
+    /// The idea being discussed, while it is still on the page.
+    public var discussingIdea: IdeaCardModel? {
+        ideas.first { $0.id == discussingIdeaId }
+    }
+
+    /// On-demand work is allowed unless the budget says otherwise (unknown counts as allowed:
+    /// the host refuses what it cannot afford).
+    public var allowsWork: Bool {
+        budget?.allowsWork ?? true
+    }
+
+    public var isNotConfigured: Bool {
+        budget?.state == .notConfigured
+    }
+
+    func idea(_ id: UUID?) -> IdeaCardModel? {
+        ideas.first { $0.id == id }
+    }
+
+    // MARK: Reducers
+
+    func apply(_ state: ProjectSupervisorState) {
+        guard state.projectPath == projectPath else { return }
+        hasLoaded = true
+        summary = state.summary.flatMap { $0.projectPath == projectPath ? SummaryCardModel($0) : nil }
+        ideas = Self.visible(state.ideas.filter { $0.projectPath == projectPath }.map(IdeaCardModel.init))
+        thread = Array(state.thread.filter { $0.projectPath == projectPath }.map(ThreadBubbleModel.init).suffix(Self.threadLimit))
+        busy = state.busy
+    }
+
+    func apply(_ idea: SupervisorIdea) {
+        guard idea.projectPath == projectPath else { return }
+        let card = IdeaCardModel(idea)
+        ideas = Self.visible(ideas.filter { $0.id != idea.id } + [card])
+    }
+
+    func apply(_ message: ThreadMessage) {
+        guard message.projectPath == projectPath else { return }
+        thread = Array((thread.filter { $0.id != message.id } + [ThreadBubbleModel(message)]).suffix(Self.threadLimit))
+    }
+
+    func apply(_ newSummary: ProjectSummary) {
+        guard newSummary.projectPath == projectPath else { return }
+        summary = SummaryCardModel(newSummary)
+    }
+
+    func apply(_ newBudget: SupervisorBudget) {
+        budget = BudgetPillModel(newBudget)
+    }
+
+    /// Hides a dismissed idea at once; the host's `ideaUpdated` confirms it.
+    func removeIdea(_ id: UUID) {
+        ideas.removeAll { $0.id == id }
+        if discussingIdeaId == id {
+            discussingIdeaId = nil
+        }
+    }
+
+    func discuss(_ id: UUID) {
+        discussingIdeaId = id
+        composerFocusToken += 1
+    }
+
+    func stopDiscussing() {
+        discussingIdeaId = nil
+    }
+
+    func focusComposer() {
+        composerFocusToken += 1
+    }
+
+    /// The trimmed draft and the idea it is about, clearing both; nil when there is nothing to send.
+    func takeMessage() -> (text: String, ideaId: UUID?)? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let ideaId = discussingIdea?.id
+        draft = ""
+        discussingIdeaId = nil
+        return (text, ideaId)
+    }
+
+    private static func visible(_ cards: [IdeaCardModel]) -> [IdeaCardModel] {
+        Array(cards.filter { $0.status != .dismissed }.sorted(by: IdeaCardModel.newestFirst).prefix(ideaLimit))
+    }
+}

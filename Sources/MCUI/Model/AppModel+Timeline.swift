@@ -37,9 +37,9 @@ extension AppModel {
     // MARK: Watching
 
     /// The one session whose timeline should stream: the selected, live session, while the
-    /// sessions area shows its conversation and the host is connected.
+    /// sessions area shows its conversation (no project page over it) and the host is connected.
     var watchTarget: String? {
-        guard connection == .connected, selection.area == .sessions, sessionPane == .conversation,
+        guard connection == .connected, isShowingSession, sessionPane == .conversation,
               let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return nil }
         return id
     }

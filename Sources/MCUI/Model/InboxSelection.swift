@@ -25,15 +25,19 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// What the user is looking at: an area, plus the selected card and session.
+/// What the user is looking at: an area, plus the selected card and session, and the
+/// project page open over the area, if any.
 public struct InboxSelection: Equatable, Sendable {
     public var area: AppArea
     public var decisionId: UUID?
     public var sessionId: String?
+    /// The project whose page covers the area (see `AppModel+ProjectPage`).
+    public var projectPath: String?
 
-    public init(area: AppArea = .inbox, decisionId: UUID? = nil, sessionId: String? = nil) {
+    public init(area: AppArea = .inbox, decisionId: UUID? = nil, sessionId: String? = nil, projectPath: String? = nil) {
         self.area = area
         self.decisionId = decisionId
         self.sessionId = sessionId
+        self.projectPath = projectPath
     }
 }

@@ -55,6 +55,14 @@ public struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
+        if let page = model.projectPage {
+            ProjectPage(model: model, page: page)
+        } else {
+            areaContent
+        }
+    }
+
+    @ViewBuilder private var areaContent: some View {
         switch model.selection.area {
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)

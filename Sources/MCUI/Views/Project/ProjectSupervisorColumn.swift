@@ -1,0 +1,174 @@
+import MCProtocol
+import SwiftUI
+
+/// The right column: the supervisor's ideas, then the thread, with the composer below.
+/// Until the supervisor is set up it explains where to do that instead.
+struct ProjectSupervisorColumn: View {
+    let model: AppModel
+    let page: ProjectPageStore
+
+    var body: some View {
+        if page.isNotConfigured {
+            SupervisorNotConfigured()
+        } else {
+            VStack(spacing: Metrics.md) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Metrics.lg) {
+                        ideasSection
+                        ProjectThreadView(page: page)
+                    }
+                    .padding(.horizontal, Metrics.xxs)
+                }
+                .scrollIndicators(.never)
+                .defaultScrollAnchor(.bottom)
+                ThreadComposer(model: model, page: page)
+            }
+        }
+    }
+
+    private var ideasSection: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            HStack(spacing: Metrics.sm) {
+                SectionLabel(title: "Ideas")
+                if page.busy {
+                    ProgressView().controlSize(.small)
+                    Text("Supervisor is working…")
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textTertiary)
+                }
+            }
+            .padding(.horizontal, Metrics.xs)
+            if page.ideas.isEmpty {
+                Text(verbatim: Self.noIdeas(page))
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+                    .padding(Metrics.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            }
+            ForEach(page.ideas) { idea in
+                IdeaCard(model: model, idea: idea, isDiscussing: idea.id == page.discussingIdeaId)
+            }
+        }
+    }
+
+    static func noIdeas(_ page: ProjectPageStore) -> String {
+        if !page.hasLoaded {
+            return "Loading the supervisor’s ideas…"
+        }
+        return page.busy
+            ? "The supervisor is thinking about this project…"
+            : "No ideas yet. Ask for ideas and the supervisor reads the project and suggests a few."
+    }
+}
+
+/// Shown instead of ideas and thread until the supervisor has its key.
+struct SupervisorNotConfigured: View {
+    var body: some View {
+        VStack(spacing: Metrics.md) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(Palette.textTertiary)
+                .frame(width: 68, height: 68)
+                .background(Palette.neutralSoft, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.stroke, lineWidth: 1))
+            Text("The supervisor isn’t set up")
+                .font(Typography.headline)
+                .foregroundStyle(Palette.textPrimary)
+            Text("Once it is, it summarises this project, suggests ideas and discusses them with you. It only ever proposes: you start every session.")
+                .font(Typography.secondary)
+                .foregroundStyle(Palette.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            SettingsLink {
+                PillLabel(title: "Set up in Settings", symbol: "gearshape", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .primary))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous))
+    }
+}
+
+/// One idea: kind and business-logic badges, title, rationale, the proposed prompt's start,
+/// and Accept / Discuss / Dismiss.
+struct IdeaCard: View {
+    let model: AppModel
+    let idea: IdeaCardModel
+    let isDiscussing: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: Metrics.sm + 2) {
+            HStack(spacing: Metrics.xs + 2) {
+                Chip(text: idea.kind.label, tone: .neutral, symbol: idea.kind.symbol)
+                if idea.businessLogic {
+                    Chip(text: "Business logic", tone: .accent, symbol: "briefcase")
+                        .help("The supervisor thinks this needs a business decision from you")
+                }
+                if let status = Self.statusChip(idea.status) {
+                    Chip(text: status.text, tone: status.tone, symbol: status.symbol)
+                }
+            }
+            Text(verbatim: idea.title)
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            ProjectMarkdown(text: idea.rationale, font: Typography.secondary, color: Palette.textSecondary, lineLimit: 6)
+            if let prompt = idea.promptPreview {
+                Text(verbatim: prompt)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(3)
+                    .padding(Metrics.sm + 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+                    .help("The prompt a new session would start with")
+            }
+            actions
+        }
+        .padding(Metrics.lg)
+        .flatLayer(shape, stroke: isDiscussing ? Palette.accent.opacity(0.45) : Palette.stroke)
+    }
+
+    private var actions: some View {
+        HStack(spacing: Metrics.sm) {
+            Button(action: accept) {
+                PillLabel(title: "Accept", symbol: "plus", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .primary))
+            .help("Open New session with this prompt; you still press Return")
+            Button(action: discuss) {
+                PillLabel(title: "Discuss", symbol: "bubble.left", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            Spacer(minLength: Metrics.sm)
+            Button(action: dismiss) {
+                Text("Dismiss")
+            }
+            .buttonStyle(PillStyle(kind: .quiet))
+        }
+        .disabled(!model.canDecide)
+    }
+
+    static func statusChip(_ status: SupervisorIdea.Status) -> (text: String, tone: ChipTone, symbol: String?)? {
+        switch status {
+        case .new, .dismissed: nil
+        case .accepted: ("Accepted", .success, "checkmark")
+        case .discussing: ("Discussing", .accent, "bubble.left")
+        case .snoozed: ("Snoozed", .neutral, "moon.zzz")
+        }
+    }
+
+    func accept() {
+        model.acceptIdea(idea.id)
+    }
+
+    func discuss() {
+        model.discussIdea(idea.id)
+    }
+
+    func dismiss() {
+        model.dismissIdea(idea.id)
+    }
+}

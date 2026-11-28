@@ -9,7 +9,13 @@ extension AppModel {
     /// The open session's conversation is on screen (its own pane, the list folded away),
     /// so `j`/`k` move through its turns instead of through the sessions.
     var drivesConversation: Bool {
-        selection.area == .sessions && shownSession != nil && sessionPane == .conversation && !isSessionListShown
+        isShowingSession && shownSession != nil && sessionPane == .conversation && !isSessionListShown
+    }
+
+    /// The Sessions area is on screen: selected, and not covered by a project page. Only
+    /// then is a session's conversation or terminal shown, watched and driven by the keys.
+    public var isShowingSession: Bool {
+        selection.area == .sessions && !isShowingProject
     }
 
     /// The rail's "show all sessions": the full list comes back beside the open session.
@@ -17,9 +23,10 @@ extension AppModel {
         isSessionListShown = true
     }
 
-    /// A different area or session drops the composer's focus and the turn cursor.
+    /// A different area, session or project page drops the composer's focus and the turn cursor.
     func selectionChanged(from old: InboxSelection) {
-        guard old.area != selection.area || old.sessionId != selection.sessionId else { return }
+        guard old.area != selection.area || old.sessionId != selection.sessionId
+            || old.projectPath != selection.projectPath else { return }
         isComposerFocused = false
         turnCursorId = nil
     }
@@ -31,7 +38,7 @@ extension AppModel {
     /// no live session, where the composer takes no text.
     @discardableResult
     public func focusComposer() -> Bool {
-        guard selection.area == .sessions, selectedSession != nil, connection == .connected else { return false }
+        guard isShowingSession, selectedSession != nil, connection == .connected else { return false }
         sessionPane = .conversation
         isComposerFocused = true
         return true
@@ -114,14 +121,14 @@ extension AppModel {
 
     /// Switches the open, live session between its conversation and its terminal.
     func toggleTerminal() -> Bool {
-        guard selection.area == .sessions, selectedSession != nil else { return false }
+        guard isShowingSession, selectedSession != nil else { return false }
         toggleSessionPane()
         return true
     }
 
     /// Interrupts the open session when it has something to interrupt.
     func interruptShown() -> Bool {
-        guard selection.area == .sessions, let session = selectedSession, session.canInterrupt else { return false }
+        guard isShowingSession, let session = selectedSession, session.canInterrupt else { return false }
         interrupt(sessionId: session.id)
         return true
     }
