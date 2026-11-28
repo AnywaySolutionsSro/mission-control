@@ -251,6 +251,8 @@ public final class AppModel {
     public var onSend: (ClientMessage) -> Void = { _ in }
     /// Asked before an approval is sent (the laptop's app lock); nil sends at once.
     @ObservationIgnored public weak var approvalGate: (any ApprovalGate)?
+    /// Signs sensitive requests with this Mac's approval key (`AppModel+Presence`); nil on the Studio.
+    @ObservationIgnored public var presenceSigner: (any PresenceSigning)?
     /// Approvals waiting for the user to authenticate.
     @ObservationIgnored var authorizing: Set<UUID> = []
     /// The Git panels and the New session worktree choice.

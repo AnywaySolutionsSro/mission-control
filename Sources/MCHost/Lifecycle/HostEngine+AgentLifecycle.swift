@@ -23,7 +23,7 @@ extension HostEngine {
             return await setSessionModel(sessionId, model: model, effort: effort, lifecycle)
         case .restartSession(let sessionId):
             return await restartSession(sessionId, lifecycle)
-        case .resumeConversation(let projectPath, let agent, let conversationId, let mode, let model, let effort):
+        case .resumeConversation(let projectPath, let agent, let conversationId, let mode, let model, let effort, _):
             let request = ResumeRequest(
                 projectPath: projectPath, agent: agent, conversationId: conversationId, mode: mode ?? .rules,
                 model: model, effort: effort)

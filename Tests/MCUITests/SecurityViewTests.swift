@@ -115,7 +115,9 @@ struct SecurityViewTests {
         card.generate()
         #expect(await until { access.appKey != nil })
         card.copyKey()
-        #expect(rig.access.pasteboard.string(forType: .string) == ScriptedTools.appKey.text)
+        // The SSH key and the approval key (W4-SEC2), for the Studio.
+        #expect(rig.access.pasteboard.string(forType: .string) == access.sharedKeyText)
+        #expect(access.sharedKeyText?.hasPrefix(ScriptedTools.appKey.text + " mc-presence:") == true)
         card.scan()
         #expect(await until { access.scanned != nil })
         // The fingerprint to compare, with forwarding on and no networks: both warnings.

@@ -388,6 +388,7 @@ public final class AppShell {
         sshMaster = nil
         access = nil
         model.approvalGate = nil
+        model.presenceSigner = nil
         lock.deactivate()
         lockWatch?.cancel()
         lockWatch = nil
@@ -483,6 +484,8 @@ public final class AppShell {
             // The laptop: locked from launch, and approvals go through the lock.
             lock.activate()
             model.approvalGate = lock
+            // Sensitive requests are signed with the approval key, when there is one.
+            model.presenceSigner = environment.access.map { EnclavePresenceSigner(store: $0.presenceKeys) }
             lockWatch = Task { [lock] in await lock.runIdleWatch() }
         }
         phase = .running(role)

@@ -70,7 +70,10 @@ extension AppModel {
         guard item.action == .trustFolder, connection == .connected,
               sessions.contains(where: { $0.id == item.sessionId && $0.trustPrompt == .folder })
         else { return }
-        onSend(.answerTrustPrompt(sessionId: item.sessionId, trust: true))
+        let sessionId = item.sessionId
+        sendProven(.trust(sessionId: sessionId), reason: Self.trustReason) { proof in
+            .answerTrustPrompt(sessionId: sessionId, trust: true, proof: proof)
+        }
     }
 
     /// Opens the item with this id, if it is still in the queue (a notification's click).

@@ -77,7 +77,9 @@ public enum HostEvent: Codable, Sendable, Hashable {
 public enum ClientMessage: Codable, Sendable, Hashable {
     /// `protocolVersion` is `nil` from a client that predates it.
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
-    case decide(id: UUID, verdict: Verdict, message: String?)
+    /// `proof`: W4-SEC2 presence proof (`Presence.swift`), required by the host from a laptop
+    /// for approving a request the rules escalated. `nil` from a client that predates it.
+    case decide(id: UUID, verdict: Verdict, message: String?, proof: PresenceProof? = nil)
     /// Answers a pending question (`DecisionRecord.question`): one answer per question, or
     /// `nil` to skip it (Claude carries on without an answer). A host that predates it
     /// answers with an error.
@@ -89,7 +91,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// the agent's list. `isolation` nil means `.sameCheckout`.
     case startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil,
-        model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil)
+        model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil,
+        proof: PresenceProof? = nil)
     case sendText(sessionId: String, text: String)
     /// "Send now": Claude Code sends its queued messages, and `text` (empty: none) with
     /// them, without waiting for the current step. Other agents get an ordinary send. A host
@@ -127,7 +130,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Starts a session that continues a saved conversation of this project.
     case resumeConversation(
         projectPath: String, agent: AgentKind, conversationId: String,
-        permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil)
+        permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil,
+        proof: PresenceProof? = nil)
     /// Signs the host's agent in again; the host answers with `loginPrompt`.
     case beginLogin(agent: AgentKind)
     /// The code the sign-in page showed (Claude), typed into the host's sign-in.
@@ -141,7 +145,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Written by `mc-relay` before any byte from the client: who is on the other end of
     /// this connection. The host honours it only as a connection's first line, so a client
     /// behind the relay can never claim another identity.
-    case relayHello(address: String, keyFingerprint: String?)
+    /// `presenceKey`: the presence key its `authorized_keys` line names (`PresenceKeyText`),
+    /// nil for a line without one.
+    case relayHello(address: String, keyFingerprint: String?, presenceKey: String? = nil)
     /// Git panel: the host answers with `gitInfo`.
     case gitStatus(target: GitTarget)
     /// Step one of a writing git action: the host answers with `gitActionPreview`.
@@ -195,7 +201,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// The user's answer to a session's `SessionInfo.trustPrompt`, from its "Trust this
     /// folder?" card: the host presses the dialog's own "yes" (or "no, exit") only now, and
     /// only if that dialog is still what the session shows.
-    case answerTrustPrompt(sessionId: String, trust: Bool)
+    case answerTrustPrompt(sessionId: String, trust: Bool, proof: PresenceProof? = nil)
     /// Project logos (`ProjectLogos.swift`). The host answers with `projectLogo`.
     case fetchProjectLogo(projectPath: String)
     /// Searches the project's repository for images that could be its logo; answered with

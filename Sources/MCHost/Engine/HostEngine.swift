@@ -94,6 +94,8 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// How many devices never seen before may be recorded (`HostEngine+Clients`).
     var newDevices = NewDeviceLimiter()
+    /// Checks laptops' presence proofs and remembers the ones used (`HostEngine+Presence`).
+    var presence = PresenceGate()
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts = ArtifactService()
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
@@ -421,6 +423,8 @@ public actor HostEngine {
     /// connection's outbox, for what comes later than the reply: timeline pushes (a watch
     /// needs it) and supervisor updates.
     public func handle(_ message: ClientMessage, client: ClientOutbox? = nil) async -> [ServerMessage] {
+        // A laptop's sensitive requests need a fresh presence proof (`HostEngine+Presence`).
+        if let refusal = presenceRefusal(message, client: client) { return [refusal] }
         switch message {
         case .hello:
             return []
@@ -429,11 +433,11 @@ public actor HostEngine {
         case .relayHello:
             // Honoured only as a connection's first line (`ControlServer`), never here.
             return [.error("unexpected relay hello")]
-        case .decide(let id, let verdict, let text):
+        case .decide(let id, let verdict, let text, _):
             return decideChecked(id: id, verdict: verdict, message: text)
         case .answerQuestion(let id, let answers):
             return answerQuestion(id: id, answers: answers)
-        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation):
+        case .startSession(let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation, _):
             // An older client sends no mode (its sessions ask through the rules) and no
             // agent (it starts Claude Code).
             return await startSession(
@@ -448,7 +452,7 @@ public actor HostEngine {
             return await withSession(sessionId) { session in try await self.interrupt(session) }
         case .retire(let sessionId):
             return await retire(sessionId)
-        case .answerTrustPrompt(let sessionId, let trust):
+        case .answerTrustPrompt(let sessionId, let trust, _):
             return await answerTrustPrompt(sessionId, trust: trust)
         case .resumeSession(let sessionId):
             return await resumeInterrupted(sessionId)

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import MCProtocol
 
 /// One connected client's private channel: everything the host sends to that client alone,
@@ -16,6 +17,14 @@ public final class ClientOutbox: Sendable {
     public let id: UUID
     public let messages: AsyncStream<ServerMessage>
     private let continuation: AsyncStream<ServerMessage>.Continuation
+    private let connection = Mutex(ConnectionPresence.local)
+
+    /// Who is on the other end: local until `mc-relay` announced a laptop (`ControlServer`).
+    public var presence: ConnectionPresence { connection.withLock { $0 } }
+
+    func setPresence(_ presence: ConnectionPresence) {
+        connection.withLock { $0 = presence }
+    }
 
     public init(id: UUID = UUID(), buffer: Int = ClientOutbox.defaultBuffer) {
         self.id = id

@@ -155,8 +155,8 @@ struct LaptopKeyCard: View {
 
     /// The public half, for "Authorize a laptop" on the Studio.
     func copyKey() {
-        guard let key = access.appKey else { return }
-        access.copy(key.text)
+        guard let text = access.sharedKeyText else { return }
+        access.copy(text)
     }
 
     func scan() {

@@ -61,7 +61,10 @@ final class AccessRig {
     var preferences: AccessPreferences { AccessPreferences(defaults: scratch.defaults) }
 
     var environment: AccessEnvironment {
-        AccessEnvironment(keyPaths: keyPaths, runner: tools, authorizedKeys: installer, pasteboard: pasteboard)
+        // Never the live key flags in tests: signing must not ask for Touch ID.
+        AccessEnvironment(
+            keyPaths: keyPaths, runner: tools, authorizedKeys: installer, pasteboard: pasteboard,
+            presenceKeys: UIApprovalKey.store(keyPaths))
     }
 
     func setup(devices: [ClientDevice] = []) -> AccessSetup {

@@ -21,6 +21,8 @@ public struct AppKeyPaths: Equatable, Sendable {
     public var privateKey: URL { directory.appendingPathComponent("id_ed25519") }
     public var publicKey: URL { directory.appendingPathComponent("id_ed25519.pub") }
     public var knownHosts: URL { directory.appendingPathComponent("known_hosts") }
+    /// The Secure Enclave presence key's wrapped blob (`PresenceKeyStore`).
+    public var presenceKey: URL { directory.appendingPathComponent("presence-key") }
 }
 
 /// The app's own SSH key: an Ed25519 key pair made by `/usr/bin/ssh-keygen` in a 0700

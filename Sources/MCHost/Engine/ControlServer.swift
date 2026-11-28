@@ -76,13 +76,16 @@ public final class ControlServer: Sendable {
                 await send(.error(unsupportedMessage), on: connection)
                 continue
             }
-            if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
+            if case .relayHello(let address, let keyFingerprint, let presenceKey) = message, isFirstLine {
                 guard relay.admits(connection) else {
                     await engine.refusedRelayHello()
                     await send(.error(relayRefused), on: connection)
                     break
                 }
                 await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
+                // A laptop: its sensitive requests need proofs from the key its line names
+                // (a key that does not parse is no key: those requests are refused).
+                outbox.setPresence(.remote(key: presenceKey.flatMap(PresenceKeyText.decode)))
                 isRemote = true
                 continue
             }
