@@ -71,14 +71,81 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
     public let at: Date
     /// The idea this message discusses, if any.
     public let ideaId: UUID?
+    /// Something the supervisor proposes the user do from this message (a session to
+    /// start). Only a proposal: nothing happens until the user acts on it. `nil` from a
+    /// host that predates it, and for an action this version does not know.
+    public let action: ThreadAction?
 
-    public init(id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?) {
+    public init(
+        id: UUID, projectPath: String, role: Role, body: String, at: Date, ideaId: UUID?, action: ThreadAction? = nil
+    ) {
         self.id = id
         self.projectPath = projectPath
         self.role = role
         self.body = body
         self.at = at
         self.ideaId = ideaId
+        self.action = action
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, projectPath, role, body, at, ideaId, action
+    }
+
+    /// Tolerant of the action: a malformed or unknown one reads as none, so the message
+    /// itself still arrives.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        projectPath = try container.decode(String.self, forKey: .projectPath)
+        role = try container.decode(Role.self, forKey: .role)
+        body = try container.decode(String.self, forKey: .body)
+        at = try container.decode(Date.self, forKey: .at)
+        ideaId = try container.decodeIfPresent(UUID.self, forKey: .ideaId)
+        let decoded = (try? container.decodeIfPresent(ThreadAction.self, forKey: .action)) ?? nil
+        action = decoded == .unknown ? nil : decoded
+    }
+}
+
+/// What a supervisor message proposes. Encoded as `{"<case>":{...}}`; a case from a newer
+/// host decodes as `.unknown` (and is never sent).
+public enum ThreadAction: Codable, Sendable, Hashable {
+    /// Start a session in the message's project with `prompt` (≤ 4 KiB), carrying out
+    /// `ideaId` when set. The user picks the permission mode; that pick is the consent.
+    case startSession(ideaId: UUID?, prompt: String)
+    case unknown
+
+    private enum Case: String, CodingKey {
+        case startSession
+    }
+
+    private enum Fields: String, CodingKey {
+        case ideaId, prompt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let keys = try decoder.singleValueContainer().decode([String: JSONValue].self).keys
+        guard keys.count == 1, let kind = keys.first.flatMap(Case.init(rawValue:)) else {
+            self = .unknown
+            return
+        }
+        let fields = try decoder.container(keyedBy: Case.self).nestedContainer(keyedBy: Fields.self, forKey: kind)
+        self = .startSession(
+            ideaId: try fields.decodeIfPresent(UUID.self, forKey: .ideaId),
+            prompt: try fields.decode(String.self, forKey: .prompt))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Case.self)
+        switch self {
+        case .startSession(let ideaId, let prompt):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .startSession)
+            try fields.encodeIfPresent(ideaId, forKey: .ideaId)
+            try fields.encode(prompt, forKey: .prompt)
+        case .unknown:
+            throw EncodingError.invalidValue(
+                self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
+        }
     }
 }
 

@@ -41,4 +41,49 @@ struct SupervisorContractTests {
             #expect(try JSONDecoder().decode(ClientMessage.self, from: JSONEncoder().encode(message)) == message)
         }
     }
+
+    // MARK: S4: starting a session from an idea or a proposal
+
+    static let proposal = ThreadMessage(
+        id: id, projectPath: "/p/atelier", role: .supervisor, body: "Here it is", at: at, ideaId: nil,
+        action: .startSession(ideaId: id, prompt: "Make gallery images lazy"))
+
+    func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(type, from: Data(json.utf8))
+    }
+
+    @Test func acceptIdeaCarriesStartsSessionAndReadsTheOldShape() throws {
+        for message: ClientMessage in [.acceptIdea(id: Self.id, startsSession: true), .acceptIdea(id: Self.id, startsSession: false)] {
+            #expect(try JSONDecoder().decode(ClientMessage.self, from: JSONEncoder().encode(message)) == message)
+        }
+        let old = #"{"acceptIdea":{"id":"00000000-0000-0000-0000-0000000000AB"}}"#
+        #expect(try decode(ClientMessage.self, old) == .acceptIdea(id: Self.id, startsSession: nil))
+        #expect(String(decoding: try JSONEncoder().encode(ClientMessage.acceptIdea(id: Self.id)), as: UTF8.self) == old)
+    }
+
+    @Test func threadMessagesCarryAnActionTolerantly() throws {
+        for message in [Self.proposal, ThreadMessage(
+            id: Self.id, projectPath: "/p", role: .supervisor, body: "x", at: Self.at, ideaId: nil,
+            action: .startSession(ideaId: nil, prompt: "Go"))]
+        {
+            #expect(try JSONDecoder().decode(ThreadMessage.self, from: JSONEncoder().encode(message)) == message)
+            #expect(try JSONDecoder().decode(ServerMessage.self, from: JSONEncoder().encode(ServerMessage.threadMessage(message)))
+                == .threadMessage(message))
+        }
+        // No action: encoded without the key, as before.
+        #expect(!String(decoding: try JSONEncoder().encode(Self.message), as: UTF8.self).contains("action"))
+        let base = #""id":"00000000-0000-0000-0000-0000000000AB","projectPath":"/p","role":"supervisor","body":"b","at":0"#
+        #expect(try decode(ThreadMessage.self, "{\(base)}").action == nil)
+        // An action from a newer host, or a malformed one, reads as none; the message still arrives.
+        for action in [#"{"launch":{"x":1}}"#, #"{"startSession":{"ideaId":"nope","prompt":"x"}}"#,
+                       #"{"startSession":{}}"#, #"{}"#, #""startSession""#, #"{"startSession":{"prompt":"a"},"other":{}}"#] {
+            let message = try decode(ThreadMessage.self, "{\(base),\"action\":\(action)}")
+            #expect(message.action == nil)
+            #expect(message.body == "b")
+        }
+        #expect(try decode(ThreadAction.self, #"{"launch":{}}"#) == .unknown)
+        #expect(throws: EncodingError.self) { try JSONEncoder().encode(ThreadAction.unknown) }
+        // A missing required field still fails the message itself.
+        #expect(throws: DecodingError.self) { try decode(ThreadMessage.self, #"{"id":"00000000-0000-0000-0000-0000000000AB"}"#) }
+    }
 }

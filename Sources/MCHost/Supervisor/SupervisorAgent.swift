@@ -18,10 +18,14 @@ struct SupervisorTask: Sendable {
     let user: String
     let files: ProjectFiles
     let fence: UntrustedFence
+    /// The project, and its open ideas a chat run may propose a session for.
+    var projectPath = ""
+    var ideas: [SupervisorIdea] = []
 }
 
 enum SupervisorAnswer: Equatable, Sendable {
-    case text(String)
+    /// A chat reply may carry what it proposes (from `propose_session`).
+    case text(String, action: ThreadAction? = nil)
     /// The input of `submit_ideas`, not yet validated.
     case ideas(JSONValue)
 }
@@ -49,6 +53,7 @@ struct SupervisorAgent: Sendable {
         var messages: [JSONValue] = [Self.message("user", .string(task.user))]
         var spent = 0.0
         var remaining = SupervisorTools.maxRunBytes
+        var proposal: ThreadAction?
         for request in 1...SupervisorRunKind.maxRequests {
             let body = Self.body(task, messages: messages, last: request == SupervisorRunKind.maxRequests)
             let worst = price.worstCase(requestBytes: body.count, maxTokens: task.kind.maxTokens) * BudgetPolicy.costMargin
@@ -71,37 +76,77 @@ struct SupervisorAgent: Sendable {
             if task.kind == .ideas, let submit = uses.first(where: { $0["name"]?.stringValue == SupervisorTools.submitIdeas }) {
                 return .success(.ideas(submit["input"] ?? .null))
             }
-            guard response.stopReason == "tool_use", !uses.isEmpty else { return Self.finalAnswer(task.kind, response) }
+            guard response.stopReason == "tool_use", !uses.isEmpty else {
+                return Self.finalAnswer(task.kind, response, proposal: proposal)
+            }
+            var results: [JSONValue] = []
+            for use in uses {
+                results.append(Self.toolResult(use, task: task, remaining: &remaining, proposal: &proposal))
+            }
+            // A reply that only proposed a session needs no further request.
+            if proposal != nil, uses.allSatisfy(Self.isProposal) {
+                return Self.finalAnswer(task.kind, response, proposal: proposal)
+            }
             messages.append(Self.message("assistant", .array(response.content)))
-            messages.append(Self.message("user", .array(uses.map { use in
-                Self.toolResult(use, task: task, remaining: &remaining)
-            })))
+            messages.append(Self.message("user", .array(results)))
         }
         return .failure(.noAnswer("the model kept calling tools"))
     }
 
-    private static func finalAnswer(_ kind: SupervisorRunKind, _ response: MessagesResponse)
+    /// Shown when a reply proposed a session and said nothing else.
+    static let proposalText = "Here is a session you can start. Pick how much it may do, and it starts."
+
+    private static func finalAnswer(_ kind: SupervisorRunKind, _ response: MessagesResponse, proposal: ThreadAction?)
         -> Result<SupervisorAnswer, SupervisorAgentError>
     {
         guard kind != .ideas else { return .failure(.noAnswer("no ideas were submitted")) }
         let text = response.content.compactMap { $0["type"]?.stringValue == "text" ? $0["text"]?.stringValue : nil }
             .joined(separator: "\n")
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let proposal {
+            return .success(.text(empty ? proposalText : text, action: proposal))
+        }
+        guard !empty else {
             return .failure(.noAnswer("empty answer (\(SupervisorText.line(response.stopReason, maxBytes: 40)))"))
         }
         return .success(.text(text))
     }
 
-    private static func toolResult(_ use: JSONValue, task: SupervisorTask, remaining: inout Int) -> JSONValue {
+    private static func isProposal(_ use: JSONValue) -> Bool {
+        use["name"]?.stringValue == SessionProposal.tool
+    }
+
+    /// Runs one tool call: a read tool, or (in a chat run) `propose_session`, of which the
+    /// first valid call is kept.
+    private static func toolResult(
+        _ use: JSONValue, task: SupervisorTask, remaining: inout Int, proposal: inout ThreadAction?
+    ) -> JSONValue {
         let name = use["name"]?.stringValue ?? ""
-        let (text, isError) = SupervisorTools.execute(
-            name, input: use["input"] ?? .null, files: task.files, remaining: &remaining)
+        let (text, isError): (String, Bool)
+        if task.kind == .chat, isProposal(use) {
+            (text, isError) = propose(use["input"] ?? .null, task: task, proposal: &proposal)
+        } else {
+            (text, isError) = SupervisorTools.execute(
+                name, input: use["input"] ?? .null, files: task.files, remaining: &remaining)
+        }
         return .object([
             "type": .string("tool_result"),
             "tool_use_id": use["id"] ?? .string(""),
             "content": .string(task.fence.wrap("tool \(SupervisorText.line(name, maxBytes: 40))", text)),
             "is_error": .bool(isError),
         ])
+    }
+
+    private static func propose(_ input: JSONValue, task: SupervisorTask, proposal: inout ThreadAction?)
+        -> (String, Bool)
+    {
+        guard proposal == nil else { return ("refused: one session proposal per reply", true) }
+        do {
+            proposal = try SessionProposal.validate(input, projectPath: task.projectPath, ideas: task.ideas)
+            return ("proposed: the user sees a card to start it and picks its permissions; it has not started", false)
+        } catch {
+            return (error.reason, true)
+        }
     }
 
     private static func message(_ role: String, _ content: JSONValue) -> JSONValue {
