@@ -128,16 +128,17 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode, agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, project_path = excluded.project_path,
                     status = excluded.status, last_activity = excluded.last_activity, task = excluded.task,
-                    permission_mode = excluded.permission_mode
+                    permission_mode = excluded.permission_mode, agent = excluded.agent
                 """,
                 [
                     .text(session.id), .text(session.name), .text(session.projectPath),
                     .text(session.status.rawValue), .real(session.lastActivity.timeIntervalSince1970),
                     Self.optional(session.task), .text(session.permissionMode.rawValue),
+                    .text(session.agent.rawValue),
                 ]
             )
         }
@@ -147,7 +148,7 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.query(
                 """
-                SELECT id, name, project_path, status, last_activity, task, permission_mode
+                SELECT id, name, project_path, status, last_activity, task, permission_mode, agent
                 FROM sessions ORDER BY rowid
                 """
             ) { row in
@@ -156,6 +157,7 @@ public final class Store: @unchecked Sendable {
                     status: try Self.parse(try row.text(3)),
                     lastActivity: Date(timeIntervalSince1970: row.real(4)),
                     task: try row.optionalText(5),
+                    agent: try Self.parse(try row.text(7)),
                     permissionMode: try Self.parse(try row.text(6))
                 )
             }

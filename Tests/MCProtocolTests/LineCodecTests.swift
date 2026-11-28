@@ -152,7 +152,7 @@ import Testing
             try LineCodec.decode(Verdict.self, from: Data(#""maybe""#.utf8))
         }
         #expect(throws: (any Error).self) {
-            try LineCodec.decode(HookKind.self, from: Data(#""preToolUse""#.utf8))
+            try LineCodec.decode(HookKind.self, from: Data(#""explode""#.utf8))
         }
     }
 

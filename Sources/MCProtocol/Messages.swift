@@ -2,6 +2,8 @@ import Foundation
 
 public enum HookKind: String, Codable, Sendable {
     case permissionRequest, notification, stop, stopFailure
+    /// Lifecycle events Codex sessions report (`mc-hook codex <Event>`); fire-and-forget.
+    case sessionStart, preToolUse
 }
 
 /// What `mc-hook` sends to the host for one hook invocation.
@@ -61,8 +63,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
-    /// `.rules`); a host that predates it ignores it.
-    case startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil)
+    /// `.rules`); a host that predates it ignores it. `agent` is `nil` from a client that
+    /// predates it (the host starts Claude Code); a host refuses `.unknown`.
+    case startSession(
+        projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)

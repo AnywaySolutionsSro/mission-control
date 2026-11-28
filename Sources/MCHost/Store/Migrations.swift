@@ -85,6 +85,10 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
         ],
+        // Which agent each session runs (C2: Codex); sessions started before it run Claude Code.
+        [
+            "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

@@ -17,7 +17,11 @@ public struct HookRunner {
         environment: [String: String],
         input: FileHandle
     ) async -> HookOutput {
-        await run(
+        // `mc-hook codex <Event>`: a Codex session (CodexHookRunner).
+        if arguments.dropFirst().first == CodexHookRunner.mode {
+            return await CodexHookRunner.runCommand(arguments: arguments, environment: environment, input: input)
+        }
+        return await run(
             kind: arguments.dropFirst().first ?? "",
             stdin: readInput(from: input),
             env: environment,
@@ -75,7 +79,7 @@ public struct HookRunner {
             let reply = await send(envelope, via: transport, policy: policy, clock: clock)
             guard let reply, let verdict = reply.verdict else { return .noDecision }
             return .permissionDecision(verdict, message: reply.message)
-        case .notification, .stop, .stopFailure:
+        case .notification, .stop, .stopFailure, .sessionStart, .preToolUse:
             try? await transport.post(envelope)
             return .noDecision
         }

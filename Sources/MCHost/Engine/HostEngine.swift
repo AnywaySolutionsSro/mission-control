@@ -35,8 +35,8 @@ public actor HostEngine {
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
     let paths: HostPaths
-    private var config: HostConfig
-    private let hookBinary: URL
+    private(set) var config: HostConfig
+    let hookBinary: URL
     let clock: @Sendable () -> Date
     private let gracePeriod: Duration
     private let eventsKept: Int
@@ -48,6 +48,8 @@ public actor HostEngine {
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
+    /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
+    var codexHooksSeen: Set<String> = []
 
     public init(
         store: Store,
@@ -120,6 +122,7 @@ public actor HostEngine {
 
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
+        noteHook(from: envelope.sessionId)
         switch envelope.kind {
         case .permissionRequest:
             return await permission(envelope) ?? none
@@ -129,6 +132,8 @@ public actor HostEngine {
             _ = setStatus(of: envelope.sessionId, to: .idle)
         case .stopFailure:
             _ = setStatus(of: envelope.sessionId, to: .errored)
+        case .sessionStart, .preToolUse:
+            codexLifecycle(envelope)
         }
         return none
     }
@@ -279,12 +284,14 @@ public actor HostEngine {
             return []
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt, let mode):
-            // An older client sends no mode: its sessions ask through the rules.
-            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
+        case .startSession(let projectPath, let prompt, let mode, let agent):
+            // An older client sends no mode (its sessions ask through the rules) and no
+            // agent (it starts Claude Code).
+            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude)
         case .sendText(let sessionId, let text):
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
+            if let refusal = terminalOnlyRefusal(sessionId) { return refusal }
             return await withSession(sessionId) { session in
                 try await self.tmux.sendText(name: session.name, text: text)
                 // The agent has new input, so it is working again (a failure here is only logged).
@@ -373,8 +380,13 @@ public actor HostEngine {
     }
 
     private func startSession(
-        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode
+        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode, agent: AgentKind
     ) async -> [ServerMessage] {
+        let launcher: AgentLauncher
+        switch agentLauncher(agent) {
+        case .success(let found): launcher = found
+        case .failure(let error): return [.error(error.message)]
+        }
         let prompt: String?
         switch Self.checkPrompt(rawPrompt) {
         case .success(let checked): prompt = checked
@@ -388,12 +400,12 @@ public actor HostEngine {
         let session = SessionInfo(
             id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
-            agent: .claude, permissionMode: mode
+            agent: agent, permissionMode: mode
         )
         var env = ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path]
         env["PATH"] = await sessionPath()
         do {
-            let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
+            let command = try launchCommand(launcher, sessionId: id, projectPath: project.path, mode: mode, prompt: prompt)
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
@@ -402,8 +414,7 @@ public actor HostEngine {
                     name: name,
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
-                    command: ClaudeCommand.arguments(
-                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
+                    command: command
                 )
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
@@ -478,12 +489,12 @@ public actor HostEngine {
 
     // MARK: - Sessions
 
-    private func session(_ id: String) throws -> SessionInfo? {
+    func session(_ id: String) throws -> SessionInfo? {
         try store.sessions().first { $0.id == id }
     }
 
     /// The session, after moving it to `status`; `nil` for an unknown session or a store error.
-    private func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
+    func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
         do {
             guard let session = try session(sessionId) else { return nil }
             try transition(session, to: status)
