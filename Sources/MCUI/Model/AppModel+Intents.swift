@@ -5,10 +5,15 @@ import MCProtocol
 extension AppModel {
     // MARK: Deciding
 
-    /// The card the decision keys act on, or nil while offline or settling.
-    private var decidableCard: DecisionCardModel? {
-        guard selection.area == .inbox, canDecide, !isSettling else { return nil }
-        return selectedCard
+    /// The card the decision keys act on, or nil while offline or settling: the selected
+    /// card in the inbox, the shown session's front card in the Sessions area.
+    var decidableCard: DecisionCardModel? {
+        guard canDecide, !isSettling else { return nil }
+        switch selection.area {
+        case .inbox: return selectedCard
+        case .sessions: return sessionDecisionCard
+        case .decided: return nil
+        }
     }
 
     public func approveSelected() {
@@ -224,8 +229,8 @@ extension AppModel {
     }
 
     private func performOnSelection(_ intent: KeyIntent) -> Bool {
-        if intent == .openLiveView, selection.area == .sessions {
-            return selection.sessionId != nil
+        if selection.area == .sessions {
+            return intent == .openLiveView ? selection.sessionId != nil : performOnSession(intent)
         }
         guard selection.area == .inbox, let card = selectedCard else { return false }
         if intent != .openLiveView, decidableCard == nil {
