@@ -259,7 +259,7 @@ public final class AppModel {
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
-    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
+    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.sendScoped($0) }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
     @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
     /// The composer's attachments and their uploads (`AppModel+Attachments`).
@@ -281,6 +281,12 @@ public final class AppModel {
     @ObservationIgnored var inFlight: [UUID: InFlightVerdict] = [:]
     /// A snapshot came on the current link, so queued actions can be checked and sent.
     @ObservationIgnored var hasFreshSnapshot = false
+    /// Sessions this client saw go (ended here, removed, or missing from a snapshot), newest
+    /// last: nothing more is asked about them (`AppModel+GoneSessions`).
+    @ObservationIgnored var goneSessions: [String] = []
+    /// The sessions of the latest per-session requests, oldest first: an "unknown session"
+    /// answer about one that went since is not shown.
+    @ObservationIgnored var sessionRequests: [String] = []
 
     public init(
         now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }, ports: PortsModel = PortsModel()
@@ -288,8 +294,8 @@ public final class AppModel {
         self.now = now
         self.clock = clock
         self.ports = ports
-        git.send = { [unowned self] message in self.onSend(message) }
-        ports.send = { [weak self] in self?.onSend($0) }
+        git.send = { [unowned self] message in self.sendScoped(message) }
+        ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
     }
 
@@ -324,7 +330,7 @@ public final class AppModel {
         case .error(let text):
             agents.requestFailed()
             supervisorPanel.noteError()
-            guard !applyTimelineError(text) else { return }
+            guard !applyTimelineError(text), !isQuietError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
@@ -389,6 +395,9 @@ public final class AppModel {
     public func apply(_ event: HostEvent) {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
+            let listed = Set(newSessions.map(\.id))
+            noteGone(sessions.map(\.id).filter { !listed.contains($0) })
+            listed.forEach(noteBack)
             sessions = newSessions
             mergeDecided(resolved)
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
@@ -401,6 +410,7 @@ public final class AppModel {
             let isNew = !sessions.contains { $0.id == session.id }
             sessions.removeAll { $0.id == session.id }
             sessions.append(session)
+            noteBack(session.id)
             noteSessionUsage(session)
             if isNew {
                 openIfJustStarted(session)
@@ -408,6 +418,7 @@ public final class AppModel {
             retryUnavailableTimeline(for: session)
         case .sessionRemoved(let id):
             sessions.removeAll { $0.id == id }
+            noteGone([id])
             dashboardData.sessionUsage[id] = nil
             pruneQueue()
         case .decisionCreated(let record):

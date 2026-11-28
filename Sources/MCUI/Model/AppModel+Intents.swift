@@ -215,6 +215,8 @@ extension AppModel {
     public func retire(sessionId: String) {
         guard sessions.contains(where: { $0.id == sessionId }) else { return }
         onSend(.retire(sessionId: sessionId))
+        // Its conversation stays open; its panels ask the host nothing more about it.
+        noteGone([sessionId])
     }
 
     public func requestEndSelected() {
