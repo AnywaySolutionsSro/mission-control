@@ -72,7 +72,7 @@ final class PromptEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommand
             model.moveNewSessionStep(by: -1)
         case .cancel:
             _ = model.perform(.cancel)
-        case .up, .down, .newline:
+        case .up, .down, .newline, .sendNow:
             return false
         }
         return true

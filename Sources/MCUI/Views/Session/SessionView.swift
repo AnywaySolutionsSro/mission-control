@@ -99,6 +99,7 @@ struct SessionView: View {
             contextUsed: session.contextUsed,
             disabledReason: disabledReason,
             menus: menus,
+            onSendNow: model.sendComposerNow,
             onSend: model.sendComposer
         )
     }
@@ -234,9 +235,20 @@ struct ConversationBody: View {
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
             queued: model.queuedBubbles(for: session.id),
+            onSendNow: sendNow,
             onOpenTerminal: model.openTerminalPane,
             onShowEarlier: store.showEarlier
         )
+    }
+
+    /// The queued bubbles' "Send now", while it can act (`AppModel.canSendNow`).
+    var sendNow: (() -> Void)? {
+        guard model.canSendNow(session.id) else { return nil }
+        return sendQueuedNow
+    }
+
+    func sendQueuedNow() {
+        model.sendQueuedNow(sessionId: session.id)
     }
 }
 

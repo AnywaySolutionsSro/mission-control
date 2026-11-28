@@ -402,16 +402,9 @@ public actor HostEngine {
                     projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude,
                     model: model, effort: effort, isolation: isolation ?? .sameCheckout))
         case .sendText(let sessionId, let raw):
-            let text = Self.normalizeLineBreaks(raw)
-            guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
-            guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
-            if let refusal = terminalOnlyRefusal(sessionId) { return refusal }
-            return await withSession(sessionId) { session in
-                try await self.tmux.sendText(name: session.name, text: text)
-                self.noteActivity(of: session.id)
-                // The agent has new input, so it is working again (a failure here is only logged).
-                _ = self.setStatus(of: session.id, to: .working)
-            }
+            return await send(raw, to: sessionId, now: false)
+        case .sendNow(let sessionId, let raw):
+            return await send(raw, to: sessionId, now: true)
         case .interrupt(let sessionId):
             return await withSession(sessionId) { session in try await self.interrupt(session) }
         case .retire(let sessionId):

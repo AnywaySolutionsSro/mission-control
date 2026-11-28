@@ -19,6 +19,8 @@ import Testing
         .startSession(projectPath: "/p", prompt: nil),
         .startSession(projectPath: "/p", prompt: "go"),
         .sendText(sessionId: "s-1", text: "hi\n"),
+        .sendNow(sessionId: "s-1", text: "now"),
+        .sendNow(sessionId: "s-1", text: ""),
         .interrupt(sessionId: "s-1"),
         .retire(sessionId: "s-1"),
         .listProjects,

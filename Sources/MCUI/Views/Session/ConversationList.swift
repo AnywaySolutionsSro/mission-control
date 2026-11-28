@@ -20,6 +20,8 @@ struct ConversationList: View {
     var cursorId: String?
     /// Messages sent but not yet in the conversation, drawn below its rows.
     var queued: [QueuedBubbleModel] = []
+    /// A queued bubble's "Send now"; nil hides it (not a working Claude session).
+    var onSendNow: (() -> Void)?
     var onOpenTerminal: () -> Void = {}
     let onShowEarlier: () -> Void
 
@@ -35,7 +37,8 @@ struct ConversationList: View {
                 }
                 ForEach(rows, content: markedRow)
                 ForEach(queued) { message in
-                    QueuedBubble(message: message, agentName: agentName, onOpenTerminal: onOpenTerminal)
+                    QueuedBubble(
+                        message: message, agentName: agentName, onSendNow: onSendNow, onOpenTerminal: onOpenTerminal)
                 }
             }
             .scrollTargetLayout()
