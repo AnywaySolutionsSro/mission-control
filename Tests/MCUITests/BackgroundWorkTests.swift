@@ -50,10 +50,6 @@ struct BackgroundWorkTests {
         #expect(StatusChip(row: F.row(.working, tasks: [F.watch])).background == 0)
     }
 
-    @Test func theRailTooltipSaysSo() {
-        #expect(SessionRailTile.tooltip(for: F.row(tasks: [F.watch])) == "atelier-7f3a · Claude · 1 in background")
-    }
-
     @Test func theNowCardSaysWhatRunsAndThatClaudeContinues() {
         #expect(BackgroundWorkView.title(kinds: [.shell]) == "Idle · 1 background shell running")
         #expect(BackgroundWorkView.title(kinds: [.shell, .shell]) == "Idle · 2 background shells running")

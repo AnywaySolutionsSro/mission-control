@@ -11,6 +11,7 @@ struct SessionRow: View {
         Button(action: select) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     Text(verbatim: row.name)
                         .font(Typography.monoSmall.weight(.semibold))
                         .foregroundStyle(Palette.textPrimary)
@@ -61,6 +62,7 @@ struct SessionTile: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 HStack(spacing: Metrics.sm) {
+                    ProjectBadge(logos: model.logos, projectPath: row.projectPath, name: row.projectName, size: 16)
                     Text(verbatim: row.projectName)
                         .font(Typography.bodyEmphasis)
                         .foregroundStyle(Palette.textPrimary)

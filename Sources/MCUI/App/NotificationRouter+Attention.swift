@@ -36,7 +36,7 @@ extension NotificationRouter {
         for item in arrived where item.kind != .approval && shouldPost && kindEnabled(item.kind) {
             guard coalescer.admit(sessionId: item.sessionId, kind: item.kind, at: item.raisedAt) else { continue }
             do {
-                try await center.add(Self.request(for: item))
+                try await center.add(withLogo(Self.request(for: item), sessionId: item.sessionId))
             } catch {
                 log("notifications: posting failed")
             }

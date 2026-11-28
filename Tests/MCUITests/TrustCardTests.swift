@@ -64,6 +64,15 @@ struct TrustCardTests {
         #expect(try item(self.model([Self.session("n", agent: .codex, nil)]).0, "n").title == "Needs the terminal")
     }
 
+    /// A trust question waits on the user like any question: the project's sidebar row
+    /// says so; a project whose sessions ask nothing does not.
+    @Test func aTrustQuestionMarksItsProjectAsWaitingInTheSidebar() throws {
+        let (model, _) = model(Self.asking + [Self.session("q1", agent: .claude, nil, project: "quiet-repo")])
+        let waiting = Set(model.sidebarProjects.filter(\.isWaiting).map(\.name))
+        #expect(waiting.isSuperset(of: ["untrusted-repo", "codex-repo", "codex-hooks"]))
+        #expect(!waiting.contains("quiet-repo"))
+    }
+
     @Test func onlyTheCardsOwnButtonTrustsAFolder() throws {
         let (model, sent) = model()
         let claude = try item(model, "c1")

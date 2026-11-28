@@ -1,7 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// The floating sidebar, a flat layer: areas, projects and the host connection.
+/// The floating sidebar, a flat layer: areas, projects and the host connection. Projects
+/// only: a project's sessions are on its page and in the Sessions area.
 ///
 /// Its content is always laid out at the full width and clipped to the current one, so
 /// nothing wraps or squeezes while it expands: the icon column stays put, the labels fade.
@@ -33,7 +34,7 @@ struct Sidebar: View {
             }
             projectsHeader(expanded: expanded)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: Metrics.xxs) {
                     ForEach(model.sidebarProjects) { project in
                         ProjectRow(
                             model: model,
@@ -41,9 +42,6 @@ struct Sidebar: View {
                             isSelected: model.selection.projectPath == project.id,
                             isExpanded: expanded
                         )
-                        ForEach(project.sessions) { row in
-                            SidebarSessionRow(model: model, row: row, isSelected: isSelected(row), isExpanded: expanded)
-                        }
                     }
                 }
             }
@@ -102,10 +100,6 @@ struct Sidebar: View {
         }
         .padding(.top, Metrics.xxl)
         .padding(.bottom, Metrics.sm)
-    }
-
-    private func isSelected(_ row: SessionRowModel) -> Bool {
-        model.selection.area == .sessions && !model.isShowingProject && model.selection.sessionId == row.id
     }
 
     private func count(for area: AppArea) -> Int {
@@ -202,11 +196,12 @@ struct SidebarItem: View {
     }
 }
 
-/// A project with an amber dot while one of its sessions waits on you. In the rail it is
-/// a small section mark (its initial), so it never reads as one of the session tiles below.
-/// Opens the project's page.
+/// A project: its logo (or monogram), its name, an amber dot while one of its sessions
+/// waits on you, and how many sessions are live. In the rail only the logo shows, the dot
+/// on its corner. Opens the project's page, where its sessions are.
 struct ProjectRow: View {
-    static let height: CGFloat = 26
+    static let height: CGFloat = 34
+    static let badgeSize: CGFloat = 24
 
     let model: AppModel
     let project: SidebarProject
@@ -221,110 +216,58 @@ struct ProjectRow: View {
             target: .project(project.id),
             highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
         ))
-        .help(project.name)
+        .help(Self.tooltip(for: project))
+        .accessibilityLabel(Text(verbatim: Self.tooltip(for: project)))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// The logo keeps its place in the icon column; everything beside it fades with the rail.
     private var label: some View {
-        ZStack(alignment: .leading) {
-            HStack(spacing: Metrics.sm + 2) {
-                Circle()
-                    .fill(project.isWaiting ? Palette.signal : Palette.textTertiary.opacity(0.5))
-                    .frame(width: Metrics.dotSize, height: Metrics.dotSize)
+        HStack(spacing: Metrics.sm + 2) {
+            ProjectBadge(logos: model.logos, projectPath: project.id, name: project.name, size: Self.badgeSize)
+                .overlay(alignment: .topTrailing) {
+                    waitingDot(size: 8)
+                        .overlay(Circle().strokeBorder(Palette.canvas, lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
+                        .opacity(isExpanded ? 0 : 1)
+                }
+            Group {
                 Text(verbatim: project.name)
-                    .font(Typography.body)
+                    .font(isSelected ? Typography.bodyEmphasis : Typography.body)
                     .foregroundStyle(SidebarInk(rest: project.isWaiting || isSelected ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                Spacer(minLength: Metrics.xs)
+                waitingDot(size: Metrics.dotSize)
+                if project.liveCount > 0 {
+                    Text(verbatim: "\(project.liveCount)")
+                        .font(Typography.numeric)
+                        .foregroundStyle(isSelected ? Palette.accent : Palette.textTertiary)
+                }
             }
-            .padding(.horizontal, Metrics.md)
             .opacity(isExpanded ? 1 : 0)
-            ProjectMonogram(project: project)
-                .frame(width: Metrics.sidebarRailItem)
-                .opacity(isExpanded ? 0 : 1)
         }
+        .padding(.leading, (Metrics.sidebarRailItem - Self.badgeSize) / 2)
+        .padding(.trailing, Metrics.md)
         .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+    }
+
+    @ViewBuilder private func waitingDot(size: CGFloat) -> some View {
+        if project.isWaiting {
+            Circle()
+                .fill(Palette.signal)
+                .frame(width: size, height: size)
+        }
+    }
+
+    /// "atelier · 2 sessions · needs you".
+    static func tooltip(for project: SidebarProject) -> String {
+        let count = project.liveCount == 1 ? "1 session" : "\(project.liveCount) sessions"
+        return project.name + " · " + count + (project.isWaiting ? " · needs you" : "")
     }
 
     func open() {
         model.openProject(project.id)
-    }
-}
-
-/// A project in the rail: its initial as a quiet, tracked section mark.
-struct ProjectMonogram: View {
-    let project: SidebarProject
-
-    var body: some View {
-        Text(verbatim: Self.initial(of: project.name))
-            .font(Typography.section)
-            .tracking(Typography.sectionTracking)
-            .foregroundStyle(SidebarInk(rest: Palette.textTertiary, hovered: Palette.textSecondary))
-    }
-
-    /// The project's first letter, upper-cased, or a dot for a nameless one.
-    static func initial(of name: String) -> String {
-        name.first.map { String($0).uppercased() } ?? "·"
-    }
-}
-
-/// A session under its project: status dot, name and agent. Opens it in the Sessions area.
-/// In the rail it is its `SessionRailTile`, so the rail doubles as the quick session switcher.
-struct SidebarSessionRow: View {
-    static let height: CGFloat = 32
-
-    let model: AppModel
-    let row: SessionRowModel
-    let isSelected: Bool
-    let isExpanded: Bool
-
-    var body: some View {
-        Button(action: open) {
-            ZStack(alignment: .leading) {
-                HStack(spacing: Metrics.sm) {
-                    Circle()
-                        .fill(Self.dotColor(for: row.status))
-                        .frame(width: 5, height: 5)
-                    Text(verbatim: row.shortName)
-                        .font(Typography.monoSmall)
-                        .foregroundStyle(SidebarInk(rest: isSelected ? Palette.textPrimary : Palette.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: Metrics.xs)
-                    PermissionBadge(mode: row.permissionMode)
-                    AgentBadge(agent: row.agent)
-                }
-                .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)
-                .padding(.trailing, Metrics.sm)
-                .opacity(isExpanded ? 1 : 0)
-                SessionRailTile(row: row, isSelected: isSelected)
-                    .frame(width: Metrics.sidebarRailItem)
-                    .opacity(isExpanded ? 0 : 1)
-            }
-            .frame(height: Self.height)
-        }
-        .buttonStyle(SidebarHoverStyle(
-            target: .session(row.id),
-            highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
-        ))
-        .help(SessionRailTile.tooltip(for: row))
-        .accessibilityLabel(Text(verbatim: SessionRailTile.tooltip(for: row)))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    /// The status chip's colour as a dot: amber waits on you, blue works, red failed,
-    /// green is done, idle stays quiet.
-    static func dotColor(for status: SessionStatus) -> Color {
-        switch status {
-        case .waitingOnMe, .interrupted: Palette.signal
-        case .errored: Palette.danger
-        case .working: Palette.accent
-        case .done: Palette.success
-        case .idle, .unknown: Palette.textTertiary.opacity(0.5)
-        }
-    }
-
-    func open() {
-        model.openLiveView(sessionId: row.id)
     }
 }
 

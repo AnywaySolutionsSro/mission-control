@@ -14,6 +14,13 @@ private func withProject(_ body: (TempProject, ProjectFiles) throws -> Void) thr
     try body(project, files)
 }
 
+private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Void) async throws {
+    let project = try TempProject()
+    defer { project.cleanup() }
+    let files = try #require(ProjectFiles(root: project.root))
+    try await body(project, files)
+}
+
 @Suite struct ProjectFilesTests {
     @Test func unresolvableRoot() {
         #expect(ProjectFiles(root: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")) == nil)
@@ -170,45 +177,47 @@ private func withProject(_ body: (TempProject, ProjectFiles) throws -> Void) thr
     @Test func definitionsPerKind() {
         let names = { (kind: SupervisorRunKind) in SupervisorTools.definitions(for: kind).compactMap { $0["name"]?.stringValue } }
         #expect(names(.summary) == ["read_file", "list_dir", "search"])
-        #expect(names(.chat) == ["read_file", "list_dir", "search", "propose_session"])
+        #expect(names(.chat) == ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
+            + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
+            + JSONValue.housekeepingReads + ["propose_cleanup"])
         #expect(names(.ideas) == ["read_file", "list_dir", "search", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]
         #expect(read["input_schema"]?["required"] == .array([.string("path")]))
     }
 
-    @Test func executesReadTools() throws {
-        try withProject { _, files in
+    @Test func executesReadTools() async throws {
+        try await withProject { _, files in
             var remaining = 10_000
-            let read = SupervisorTools.execute(
+            let read = await SupervisorTools.execute(
                 "read_file", input: .object(["path": .string("README.md"), "offset": .number(1), "limit": .number(1)]),
                 files: files, remaining: &remaining)
             #expect(read.text == "     1\t# Demo" && !read.isError)
             #expect(remaining == 10_000 - read.text.utf8.count)
-            let list = SupervisorTools.execute("list_dir", input: .object(["path": .string(".")]), files: files, remaining: &remaining)
+            let list = await SupervisorTools.execute("list_dir", input: .object(["path": .string(".")]), files: files, remaining: &remaining)
             #expect(list.text == "README.md\nsrc/")
-            let search = SupervisorTools.execute(
+            let search = await SupervisorTools.execute(
                 "search", input: .object(["pattern": .string("Demo"), "path": .string(".")]), files: files, remaining: &remaining)
             #expect(search.text == "README.md:1: # Demo\nREADME.md:2: A demo project.")
-            let unknown = SupervisorTools.execute("bash", input: .object(["command": .string("rm -rf /")]), files: files, remaining: &remaining)
+            let unknown = await SupervisorTools.execute("bash", input: .object(["command": .string("rm -rf /")]), files: files, remaining: &remaining)
             #expect(unknown == ("unknown tool or missing arguments", true))
-            let missing = SupervisorTools.execute("read_file", input: .null, files: files, remaining: &remaining)
+            let missing = await SupervisorTools.execute("read_file", input: .null, files: files, remaining: &remaining)
             #expect(missing.isError)
-            let refused = SupervisorTools.execute("read_file", input: .object(["path": .string("../x")]), files: files, remaining: &remaining)
+            let refused = await SupervisorTools.execute("read_file", input: .object(["path": .string("../x")]), files: files, remaining: &remaining)
             #expect(refused == (ProjectFiles.Failure.outside.message, true))
-            let odd = SupervisorTools.execute(
+            let odd = await SupervisorTools.execute(
                 "read_file", input: .object(["path": .string("README.md"), "offset": .number(1e300), "limit": .string("x")]),
                 files: files, remaining: &remaining)
             #expect(!odd.isError)
         }
     }
 
-    @Test func runAllowanceIsEnforced() throws {
-        try withProject { _, files in
+    @Test func runAllowanceIsEnforced() async throws {
+        try await withProject { _, files in
             var remaining = 5
-            let first = SupervisorTools.execute("read_file", input: .object(["path": .string("README.md")]), files: files, remaining: &remaining)
+            let first = await SupervisorTools.execute("read_file", input: .object(["path": .string("README.md")]), files: files, remaining: &remaining)
             #expect(first.text.utf8.count <= 5)
             #expect(remaining <= 0)
-            let second = SupervisorTools.execute("read_file", input: .object(["path": .string("README.md")]), files: files, remaining: &remaining)
+            let second = await SupervisorTools.execute("read_file", input: .object(["path": .string("README.md")]), files: files, remaining: &remaining)
             #expect(second == ("refused: this run has read all it may", true))
         }
     }

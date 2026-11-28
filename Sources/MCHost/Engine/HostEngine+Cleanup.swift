@@ -75,6 +75,7 @@ extension HostEngine {
             await refreshBackgroundTasks()
             lifecycleTick()
             await sweepAttachmentsIfDue()
+            await housekeepIfDue()
             if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
                 await sweepWorktrees()
                 lastSweep = clock()

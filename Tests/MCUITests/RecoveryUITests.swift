@@ -77,7 +77,6 @@ enum RecoveryFixtures {
         #expect(NowCard.sentence(for: .interrupted) == "Interrupted by a restart")
         #expect(StatusMedallion.symbol(for: .interrupted) == "arrow.counterclockwise")
         #expect(StatusChip.style(for: .interrupted).label == "interrupted")
-        #expect(SidebarSessionRow.dotColor(for: .interrupted) == Palette.signal)
     }
 
     @Test func viewActionsReachTheModel() {

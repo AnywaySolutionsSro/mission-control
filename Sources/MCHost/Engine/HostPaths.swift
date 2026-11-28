@@ -36,6 +36,8 @@ public struct HostPaths: Sendable, Equatable {
     public var installedRelay: URL { binDir.appendingPathComponent("mc-relay") }
     /// What the app's tmux server is started with (`TmuxLockdown`, `installTmuxConfig()`).
     public var tmuxConfig: URL { root.appendingPathComponent("tmux.conf") }
+    /// Project logos, one PNG per project (`ProjectLogoStore`).
+    public var logosDir: URL { root.appendingPathComponent("logos") }
     /// Locked by the running host (`HostLock`).
     public var lock: URL { root.appendingPathComponent("host.lock") }
     /// The host's own log files (`RotatingLogFile`), created 0700 on first write.
