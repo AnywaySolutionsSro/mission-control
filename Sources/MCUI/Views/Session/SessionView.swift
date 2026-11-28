@@ -17,22 +17,29 @@ struct SessionView: View {
     /// The session is gone (its conversation is kept while shown, read-only).
     private var isEnded: Bool { model.selectedSession == nil }
 
+    /// The vertical rhythm between the header, the Now card, the conversation, the
+    /// approvals and the composer.
+    static let spacing: CGFloat = Metrics.lg
+
     var body: some View {
         let pane = isEnded ? SessionPane.conversation : model.sessionPane
-        VStack(spacing: Metrics.md + 2) {
+        VStack(spacing: Self.spacing) {
             SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane)
+                .column()
             switch pane {
             case .conversation: conversation
-            case .terminal: terminal
+            case .terminal: terminal.column()
             }
         }
     }
 
     // MARK: Conversation
 
+    /// Everything sits on the one reading column; only the conversation's scroll view runs
+    /// the full width, so it scrolls from anywhere while its rows stay on the column.
     private var conversation: some View {
         let store = model.selectedTimeline
-        return VStack(spacing: Metrics.md + 2) {
+        return VStack(spacing: Self.spacing) {
             // An ended session has no "now" (its last status would mislead); the header says Ended.
             if !isEnded {
                 NowCard(
@@ -41,17 +48,17 @@ struct SessionView: View {
                     canInterrupt: session.canInterrupt,
                     onInterrupt: model.interruptSelected
                 )
+                .column()
             }
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, -ConversationList.gutter)
             if !model.sessionDecisions(for: session.id).isEmpty {
                 InlineApprovals(model: model, sessionId: session.id)
-                    .frame(maxWidth: Self.columnWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .column()
             }
             composer
-                .frame(maxWidth: Self.columnWidth)
-                .frame(maxWidth: .infinity)
+                .column()
         }
     }
 
@@ -90,6 +97,14 @@ struct SessionView: View {
             .background(Palette.terminal, in: panel)
             .overlay(panel.strokeBorder(Palette.stroke, lineWidth: 1))
             .id(session.id)
+    }
+}
+
+extension View {
+    /// Centres this view on the session view's reading column.
+    func column() -> some View {
+        frame(maxWidth: SessionView.columnWidth)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -193,9 +208,9 @@ struct ConversationSkeleton: View {
             UserBubble(text: "A short follow-up", at: Self.sample)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Metrics.sm)
-        .padding(.vertical, Metrics.md)
-        .frame(maxWidth: ConversationList.maxContentWidth)
+        .padding(.vertical, Metrics.sm)
+        .padding(.horizontal, ConversationList.gutter)
+        .frame(maxWidth: ConversationList.maxContentWidth + 2 * ConversationList.gutter)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)
@@ -222,7 +237,7 @@ struct SessionEndedBar: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Metrics.lg)
-        .padding(.vertical, 14)
+        .padding(.vertical, Metrics.md)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .combine)
     }

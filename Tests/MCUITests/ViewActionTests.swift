@@ -176,8 +176,8 @@ struct ViewActionTests {
     }
 
     @Test func searchFocusRing() {
-        #expect(SearchField.focusRing(true) == Palette.accent.opacity(0.7))
-        #expect(SearchField.focusRing(false) == .clear)
+        #expect(Interaction.focusRing(isFocused: true, rest: .clear) == Palette.accent.opacity(0.7))
+        #expect(Interaction.focusRing(isFocused: false, rest: .clear) == .clear)
     }
 
     /// Connected is green, reconnecting amber, failed red, each with a soft tint.

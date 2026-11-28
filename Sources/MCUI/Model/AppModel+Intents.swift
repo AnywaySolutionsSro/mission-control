@@ -257,14 +257,17 @@ extension AppModel {
         return true
     }
 
-    /// Escape: close the composer, else the reply, else clear the search. If a text
-    /// field had focus, focus also returns to the window so the keys work again.
+    /// Escape: close the composer, else the reply, else "End this session?", else the turn
+    /// cursor, else clear the search. If a text field had focus, focus also returns to the
+    /// window so the keys work again.
     private func cancel() -> Bool {
         let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
         } else if isReplying {
             cancelReply()
+        } else if endingSessionId != nil {
+            cancelEnd()
         } else if turnCursorId != nil {
             conversationJumpedToLatest()
         } else if !query.isEmpty {

@@ -52,10 +52,10 @@ struct Composer: View {
             }
         }
         .padding(.horizontal, Metrics.lg)
-        .padding(.vertical, 14)
+        .padding(.vertical, Metrics.md)
         .flatLayer(
             RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
-            stroke: Palette.strokeStrong, floating: true)
+            stroke: Interaction.focusRing(isFocused: isFocused && isEnabled, rest: Palette.strokeStrong), floating: true)
         .overlay(alignment: .topLeading) {
             if !items.isEmpty {
                 SlashSuggestionList(

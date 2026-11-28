@@ -13,23 +13,31 @@ struct SessionHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: Metrics.md) {
+            SessionListToggle(isListShown: model.isSessionListShown, onToggle: model.toggleSessionList)
             identity
             Spacer(minLength: Metrics.md)
             if !isEnded {
-                PaneSwitch(selection: pane, onSelect: model.selectSessionPane)
+                // While "End this session?" waits, the question has the room.
+                if model.endingSessionId != session.id {
+                    PaneSwitch(selection: pane, onSelect: model.selectSessionPane)
+                        .fixedSize()
+                }
                 actions
             }
         }
+        .task(id: model.endingSessionId) { await model.expireEndConfirmation() }
     }
 
     private var identity: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
             HStack(spacing: Metrics.sm) {
+                // A long name gives way (middle-truncated) before the chips do.
                 Text(verbatim: session.name)
                     .font(Typography.mono.weight(.semibold))
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.middle)
+                    .help(session.name)
                 if isEnded {
                     EndedChip()
                 } else {
@@ -42,16 +50,23 @@ struct SessionHeader: View {
                 .font(Typography.secondary)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
+        .layoutPriority(-1)
     }
 
     @ViewBuilder private var actions: some View {
         if model.endingSessionId == session.id {
-            Text("End this session?")
-                .font(Typography.secondary)
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(verbatim: "End this session?")
+                    .font(Typography.secondary.weight(.medium))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: Self.endHint)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+            .lineLimit(1)
+            .fixedSize()
             Button(action: model.cancelEnd) {
                 PillLabel(title: "Cancel", symbol: nil, key: nil)
             }
@@ -73,13 +88,42 @@ struct SessionHeader: View {
                 PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
             }
             .buttonStyle(PillStyle(kind: .outline))
-            .help("Stop the agent and close the session")
+            .help("Stop the agent and close the session (⌘E, twice)")
         }
     }
+
+    /// Under "End this session?": the keyboard's way to confirm.
+    static let endHint = "Press ⌘E again to end"
 
     /// "project · task", or the project alone.
     static func subtitle(for session: SessionRowModel) -> String {
         session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task
+    }
+}
+
+/// Shows the full sessions list beside the open session, or folds it away again. With the
+/// list folded, the sidebar's rail of session tiles is the quick switcher.
+struct SessionListToggle: View {
+    let isListShown: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: Metrics.controlHeight, height: Metrics.controlHeight)
+        }
+        .buttonStyle(IconButtonStyle(isOn: isListShown))
+        .help(Self.title(isListShown: isListShown))
+        .accessibilityLabel(Text(verbatim: Self.title(isListShown: isListShown)))
+    }
+
+    func toggle() {
+        onToggle()
+    }
+
+    static func title(isListShown: Bool) -> String {
+        isListShown ? "Hide the sessions list" : "Show all sessions"
     }
 }
 

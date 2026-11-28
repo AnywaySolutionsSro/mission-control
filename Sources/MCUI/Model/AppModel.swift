@@ -144,7 +144,13 @@ public final class AppModel {
     static let startOpenWindow: TimeInterval = 30
 
     /// The session whose "End session" is waiting for confirmation, if any.
-    public internal(set) var endingSessionId: String?
+    public internal(set) var endingSessionId: String? {
+        didSet { endRequestedAt = endingSessionId == nil ? nil : clock() }
+    }
+    /// When the confirmation was asked for: a stale one never lets ⌘E end a session.
+    @ObservationIgnored var endRequestedAt: Date?
+    /// How long "End this session?" waits for its second ⌘E (or a click) before it closes.
+    public static let endConfirmWindow: TimeInterval = 5
 
     public var selectedSession: SessionRowModel? {
         sessionRows.first { $0.id == selection.sessionId }

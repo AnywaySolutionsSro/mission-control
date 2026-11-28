@@ -22,8 +22,8 @@ struct NowCard: View {
             oneRow
             stacked
         }
-        .padding(.horizontal, Metrics.xl + 2)
-        .padding(.vertical, Metrics.lg + 2)
+        .padding(.horizontal, Metrics.xl)
+        .padding(.vertical, Metrics.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), floating: true)
         .accessibilityElement(children: .contain)
@@ -33,7 +33,7 @@ struct NowCard: View {
     // MARK: Layouts
 
     private var oneRow: some View {
-        HStack(spacing: Metrics.lg + 2) {
+        HStack(spacing: Metrics.lg) {
             indicator
             heading(lineLimit: 1).fixedSize()
             Spacer(minLength: Metrics.md)
@@ -46,7 +46,7 @@ struct NowCard: View {
 
     private var stacked: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
-            HStack(spacing: Metrics.lg + 2) {
+            HStack(spacing: Metrics.lg) {
                 indicator
                 heading(lineLimit: 2)
                 Spacer(minLength: Metrics.md)
@@ -54,7 +54,7 @@ struct NowCard: View {
             }
             if !now.steps.isEmpty {
                 ChipFlow(spacing: 6) { chips }
-                    .padding(.leading, Self.indicatorSize + Metrics.lg + 2)
+                    .padding(.leading, Self.indicatorSize + Metrics.lg)
             }
         }
     }

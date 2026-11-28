@@ -64,7 +64,7 @@ struct WindowOpenerRegistration: ViewModifier {
     }
 }
 
-/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘. and ⌃⌘S work even while the terminal has focus.
+/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘., ⌘E and ⌃⌘S work even while the terminal has focus.
 public struct AppCommands: Commands {
     let actions: CommandActions
 
@@ -100,6 +100,9 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button("Interrupt", action: actions.interrupt)
                 .keyboardShortcut(".")
+            Divider()
+            Button("End Session…", action: actions.endSession)
+                .keyboardShortcut("e")
         }
         CommandGroup(after: .sidebar) {
             Toggle("Keep Sidebar Open", isOn: actions.keepSidebarOpen)
@@ -129,6 +132,7 @@ struct CommandActions {
     func toggleTerminal() { perform(.toggleTerminal) }
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
+    func endSession() { perform(.endSession) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

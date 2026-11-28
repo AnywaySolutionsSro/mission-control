@@ -83,6 +83,7 @@ private struct PillBody<Label: View>: View {
             .background(PillStyle.fill(kind), in: Capsule())
             .overlay(Capsule().strokeBorder(PillStyle.border(kind), lineWidth: 1))
             .opacity(PillStyle.pressedOpacity(isPressed) * PillStyle.enabledOpacity(isEnabled))
+            .scaleEffect(Interaction.pressedScale(isPressed))
             .contentShape(Capsule())
     }
 }
@@ -189,13 +190,8 @@ struct SearchField: View {
         .padding(.horizontal, Metrics.md)
         .frame(width: Metrics.searchWidth, height: Metrics.pillHeight + 4)
         .flatLayer(Capsule())
-        .overlay(Capsule().strokeBorder(Self.focusRing(focused), lineWidth: 1.5))
+        .overlay(Capsule().strokeBorder(Interaction.focusRing(isFocused: focused, rest: .clear), lineWidth: 1.5))
         .onChange(of: model.searchFocusToken, focus)
-    }
-
-    /// A blue ring while the field has the keyboard.
-    static func focusRing(_ focused: Bool) -> Color {
-        focused ? Palette.accent.opacity(0.7) : .clear
     }
 
     func focus() {

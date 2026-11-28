@@ -191,8 +191,10 @@ struct SidebarItem: View {
 }
 
 /// A project with an amber dot while one of its sessions waits on you. In the rail it is
-/// its initial, with the same dot.
+/// a small section mark (its initial), so it never reads as one of the session tiles below.
 struct ProjectRow: View {
+    static let height: CGFloat = 26
+
     let project: SidebarProject
     let isExpanded: Bool
 
@@ -206,6 +208,7 @@ struct ProjectRow: View {
                     .font(Typography.body)
                     .foregroundStyle(SidebarInk(rest: project.isWaiting ? Palette.textPrimary : Palette.textSecondary))
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .padding(.horizontal, Metrics.md)
             .opacity(isExpanded ? 1 : 0)
@@ -213,31 +216,22 @@ struct ProjectRow: View {
                 .frame(width: Metrics.sidebarRailItem)
                 .opacity(isExpanded ? 0 : 1)
         }
-        .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
         .sidebarHover(.project(project.id), highlight: .row(isSelected: false, isExpanded: isExpanded))
         .help(project.name)
+        .padding(.top, Metrics.xs)
     }
 }
 
-/// A project in the rail: its initial on a small tile, with the amber dot while it waits.
+/// A project in the rail: its initial as a quiet, tracked section mark.
 struct ProjectMonogram: View {
     let project: SidebarProject
 
     var body: some View {
-        let tile = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Text(verbatim: Self.initial(of: project.name))
-            .font(Typography.railBadge)
-            .foregroundStyle(SidebarInk(rest: project.isWaiting ? Palette.textPrimary : Palette.textSecondary))
-            .frame(width: 22, height: 22)
-            .background(Palette.neutralSoft, in: tile)
-            .overlay(tile.strokeBorder(Palette.stroke, lineWidth: 1))
-            .overlay(alignment: .topTrailing) {
-                Circle()
-                    .fill(Palette.signal)
-                    .frame(width: Metrics.dotSize + 1, height: Metrics.dotSize + 1)
-                    .offset(x: 2.5, y: -2.5)
-                    .opacity(project.isWaiting ? 1 : 0)
-            }
+            .font(Typography.section)
+            .tracking(Typography.sectionTracking)
+            .foregroundStyle(SidebarInk(rest: Palette.textTertiary, hovered: Palette.textSecondary))
     }
 
     /// The project's first letter, upper-cased, or a dot for a nameless one.
@@ -247,8 +241,10 @@ struct ProjectMonogram: View {
 }
 
 /// A session under its project: status dot, name and agent. Opens it in the Sessions area.
-/// In the rail only its status dot shows.
+/// In the rail it is its `SessionRailTile`, so the rail doubles as the quick session switcher.
 struct SidebarSessionRow: View {
+    static let height: CGFloat = 32
+
     let model: AppModel
     let row: SessionRowModel
     let isSelected: Bool
@@ -273,19 +269,19 @@ struct SidebarSessionRow: View {
                 .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)
                 .padding(.trailing, Metrics.sm)
                 .opacity(isExpanded ? 1 : 0)
-                Circle()
-                    .fill(Self.dotColor(for: row.status))
-                    .frame(width: Metrics.dotSize, height: Metrics.dotSize)
+                SessionRailTile(row: row, isSelected: isSelected)
                     .frame(width: Metrics.sidebarRailItem)
                     .opacity(isExpanded ? 0 : 1)
             }
-            .frame(height: 26)
+            .frame(height: Self.height)
         }
         .buttonStyle(SidebarHoverStyle(
             target: .session(row.id),
             highlight: .row(isSelected: isSelected, isExpanded: isExpanded)
         ))
-        .help(row.shortName)
+        .help(SessionRailTile.tooltip(for: row))
+        .accessibilityLabel(Text(verbatim: SessionRailTile.tooltip(for: row)))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// The status chip's colour as a dot: amber waits on you, blue works, red failed,

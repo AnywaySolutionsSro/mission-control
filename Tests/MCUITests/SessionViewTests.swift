@@ -243,7 +243,7 @@ struct SessionViewTests {
 
     // MARK: List and rail
 
-    @Test func theRailUnfoldsAndAPickFoldsItAgain() {
+    @Test func theListUnfoldsAndAPickFoldsItAgain() {
         let model = makeModel()
         #expect(!model.isSessionListShown)
         model.showSessionList()

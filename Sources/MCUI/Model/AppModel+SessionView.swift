@@ -12,16 +12,52 @@ extension AppModel {
         selection.area == .sessions && shownSession != nil && sessionPane == .conversation && !isSessionListShown
     }
 
-    /// The rail's "show all sessions": the full list comes back beside the open session.
+    /// "Show all sessions": the full list comes back beside the open session.
     public func showSessionList() {
         isSessionListShown = true
     }
 
-    /// A different area or session drops the composer's focus and the turn cursor.
+    /// The header's list button: shows the full list, or folds it away again.
+    public func toggleSessionList() {
+        isSessionListShown.toggle()
+    }
+
+    /// A different area or session drops the composer's focus, the turn cursor and any
+    /// pending "End this session?".
     func selectionChanged(from old: InboxSelection) {
         guard old.area != selection.area || old.sessionId != selection.sessionId else { return }
         isComposerFocused = false
         turnCursorId = nil
+        endingSessionId = nil
+    }
+
+    // MARK: End session (⌘E)
+
+    /// The confirmation for the shown session is open and still fresh.
+    var isEndArmed: Bool {
+        guard let id = endingSessionId, id == selection.sessionId, let at = endRequestedAt else { return false }
+        return clock().timeIntervalSince(at) < Self.endConfirmWindow
+    }
+
+    /// `⌘E`: the first press asks "End this session?", a second one while that is showing
+    /// ends it. One press never ends a session, and a stale first press only asks again.
+    func endSessionKey() -> Bool {
+        guard selection.area == .sessions, selectedSession != nil else { return false }
+        if isEndArmed {
+            confirmEnd()
+        } else {
+            requestEndSelected()
+        }
+        return true
+    }
+
+    /// Closes the confirmation once its window has passed without an answer.
+    public func expireEndConfirmation(after delay: Duration = .seconds(AppModel.endConfirmWindow)) async {
+        let pending = endingSessionId
+        guard pending != nil, (try? await Task.sleep(for: delay)) != nil else { return }
+        if endingSessionId == pending {
+            cancelEnd()
+        }
     }
 
     // MARK: Composer
@@ -101,13 +137,14 @@ extension AppModel {
 
     // MARK: Commands
 
-    /// `⌘L`, `⌘T` and `⌘.`, which work whatever has the keyboard (they are menu commands
+    /// `⌘L`, `⌘T`, `⌘.` and `⌘E`, which work whatever has the keyboard (they are menu commands
     /// too); nil for every other intent.
     func performSessionCommand(_ intent: KeyIntent) -> Bool? {
         switch intent {
         case .focusComposer: focusComposer()
         case .toggleTerminal: toggleTerminal()
         case .interrupt: interruptShown()
+        case .endSession: endSessionKey()
         default: nil
         }
     }
