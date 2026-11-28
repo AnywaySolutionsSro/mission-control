@@ -90,5 +90,11 @@ struct ComposerHitTests {
         #expect(abs(four - one - 3 * line) < 2, "one: \(one), four: \(four)")
         #expect(abs(ten - one - 9 * line) < 2, "ten: \(ten)")
         #expect(abs(twenty - ten) < 1, "twenty: \(twenty)")
+        // One long line with no breaks wraps onto several lines and grows the editor too.
+        textView.string = ""
+        textView.insertText(String(repeating: "word ", count: 400), replacementRange: textView.selectedRange())
+        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(scroll.frame.height > one + 2 * line, "wrapped: \(scroll.frame.height)")
+        #expect(textView.frame.width <= scroll.frame.width + 1)
     }
 }
