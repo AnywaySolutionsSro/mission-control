@@ -88,3 +88,23 @@ func privateServerCleanupRunsOnFailure() async throws {
 private final class Box: @unchecked Sendable {
     var value = ""
 }
+
+/// Several lines reach the pane through `load-buffer` (stdin) and `paste-buffer`, and the
+/// buffer is gone afterwards; the pane's screen reads back without history.
+@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+func tmuxPastesSeveralLines() async throws {
+    try await withPrivateServer { _, server in
+        let runner = SystemProcessRunner()
+        let tmux = URL(fileURLWithPath: tmuxPath)
+        let controller = TmuxController(runner: runner, tmux: tmux, server: server, enterDelay: .milliseconds(50))
+        try await controller.start(name: "paste", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
+        try await controller.sendText(name: "paste", text: "line one $(id)\nline two; -l")
+        let captured = try await waitForCapture(controller, name: "paste", containing: "line two")
+        #expect(captured.contains("line one $(id)"))
+        #expect(captured.contains("line two; -l"))
+        let buffers = try await runner.run(tmux, ["-L", server, "list-buffers"], stdin: nil)
+        #expect(String(decoding: buffers.stdout, as: UTF8.self).isEmpty)
+        let screen = try await controller.withKeyboard(name: "paste") { try await $0.screen() }
+        #expect(screen.contains("line one $(id)"))
+    }
+}

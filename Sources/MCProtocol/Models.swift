@@ -45,6 +45,10 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let task: String?
     public let agent: AgentKind
     public let permissionMode: PermissionMode
+    /// `true` when the session seems stuck on a screen the host does not recognise, so the
+    /// user should look at its terminal. `nil` (omitted on the wire) otherwise, and from a
+    /// host that predates it.
+    public let needsTerminal: Bool?
 
     public init(
         id: String,
@@ -54,7 +58,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         lastActivity: Date,
         task: String?,
         agent: AgentKind = .claude,
-        permissionMode: PermissionMode = .rules
+        permissionMode: PermissionMode = .rules,
+        needsTerminal: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -64,23 +69,33 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.task = task
         self.agent = agent
         self.permissionMode = permissionMode
+        self.needsTerminal = needsTerminal
     }
 
     /// The same session in another status.
     public func with(status: SessionStatus, lastActivity: Date) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode
+            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal
+        )
+    }
+
+    /// The same session with the needs-terminal flag set (`true`) or cleared (`nil`).
+    public func with(needsTerminal: Bool?) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
+            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal
         )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, projectPath, status, lastActivity, task, agent, permissionMode
+        case id, name, projectPath, status, lastActivity, task, agent, permissionMode, needsTerminal
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
     /// this version does not know decodes as `.unknown`. A peer that predates
-    /// `permissionMode` omits it; its sessions ask through the rules.
+    /// `permissionMode` omits it; its sessions ask through the rules. `needsTerminal` is
+    /// optional and a value that is not a boolean reads as absent.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -91,6 +106,7 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         task = try container.decodeIfPresent(String.self, forKey: .task)
         agent = try container.decodeIfPresent(AgentKind.self, forKey: .agent) ?? .claude
         permissionMode = try container.decodeIfPresent(PermissionMode.self, forKey: .permissionMode) ?? .rules
+        needsTerminal = (try? container.decodeIfPresent(Bool.self, forKey: .needsTerminal)) ?? nil
     }
 }
 

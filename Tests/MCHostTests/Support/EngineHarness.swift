@@ -9,6 +9,7 @@ import Testing
 final class ScriptedRunner: ProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [[String]] = []
+    private var recordedInputs: [Data?] = []
     private let respond: @Sendable ([String]) -> ProcessResult
 
     init(respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }) {
@@ -20,9 +21,17 @@ final class ScriptedRunner: ProcessRunning, @unchecked Sendable {
         lock.withLock { recorded }
     }
 
+    /// The stdin of every call, in the same order as `calls`.
+    var inputs: [Data?] {
+        lock.withLock { recordedInputs }
+    }
+
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
         let trimmed = Array(args.dropFirst(2))
-        lock.withLock { recorded.append(trimmed) }
+        lock.withLock {
+            recorded.append(trimmed)
+            recordedInputs.append(stdin)
+        }
         return respond(trimmed)
     }
 }
@@ -131,7 +140,8 @@ struct EngineHarness {
         ntfyEnabled: Bool = true,
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
         log: @escaping @Sendable (String) -> Void = { _ in },
-        sessionPath: @escaping @Sendable () async -> String? = { nil }
+        sessionPath: @escaping @Sendable () async -> String? = { nil },
+        dialogTiming: DialogTiming = EngineHarness.quietDialogs
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -157,7 +167,8 @@ struct EngineHarness {
         engine = HostEngine(
             store: store,
             rules: RuleEngine(),
-            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake"),
+            tmux: TmuxController(
+                runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
             paths: paths,
             config: config,
@@ -166,9 +177,13 @@ struct EngineHarness {
             gracePeriod: gracePeriod,
             eventsKept: eventsKept,
             log: log,
-            sessionPath: sessionPath
+            sessionPath: sessionPath,
+            dialogTiming: dialogTiming
         )
     }
+
+    /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
+    static let quietDialogs = DialogTiming(pollInterval: .milliseconds(1), launchPolls: 0, stallAfter: 10)
 
     func cleanup() {
         try? FileManager.default.removeItem(at: base)

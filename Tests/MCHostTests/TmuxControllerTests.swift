@@ -41,10 +41,10 @@ final class FakeProcessRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
-private let tmuxURL = URL(fileURLWithPath: "/opt/homebrew/bin/tmux")
+let tmuxURL = URL(fileURLWithPath: "/opt/homebrew/bin/tmux")
 
 private func makeController(_ runner: FakeProcessRunner, server: String = "mission-control") -> TmuxController {
-    TmuxController(runner: runner, tmux: tmuxURL, server: server)
+    TmuxController(runner: runner, tmux: tmuxURL, server: server, sleep: { _ in })
 }
 
 @Test func startBuildsExactArgv() async throws {

@@ -65,3 +65,42 @@ struct PermissionModeTests {
             lastActivity: Date(timeIntervalSince1970: 1_800_000_000), task: "t", agent: .codex, permissionMode: mode)
     }
 }
+
+/// `SessionInfo.needsTerminal`: optional, omitted when absent, tolerant of odd values.
+struct NeedsTerminalTests {
+    private func session(_ flag: Bool?) -> SessionInfo {
+        SessionInfo(
+            id: "s", name: "n", projectPath: "/p", status: .working,
+            lastActivity: Date(timeIntervalSince1970: 1_800_000_000), task: nil, needsTerminal: flag)
+    }
+
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func theFlagRoundTrips(_ flag: Bool?) throws {
+        let data = try LineCodec.encode(session(flag))
+        #expect(try LineCodec.decode(SessionInfo.self, from: data.dropLast()) == session(flag))
+        let event = HostEvent.sessionUpdated(session(flag))
+        #expect(try LineCodec.decode(HostEvent.self, from: try LineCodec.encode(event).dropLast()) == event)
+    }
+
+    @Test func anAbsentFlagIsOmitted() throws {
+        let json = String(decoding: try LineCodec.encode(session(nil)), as: UTF8.self)
+        #expect(!json.contains("needsTerminal"))
+        #expect(String(decoding: try LineCodec.encode(session(true)), as: UTF8.self).contains(#""needsTerminal":true"#))
+    }
+
+    @Test(arguments: [#""yes""#, "1", "null", "{}"])
+    func anOddValueReadsAsAbsent(_ value: String) throws {
+        let json = #"{"id":"s","name":"n","projectPath":"/p","status":"working","lastActivity":"2027-01-15T08:00:00Z","needsTerminal":"#
+            + value + "}"
+        #expect(try LineCodec.decode(SessionInfo.self, from: Data(json.utf8)).needsTerminal == nil)
+    }
+
+    @Test func statusChangesKeepTheFlagAndItCanBeCleared() {
+        let later = Date(timeIntervalSince1970: 1_900_000_000)
+        let moved = session(true).with(status: .idle, lastActivity: later)
+        #expect(moved.needsTerminal == true)
+        #expect(moved.status == .idle)
+        #expect(moved.with(needsTerminal: nil) == SessionInfo(
+            id: "s", name: "n", projectPath: "/p", status: .idle, lastActivity: later, task: nil))
+    }
+}
