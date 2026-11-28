@@ -54,6 +54,10 @@ public final class AppModel {
     public internal(set) var usage: SubscriptionUsage?
     public var selection = InboxSelection()
     public private(set) var toast: Toast?
+    /// The open Review sheet, if any (`AppModel+Review`).
+    public internal(set) var review: ReviewModel?
+    /// Changed files per session against HEAD, from the latest change list.
+    public internal(set) var changeCounts: [String: Int] = [:]
     public private(set) var now: Date
 
     // MARK: Drafts and modes
@@ -185,6 +189,8 @@ public final class AppModel {
             }
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+        case .changes, .fileDiff, .fileChunk:
+            applyReview(message)
         case .timeline, .pong:
             // Timelines are drawn by the session view (session-view plan); pongs never
             // leave the connection.

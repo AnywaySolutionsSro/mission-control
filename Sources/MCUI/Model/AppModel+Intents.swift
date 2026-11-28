@@ -241,6 +241,8 @@ extension AppModel {
 
     /// Performs the intent for a key. Returns false when the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
+        // The Review pane handles its own keys; none may reach the decisions under it.
+        guard review == nil else { return false }
         if isComposingSession {
             return handleNewSessionKey(input)
         }

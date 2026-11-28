@@ -59,6 +59,8 @@ public actor HostEngine {
     let dialogs: DialogWatcher
     /// Session worktrees and the Git panel (`HostEngine+Git`).
     let git: GitService
+    /// Computes a session's changes for the review (`HostEngine+Review`).
+    let review = ChangeReview()
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
@@ -380,6 +382,9 @@ public actor HostEngine {
         case .confirmGitAction(let token):
             return await confirmGitAction(token)
 
+
+        case .listChanges, .fileDiff, .readFile:
+            return await handleReview(message)
         }
     }
 
@@ -515,6 +520,7 @@ public actor HostEngine {
                 )
                 watchLaunch(of: session)
                 await recordLaunch(of: session, conversationId: id, choice: choice)
+                await recordReviewStart(of: session)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
@@ -554,6 +560,7 @@ public actor HostEngine {
             await timeline?.remove(sessionId: session.id)
             paths.removeSettings(sessionId: session.id)
             endedSessions.remove(session.id)
+            reviewStarts.remove(session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()

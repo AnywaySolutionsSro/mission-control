@@ -130,6 +130,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case previewGitAction(target: GitTarget, action: GitAction)
     /// Step two: runs exactly what the preview showed, once, before the token expires.
     case confirmGitAction(token: UUID)
+    /// Review (`Review.swift`): the session's changed files against `base` (`changes`).
+    case listChanges(sessionId: String, base: ReviewBase)
+    /// One changed file's hunks (`fileDiff`).
+    case fileDiff(sessionId: String, path: String, base: ReviewBase)
+    /// A text file under the session's directory, from line `startLine` (1-based) (`fileChunk`).
+    case readFile(sessionId: String, path: String, startLine: Int)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -164,6 +170,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case gitInfo(GitInfo)
     case gitActionPreview(GitActionPreview)
     case gitActionResult(GitActionResult)
+    /// Review answers (`Review.swift`), to the requesting client only.
+    case changes(ChangeList)
+    case fileDiff(FileDiff)
+    case fileChunk(FileChunk)
 }
 
 // MARK: - HostEvent coding

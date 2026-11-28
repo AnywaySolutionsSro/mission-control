@@ -58,16 +58,19 @@ struct SessionDetail: View {
                 }
                 .buttonStyle(PillStyle(kind: .deny))
             } else {
+                ReviewChangesButton(model: model, sessionId: session.id)
                 Button(action: model.interruptSelected) {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
                 .disabled(!session.canInterrupt)
                 .help("Stop the agent's current task (Escape); the session stays")
                 Button(action: model.requestEndSelected) {
                     PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
                 .help("Stop the agent and close the session")
             }
         }

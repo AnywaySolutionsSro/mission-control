@@ -58,6 +58,14 @@ struct HostEngineGitTests {
             #expect(Array(start[4...5]) == ["-c", path])
             #expect(try r.git(["branch", "--show-current"], in: path) == "mc/" + session.id.prefix(8) + "-fix-the-bug")
             #expect(await r.h.engine.checkoutRoot(of: session).path == path)
+            // The review shows the worktree's changes, not the project's.
+            #expect(await r.h.engine.reviewRoot(of: session).path == path)
+            try "draft".write(toFile: path + "/review-me.txt", atomically: true, encoding: .utf8)
+            guard case .changes(let list)? = await r.h.engine.handle(.listChanges(sessionId: session.id, base: .head)).first else {
+                Issue.record("no change list"); return
+            }
+            #expect(list.files.map(\.path) == ["review-me.txt"])
+            try FileManager.default.removeItem(atPath: path + "/review-me.txt")
             // The session's Git panel reads the worktree.
             let replies = await r.h.engine.handle(.gitStatus(target: .session(id: session.id)))
             guard case .gitInfo(let info)? = replies.first else { Issue.record("no info"); return }
