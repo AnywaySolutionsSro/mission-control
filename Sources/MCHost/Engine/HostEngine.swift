@@ -583,7 +583,7 @@ public actor HostEngine {
         var env = Self.agentEnvironment(launcher)
         env["MC_SESSION_ID"] = id
         env["MC_HOOK_SOCKET"] = paths.hookSocket.path
-        env["PATH"] = await sessionPath()
+        env["PATH"] = await cleanedSessionPath()
         do {
             // Claude's conversation has the session's id (`--session-id`); Codex names its own,
             // which its first hook reports (`noteConversation`).

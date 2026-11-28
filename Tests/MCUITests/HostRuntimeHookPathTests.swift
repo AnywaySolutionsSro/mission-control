@@ -57,7 +57,7 @@ struct HostRuntimeHookPathTests {
         }
         await channel.close()
         let args = try #require(start)
-        #expect(args.contains("PATH=\(stubbedSessionPath)"))
+        #expect(args.contains("PATH=\(SessionPath.cleaned(stubbedSessionPath))"))
         let settingsPath = try #require(args.firstIndex(of: "--settings").map { args[$0 + 1] })
         #expect(try Data(contentsOf: URL(fileURLWithPath: settingsPath)) == WorkerSettings.make(hookBinary: root.paths.installedHook))
     }

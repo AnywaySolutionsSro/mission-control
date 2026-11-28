@@ -244,7 +244,9 @@ public final class HostRuntime {
         let engine = HostEngine(
             store: store,
             rules: RuleEngine(),
-            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
+            tmux: TmuxController(
+                runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
+                appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true),
             notifier: makeNotifier(config),
             paths: paths,
             config: config,

@@ -167,8 +167,14 @@ extension HostEngine {
         var env = session.agent == .claude ? ClaudeCommand.environment : [:]
         env["MC_SESSION_ID"] = session.id
         env["MC_HOOK_SOCKET"] = paths.hookSocket.path
-        env["PATH"] = await sessionPath()
+        env["PATH"] = await cleanedSessionPath()
         return env
+    }
+
+    /// The `PATH` every session gets, new, resumed or restarted: the login shell's, without
+    /// what must not be on it (`SessionPath.cleaned`); nil leaves tmux's own.
+    func cleanedSessionPath() async -> String? {
+        await sessionPath().map { SessionPath.cleaned($0) }
     }
 
     func codexResumeCommand(

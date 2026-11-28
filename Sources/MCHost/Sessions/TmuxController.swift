@@ -33,6 +33,11 @@ public struct TmuxController: Sendable {
     let sleep: @Sendable (Duration) async throws -> Void
     private let bufferName: @Sendable () -> String
     private let keystrokes: KeystrokeQueue
+    /// The app's own environment, whose agent and secret variables a session must not inherit
+    /// (empty: nothing to scrub, as in tests).
+    private let appEnvironment: [String: String]
+    /// Whether to scrub the tmux server's global environment before each new session.
+    private let scrubsServerEnvironment: Bool
 
     public init(
         runner: ProcessRunning,
@@ -41,8 +46,12 @@ public struct TmuxController: Sendable {
         enterDelay: Duration = TmuxController.defaultEnterDelay,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         bufferName: @escaping @Sendable () -> String = { "mc-" + UUID().uuidString.lowercased() },
-        keystrokes: KeystrokeQueue = KeystrokeQueue()
+        keystrokes: KeystrokeQueue = KeystrokeQueue(),
+        appEnvironment: [String: String] = [:],
+        scrubsServerEnvironment: Bool = false
     ) {
+        self.appEnvironment = appEnvironment
+        self.scrubsServerEnvironment = scrubsServerEnvironment
         self.runner = runner
         self.tmux = tmux
         self.server = server
@@ -61,8 +70,48 @@ public struct TmuxController: Sendable {
             args += ["-e", "\(key)=\(value)"]
         }
         args.append("--")
+        args += await scrubPrefix(keeping: Set(env.keys))
         args += command
         try await execute(args)
+    }
+
+    /// What goes in front of every command a session's pane runs (a new session, and a
+    /// respawn for a restart or resume): `/usr/bin/env -u …` for each leaked variable, so
+    /// the command runs without them even if the server's environment still has them.
+    /// Empty when nothing leaks. `keeping` are the variables the session is given on purpose.
+    func scrubPrefix(keeping: Set<String>) async -> [String] {
+        let leaked = await scrubbedNames(keeping: keeping)
+        return leaked.isEmpty ? [] : ["/usr/bin/env"] + leaked.flatMap { ["-u", $0] }
+    }
+
+    /// Agent and secret variables that must not reach a session: a host started from inside an
+    /// agent session (or a terminal holding tokens) must not pass `CLAUDE_CODE_CHILD_SESSION`
+    /// (it turns off transcript saving), messaging tokens or keys to the sessions it starts.
+    static func isLeakedVariable(_ name: String) -> Bool {
+        let upper = name.uppercased()
+        if upper.hasPrefix("MC_") { return false }
+        let prefixes = ["CLAUDE", "CODEX", "ANTHROPIC", "OPENAI"]
+        let markers = ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY"]
+        return prefixes.contains { upper.hasPrefix($0) } || markers.contains { upper.contains($0) }
+    }
+
+    /// The leaked names in the app's environment and (when enabled) the server's global one,
+    /// minus `keeping`; removes them from the server's global environment along the way.
+    private func scrubbedNames(keeping: Set<String>) async -> [String] {
+        var names = Set(appEnvironment.keys.filter(Self.isLeakedVariable))
+        if scrubsServerEnvironment, let listing = try? await execute(["show-environment", "-g"]) {
+            let serverNames = String(decoding: listing.stdout, as: UTF8.self)
+                .split(separator: "\n")
+                .compactMap { line -> String? in
+                    let name = line.split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
+                    return name.hasPrefix("-") || !Self.isLeakedVariable(name) ? nil : name
+                }
+            for name in serverNames where Self.isValidEnvironmentKey(name) {
+                _ = try? await execute(["set-environment", "-g", "-u", name])
+                names.insert(name)
+            }
+        }
+        return names.subtracting(keeping).filter(Self.isValidEnvironmentKey).sorted()
     }
 
     /// Types `text`, waits `enterDelay`, then presses `Enter` in a separate call (a combined

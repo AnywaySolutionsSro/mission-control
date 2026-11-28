@@ -17,7 +17,8 @@ extension TmuxController {
     }
 
     /// Runs `command` (an argument array, never a shell string) in the session's pane,
-    /// killing whatever still runs there.
+    /// killing whatever still runs there. As for a new session, the command runs without the
+    /// agent and secret variables of the app or the tmux server (`scrubPrefix`).
     func respawn(name: String, cwd: URL, env: [String: String], command: [String]) async throws {
         try Self.validate(name: name)
         guard !command.isEmpty else { throw TmuxError.emptyCommand }
@@ -26,6 +27,6 @@ extension TmuxController {
             guard Self.isValidEnvironmentKey(key) else { throw TmuxError.invalidEnvironmentKey(key) }
             args += ["-e", "\(key)=\(value)"]
         }
-        try await execute(args + ["--"] + command)
+        try await execute(args + ["--"] + (await scrubPrefix(keeping: Set(env.keys))) + command)
     }
 }
