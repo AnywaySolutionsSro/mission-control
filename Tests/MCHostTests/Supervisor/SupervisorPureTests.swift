@@ -187,11 +187,23 @@ import Testing
 
     @Test(arguments: [
         JSONValue.string("x"),
-        .object(["ideas": .array([]), "extra": .null]),
         .object(["ideas": .string("no")]),
+        .object(["ideas": .string(String(repeating: "[", count: 70_000))]),
+        .object(["other": .array([])]),
+        .number(1),
     ])
-    func rejectsBadRoots(_ value: JSONValue) {
+    func rejectsAnswersWithNoIdeasList(_ value: JSONValue) {
         #expect(throws: IdeaSchema.Invalid.self) { try IdeaSchema.validate(value) }
+    }
+
+    /// The shapes models really send (the user's "expected an object with only ideas" error).
+    @Test func acceptsTheShapesModelsActuallySend() throws {
+        let idea = Responses.idea("A title")
+        #expect(try IdeaSchema.validate(.object(["ideas": .array([idea]), "summary": .string("x")])).count == 1)
+        #expect(try IdeaSchema.validate(.array([idea])).count == 1)
+        let encoded = try String(decoding: JSONEncoder().encode(JSONValue.array([idea])), as: UTF8.self)
+        #expect(try IdeaSchema.validate(.object(["ideas": .string(encoded)])).count == 1)
+        #expect(try validate([]).isEmpty)
     }
 
     static func with(_ key: String, _ value: JSONValue?) -> JSONValue {
@@ -200,29 +212,42 @@ import Testing
         return .object(members)
     }
 
-    @Test(arguments: [
-        JSONValue.string("not an object"),
-        with("extra", .bool(true)),
-        with("kind", nil),
-        with("kind", .string("command")),
-        with("title", .string(String(repeating: "t", count: 121))),
-        with("title", .string("two\nlines")),
-        with("title", .string("\u{200B}")),
-        with("title", .number(1)),
-        with("rationale", .string(String(repeating: "r", count: 4097))),
-        with("rationale", .string(" \n")),
-        with("rationale", .null),
-        with("proposedPrompt", .string(String(repeating: "p", count: 4097))),
-        with("proposedPrompt", .number(3)),
-        with("businessLogic", .string("yes")),
-    ])
-    func rejectsBadItems(_ item: JSONValue) {
-        #expect(throws: IdeaSchema.Invalid.self) { try IdeaSchemaTests().validate([item]) }
+    @Test func fillsDefaultsAndTrimsInsteadOfRejecting() throws {
+        let drafts = try validate([
+            Self.with("extra", .bool(true)),
+            Self.with("kind", .string("command")),
+            Self.with("proposedPrompt", nil),
+            Self.with("businessLogic", .string("yes")),
+            Self.with("title", .string(String(repeating: "t", count: 300))),
+        ])
+        #expect(drafts.count == 3)
+        #expect(drafts[0].title == "A title")
+        #expect(drafts[1].kind == .idea)
+        #expect(drafts[2].proposedPrompt == nil)
+        let more = try validate([
+            Self.with("businessLogic", .string("yes")),
+            Self.with("title", .string(String(repeating: "t", count: 300))),
+            Self.with("title", .string("first\nsecond")),
+            Self.with("rationale", .string(String(repeating: "r", count: 9000))),
+        ])
+        #expect(more[0].businessLogic == false)
+        #expect(more[1].title.count == IdeaSchema.maxTitleCharacters)
+        #expect(more[2].title == "first")
+        #expect(more.count == 3)
     }
 
-    @Test func rejectsMoreThanThree() {
+    @Test func dropsUnusableItemsAndFailsOnlyWhenNoneAreLeft() throws {
+        let unusable: [JSONValue] = [
+            .string("not an object"), Self.with("title", nil), Self.with("title", .string("")), Self.with("title", .string("\u{200B} ")),
+            Self.with("title", .number(1)), Self.with("rationale", .string(" \n")), Self.with("rationale", .null),
+        ]
+        #expect(throws: IdeaSchema.Invalid.self) { try IdeaSchemaTests().validate(unusable) }
+        #expect(try validate(unusable + [Responses.idea("Good")]).map(\.title) == ["Good"])
+    }
+
+    @Test func keepsAtMostThree() throws {
         let four = (1...4).map { Responses.idea("Idea \($0)") }
-        #expect(throws: IdeaSchema.Invalid(reason: "more than 3 ideas")) { try validate(four) }
+        #expect(try validate(four).map(\.title) == ["Idea 1", "Idea 2", "Idea 3"])
     }
 
     @Test func dedupeKeyIgnoresCaseAndPunctuation() {

@@ -185,8 +185,7 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.parent = self
         coordinator.show(text)
         coordinator.textView.isEditable = isEnabled
-        coordinator.textView.wantsKeyboard = isFocused && isEnabled
-        ComposerEditorCoordinator.syncFocus(coordinator.textView, isActive: isFocused && isEnabled)
+        coordinator.applyFocusRequest(isFocused && isEnabled)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -201,6 +200,19 @@ struct ComposerEditor: NSViewRepresentable {
 final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommandHandling {
     var parent: ComposerEditor
     let textView: ComposerTextView
+
+    /// The focus the model last asked for. Focus moves only when the model's request changes:
+    /// the view's own report of a click reaches the model a moment later, and an update in
+    /// between still carries the old request — it must not take the keyboard back from the
+    /// user (a click into the composer did nothing).
+    private(set) var lastFocusRequest: Bool?
+
+    func applyFocusRequest(_ wanted: Bool) {
+        textView.wantsKeyboard = wanted
+        guard wanted != lastFocusRequest else { return }
+        lastFocusRequest = wanted
+        Self.syncFocus(textView, isActive: wanted)
+    }
 
     init(parent: ComposerEditor) {
         self.parent = parent
@@ -217,8 +229,11 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     /// After the current update: the change may come from `updateNSView` itself.
     func focusChanged(_ focused: Bool) {
         let binding = parent.$isFocused
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             binding.wrappedValue = focused
+            // The model now asks for what the view already is: a later change of the request
+            // (even one merged into the same update) is then seen as a change.
+            self?.lastFocusRequest = focused
         }
     }
 

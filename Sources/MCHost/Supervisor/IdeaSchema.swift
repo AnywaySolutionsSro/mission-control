@@ -11,7 +11,7 @@ struct IdeaDraft: Equatable, Sendable {
 }
 
 /// The structured answer of an ideas run: the input schema of the `submit_ideas` tool the model
-/// must call, and its strict validation: any deviation rejects the whole answer.
+/// must call, and a validation that is tolerant of shape and strict on content.
 enum IdeaSchema {
     static let maxIdeas = 3
     static let maxTitleCharacters = 120
@@ -34,52 +34,61 @@ enum IdeaSchema {
         let reason: String
     }
 
-    /// The input of a `submit_ideas` call, checked against the schema by hand.
+    /// The input of a `submit_ideas` call. Tolerant of the shape models actually send (extra
+    /// fields, the list as a JSON string or a bare array, missing optional fields, over-long
+    /// text) and strict on content: every string is cleaned and bounded, unusable items are
+    /// dropped, at most `maxIdeas` are kept. Fails only when nothing usable came back.
     static func validate(_ value: JSONValue) throws(Invalid) -> [IdeaDraft] {
-        guard case .object(let root) = value, Set(root.keys) == ["ideas"], case .array(let items)? = root["ideas"] else {
-            throw Invalid(reason: "expected an object with only \"ideas\"")
+        guard let items = ideaItems(value) else {
+            throw Invalid(reason: "no \"ideas\" list in the answer")
         }
-        guard items.count <= maxIdeas else { throw Invalid(reason: "more than \(maxIdeas) ideas") }
-        return try items.map { item throws(Invalid) in try draft(item) }
+        let drafts = items.compactMap(draft)
+        if drafts.isEmpty, !items.isEmpty {
+            throw Invalid(reason: "none of the \(items.count) ideas had a title and a rationale")
+        }
+        return Array(drafts.prefix(maxIdeas))
     }
 
-    private static func draft(_ item: JSONValue) throws(Invalid) -> IdeaDraft {
-        guard case .object(let members) = item, Set(members.keys) == fields else {
-            throw Invalid(reason: "an idea must have exactly \(fields.sorted().joined(separator: ", "))")
-        }
-        guard let kind = members["kind"]?.stringValue.flatMap(SupervisorIdea.Kind.init(rawValue:)) else {
-            throw Invalid(reason: "unknown kind")
-        }
-        guard let rawTitle = members["title"]?.stringValue, rawTitle.count <= maxTitleCharacters,
-              !rawTitle.contains(where: \.isNewline)
-        else { throw Invalid(reason: "title must be one line of at most \(maxTitleCharacters) characters") }
-        let title = SupervisorText.line(rawTitle, maxBytes: maxTitleCharacters * 4)
-        guard !title.isEmpty else { throw Invalid(reason: "empty title") }
-        guard let rawRationale = members["rationale"]?.stringValue, rawRationale.utf8.count <= maxRationaleBytes else {
-            throw Invalid(reason: "rationale must be a string of at most \(maxRationaleBytes) bytes")
-        }
-        let rationale = SupervisorText.clean(rawRationale, maxBytes: maxRationaleBytes)
-        guard !rationale.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Invalid(reason: "empty rationale")
-        }
-        let prompt = try proposedPrompt(members["proposedPrompt"])
-        guard case .bool(let businessLogic)? = members["businessLogic"] else {
-            throw Invalid(reason: "businessLogic must be a boolean")
-        }
-        return IdeaDraft(
-            kind: kind, title: title, rationale: rationale, proposedPrompt: prompt, businessLogic: businessLogic)
-    }
-
-    private static func proposedPrompt(_ value: JSONValue?) throws(Invalid) -> String? {
+    /// The list of ideas wherever the model put it: `{"ideas": [...]}`, `{"ideas": "[...]"}`
+    /// (a JSON string) or a bare array.
+    private static func ideaItems(_ value: JSONValue) -> [JSONValue]? {
         switch value {
-        case .null?:
-            return nil
-        case .string(let raw)? where raw.utf8.count <= maxPromptBytes:
-            let cleaned = SupervisorText.clean(raw, maxBytes: maxPromptBytes)
-            return cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cleaned
+        case .array(let items):
+            return items
+        case .object(let root):
+            switch root["ideas"] {
+            case .array(let items)?:
+                return items
+            case .string(let text)? where text.utf8.count <= 64 * 1024:
+                guard let data = text.data(using: .utf8),
+                      case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data)
+                else { return nil }
+                return items
+            default:
+                return nil
+            }
         default:
-            throw Invalid(reason: "proposedPrompt must be null or a string of at most \(maxPromptBytes) bytes")
+            return nil
         }
+    }
+
+    /// One idea, or nil when it has no usable title or rationale.
+    private static func draft(_ item: JSONValue) -> IdeaDraft? {
+        guard case .object(let members) = item else { return nil }
+        let kind = members["kind"]?.stringValue.flatMap(SupervisorIdea.Kind.init(rawValue:)) ?? .idea
+        guard let rawTitle = members["title"]?.stringValue else { return nil }
+        let firstLine = rawTitle.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let title = String(SupervisorText.line(firstLine, maxBytes: maxTitleCharacters * 4).prefix(maxTitleCharacters))
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        guard let rawRationale = members["rationale"]?.stringValue else { return nil }
+        let rationale = SupervisorText.clean(rawRationale, maxBytes: maxRationaleBytes)
+        guard !rationale.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let prompt = members["proposedPrompt"]?.stringValue.map { SupervisorText.clean($0, maxBytes: maxPromptBytes) }
+        let cleanedPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? prompt : nil
+        let businessLogic: Bool
+        if case .bool(let flag)? = members["businessLogic"] { businessLogic = flag } else { businessLogic = false }
+        return IdeaDraft(
+            kind: kind, title: title, rationale: rationale, proposedPrompt: cleanedPrompt, businessLogic: businessLogic)
     }
 
     /// The key two ideas are the same by: the title, case- and punctuation-insensitive.
