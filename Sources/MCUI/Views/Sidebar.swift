@@ -292,7 +292,7 @@ struct SidebarSessionRow: View {
     /// green is done, idle stays quiet.
     static func dotColor(for status: SessionStatus) -> Color {
         switch status {
-        case .waitingOnMe: Palette.signal
+        case .waitingOnMe, .interrupted: Palette.signal
         case .errored: Palette.danger
         case .working: Palette.accent
         case .done: Palette.success

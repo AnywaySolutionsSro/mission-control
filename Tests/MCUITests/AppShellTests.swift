@@ -60,7 +60,7 @@ final class ShellRig {
                 runtimes.append((paths, hook, loginItem != nil))
                 return HostRuntime(
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
-                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath()
+                    runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
             },
             appEvents: appEvents,

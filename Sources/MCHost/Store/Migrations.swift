@@ -95,8 +95,10 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
         ],
-        // How each session was launched (L1): its agent conversation, model, effort and the
-        // CLI version it started on, so a restart or resume repeats them.
+        // How each session was launched: its agent conversation, model, effort and the CLI
+        // version it started on (lifecycle), the folder it ran in and the launch arguments
+        // a resume passes again (crash recovery), so a restart or resume repeats them. The
+        // agent itself is `sessions.agent`.
         [
             """
             CREATE TABLE IF NOT EXISTS session_launch (
@@ -104,7 +106,9 @@ enum Migrations {
                 conversation_id TEXT,
                 model TEXT,
                 effort TEXT,
-                launched_version TEXT
+                launched_version TEXT,
+                working_directory TEXT,
+                extra_arguments TEXT NOT NULL DEFAULT '[]'
             ) STRICT
             """,
         ],

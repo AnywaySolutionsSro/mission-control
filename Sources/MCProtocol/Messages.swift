@@ -77,6 +77,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)
+    /// Resumes an interrupted session's conversation with its original launch settings.
+    /// Nothing is re-sent to the agent; a host that predates it answers with an error.
+    case resumeSession(sessionId: String)
     case listProjects
     /// Starts streaming a session's conversation to this client: everything after the
     /// item `after` (all of it when nil), then each new or updated item as it happens.

@@ -316,7 +316,7 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    private static func optional(_ text: String?) -> SQLValue {
+    static func optional(_ text: String?) -> SQLValue {
         text.map { .text($0) } ?? .null
     }
 

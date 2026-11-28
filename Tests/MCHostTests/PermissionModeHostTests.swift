@@ -98,6 +98,7 @@ import Testing
         do {
             let raw = try Store(path: path).rawDatabase
             try raw.execute("DROP TABLE sessions")
+            try raw.execute("DROP TABLE session_launch")
             for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
                 try raw.execute(statement)
             }

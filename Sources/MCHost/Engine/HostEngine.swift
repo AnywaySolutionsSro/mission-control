@@ -114,13 +114,14 @@ public actor HostEngine {
     }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
-    /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
+    /// that ended while the host was away or marks them interrupted when `cause` says the
+    /// Studio or host restarted under them (`recoverSessions`), deletes orphaned settings
     /// files, prunes old resolved decisions, and gives decisions left pending by an earlier
     /// run a grace period in which their hooks can re-attach. Runs before any client can
     /// start a session.
-    public func start() async throws {
+    public func start(after cause: RestartCause = .clean) async throws {
         try rewriteSettings()
-        try await reconcileSessions()
+        try await recoverSessions(after: cause)
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
@@ -149,6 +150,7 @@ public actor HostEngine {
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
         noteActivity(of: envelope.sessionId)
+        bindConversation(of: envelope)
         switch envelope.kind {
         case .permissionRequest:
             return await permission(envelope) ?? none
@@ -343,6 +345,8 @@ public actor HostEngine {
             }
         case .retire(let sessionId):
             return await retire(sessionId)
+        case .resumeSession(let sessionId):
+            return await resumeInterrupted(sessionId)
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
@@ -475,6 +479,10 @@ public actor HostEngine {
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
+                // Recorded before the agent starts, so a session interrupted at once resumes.
+                saveLaunch(LaunchRecord(
+                    sessionId: id, agent: .claude, conversationId: id, model: choice.model, effort: choice.effort,
+                    workingDirectory: project.path))
                 try emit(.sessionUpdated(session))
                 try await tmux.start(
                     name: name,
