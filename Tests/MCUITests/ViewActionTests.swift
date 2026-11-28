@@ -68,7 +68,7 @@ struct ViewActionTests {
         #expect(model.selection.sessionId == row.id)
         SessionTile(model: model, row: model.sessionRows[0]).open()
         #expect(model.selection.sessionId == model.sessionRows[0].id)
-        SidebarItem(model: model, area: .decided, count: 0, isSelected: false).select()
+        SidebarItem(model: model, area: .decided, count: 0, isSelected: false, isExpanded: false).select()
         #expect(model.selection.area == .decided)
         ProjectChoice(model: model, project: model.projectChoices[0], isSelected: false).choose()
         #expect(model.newSessionProjectPath == model.projectChoices[0].id)

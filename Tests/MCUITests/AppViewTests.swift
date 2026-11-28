@@ -78,9 +78,24 @@ struct AppViewTests {
         let model = Models.typical()
         model.openLiveView(sessionId: "s-21c9")
         assertAppearances(
-            of: Sidebar(model: model, hostLabel: "studio.local").padding(Metrics.windowInset).background(Palette.canvas),
+            of: Sidebar(model: model, hostLabel: "studio.local", layout: SidebarLayout(isPinned: true))
+                .padding(Metrics.windowInset)
+                .background(Palette.canvas),
             size: CGSize(width: 260, height: 760),
             named: "sidebar-agents"
+        )
+    }
+
+    @Test func sidebarRail() {
+        let model = Models.typical()
+        model.openLiveView(sessionId: "s-21c9")
+        assertAppearances(
+            of: Sidebar(model: model, hostLabel: "studio.local", layout: SidebarLayout())
+                .padding(Metrics.windowInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.canvas),
+            size: CGSize(width: 96, height: 760),
+            named: "sidebar-rail"
         )
     }
 

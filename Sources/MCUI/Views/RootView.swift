@@ -2,14 +2,20 @@ import MCProtocol
 import SwiftUI
 
 /// The main window: glass sidebar, the selected area, and overlays.
+///
+/// The sidebar floats over a slot of its reserved width, so expanding it on hover overlays
+/// the content instead of re-laying it out; only pinning it widens the slot.
 public struct RootView: View {
     @Bindable var model: AppModel
     let terminalHost: HostAddress?
+    let sidebar: SidebarLayout
     @FocusState private var keyboardFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(model: AppModel, terminalHost: HostAddress?) {
+    public init(model: AppModel, terminalHost: HostAddress?, sidebar: SidebarLayout = SidebarLayout()) {
         self.model = model
         self.terminalHost = terminalHost
+        self.sidebar = sidebar
     }
 
     var hostLabel: String {
@@ -18,14 +24,19 @@ public struct RootView: View {
 
     public var body: some View {
         HStack(spacing: 0) {
-            Sidebar(model: model, hostLabel: hostLabel)
-                .padding(Metrics.windowInset)
+            Color.clear
+                .frame(width: sidebar.reservedWidth + 2 * Metrics.windowInset)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     ConnectionBanner(state: model.connection, hostLabel: hostLabel)
                 }
         }
+        .overlay(alignment: .leading) {
+            Sidebar(model: model, hostLabel: hostLabel, layout: sidebar)
+                .padding(Metrics.windowInset)
+        }
+        .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }

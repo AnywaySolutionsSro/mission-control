@@ -88,7 +88,7 @@ struct AgentBadgeTests {
     @Test func aSidebarSessionOpensItInTheSessionsArea() {
         let model = Models.typical()
         let row = model.sessionRows[2]
-        SidebarSessionRow(model: model, row: row, isSelected: false).open()
+        SidebarSessionRow(model: model, row: row, isSelected: false, isExpanded: false).open()
         #expect(model.selection.area == .sessions)
         #expect(model.selection.sessionId == row.id)
     }
