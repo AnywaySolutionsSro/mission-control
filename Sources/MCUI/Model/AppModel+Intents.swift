@@ -149,6 +149,7 @@ extension AppModel {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        awaitingStart = (path, clock())
         onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text))
     }
 

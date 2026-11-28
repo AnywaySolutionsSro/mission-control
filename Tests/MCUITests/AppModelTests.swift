@@ -387,6 +387,37 @@ struct AppModelTests {
         #expect(model.endingSessionId == nil)
     }
 
+    @Test func aSessionYouStartOpensWhenItAppears() {
+        let model = makeModel()
+        model.startSession(projectPath: "/p/atelier", prompt: "go")
+        // Someone else's new session in another project: not opened, still waiting.
+        let other = SessionInfo(id: "s-new-1", name: "docs-0001", projectPath: "/p/docs", status: .working, lastActivity: Fixtures.now, task: nil)
+        model.apply(.event(seq: 10, .sessionUpdated(other)))
+        #expect(model.selection.sessionId != "s-new-1")
+        let mine = SessionInfo(id: "s-new-2", name: "atelier-0002", projectPath: "/p/atelier", status: .working, lastActivity: Fixtures.now, task: "go")
+        model.apply(.event(seq: 11, .sessionUpdated(mine)))
+        #expect(model.selection.area == .sessions)
+        #expect(model.selection.sessionId == "s-new-2")
+        // Only once: a later update or another new session doesn't move you.
+        model.show(.inbox)
+        model.apply(.event(seq: 12, .sessionUpdated(mine)))
+        let again = SessionInfo(id: "s-new-3", name: "atelier-0003", projectPath: "/p/atelier", status: .working, lastActivity: Fixtures.now, task: nil)
+        model.apply(.event(seq: 13, .sessionUpdated(again)))
+        #expect(model.selection.area == .inbox)
+    }
+
+    @Test func aSessionThatAppearsTooLateIsNotOpened() {
+        let clock = TestClock()
+        let model = AppModel(now: Fixtures.now, clock: { clock.date })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: [], pending: [])))
+        model.startSession(projectPath: "/p/atelier", prompt: nil)
+        clock.advance(AppModel.startOpenWindow + 1)
+        let late = SessionInfo(id: "s-late", name: "atelier-0009", projectPath: "/p/atelier", status: .working, lastActivity: clock.date, task: nil)
+        model.apply(.event(seq: 2, .sessionUpdated(late)))
+        #expect(model.selection.area == .inbox)
+    }
+
     @Test func interruptSelectedNeedsASession() {
         let model = makeModel()
         model.interruptSelected()

@@ -93,6 +93,11 @@ public final class AppModel {
         cards.first { $0.id == selection.decisionId } ?? cards.first
     }
 
+    /// A session this window just asked the host to start, opened as soon as it appears.
+    @ObservationIgnored var awaitingStart: (projectPath: String, since: Date)?
+    /// How long a started session may take to appear before it's no longer opened for you.
+    static let startOpenWindow: TimeInterval = 30
+
     /// The session whose "End session" is waiting for confirmation, if any.
     public internal(set) var endingSessionId: String?
 
@@ -137,6 +142,16 @@ public final class AppModel {
         }
     }
 
+    /// Opens a new session the user just started here (the host picks its id, so it is
+    /// matched by project within `startOpenWindow`).
+    func openIfJustStarted(_ session: SessionInfo) {
+        guard let awaiting = awaitingStart, awaiting.projectPath == session.projectPath else { return }
+        awaitingStart = nil
+        guard clock().timeIntervalSince(awaiting.since) <= Self.startOpenWindow else { return }
+        selection.area = .sessions
+        selection.sessionId = session.id
+    }
+
     public func apply(_ event: HostEvent) {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
@@ -146,8 +161,12 @@ public final class AppModel {
             retryLostVerdicts(newPending)
             pending = newPending.filter { inFlight[$0.id] == nil }
         case .sessionUpdated(let session):
+            let isNew = !sessions.contains { $0.id == session.id }
             sessions.removeAll { $0.id == session.id }
             sessions.append(session)
+            if isNew {
+                openIfJustStarted(session)
+            }
         case .sessionRemoved(let id):
             sessions.removeAll { $0.id == id }
         case .decisionCreated(let record):
