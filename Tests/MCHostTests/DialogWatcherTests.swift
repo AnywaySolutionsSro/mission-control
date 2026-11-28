@@ -370,6 +370,8 @@ extension DialogWatcher.Permit {
         "❯ \n  ⏵⏵ accept edits on (shift+tab to cycle)\n",
         "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n",
         "❯ \n  ⏸ plan mode on (shift+tab to cycle)\n",
+        "❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+        "❯ \n  ⏵⏵ don't ask on (shift+tab to cycle)\n",
         DialogScreens.prompt,
         "❯ commit these changes\n  ◐ medium · /effort\n",
     ])
