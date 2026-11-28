@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// The conversation: a lazily built column of rows, anchored at the bottom, that follows
+/// new rows while the user is at the bottom and offers "↓ N new" while they read history.
+/// The rows are the store's tail window; "Show earlier" asks it to grow.
+struct ConversationList: View {
+    /// The reading column, as in the mockup.
+    static let maxContentWidth: CGFloat = 880
+    static let rowSpacing: CGFloat = Metrics.lg
+
+    let rows: [TimelineRow]
+    let hasEarlier: Bool
+    let follow: TailFollowInput
+    var agentName = "Claude"
+    let onShowEarlier: () -> Void
+
+    @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
+    @State private var phase: ScrollPhase = .idle
+
+    var body: some View {
+        ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
+                if hasEarlier {
+                    showEarlier
+                }
+                ForEach(rows, content: row)
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, Metrics.sm)
+            .padding(.vertical, Metrics.md)
+            .frame(maxWidth: Self.maxContentWidth)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .onScrollPhaseChange(phaseChanged)
+        .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
+        .onChange(of: TailFollowLogic.tailKey(rows), followTail)
+        .overlay(alignment: .bottom) {
+            if !follow.isFollowing {
+                newItemsPill
+            }
+        }
+    }
+
+    func row(_ row: TimelineRow) -> TimelineRowView {
+        TimelineRowView(row: row, agentName: agentName)
+    }
+
+    private var showEarlier: some View {
+        Button(action: onShowEarlier) {
+            PillLabel(title: "Show earlier", symbol: "arrow.up", key: nil)
+        }
+        .buttonStyle(PillStyle(kind: .quiet))
+        .frame(maxWidth: .infinity)
+    }
+
+    private var newItemsPill: some View {
+        Button(action: jumpToLatest) {
+            Text(verbatim: TailFollowLogic.pillTitle(unseen: follow.unseenCount))
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.accent)
+                .padding(.horizontal, Metrics.md + 2)
+                .frame(height: Metrics.controlHeight)
+                .flatLayer(Capsule(), fill: Palette.surface, stroke: Palette.strokeStrong)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: TailFollowLogic.pillAccessibilityLabel(unseen: follow.unseenCount)))
+        .padding(.bottom, Metrics.md)
+    }
+
+    func phaseChanged(_ old: ScrollPhase, _ new: ScrollPhase) {
+        phase = new
+    }
+
+    func nearBottomChanged(_ old: Bool, _ new: Bool) {
+        report(nearBottom: new, phase: phase)
+    }
+
+    /// Reports the position only when the user moved the list.
+    func report(nearBottom: Bool, phase: ScrollPhase) {
+        if TailFollowLogic.isUserDriven(phase) {
+            follow.onUserScroll(nearBottom)
+        }
+    }
+
+    /// A row arrived or the last strip grew: stay at the bottom while following.
+    func followTail() {
+        if follow.isFollowing {
+            position.scrollTo(edge: .bottom)
+        }
+    }
+
+    func jumpToLatest() {
+        position.scrollTo(edge: .bottom)
+        follow.onJumpToLatest()
+    }
+}
+
+/// One row of the conversation.
+struct TimelineRowView: View {
+    let row: TimelineRow
+    var agentName = "Claude"
+
+    var body: some View {
+        switch row {
+        case .user(_, let at, let text):
+            UserBubble(text: text, at: at)
+        case .assistant(_, let at, let text):
+            AssistantBubble(text: text, at: at, agentName: agentName)
+        case .tools(_, let calls):
+            ToolStrip(calls: calls)
+        }
+    }
+}
