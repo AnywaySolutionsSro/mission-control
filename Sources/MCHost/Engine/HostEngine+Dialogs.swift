@@ -9,14 +9,20 @@ public struct DialogTiming: Sendable, Equatable {
     public var launchPolls: Int
     /// A working session with no hook or input for this long counts as stalled.
     public var stallAfter: TimeInterval
+    /// How long Claude gets to redraw after the user's interrupt before its pane is read.
+    public var interruptSettle: Duration
 
-    public init(pollInterval: Duration, launchPolls: Int, stallAfter: TimeInterval) {
+    public init(
+        pollInterval: Duration, launchPolls: Int, stallAfter: TimeInterval, interruptSettle: Duration = .seconds(1)
+    ) {
         self.pollInterval = pollInterval
         self.launchPolls = launchPolls
         self.stallAfter = stallAfter
+        self.interruptSettle = interruptSettle
     }
 
-    /// Every 500 ms for the first 20 s; stalled after 10 s without a sign of life.
+    /// Every 500 ms for the first 20 s; stalled after 10 s without a sign of life; an
+    /// interrupted pane is read after 1 s.
     public static let standard = DialogTiming(pollInterval: .milliseconds(500), launchPolls: 40, stallAfter: 10)
 }
 

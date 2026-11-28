@@ -16,6 +16,9 @@ import MCProtocol
 ///   on every change.
 /// - The person's prompts become `.userMessage`; the interrupt marker becomes the
 ///   assistant line "Interrupted by you"; meta, injected and command records are hidden.
+/// - A call still waiting for its result when the turn ends (`system/turn_duration`) or
+///   when it is pushed out of the pending map is reported failed, "did not finish": it
+///   never stays running forever (review R2 M-6).
 /// - Every string is sanitized here and bounded (replies 64 KiB, prompts 16 KiB, tool
 ///   detail 4 KiB, summaries 200 characters).
 public struct ClaudeTranscriptParser: TimelineParser {
@@ -25,6 +28,9 @@ public struct ClaudeTranscriptParser: TimelineParser {
     static let maxPendingCalls = 1024
     static let planItemId = "plan"
     static let interruptText = "Interrupted by you"
+    static let unfinishedDetail = "Did not finish"
+    /// The system record written when a turn ends.
+    static let turnEndSubtype = "turn_duration"
 
     private struct Header {
         let uuid: String
@@ -52,6 +58,7 @@ public struct ClaudeTranscriptParser: TimelineParser {
     public mutating func consume(line: Substring) -> [TimelineItem] {
         guard line.utf8.count <= maxLineBytes, let typeRange = ClaudeRecordPeek.typeRange(in: line) else { return [] }
         let type = line[typeRange]
+        if type == "system" { return turnEnded(line) }
         guard type == "assistant" || type == "user",
               let record = ClaudeJSON.object(from: line),
               !ClaudeJSON.isTrue(record["isSidechain"]),
@@ -82,7 +89,7 @@ public struct ClaudeTranscriptParser: TimelineParser {
                     items.append(TimelineItem(id: id, at: header.at, kind: .assistantText(text: text)))
                 }
             case "tool_use":
-                if let item = toolUse(block, at: header.at) { items.append(item) }
+                items += toolUse(block, at: header.at)
             default:
                 continue
             }
@@ -90,8 +97,9 @@ public struct ClaudeTranscriptParser: TimelineParser {
         return items
     }
 
-    private mutating func toolUse(_ block: ClaudeJSON.Object, at: Date) -> TimelineItem? {
-        guard let id = ClaudeJSON.identifier(block["id"]), let rawName = block["name"] as? String else { return nil }
+    /// The call's item, after the one it pushed out of the pending map (if any).
+    private mutating func toolUse(_ block: ClaudeJSON.Object, at: Date) -> [TimelineItem] {
+        guard let id = ClaudeJSON.identifier(block["id"]), let rawName = block["name"] as? String else { return [] }
         let input = block["input"] as? ClaudeJSON.Object ?? [:]
         let call = PendingCall(
             startedAt: at,
@@ -101,15 +109,35 @@ public struct ClaudeTranscriptParser: TimelineParser {
             filePath: ClaudeToolSummary.filePath(toolName: rawName, input: input),
             kind: ClaudeToolKind.of(toolName: rawName, input: input)
         )
-        remember(call, id: id)
+        let evicted = remember(call, id: id).flatMap(unfinished).map { [$0] } ?? []
         switch call.kind {
         case .call:
-            return callItem(id: id, call: call, status: .running)
+            return evicted + [callItem(id: id, call: call, status: .running)]
         case .todo(let steps):
-            return TimelineItem(id: Self.planItemId, at: at, kind: .plan(steps))
+            return evicted + [TimelineItem(id: Self.planItemId, at: at, kind: .plan(steps))]
         case .taskCreate, .taskUpdate, .silent:
-            return nil
+            return evicted
         }
+    }
+
+    // MARK: - System records
+
+    /// The end of a main-chain turn: every call still waiting is reported failed.
+    private mutating func turnEnded(_ line: Substring) -> [TimelineItem] {
+        guard let record = ClaudeJSON.object(from: line),
+              record["subtype"] as? String == Self.turnEndSubtype,
+              !ClaudeJSON.isTrue(record["isSidechain"])
+        else { return [] }
+        let items = pendingOrder.compactMap { id in pending[id].flatMap { unfinished((id, $0)) } }
+        pending = [:]
+        pendingOrder = []
+        return items
+    }
+
+    /// A call that will get no result, as a failed item; nil for calls without one.
+    private func unfinished(_ entry: (id: String, call: PendingCall)) -> TimelineItem? {
+        guard case .call = entry.call.kind else { return nil }
+        return callItem(id: entry.id, call: entry.call, status: .failed, detail: Self.unfinishedDetail)
     }
 
     // MARK: - User records
@@ -171,13 +199,14 @@ public struct ClaudeTranscriptParser: TimelineParser {
         return TimelineItem(id: id, at: call.startedAt, kind: .toolCall(toolCall))
     }
 
-    private mutating func remember(_ call: PendingCall, id: String) {
+    /// Returns the oldest call when it had to be forgotten to stay within the bound.
+    private mutating func remember(_ call: PendingCall, id: String) -> (id: String, call: PendingCall)? {
         if pending.updateValue(call, forKey: id) == nil {
             pendingOrder.append(id)
         }
-        if pendingOrder.count > Self.maxPendingCalls {
-            pending[pendingOrder.removeFirst()] = nil
-        }
+        guard pendingOrder.count > Self.maxPendingCalls else { return nil }
+        let oldest = pendingOrder.removeFirst()
+        return pending.removeValue(forKey: oldest).map { (oldest, $0) }
     }
 
     private mutating func forget(id: String) -> PendingCall? {

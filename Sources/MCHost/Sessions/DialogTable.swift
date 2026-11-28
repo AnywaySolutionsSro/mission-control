@@ -51,8 +51,16 @@ public enum DialogTable {
         ),
     ]
 
-    /// Footer text of a screen that is Claude at work or at its prompt: not stuck.
-    public static let busyMarkers = ["esc to interrupt", "? for shortcuts"]
+    /// Footer text of a screen that is Claude at work or at its prompt: not stuck. Claude
+    /// Code 2.1.332 shows its permission mode at the prompt as `<mode> on` (read from its
+    /// mode table: manual mode, accept edits, plan mode, bypass permissions, auto mode,
+    /// don't ask); `manual mode on` was seen live (V1), the others are the same template.
+    public static let busyMarkers = [
+        workingMarker, "? for shortcuts", "manual mode on", "accept edits on", "plan mode on",
+        "bypass permissions on", "auto mode on", "don't ask on",
+    ]
+    /// Shown only while Claude works on a turn.
+    public static let workingMarker = "esc to interrupt"
 }
 
 /// A captured pane, line by line, normalised for matching against `DialogTable`.
@@ -84,6 +92,11 @@ struct PaneScreen: Equatable {
 
     var looksBusy: Bool {
         DialogTable.busyMarkers.contains { raw.contains($0) }
+    }
+
+    /// Claude is in the middle of a turn (not at its prompt).
+    var looksWorking: Bool {
+        raw.contains(DialogTable.workingMarker)
     }
 
     /// Trims whitespace and box drawing at both ends, then a leading pointer (selected) and

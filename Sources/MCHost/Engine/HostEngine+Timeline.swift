@@ -4,11 +4,15 @@ import MCProtocol
 /// Serving session conversations to the clients that watch them.
 extension HostEngine {
     static let timelineUnavailable = "timeline not available"
+    /// Every answer to a watch starts with "timeline ": the client matches it to the
+    /// watched session instead of showing a toast (R2 M-5).
+    static let timelineUnknownSession = "timeline of an unknown session"
+    static let timelineStoreFailure = "timeline store failure"
 
     func watchTimeline(sessionId: String, after: String?, client: TimelineClient?) async -> [ServerMessage] {
         guard let timeline, let client else { return [.error(Self.timelineUnavailable)] }
         do {
-            guard let found = try session(sessionId) else { return [.error("unknown session")] }
+            guard let found = try session(sessionId) else { return [.error(Self.timelineUnknownSession)] }
             // A Codex rollout is found only through the path its SessionStart hook reports.
             // Until one is known there is no conversation to serve; the terminal shows it.
             if found.agent == .codex, try store.transcriptPath(sessionId: sessionId) == nil {
@@ -17,7 +21,7 @@ extension HostEngine {
             await timeline.watch(found, after: after, client: client)
             return []
         } catch {
-            return [.error("store failure")]
+            return [.error(Self.timelineStoreFailure)]
         }
     }
 

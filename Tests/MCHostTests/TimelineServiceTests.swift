@@ -137,13 +137,65 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
         }
     }
 
-    @Test func theAnswerToAWatchIsSplitButSentAtOnce() async throws {
+    @Test func theAnswerToAWatchIsPacedOneMessagePerTick() async throws {
         try await withService { dir, service in
             try dir.append(lines(0..<600))
             let client = TimelineRecorder()
             await service.watch(session, after: nil, client: client.client)
-            #expect(client.batches.map(\.ids.count) == [256, 256, 88])
+            // A large store never floods the client's buffer at once (R2 M-4).
+            #expect(client.batches.map(\.ids.count) == [256])
+            await service.tick("s-1")
+            try dir.append("late 1\n")
+            await service.tick("s-1")
+            // What arrives meanwhile queues behind the rest of the answer.
+            #expect(client.batches.map(\.ids.count) == [256, 256, 89])
             #expect(client.batches.map(\.reset) == [true, false, false])
+            #expect(client.batches.flatMap(\.ids) == (0..<600).map { "m\($0)" } + ["late"])
+        }
+    }
+
+    @Test func aResetOwedToAWatcherIsPacedToo() async throws {
+        var settings = TimelineService.Settings()
+        settings.maxItemsPerMessage = 2
+        try await withService(settings: settings) { dir, service in
+            try dir.append(lines(0..<3))
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            await service.tick("s-1")
+            let next = dir.project.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl")
+            try dir.append(lines(0..<3), to: next)
+            #expect(await service.move(session, to: next.path))
+            await service.tick("s-1")
+            #expect(client.batches.last?.ids.count == 2)
+            #expect(client.batches.last?.reset == true)
+            await service.tick("s-1")
+            #expect(client.batches.last?.ids == ["m2"])
+            #expect(client.batches.last?.reset == false)
+        }
+    }
+
+    @Test func aClientThatCannotTakeItsResetLosesTheWatch() async throws {
+        try await withService { dir, service in
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            let next = dir.project.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl")
+            try dir.append("x 1\n", to: next)
+            #expect(await service.move(session, to: next.path))
+            client.refuse()
+            await service.tick("s-1")
+            #expect(await service.watcherCount("s-1") == 0)
+        }
+    }
+
+    @Test func aMoveToTheTranscriptAlreadyReadChangesNothing() async throws {
+        try await withService { dir, service in
+            try dir.append("a 1\n")
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            // A compaction reports the same transcript again: no reset, no re-read (R2 M-3).
+            #expect(await service.move(session, to: dir.transcript.path))
+            await service.tick("s-1")
+            #expect(client.batches.map(\.reset) == [true])
         }
     }
 
@@ -155,6 +207,7 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
             try dir.append("a 1\nb 2\nc 3\nbig BIG\nu UNKNOWN\nn NONE\n")
             let client = TimelineRecorder()
             await service.watch(session, after: nil, client: client.client)
+            await service.tick("s-1")
             #expect(client.batches.map(\.ids) == [["a", "b"], ["c"]])
             #expect(logs.all.contains { $0.contains("dropped item big") })
         }

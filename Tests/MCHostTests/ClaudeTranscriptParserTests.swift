@@ -168,11 +168,43 @@ private func parse(_ lines: Substring..., maxLineBytes: Int = 4 << 20) -> [Timel
 
     @Test func pendingCallsAreBounded() {
         var parser = ClaudeTranscriptParser()
-        for index in 0...ClaudeTranscriptParser.maxPendingCalls {
+        for index in 0..<ClaudeTranscriptParser.maxPendingCalls {
             _ = parser.consume(line: Line.toolUse("toolu_\(index)", name: "Bash"))
         }
+        // The call pushed out is reported failed instead of staying running (R2 M-6).
+        let pushed = parser.consume(line: Line.toolUse("toolu_last", name: "Bash"))
+        #expect(pushed.map(\.id) == ["toolu_0", "toolu_last"])
+        #expect(pushed.first?.toolCall?.status == .failed)
+        #expect(pushed.first?.toolCall?.detail == ClaudeTranscriptParser.unfinishedDetail)
         #expect(parser.consume(line: Line.toolResult("toolu_0")).isEmpty)
         #expect(parser.consume(line: Line.toolResult("toolu_1")).count == 1)
+    }
+
+    @Test func callsStillRunningWhenTheTurnEndsDidNotFinish() {
+        var parser = ClaudeTranscriptParser()
+        _ = parser.consume(line: Line.toolUse("toolu_1", name: "Bash"))
+        _ = parser.consume(line: Line.toolUse("toolu_t", name: "TodoWrite", input: ["todos": []]))
+        let sidechain = Line.json(["type": "system", "subtype": "turn_duration", "isSidechain": true])
+        #expect(parser.consume(line: sidechain).isEmpty)
+        #expect(parser.consume(line: Line.json(["type": "system", "subtype": "compact_boundary"])).isEmpty)
+        let ended = parser.consume(line: Line.json(["type": "system", "subtype": "turn_duration", "durationMs": 5]))
+        #expect(ended.map(\.id) == ["toolu_1"])
+        #expect(ended.first?.toolCall?.status == .failed)
+        // A late result for it changes nothing more.
+        #expect(parser.consume(line: Line.toolResult("toolu_1")).isEmpty)
+        #expect(parser.consume(line: Line.json(["type": "system", "subtype": "turn_duration"])).isEmpty)
+        #expect(parser.consume(line: "{\"type\":\"system\",").isEmpty)
+    }
+
+    @Test func aPlanCallPushedOutReportsNothing() {
+        var parser = ClaudeTranscriptParser()
+        _ = parser.consume(line: Line.toolUse("toolu_plan", name: "TaskCreate", input: ["subject": "a"]))
+        for index in 1..<ClaudeTranscriptParser.maxPendingCalls {
+            _ = parser.consume(line: Line.toolUse("toolu_\(index)", name: "Read", input: ["file_path": "/a"]))
+        }
+        #expect(parser.consume(line: Line.toolUse("toolu_t", name: "TaskCreate", input: ["subject": "b"])).isEmpty)
+        #expect(parser.consume(line: Line.toolUse("toolu_s", name: "TodoWrite", input: ["todos": []])).map(\.id)
+            == ["toolu_1", ClaudeTranscriptParser.planItemId])
     }
 
     @Test func resultBeforeItsCallTookNoTime() {

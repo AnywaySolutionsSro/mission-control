@@ -209,8 +209,10 @@ public actor HostEngine {
         case .sessionStart, .preToolUse:
             // Both agents report these two; each has its own handling.
             await sharedLifecycle(envelope)
-        case .userPromptSubmit, .postToolUse, .postToolUseFailure, .preCompact:
+        case .userPromptSubmit, .preCompact:
             markWorking(envelope.sessionId)
+        case .postToolUse, .postToolUseFailure:
+            toolFinished(envelope)
         case .subagentStart, .subagentStop:
             // Not activity of the session itself: Claude runs a prompt-suggestion subagent after
             // every Stop, which would flip an idle session back to working (live test, B1/M1).
@@ -411,10 +413,7 @@ public actor HostEngine {
                 _ = self.setStatus(of: session.id, to: .working)
             }
         case .interrupt(let sessionId):
-            return await withSession(sessionId) { session in
-                try await self.tmux.interrupt(name: session.name)
-                self.noteActivity(of: session.id)
-            }
+            return await withSession(sessionId) { session in try await self.interrupt(session) }
         case .retire(let sessionId):
             return await retire(sessionId)
         case .resumeSession(let sessionId):
