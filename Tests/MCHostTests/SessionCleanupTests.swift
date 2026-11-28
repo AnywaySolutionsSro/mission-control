@@ -153,7 +153,8 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
         #expect(try h.store.decision(requestId: "aging") != nil)
         h.clock.advance(by: HostEngine.pruneInterval)
         #expect(await eventually { (try? h.store.decision(requestId: "aging")) == .some(nil) })
-        #expect(log.all.contains { $0.hasPrefix("host: pruned 1 decisions resolved before") })
+        // The line is written right after the row goes.
+        #expect(await eventually { log.all.contains { $0.hasPrefix("host: pruned 1 decisions resolved before") } })
         #expect(log.all.contains("host: session s-1 ended (tmux has no \(name("s-1"))); cleaned up"))
 
         task.cancel()

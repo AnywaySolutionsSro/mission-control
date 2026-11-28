@@ -87,8 +87,18 @@ public struct AgentLifecycle: Sendable {
             login: LoginCoordinator(tmux: tmux),
             conversations: ConversationIndex(home: home),
             updateRunner: updateRunner,
-            home: home
+            home: home,
+            codexLaunch: codexLaunch
         )
+    }
+
+    /// The Codex launch command line without a prompt: the one a new session starts with
+    /// (`CodexCommand.arguments`), so a restart or resume repeats its sandbox, approvals
+    /// and hooks exactly.
+    @Sendable static func codexLaunch(_ request: CodexLaunchRequest) throws -> [String]? {
+        try CodexCommand.arguments(
+            codexPath: request.codexPath, hookBinary: request.hookBinary, projectPath: request.projectPath,
+            mode: request.mode, prompt: nil)
     }
 }
 

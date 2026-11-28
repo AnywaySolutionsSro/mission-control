@@ -213,9 +213,10 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             ])
             #expect(h.tmux.calls.filter { $0.first == "display-message" }.count == 3)
             let respawn = try #require(h.tmux.calls.first { $0.first == "respawn-pane" })
-            #expect(Array(respawn.prefix(9)) == [
-                "respawn-pane", "-k", "-t", pane, "-c", h.projectPath, "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)",
-                "-e",
+            // The restarted Claude gets its plan tools again, as at the first start.
+            #expect(Array(respawn.prefix(11)) == [
+                "respawn-pane", "-k", "-t", pane, "-c", h.projectPath, "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
+                "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e",
             ])
             #expect(respawn.suffix(4) == ["--model", "claude-opus-5-5", "--effort", "max"])
             #expect(h.tmux.calls.last == ["set-option", "-w", "-t", pane, "remain-on-exit", "off"])

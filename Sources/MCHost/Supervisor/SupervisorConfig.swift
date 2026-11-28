@@ -7,7 +7,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
         enabled: false, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 190, billingDay: 1
     )
     /// Far above the credit, but low enough that a typo of an extra digit is refused.
-    public static let maxCapUSD = 10_000.0
+    public static let maxCapUSD = SupervisorBudgetConfig.creditUSD
     public static let billingDays = 1...31
 
     /// Off until the user turns it on (and stores a key).

@@ -229,6 +229,9 @@ public final class HostRuntime {
             budget: SupervisorBudgetConfig(config.supervisor),
             // No engine (it is gone) and a failed scan both read as "cannot list projects".
             projects: { (await link.engine?.knownProjects()).flatMap { $0 } },
+            // What its sessions recently said, through the timeline service (bounded,
+            // cleaned and fenced before it reaches the model).
+            timeline: { await link.engine?.timelineExcerpts(projectPath: $0) ?? [] },
             runner: runner,
             log: log
         )

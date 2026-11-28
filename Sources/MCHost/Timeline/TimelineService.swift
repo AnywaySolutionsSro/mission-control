@@ -142,6 +142,23 @@ public actor TimelineService {
         return true
     }
 
+    /// The session's latest messages (what the user asked, what the agent answered), oldest
+    /// first, at most `limit`: the supervisor's view of recent work. Tool calls and plans
+    /// are left out. Transcript text is untrusted; the caller bounds, cleans and fences it.
+    public func excerpts(of session: SessionInfo, limit: Int) -> [String] {
+        let timeline = timeline(for: session)
+        ingest(timeline)
+        return timeline.store.all.compactMap { Self.excerpt($0.item) }.suffix(limit)
+    }
+
+    static func excerpt(_ item: TimelineItem) -> String? {
+        switch item.kind {
+        case .userMessage(let text): "User: " + text
+        case .assistantText(let text): "Agent: " + text
+        case .toolCall, .plan, .unknown: nil
+        }
+    }
+
     // MARK: - Reading and pushing
 
     private func timeline(for session: SessionInfo) -> SessionTimeline {

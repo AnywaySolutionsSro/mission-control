@@ -122,8 +122,14 @@ import Testing
             workingDirectory: "/p", extraArguments: extra)
     }
 
-    func command(_ record: LaunchRecord, mode: PermissionMode = .rules) throws(ResumeError) -> [String] {
-        try ResumeCommand.arguments(for: record, mode: mode, claudePath: "/c/claude", settings: Self.settings)
+    static let hook = URL(fileURLWithPath: "/h/bin/mc-hook")
+
+    func command(
+        _ record: LaunchRecord, mode: PermissionMode = .rules, codexPath: String? = "/c/codex", hook: URL = hook
+    ) throws -> [String] {
+        try ResumeCommand.arguments(
+            for: record, mode: mode, tools: .init(claudePath: "/c/claude", codexPath: codexPath, hookBinary: hook),
+            settings: { Self.settings })
     }
 
     @Test func claudeResumesWithItsSettingsModeModelAndEffort() throws {
@@ -137,16 +143,28 @@ import Testing
     }
 
     @Test func codexResumesItsThreadWithEveryOverrideAgain() throws {
-        #expect(try command(record(.codex, model: "gpt-5.5", effort: "high", extra: ["-c", "hooks.a=1"])) == [
-            "/usr/bin/env", "codex", "resume", Self.conversation, "-c", "check_for_update_on_startup=false",
-            "-c", "hooks.a=1", "--sandbox", "workspace-write", "--ask-for-approval", "on-request",
-            "-m", "gpt-5.5", "-c", "model_reasoning_effort=high",
+        // The session's own launch command line (C2), in the folder it ran in, after
+        // `resume <thread>`; then the lifecycle's model, effort and update-check flags (L1).
+        let hooks = try CodexCommand.hookOverrides(hookBinary: Self.hook)
+        #expect(try command(record(.codex, model: "gpt-5.5", effort: "high", extra: ["--add-dir", "/x"])) == [
+            "/c/codex", "resume", Self.conversation, "--cd", "/p", "--sandbox", "workspace-write",
+            "--ask-for-approval", "on-request",
+        ] + hooks + [
+            "-m", "gpt-5.5", "-c", "model_reasoning_effort=\"high\"", "-c", "check_for_update_on_startup=false",
+            "--add-dir", "/x",
         ])
         #expect(try command(record(.codex), mode: .bypass) == [
-            "/usr/bin/env", "codex", "resume", Self.conversation, "-c", "check_for_update_on_startup=false",
-            "--sandbox", "workspace-write", "--ask-for-approval", "never",
-        ])
-        #expect(ResumeCommand.codexApproval(for: .acceptEdits) == "on-request")
+            "/c/codex", "resume", Self.conversation, "--cd", "/p", "--sandbox", "workspace-write",
+            "--ask-for-approval", "never",
+        ] + hooks + ["-c", "check_for_update_on_startup=false"])
+    }
+
+    @Test func codexCannotResumeWithoutItsExecutableOrAUsableHook() {
+        #expect(throws: ResumeError.agentMissing) { try command(record(.codex), codexPath: nil) }
+        #expect(ResumeError.agentMissing.message == "the session’s agent is not installed")
+        #expect(throws: CodexCommandError.self) {
+            try command(record(.codex), hook: URL(string: "bin/mc-hook")!)
+        }
     }
 
     @Test func unsafeOrIncompleteLaunchesAreRefused() {

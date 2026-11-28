@@ -128,6 +128,8 @@ private func pendingDecision(session: String, at date: Date) -> DecisionRecord {
         #expect(try Data(contentsOf: settings) == WorkerSettings.make(hookBinary: h.hookBinary))
         #expect(h.runner.calls == [[
             "new-session", "-d", "-s", name("s-1"), "-c", h.projectPath,
+            // The plan tools again, as at the first start.
+            "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
             "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e", "MC_SESSION_ID=s-1",
             "-e", "PATH=/opt/homebrew/bin:/usr/bin",
             "--", "/opt/claude/bin/claude", "--resume", conversation, "--settings", settings.path,
@@ -142,11 +144,39 @@ private func pendingDecision(session: String, at date: Date) -> DecisionRecord {
     @Test func anExistingSettingsFileIsKept() async throws {
         let h = try EngineHarness(respond: RecoveryTmux().respond)
         defer { h.cleanup() }
-        try interrupted(h, agent: .codex, mode: .rules)
+        try interrupted(h, mode: .rules)
         _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "s-1")
         #expect(await h.engine.resumeInterrupted("s-1").isEmpty)
         #expect(try Data(contentsOf: h.paths.settingsDir.appendingPathComponent("s-1.json")) == Data("{}".utf8))
-        #expect(h.runner.calls.first?.contains("codex") == true)
+        #expect(h.runner.calls.first?.contains("--resume") == true)
+    }
+
+    @Test func aCodexSessionResumesItsThreadWithItsOwnCommandLine() async throws {
+        let h = try EngineHarness(respond: RecoveryTmux().respond, codexPath: "/opt/codex/bin/codex")
+        defer { h.cleanup() }
+        try interrupted(h, agent: .codex, mode: .rules)
+        #expect(await h.engine.resumeInterrupted("s-1").isEmpty)
+        let call = try #require(h.runner.calls.first)
+        let command = Array(call.drop { $0 != "--" }.dropFirst())
+        #expect(Array(command.prefix(5)) == ["/opt/codex/bin/codex", "resume", conversation, "--cd", h.projectPath])
+        for override in try CodexCommand.hookOverrides(hookBinary: h.hookBinary) {
+            #expect(command.contains(override))
+        }
+        #expect(Array(command.suffix(6)) == [
+            "-m", "opus", "-c", "model_reasoning_effort=\"high\"", "-c", "check_for_update_on_startup=false",
+        ])
+        // Codex reads no settings file and no Claude variable, and nobody answers its dialogs.
+        #expect(!call.contains("CLAUDE_CODE_ENABLE_TODO_TOOLS=1"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: h.paths.settingsDir.path).isEmpty)
+        #expect(h.runner.calls.count == 1)
+    }
+
+    @Test func aCodexSessionCannotResumeWithoutCodex() async throws {
+        let h = try EngineHarness(respond: RecoveryTmux().respond)
+        defer { h.cleanup() }
+        try interrupted(h, agent: .codex)
+        #expect(await h.engine.resumeInterrupted("s-1") == [.error("the session’s agent is not installed")])
+        #expect(try h.session("s-1")?.status == .interrupted)
     }
 
     @Test func unknownLiveOrUnresumableSessionsAreRefused() async throws {

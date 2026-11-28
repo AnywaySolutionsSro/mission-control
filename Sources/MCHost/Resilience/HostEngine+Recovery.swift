@@ -72,8 +72,9 @@ extension HostEngine: SessionResumer {
             guard found.status == .interrupted else { return [.error("session is not interrupted")] }
             let launch = try store.launchRecord(sessionId: sessionId) ?? LaunchRecord.assumed(for: found)
             command = try ResumeCommand.arguments(
-                for: launch, mode: found.permissionMode, claudePath: config.claudePath,
-                settings: try resumeSettings(for: sessionId))
+                for: launch, mode: found.permissionMode,
+                tools: .init(claudePath: config.claudePath, codexPath: config.codexPath, hookBinary: hookBinary),
+                settings: { try self.resumeSettings(for: sessionId) })
             cwd = launch.workingDirectory
             try transition(found, to: .working)
             session = found
@@ -85,7 +86,7 @@ extension HostEngine: SessionResumer {
         }
         do {
             try await tmux.start(
-                name: session.name, cwd: URL(fileURLWithPath: cwd), env: await sessionEnvironment(session.id),
+                name: session.name, cwd: URL(fileURLWithPath: cwd), env: await sessionEnvironment(session),
                 command: command)
         } catch {
             log("host: resuming session \(session.id) failed: \(error)")

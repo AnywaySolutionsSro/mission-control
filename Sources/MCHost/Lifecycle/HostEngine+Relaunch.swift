@@ -139,7 +139,7 @@ extension HostEngine {
                 try emit(.sessionUpdated(session))
                 try await tmux.start(
                     name: session.name, cwd: URL(fileURLWithPath: session.projectPath),
-                    env: await sessionEnvironment(session.id), command: command)
+                    env: await sessionEnvironment(session), command: command)
             } catch {
                 try? await tmux.kill(name: session.name)
                 try? store.removeSession(id: session.id)
@@ -161,9 +161,12 @@ extension HostEngine {
 
     // MARK: Helpers
 
-    /// What every session's process gets: its id, the hook socket and the login PATH.
-    func sessionEnvironment(_ sessionId: String) async -> [String: String] {
-        var env = ["MC_SESSION_ID": sessionId, "MC_HOOK_SOCKET": paths.hookSocket.path]
+    /// What a resumed or restarted session's process gets, as when it first started: what
+    /// its agent reads (Claude's plan tools), its id, the hook socket and the login PATH.
+    func sessionEnvironment(_ session: SessionInfo) async -> [String: String] {
+        var env = session.agent == .claude ? ClaudeCommand.environment : [:]
+        env["MC_SESSION_ID"] = session.id
+        env["MC_HOOK_SOCKET"] = paths.hookSocket.path
         env["PATH"] = await sessionPath()
         return env
     }
@@ -176,7 +179,8 @@ extension HostEngine {
             throw LifecycleFailure("Codex is not installed")
         }
         let request = CodexLaunchRequest(
-            codexPath: codex, hookBinary: hookBinary, projectPath: session.projectPath, mode: session.permissionMode)
+            codexPath: codex, hookBinary: hookBinary, projectPath: checkoutRoot(of: session).path,
+            mode: session.permissionMode)
         guard let base = try lifecycle.codexLaunch(request) else {
             throw LifecycleFailure("Codex sessions are not available on this host")
         }
@@ -200,7 +204,7 @@ extension HostEngine {
         // In the folder it ran in: its worktree, when it has one.
         try await tmux.respawn(
             name: session.name, cwd: checkoutRoot(of: session),
-            env: await sessionEnvironment(session.id), command: command)
+            env: await sessionEnvironment(session), command: command)
         try? await tmux.setRemainOnExit(name: session.name, false)
         noteActivity(of: session.id)
     }

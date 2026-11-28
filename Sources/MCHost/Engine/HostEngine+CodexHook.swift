@@ -132,13 +132,13 @@ extension HostEngine {
     /// validator, `CodexRolloutPath`: an existing rollout file of this user under
     /// `~/.codex/sessions`, or it is ignored.
     private func codexSessionStarted(_ session: SessionInfo, payload: JSONValue) async {
-        guard let raw = HookFields.boundedPath(payload["transcript_path"]) else {
-            log("host: Codex session \(session.id) started without a usable transcript path")
-            return
-        }
         // Codex names its own thread: a restart or resume needs it (`codex resume <id>`).
         if let thread = payload["session_id"]?.stringValue {
             noteConversation(of: session.id, conversationId: thread)
+        }
+        guard let raw = HookFields.boundedPath(payload["transcript_path"]) else {
+            log("host: Codex session \(session.id) started without a usable transcript path")
+            return
         }
         let path = raw.hasPrefix("~/") ? NSHomeDirectory() + raw.dropFirst() : raw
         await transcriptMoved(sessionId: session.id, path: path)

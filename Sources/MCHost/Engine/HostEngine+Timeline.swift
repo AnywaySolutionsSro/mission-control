@@ -35,6 +35,23 @@ extension HostEngine {
         await supervisor?.clientGone(clientId)
     }
 
+    /// Messages per session the supervisor is shown.
+    static let excerptsPerSession = 6
+
+    /// Recent conversation excerpts of the project's sessions, most recently active session
+    /// first, for the supervisor. Raw transcript text: `ProjectContextGatherer` keeps at
+    /// most `ProjectContext.maxExcerpts`, cleans and cuts each, and the prompt fences them
+    /// as untrusted data.
+    public func timelineExcerpts(projectPath: String) async -> [String] {
+        guard let timeline else { return [] }
+        var excerpts: [String] = []
+        let sessions = storedSessions().filter { $0.projectPath == projectPath }
+        for session in sessions.sorted(by: { $0.lastActivity > $1.lastActivity }) {
+            excerpts += await timeline.excerpts(of: session, limit: Self.excerptsPerSession)
+        }
+        return excerpts
+    }
+
     /// The session's agent moved to another transcript (Claude Code's SessionStart hook
     /// reports `transcript_path` after `/clear`, a fork or a resume; a Codex session reports
     /// its rollout). Accepted only for a known session and a path its agent may write:

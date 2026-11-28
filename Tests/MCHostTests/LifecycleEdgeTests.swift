@@ -69,7 +69,7 @@ import Testing
         #expect(probes.allSatisfy { !$0.installed })
         try await lifecycle.sleep(.zero)
         let request = CodexLaunchRequest(codexPath: "/c", hookBinary: URL(fileURLWithPath: "/h"), projectPath: "/p", mode: .rules)
-        #expect(try lifecycle.codexLaunch(request) == nil)
+        #expect(try lifecycle.codexLaunch(request)?.first == "/c")
         let login = try await lifecycle.login.begin(
             agent: .claude, command: ["/c"], cwd: URL(fileURLWithPath: home), env: [:])
         #expect(login.url == "https://claude.ai/oauth/x")

@@ -52,7 +52,7 @@ import Testing
         (SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: -1, hardStopUSD: 190, billingDay: 1), "above $0"),
         (SupervisorConfig(enabled: true, monthlyCapUSD: .nan, warnUSD: 160, hardStopUSD: 190, billingDay: 1), "above $0"),
         (SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: .infinity, billingDay: 1), "above $0"),
-        (SupervisorConfig(enabled: true, monthlyCapUSD: 20_000, warnUSD: 160, hardStopUSD: 190, billingDay: 1), "$10000 or less"),
+        (SupervisorConfig(enabled: true, monthlyCapUSD: 201, warnUSD: 160, hardStopUSD: 190, billingDay: 1), "$200 or less"),
         (SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: 190, hardStopUSD: 190, billingDay: 1), "below the hard stop"),
         (SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 210, billingDay: 1), "below the hard stop"),
         (SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 190, billingDay: 0), "1 to 31"),
