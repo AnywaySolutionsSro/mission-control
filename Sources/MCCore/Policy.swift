@@ -150,9 +150,21 @@ private let ripgrep = ArgumentRule.closed(ClosedArguments(
     operands: .nonOption, doubleDashOperands: .any
 ))
 
+/// grep options that only select, format or count matches. `-R`, `-S`, `-O` and
+/// `--dereference-*` follow symlinks, `-f`/`--file` read another file, so none is here.
+private let grep = ArgumentRule.closed(ClosedArguments(
+    flags: ["-r", "-n", "-i", "-l", "-L", "-c", "-w", "-x", "-v", "-E", "-F", "-H", "-h", "-s", "-q"],
+    valueFlags: [
+        "-A": .any, "-B": .any, "-C": .any, "-e": .any,
+        "--include": .any, "--exclude": .any, "--exclude-dir": .any, "--color": .oneOf(["never"]),
+    ],
+    operands: .any, doubleDashOperands: .any
+))
+
 private let defaultAllow: [CommandPattern] =
-    ["ls", "cat", "head", "tail", "wc", "grep", "pwd", "echo", "which"].map { pattern($0) }
+    ["ls", "cat", "head", "tail", "wc", "pwd", "echo", "which"].map { pattern($0) }
     + [
+        pattern("grep", grep),
         pattern("rg", ripgrep),
         pattern("find", .forbidding(
             ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"].map(ArgumentMatcher.exact)

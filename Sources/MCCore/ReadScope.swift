@@ -84,7 +84,9 @@ struct ReadScope {
     private func globPlace(_ pattern: String) -> Place {
         let components = pattern.split(separator: "/", omittingEmptySubsequences: true)
         if isSecret(lexical: pattern) { return .sensitive }
-        guard !pattern.hasPrefix("~"), !components.contains("..") else { return .outside }
+        // Brace alternatives (`{../x,src}`) are components too.
+        let alternatives = pattern.split(whereSeparator: { "/{},".contains($0) })
+        guard !pattern.hasPrefix("~"), !alternatives.contains("..") else { return .outside }
         guard pattern.hasPrefix("/") else { return .allowed }
         let literal = components.prefix { !$0.contains(where: "*?[{".contains) }
         return place(of: "/" + literal.joined(separator: "/"))
@@ -154,7 +156,7 @@ extension ReadScope {
         switch name {
         case "grep": return cluster.contains("R") || word == "--dereference-recursive"
         case "rg", "ls": return cluster.contains("L") || (name == "rg" && word == "--follow")
-        case "find": return ["-L", "-H", "-follow"].contains(word)
+        case "find": return cluster.contains("L") || cluster.contains("H") || word == "-follow"
         default: return false
         }
     }
@@ -164,6 +166,9 @@ extension ReadScope {
     /// other form, and options that follow symlinks, are outside. With no operand, the
     /// command reads the cwd.
     func place(command argv: [String]) -> Place {
+        if argv.count >= 2, argv[0] == "git", Self.gitHistory.contains(argv[1]) {
+            return gitPlace(Array(argv.dropFirst(2)))
+        }
         guard let name = argv.first, Self.commands.contains(name) else { return .allowed }
         var places: [Place] = []
         var operands = 0
@@ -187,5 +192,50 @@ extension ReadScope {
         if let value, isSecret(lexical: value) { return .sensitive }
         guard !Self.followsLinks(name, word), !word.contains("/"), !word.contains("~") else { return .outside }
         return .allowed
+    }
+
+    // MARK: - git diff, show and log
+
+    static let gitHistory: Set<String> = ["diff", "show", "log"]
+    /// A revision (`HEAD~2`, `main@{u}`, `HEAD:src/x`) or a path, as far as characters go.
+    private static let revisionCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/~^@{}:-")
+
+    /// git silently reads files outside the repository (`--no-index`, or two paths of which
+    /// one is outside it), so every operand must be a revision or a path in the project:
+    /// one that exists or holds "/" is a path, and must resolve inside the project.
+    private func gitPlace(_ args: [String]) -> Place {
+        var afterDoubleDash = false
+        var places: [Place] = []
+        for word in args {
+            if !afterDoubleDash, word == "--no-index" { return .outside }
+            if !afterDoubleDash, word == "--" {
+                afterDoubleDash = true
+                continue
+            }
+            // Options come from the allow rule's closed set.
+            if !afterDoubleDash, word.hasPrefix("-") { continue }
+            places.append(gitOperandPlace(word, isPath: afterDoubleDash))
+        }
+        return Self.combine(places)
+    }
+
+    private func gitOperandPlace(_ word: String, isPath: Bool) -> Place {
+        guard !word.isEmpty, word.allSatisfy(Self.revisionCharacters.contains), !word.hasPrefix("/"),
+              !word.split(separator: "/").contains("..") else { return .outside }
+        guard isPath || word.contains("/") || exists(word) else { return .allowed }
+        return place(projectPath: word)
+    }
+
+    private func exists(_ relative: String) -> Bool {
+        guard let cwd else { return true }
+        var info = stat()
+        return lstat("/" + (cwd + [relative]).joined(separator: "/"), &info) == 0
+    }
+
+    /// Inside the project only (no toolchain roots), by path and identity.
+    private func place(projectPath path: String) -> Place {
+        if isSecret(lexical: path) { return .sensitive }
+        guard let resolved = resolve(path) else { return .outside }
+        return isInProject(resolved) ? .allowed : .outside
     }
 }

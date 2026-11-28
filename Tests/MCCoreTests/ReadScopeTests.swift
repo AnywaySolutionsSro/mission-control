@@ -201,6 +201,78 @@ import Testing
         #expect(outcome == allowedTool)
     }
 
+    // MARK: Follow-up C1, I1 and minors
+
+    /// C1: git diff/show/log operands are revisions or paths inside the project; anything
+    /// that could make git read another file (`--no-index`, absolute paths, `..`) asks.
+    @Test func gitHistoryOperandsStayInTheProject() throws {
+        let box = try Box()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let git = { (command: String) in box.bash(command, cwd: box.project) }
+        for command in [
+            "git diff --no-ext-diff a /etc/passwd",
+            "git diff --no-ext-diff --no-index a b", "git log -- ../x", "git log ../outside",
+            "git diff --no-ext-diff -- /etc/passwd", "git show --no-ext-diff 'HEAD x'", "git log src/../../outside",
+        ] {
+            #expect(git(command) == .undecided, "\(command)")
+        }
+        // The review's case: a secret even escalates; /dev/null alone asks.
+        #expect(git("git diff --no-ext-diff /dev/null ~/.ssh/id_ed25519") == sensitive)
+        #expect(git("git diff --no-ext-diff /dev/null src/main.swift") == .undecided)
+        #expect(git("git log ''") == .undecided)
+        // Without a cwd nothing can be placed (git is not readable then anyway).
+        #expect(box.bash("git log x", cwd: nil) == .undecided)
+        try box.link("out", to: box.outside)
+        #expect(git("git log -- out/secret.txt") == .undecided)
+        #expect(git("git log out") == .undecided)
+        for (command, rule) in [
+            ("git log -- src", "git log"), ("git log src", "git log"), ("git show --no-ext-diff HEAD:../x", "git show"),
+            ("git diff --no-ext-diff HEAD~2 'main@{u}'", "git diff"), ("git log --oneline -n 5 main", "git log"),
+            ("git show --no-ext-diff HEAD:src/main.swift", "git show"), ("git diff --no-ext-diff -- src/main.swift", "git diff"),
+        ] {
+            #expect(git(command) == .allow(rule: rule), "\(command)")
+        }
+    }
+
+    /// I1: grep takes options from a closed set; anything that may follow symlinks or read
+    /// another file asks.
+    @Test func grepOptionsAreClosed() throws {
+        let box = try Box()
+        defer { box.remove() }
+        for command in [
+            "grep -S x .", "grep -O x .", "grep -rS x .", "grep --dereference-files x .", "grep -R x .",
+            "grep -f pats x", "grep --file=pats x", "grep --filter=cat x .", "grep --pager=less x", "grep -P x .",
+            "grep --color=always x .", "grep -A -1 x .",
+        ] {
+            #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
+        }
+        for command in [
+            "grep -rn needle .", "grep -rniwlc x src", "grep -E 'a|b' src/main.swift", "grep -A 3 -B 2 -C 1 x src",
+            "grep -e foo -e bar src", "grep --include='*.swift' --exclude=x --exclude-dir=.build -r x .",
+            "grep --color=never x src", "grep -hHsqvxLF x src", "grep -- -x src",
+        ] {
+            #expect(box.bash(command, cwd: box.project) == .allow(rule: "grep"), "\(command)")
+        }
+    }
+
+    @Test func findClustersThatFollowLinksAsk() throws {
+        let box = try Box()
+        defer { box.remove() }
+        for command in ["find -sL .", "find -HL .", "find -LH . -name x"] {
+            #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
+        }
+        #expect(box.bash("find -s . -name x", cwd: box.project) == .allow(rule: "find"))
+    }
+
+    @Test func braceGlobsCannotClimbOut() throws {
+        let box = try Box()
+        defer { box.remove() }
+        #expect(box.tool("Glob", ["pattern": .string("{../outside/*,src/*}")]) == .undecided)
+        #expect(box.tool("Glob", ["pattern": .string("src/{a,..}/x")]) == .undecided)
+        #expect(box.tool("Glob", ["pattern": .string("src/{a,b}/*.swift")]) == allowedTool)
+    }
+
     @Test func theDefaultHomeIsTheUsers() {
         #expect(RuleEngine().home == FileManager.default.homeDirectoryForCurrentUser.path)
     }
