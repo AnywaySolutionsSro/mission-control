@@ -216,7 +216,13 @@ extension AppModel {
         if isComposingSession {
             return handleNewSessionKey(input)
         }
-        guard !(showsLiveTerminal && input.modifiers.isEmpty) else { return false }
+        // Plain keys belong to whatever is taking text: the live terminal or the composer (the
+        // window's shortcut handler still sees them, and swallowed `o`, `j`, `a`… while typing).
+        // Escape still reaches the window from the composer: it is how you leave it.
+        let leavesComposer = isComposerFocused && KeyMap.intent(for: input) == .cancel
+        guard !((showsLiveTerminal || isComposerFocused) && input.modifiers.isEmpty) || leavesComposer else {
+            return false
+        }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)
     }

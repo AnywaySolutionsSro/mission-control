@@ -346,3 +346,19 @@ struct SessionViewTests {
         #expect(list.cursorId == rows[0].id)
     }
 }
+
+/// Typing in the composer: the window's single-letter shortcuts stay out of the way.
+@MainActor
+@Suite struct ComposerTypingKeysTests {
+    @Test func plainKeysBelongToTheComposerWhileItIsFocused() {
+        let tests = SessionViewTests()
+        let model = tests.makeModel()
+        #expect(model.focusComposer())
+        for key: Character in ["o", "j", "k", "a", "d", "r", "/"] {
+            #expect(!tests.press(model, key), "\(key) was taken by a shortcut")
+        }
+        // Leaving the composer gives the shortcuts back.
+        model.isComposerFocused = false
+        #expect(tests.press(model, "j"))
+    }
+}
