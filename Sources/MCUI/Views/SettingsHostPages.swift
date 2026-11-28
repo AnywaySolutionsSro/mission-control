@@ -23,6 +23,7 @@ struct NotificationSettingsPage: View {
             if let host {
                 HostSettingsGate(host: host) { draft in
                     NtfyCard(host: host, draft: draft)
+                    PhoneApprovalCard(host: host, draft: draft)
                 }
             } else {
                 SettingsCard(title: "Phone push (ntfy)") {

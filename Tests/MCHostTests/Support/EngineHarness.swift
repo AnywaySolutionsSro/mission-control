@@ -219,8 +219,9 @@ struct EngineHarness {
         HookEnvelope(kind: kind, sessionId: session, requestId: UUID(), payload: .object(payload))
     }
 
-    func subscribe() async -> StreamRecorder {
-        StreamRecorder(await engine.subscribe(from: nil))
+    /// `remote` subscribes as a laptop behind `mc-relay` does.
+    func subscribe(remote: Bool = false) async -> StreamRecorder {
+        StreamRecorder(await engine.subscribe(from: nil, remote: remote))
     }
 
     func session(_ id: String = "s-1") throws -> SessionInfo? {

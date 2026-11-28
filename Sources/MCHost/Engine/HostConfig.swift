@@ -34,10 +34,13 @@ public struct HostConfig: Codable, Sendable, Equatable {
     /// Model and effort for new sessions per agent; `nil` leaves the agent's own defaults.
     public var claudeDefaults: AgentDefaults?
     public var codexDefaults: AgentDefaults?
+    /// "Approve from phone"; nil until the user first turns it on.
+    public var phone: PhoneApprovalsConfig?
 
     public init(
         projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String,
-        defaultAgent: AgentKind? = nil, claudeDefaults: AgentDefaults? = nil, codexDefaults: AgentDefaults? = nil
+        defaultAgent: AgentKind? = nil, claudeDefaults: AgentDefaults? = nil, codexDefaults: AgentDefaults? = nil,
+        phone: PhoneApprovalsConfig? = nil
     ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
@@ -46,6 +49,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
         self.defaultAgent = defaultAgent
         self.claudeDefaults = claudeDefaults
         self.codexDefaults = codexDefaults
+        self.phone = phone
     }
 
     /// The defaults for `agent`'s new sessions.

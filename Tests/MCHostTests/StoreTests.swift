@@ -210,6 +210,18 @@ private func expectStoreError(_ body: () throws -> Void) {
         #expect(try store.pendingDecisions() == [pending])
     }
 
+    @Test func aPhoneDecisionIsStoredAsDecidedByPhone() throws {
+        let store = try memoryStore()
+        let record = decision()
+        try store.insert(record)
+        let resolved = try store.resolve(id: record.id, verdict: .deny, by: .phone, reason: "from the phone", at: Date())
+        #expect(resolved?.decidedBy == .phone)
+        #expect(try store.decision(requestId: record.requestId)?.decidedBy == .phone)
+        #expect(try store.recentResolved(limit: 5).map(\.decidedBy) == [.phone])
+        let raw = try store.rawDatabase.query("SELECT decided_by FROM decisions") { try $0.optionalText(0) }
+        #expect(raw == ["phone"])
+    }
+
     @Test func duplicateRequestIdIsRejected() throws {
         let store = try memoryStore()
         try store.insert(decision(requestId: "dup"))

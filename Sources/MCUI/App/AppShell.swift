@@ -460,7 +460,9 @@ public final class AppShell {
     }
 
     private func makeHostSettings(_ config: URL, coordinator: AppCoordinator) -> HostSettings {
-        HostSettings(url: config, home: environment.home, reload: coordinator.reloadHostConfig)
+        HostSettings(
+            url: config, home: environment.home,
+            reload: coordinator.reloadHostConfig, testPhone: coordinator.testPhoneApprovals)
     }
 
     private func makeResilience(_ paths: HostPaths, runtime: HostRuntime) -> StudioResilience {

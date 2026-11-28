@@ -1,5 +1,6 @@
 import Foundation
 import MCClient
+import MCHost
 import MCProtocol
 
 /// Where the window's connection goes: the local control socket (roles `host` and `both`)
@@ -144,6 +145,11 @@ public final class AppCoordinator {
     /// The devices that have connected to the host here through `mc-relay`.
     public func hostClients() async -> [ClientDevice] {
         await host?.clients() ?? []
+    }
+
+    /// The phone test push; `.unavailable` without a running host here.
+    public func testPhoneApprovals() async -> PhoneApprovals.TestOutcome {
+        await host?.testPhone() ?? .unavailable
     }
 
     /// Ends the connection and the host; `start()` then returns.

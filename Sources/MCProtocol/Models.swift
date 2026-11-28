@@ -152,6 +152,8 @@ public enum DecisionStatus: String, Codable, Sendable {
 public enum DecidedBy: Codable, Sendable, Hashable {
     case rule(String)
     case user
+    /// The user, through a signed one-tap action on a phone push (protocol version 2).
+    case phone
 }
 
 public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {

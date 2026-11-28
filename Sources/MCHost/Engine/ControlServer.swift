@@ -35,6 +35,8 @@ public final class ControlServer: Sendable {
         // Only a connection's first line may say who is connecting: `mc-relay` writes it
         // before any byte from the client, so the client behind it cannot.
         var isFirstLine = true
+        // True once `mc-relay` announced this connection: its client is on another Mac.
+        var isRemote = false
         while let line = try? await connection.readLine() {
             defer { isFirstLine = false }
             let decoded: ClientMessage?
@@ -51,6 +53,7 @@ public final class ControlServer: Sendable {
             }
             if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
                 await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
+                isRemote = true
                 continue
             }
             guard case .hello(let cursor, _) = message else {
@@ -63,7 +66,7 @@ public final class ControlServer: Sendable {
                 await send(.error("already subscribed"), on: connection)
                 continue
             }
-            let stream = await engine.subscribe(from: cursor)
+            let stream = await engine.subscribe(from: cursor, remote: isRemote)
             subscription = Task {
                 var messages = stream.makeAsyncIterator()
                 while let message = await messages.next(), await send(message, on: connection) {}

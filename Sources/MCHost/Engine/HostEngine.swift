@@ -34,6 +34,8 @@ public actor HostEngine {
     private let rules: RuleEngine
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
+    /// "Approve from phone" while it is on (`HostEngine+Phone`).
+    var phone: PhoneApprovals?
     let paths: HostPaths
     private(set) var config: HostConfig
     let hookBinary: URL
@@ -50,6 +52,11 @@ public actor HostEngine {
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
+    /// The subscribers that connected through `mc-relay`: someone is at a laptop.
+    private var remoteSubscribers: Set<UUID> = []
+    /// How many remote clients are connected. The Studio's own window does not count:
+    /// it is open whether or not anyone sits at it.
+    var remoteClientCount: Int { remoteSubscribers.count }
     /// Sessions whose agent reported `SessionEnd`: reconciled away as soon as tmux has
     /// no session for them, without waiting out `sessionStartGrace`.
     var endedSessions: Set<String> = []
@@ -227,7 +234,7 @@ public actor HostEngine {
                 return Self.reply(for: record)
             }
             try announce(record, in: session)
-            notify(.approval, sessionId: session.id, headline: Headline.notification(toolName: tool, project: root.lastPathComponent))
+            notifyPhone(of: record, tool: tool, project: root.lastPathComponent)
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
@@ -334,7 +341,7 @@ public actor HostEngine {
         notify(kind, sessionId: session.id, headline: AttentionPush.headline(kind, project: project))
     }
 
-    private func notify(_ kind: AttentionKind, sessionId: String, headline: String) {
+    func notify(_ kind: AttentionKind, sessionId: String, headline: String) {
         guard let notifier, pushGate.admit(kind, sessionId: sessionId, at: clock()) else { return }
         Task { await notifier.notify(kind, headline: headline) }
     }
@@ -409,11 +416,11 @@ public actor HostEngine {
 
     /// The first decision wins. Deciding again, or deciding a decision that expired, returns
     /// the current record to this client only and creates no event.
-    private func decide(id: UUID, verdict: Verdict, message: String?) -> [ServerMessage] {
+    func decide(id: UUID, verdict: Verdict, message: String?, by decider: DecidedBy = .user) -> [ServerMessage] {
         do {
             let wasPending = try store.pendingDecisions().contains { $0.id == id }
             let reason = message.map { TextSanitizer.plain($0, maxLength: Self.maxMessageLength) }
-            guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
+            guard let record = try store.resolve(id: id, verdict: verdict, by: decider, reason: reason, at: clock()) else {
                 return [.error("unknown decision")]
             }
             // Any hook still attached gets the stored verdict, even when the record was
@@ -658,7 +665,9 @@ public actor HostEngine {
 
     /// A snapshot first, then live events. Every subscription starts from a snapshot, so
     /// `cursor` is not needed to catch up: nothing pending is lost and nothing resolved repeats.
-    public func subscribe(from cursor: Int64?) -> AsyncStream<ServerMessage> {
+    /// `remote` marks a client that reached the host through `mc-relay` (a laptop over ssh),
+    /// as opposed to the Studio's own window.
+    public func subscribe(from cursor: Int64?, remote: Bool = false) -> AsyncStream<ServerMessage> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
@@ -670,6 +679,7 @@ public actor HostEngine {
             for message in lifecycleGreeting() { continuation.yield(message) }
             let id = UUID()
             subscribers[id] = continuation
+            if remote { remoteSubscribers.insert(id) }
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
             }
@@ -700,6 +710,7 @@ public actor HostEngine {
 
     private func unsubscribe(_ id: UUID) {
         subscribers[id] = nil
+        remoteSubscribers.remove(id)
     }
 
     func emit(_ raw: HostEvent) throws {
@@ -718,6 +729,7 @@ public actor HostEngine {
         for (id, continuation) in subscribers {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil
+            remoteSubscribers.remove(id)
             continuation.finish()
         }
     }

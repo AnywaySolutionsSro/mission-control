@@ -1,0 +1,67 @@
+import Foundation
+import MCProtocol
+
+/// "Approve from phone": when the phone is asked, and how its verified answers are applied.
+extension HostEngine {
+    /// The hook's message when the phone denies.
+    static let phoneDenyReason = "Denied from the phone."
+
+    /// Installs, replaces or (with nil) removes the phone service. A service with the same
+    /// settings as the running one is ignored, so saving unrelated settings keeps the
+    /// buttons already on the phone working.
+    public func setPhone(_ service: PhoneApprovals?) async {
+        if let service, let phone, phone.settings == service.settings { return }
+        let previous = phone
+        phone = service
+        await previous?.stop()
+        await service?.start { [self] id, verdict in
+            await decideFromPhone(id: id, verdict: verdict)
+        }
+    }
+
+    /// Settings' test push; `.unavailable` while phone approvals are off.
+    public func testPhone() async -> PhoneApprovals.TestOutcome {
+        await phone?.runTest() ?? .unavailable
+    }
+
+    /// Tells the phone about a new pending decision. Without phone approvals this is the
+    /// headline-only push, at once, when approvals are a kind the user wants on the phone.
+    /// With them the push carries buttons, and goes out at once only when no laptop is
+    /// connected; otherwise after the configured delay, and only if the decision is still
+    /// pending then. Only a remote client (one that came through `mc-relay`) is a laptop:
+    /// the Studio's own window is always connected, and waiting for it would delay every
+    /// push while the user is away.
+    func notifyPhone(of record: DecisionRecord, tool: String, project: String) {
+        guard let phone else {
+            notify(.approval, sessionId: record.sessionId, headline: Headline.notification(toolName: tool, project: project))
+            return
+        }
+        let wait = remoteClientCount == 0 ? Duration.zero : phone.settings.phone.delay
+        Task {
+            if wait > .zero {
+                guard (try? await phone.sleep(wait)) != nil else { return }
+            }
+            await self.pushToPhone(record.id, project: project, through: phone)
+        }
+    }
+
+    private func pushToPhone(_ id: UUID, project: String, through service: PhoneApprovals) async {
+        guard phone === service, let record = pendingDecision(id) else { return }
+        await service.push(record, project: project)
+    }
+
+    /// Applies a verdict whose token `PhoneApprovals` has verified. The record is read
+    /// again here: only a pending decision can be decided, and an approve only when
+    /// `PhoneScope` still allows it. Recorded as decided by `.phone`.
+    func decideFromPhone(id: UUID, verdict: Verdict) -> PhoneApprovals.Outcome {
+        guard let record = pendingDecision(id) else { return .notPending }
+        guard verdict == .deny || PhoneScope.mayApprove(record) else { return .notApprovable }
+        let errors = decide(id: id, verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, by: .phone)
+        return errors.isEmpty ? .decided : .failed
+    }
+
+    /// Nil also when the store cannot be read: nothing is decided then.
+    private func pendingDecision(_ id: UUID) -> DecisionRecord? {
+        (try? store.pendingDecisions())?.first { $0.id == id }
+    }
+}

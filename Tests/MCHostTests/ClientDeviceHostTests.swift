@@ -116,6 +116,22 @@ struct ClientControlServerTests {
             #expect(first?.hostEvent?.isSnapshot == true)
             let devices = await h.engine.clients()
             #expect(devices.map(\.id) == ["100.64.0.9|" + fingerprint])
+            // Announced by the relay: this subscriber is a laptop, for the phone's delay.
+            #expect(await h.engine.remoteClientCount == 1)
+            await connection.close()
+            #expect(await eventually { await h.engine.remoteClientCount == 0 })
+        }
+    }
+
+    /// The Studio's own window connects to the socket directly: it is no laptop.
+    @Test func aDirectConnectionIsNotARemoteClient() async throws {
+        try await withControl { h in
+            let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            try await send(ClientMessage.hello(cursor: nil), on: connection)
+            let first = try await readMessage(ServerMessage.self, from: connection)
+            #expect(first?.hostEvent?.isSnapshot == true)
+            #expect(await h.engine.subscriberCount == 1)
+            #expect(await h.engine.remoteClientCount == 0)
             await connection.close()
         }
     }
