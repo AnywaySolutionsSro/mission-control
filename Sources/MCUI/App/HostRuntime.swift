@@ -32,10 +32,12 @@ public final class HostRuntime {
     private let http: any HTTPPosting
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
+    private let loginPath: LoginShellPath?
     private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock)?
 
     /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
-    /// is the app's own server except in headless e2e runs.
+    /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
+    /// sessions get, in the background from `start()`; nil leaves tmux's own.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
@@ -44,8 +46,10 @@ public final class HostRuntime {
         runner: any ProcessRunning = SystemProcessRunner(),
         http: any HTTPPosting = URLSessionPoster(),
         loginItem: LoginItem? = nil,
+        loginPath: LoginShellPath? = LoginShellPath.live(),
         log: @escaping @Sendable (String) -> Void = AppLog.hostMessage
     ) {
+        self.loginPath = loginPath
         self.paths = paths
         self.hookBinary = hookBinary
         self.tmuxServer = tmuxServer
@@ -71,16 +75,16 @@ public final class HostRuntime {
     }
 
     /// Prepares the folder and claims it (`HostLock`) before anything else: a second
-    /// instance stops there, before opening the store or touching tmux. Then loads (or
-    /// creates) the config, starts the engine and both sockets, and registers the login
-    /// item. Does nothing when already running.
+    /// instance stops there, before opening the store or touching tmux. Then installs
+    /// `mc-hook` in the folder, loads (or creates) the config, starts the engine and both
+    /// sockets, and registers the login item. Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
         guard let hookBinary else { throw .hookMissing }
         do {
             try paths.prepare()
             let lock = try HostLock.acquire(at: paths.lock)
-            let engine = try makeEngine(hookBinary: hookBinary)
+            let engine = try makeEngine(hookBinary: installHook(hookBinary))
             try await engine.start()
             let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
             let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
@@ -102,9 +106,26 @@ public final class HostRuntime {
         loginItem?.enable()
     }
 
+    /// Sessions run the host folder's copy of `mc-hook`, which outlives the bundle being
+    /// moved, renamed or replaced by an update. If it cannot be installed, the bundle's.
+    private func installHook(_ bundled: URL) -> URL {
+        do {
+            if try paths.installHook(from: bundled) {
+                log("host: installed mc-hook at \(paths.installedHook.path)")
+            }
+            return paths.installedHook
+        } catch {
+            log("host: could not install mc-hook (\(error)); sessions run \(bundled.path)")
+            return bundled
+        }
+    }
+
     private func makeEngine(hookBinary: URL) throws -> HostEngine {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         let notifier = config.ntfy.enabled ? NtfyNotifier(config: config.ntfy, http: http, log: log) : nil
+        // Read once, in the background: the first session waits for it, startup does not.
+        let log = log
+        let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
         return HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
@@ -114,7 +135,8 @@ public final class HostRuntime {
             config: config,
             hookBinary: hookBinary,
             clock: { Date() },
-            log: log
+            log: log,
+            sessionPath: { await pathTask?.value }
         )
     }
 

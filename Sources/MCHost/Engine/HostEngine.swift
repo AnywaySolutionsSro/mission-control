@@ -41,6 +41,8 @@ public actor HostEngine {
     private let gracePeriod: Duration
     private let eventsKept: Int
     private let log: @Sendable (String) -> Void
+    /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
+    private let sessionPath: @Sendable () async -> String?
 
     private var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
@@ -58,8 +60,10 @@ public actor HostEngine {
         clock: @escaping @Sendable () -> Date,
         gracePeriod: Duration = HostEngine.defaultGracePeriod,
         eventsKept: Int = HostEngine.defaultEventsKept,
-        log: @escaping @Sendable (String) -> Void = { _ in }
+        log: @escaping @Sendable (String) -> Void = { _ in },
+        sessionPath: @escaping @Sendable () async -> String? = { nil }
     ) {
+        self.sessionPath = sessionPath
         self.store = store
         self.rules = rules
         self.tmux = tmux
@@ -73,15 +77,33 @@ public actor HostEngine {
         self.log = log
     }
 
-    /// Marks sessions that tmux no longer has as `done`, and gives decisions left pending by
-    /// an earlier run a grace period in which their hooks can re-attach.
+    /// Points the settings of earlier sessions at `hookBinary`, marks sessions that tmux no
+    /// longer has as `done`, and gives decisions left pending by an earlier run a grace
+    /// period in which their hooks can re-attach.
     public func start() async throws {
+        try rewriteSettings()
         let live = Set(try await tmux.list())
         for session in try store.sessions() where session.status != .done && !live.contains(session.name) {
             try transition(session, to: .done)
         }
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
             startGrace(for: decision.id)
+        }
+    }
+
+    /// Sessions started by an earlier run (possibly from an app bundle that has since moved)
+    /// get settings that run the current hook binary. Best effort per session. Claude Code
+    /// may have read its hooks at start, so a running session can still need a restart.
+    private func rewriteSettings() throws {
+        let settings = try WorkerSettings.make(hookBinary: hookBinary)
+        for session in try store.sessions() {
+            do {
+                if try paths.rewriteSettings(settings, sessionId: session.id) {
+                    log("host: settings of session \(session.id) now run \(hookBinary.path)")
+                }
+            } catch {
+                log("host: could not rewrite the settings of session \(session.id): \(error)")
+            }
         }
     }
 
@@ -353,6 +375,8 @@ public actor HostEngine {
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
             agent: .claude
         )
+        var env = ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path]
+        env["PATH"] = await sessionPath()
         do {
             let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
@@ -362,7 +386,7 @@ public actor HostEngine {
                 try await tmux.start(
                     name: name,
                     cwd: URL(fileURLWithPath: project.path),
-                    env: ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path],
+                    env: env,
                     // `--` keeps the prompt from ever being read as an option.
                     command: [config.claudePath, "--settings", settings.path, "--permission-mode", "default"]
                         + (prompt.map { ["--", $0] } ?? [])
