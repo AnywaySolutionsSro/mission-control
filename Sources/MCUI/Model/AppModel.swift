@@ -121,12 +121,6 @@ public final class AppModel {
         selection.area == .sessions && selectedSession != nil
     }
 
-    /// Whether the window's shortcut focus takes the keyboard: not while a live terminal
-    /// shows, unless the New session panel is open over it.
-    public var rootTakesKeyboard: Bool {
-        isComposingSession || !showsLiveTerminal
-    }
-
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }

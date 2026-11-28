@@ -42,15 +42,14 @@ public struct RootView: View {
         .overlay { composer }
         // While a live terminal shows, the root takes no focus: it would take the keyboard
         // back from the terminal, and keys typed into the session would never arrive.
-        // The New session panel takes it back over a terminal: its keys belong to the panel.
-        .focusable(model.rootTakesKeyboard)
+        .focusable(!model.showsLiveTerminal)
         .focusEffectDisabled()
         .focused($keyboardFocused)
         .onKeyPress(phases: .down, action: handle)
         .onAppear(perform: focusKeyboard)
         .onChange(of: model.blurToken, focusKeyboard)
         .onChange(of: model.showsLiveTerminal, focusKeyboard)
-        .onChange(of: model.isComposingSession, focusKeyboard)
+        .onChange(of: model.isComposingSession, composerChanged)
         .task { await model.runClock() }
         .frame(minWidth: 960, minHeight: 620)
     }
@@ -74,8 +73,16 @@ public struct RootView: View {
         model.handle(KeyInput(event)) ? .handled : .ignored
     }
 
+    /// The panel takes the keyboard itself (`NewSessionKeyCatcher`); when it closes, the
+    /// window (or the live terminal, see `NewSessionKeyView`) gets it back.
+    func composerChanged() {
+        if !model.isComposingSession {
+            focusKeyboard()
+        }
+    }
+
     func focusKeyboard() {
-        keyboardFocused = model.rootTakesKeyboard
+        keyboardFocused = !model.showsLiveTerminal
     }
 }
 

@@ -80,6 +80,9 @@ struct ViewActionTests {
         SearchField(model: model).focus()
         ReplyField(model: model).focus()
         RootView(model: model, terminalHost: nil).focusKeyboard()
+        RootView(model: model, terminalHost: nil).composerChanged()
+        model.beginNewSession()
+        RootView(model: model, terminalHost: nil).composerChanged()
     }
 
     /// Outside a window no field is focused, so each reports "not editing".
