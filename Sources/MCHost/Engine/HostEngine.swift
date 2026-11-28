@@ -56,6 +56,8 @@ public actor HostEngine {
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Session artifacts (`HostEngine+Artifacts`).
+    var artifacts = ArtifactService()
 
     public init(
         store: Store,
@@ -318,6 +320,9 @@ public actor HostEngine {
              .sendThreadMessage:
             // The supervisor is not served yet (supervisor plan).
             return [.error("supervisor not available")]
+        case .listArtifacts, .pinArtifact, .unpinArtifact, .readArtifactChunk, .prepareArtifactDownload,
+             .readDownloadChunk, .releaseArtifactDownload:
+            return await handle(message, client: ArtifactService.sharedClient)
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]

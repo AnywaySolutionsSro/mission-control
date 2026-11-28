@@ -124,6 +124,8 @@ public final class AppModel {
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
+    /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
+    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -172,6 +174,8 @@ public final class AppModel {
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
+        case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
+            artifacts.apply(message)
         }
     }
 

@@ -30,15 +30,21 @@ public final class ControlServer: Sendable {
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
         var subscription: Task<Void, Never>?
         defer { subscription?.cancel() }
+        // Names this connection for per-client state (artifact downloads and rate limits).
+        let client = UUID()
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
-                return
+                break
             }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message) {
-                    await send(reply, on: connection)
+                let replying = Task {
+                    for reply in await engine.handle(message, client: client) {
+                        await send(reply, on: connection)
+                    }
                 }
+                // Packing a bundle can take minutes: it must not hold up this connection.
+                if !message.answersInBackground { await replying.value }
                 continue
             }
             guard subscription == nil else {
@@ -54,6 +60,7 @@ public final class ControlServer: Sendable {
                 await connection.close()
             }
         }
+        await engine.clientDisconnected(client)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is

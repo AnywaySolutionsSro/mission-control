@@ -57,6 +57,7 @@ struct SessionDetail: View {
                 }
                 .buttonStyle(PillStyle(kind: .deny))
             } else {
+                ArtifactsButton(model: model, sessionId: session.id, projectName: session.projectName, isLocal: host == nil)
                 Button(action: model.interruptSelected) {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }

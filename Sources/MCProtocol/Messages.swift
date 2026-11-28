@@ -80,6 +80,16 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    // Artifacts (see Artifacts.swift).
+    case listArtifacts(sessionId: String)
+    case pinArtifact(sessionId: String, relativePath: String)
+    case unpinArtifact(sessionId: String, relativePath: String)
+    /// `length` is at most `ArtifactLimits.maxChunkBytes`.
+    case readArtifactChunk(sessionId: String, artifactId: String, offset: Int64, length: Int)
+    /// Packs a bundle or directory artifact; answered with `artifactPrepared`.
+    case prepareArtifactDownload(sessionId: String, artifactId: String)
+    case readDownloadChunk(downloadId: UUID, offset: Int64, length: Int)
+    case releaseArtifactDownload(downloadId: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -98,6 +108,12 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    // Artifacts (see Artifacts.swift).
+    case artifacts(sessionId: String, items: [ArtifactInfo])
+    /// `id` is the artifact id, or the download id's `uuidString` for a prepared download.
+    case artifactChunk(id: String, offset: Int64, data: Data, eof: Bool)
+    case artifactPrepared(PreparedDownload)
+    case artifactError(id: String, code: ArtifactErrorCode, message: String)
 }
 
 // MARK: - HostEvent coding
