@@ -1,6 +1,33 @@
 import Foundation
 import MCProtocol
 
+/// An agent's trust question behind an item (`SessionInfo.trustPrompt`).
+public struct TrustQuestion: Equatable, Sendable {
+    public let prompt: TrustPrompt
+    /// The card itself can answer it (Claude Code's folder question: the host presses the
+    /// dialog's own "yes" on the user's click). Otherwise only the terminal can.
+    public let answersHere: Bool
+
+    public init(prompt: TrustPrompt, answersHere: Bool) {
+        self.prompt = prompt
+        self.answersHere = answersHere
+    }
+
+    /// Claude Code's folder question is answered from the card; Codex's questions write
+    /// the user's own Codex configuration and are answered in its terminal.
+    init?(_ session: SessionInfo) {
+        guard let prompt = session.trustPrompt else { return nil }
+        self.init(prompt: prompt, answersHere: prompt == .folder && session.agent == .claude)
+    }
+
+    public var title: String {
+        switch prompt {
+        case .folder: "Trust this folder?"
+        case .hooks: "Review new hooks"
+        }
+    }
+}
+
 /// One thing in the "Needs you" queue. Every string is sanitized when the item is made,
 /// so views only format.
 public struct AttentionItem: Identifiable, Equatable, Sendable {
@@ -22,8 +49,15 @@ public struct AttentionItem: Identifiable, Equatable, Sendable {
     /// Looked at already: still listed, no longer counted on the badge.
     public let isSeen: Bool
     let searchKey: String
+    /// The trust question the session's agent asks, when that is why it needs you.
+    public private(set) var trust: TrustQuestion?
 
-    public var action: AttentionAction { AttentionAction(kind) }
+    /// What the card is headed with: the question asked, or the kind.
+    public var title: String { trust?.title ?? kind.title }
+
+    public var action: AttentionAction {
+        trust?.answersHere == true ? .trustFolder : AttentionAction(kind)
+    }
 
     /// Approvals leave the queue only by being decided; everything else can be dismissed.
     public var isDismissible: Bool { kind != .approval }
@@ -32,7 +66,7 @@ public struct AttentionItem: Identifiable, Equatable, Sendable {
         AttentionItem(
             id: id, kind: kind, sessionId: sessionId, sessionName: sessionName, projectName: projectName,
             since: since, raisedAt: raisedAt, reason: reason, decisionId: decisionId, isSeen: flag,
-            searchKey: searchKey
+            searchKey: searchKey, trust: trust
         )
     }
 }
@@ -44,6 +78,9 @@ public enum AttentionAction: Equatable, Sendable {
     case openSession
     case openTerminal
     case logIn
+    /// Answers the agent's "trust this folder?" with yes. Only ever from the card's own
+    /// button: never from a notification's click or a keyboard shortcut.
+    case trustFolder
 
     init(_ kind: AttentionKind) {
         switch kind {
@@ -60,6 +97,7 @@ public enum AttentionAction: Equatable, Sendable {
         case .openSession: "Open Session"
         case .openTerminal: "Open Terminal"
         case .logIn: "Log In…"
+        case .trustFolder: "Trust Folder"
         }
     }
 
@@ -69,6 +107,7 @@ public enum AttentionAction: Equatable, Sendable {
         case .openSession: "arrow.up.right.square"
         case .openTerminal: "terminal"
         case .logIn: "person.badge.key"
+        case .trustFolder: "checkmark.shield"
         }
     }
 }

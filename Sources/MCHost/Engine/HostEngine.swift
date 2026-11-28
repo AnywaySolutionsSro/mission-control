@@ -70,12 +70,16 @@ public actor HostEngine {
     let git: GitService
     /// Computes a session's changes for the review (`HostEngine+Review`).
     let review = ChangeReview()
+    /// Where the review's file text is read: never on this actor.
+    var reviewReads = BlockingReads(label: "MCHost.review-reads")
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Trust questions on screen, and which sessions' agents have run (`HostEngine+Dialogs`).
+    var dialogState = DialogState()
     /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
     var codexHooksSeen: Set<String> = []
     /// Agents, sign-in, restarts and updates (Lifecycle/); nil refuses those requests.
@@ -190,6 +194,7 @@ public actor HostEngine {
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
         noteHook(from: envelope.sessionId)
+        noteRun(envelope)
         noteActivity(of: envelope.sessionId)
         bindConversation(of: envelope)
         switch envelope.kind {
@@ -417,6 +422,8 @@ public actor HostEngine {
             }
         case .retire(let sessionId):
             return await retire(sessionId)
+        case .answerTrustPrompt(let sessionId, let trust):
+            return await answerTrustPrompt(sessionId, trust: trust)
         case .resumeSession(let sessionId):
             return await resumeInterrupted(sessionId)
         case .listProjects:
@@ -492,54 +499,6 @@ public actor HostEngine {
         }
     }
 
-    /// The prompt as claude's last argument, or an error. A blank prompt is no prompt.
-    /// It may not start with "-" (it would be an option) and must be more than one word:
-    /// claude dispatches a lone subcommand name (`purge`, `update`) even after `--`.
-    static func checkPrompt(_ prompt: String?) -> Result<String?, PromptError> {
-        guard let prompt else { return .success(nil) }
-        guard prompt.utf8.count <= maxTextBytes else { return .failure(PromptError("prompt too long")) }
-        guard !hasControlCharacters(prompt) else { return .failure(PromptError("invalid characters")) }
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .success(nil) }
-        // Bytes, not Characters: "-\u{301}" is one Character that is not "-".
-        guard trimmed.utf8.first != UInt8(ascii: "-") else {
-            return .failure(PromptError("prompt must not start with '-'"))
-        }
-        guard trimmed.contains(where: \.isWhitespace) else {
-            return .failure(PromptError("prompt must be more than one word"))
-        }
-        return .success(prompt)
-    }
-
-    /// `\r\n` and a lone `\r` become `\n`, so a pasted Windows or classic Mac line break is
-    /// a line break and not a refused control character.
-    static func normalizeLineBreaks(_ text: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        var afterCarriageReturn = false
-        for scalar in text.unicodeScalars {
-            defer { afterCarriageReturn = scalar == "\r" }
-            if scalar == "\n", afterCarriageReturn { continue }
-            scalars.append(scalar == "\r" ? "\n" : scalar)
-        }
-        return String(scalars)
-    }
-
-    /// NUL, the other C0 controls except newline and tab, DEL and the C1 controls.
-    static func hasControlCharacters(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x09, 0x0A: false
-            case 0x00...0x1F, 0x7F...0x9F: true
-            default: false
-            }
-        }
-    }
-
-    struct PromptError: Error, Equatable {
-        let message: String
-        init(_ message: String) { self.message = message }
-    }
-
     /// What a client asks for in `startSession`, with the defaults of older clients filled in.
     struct NewSession {
         let projectPath: String
@@ -609,7 +568,6 @@ public actor HostEngine {
                     env: env,
                     command: command
                 )
-                // Never for Codex, whose dialogs are the user's to answer (`watchLaunch`).
                 watchLaunch(of: session)
                 await recordLaunch(of: session, conversationId: conversation, choice: choice)
                 await recordReviewStart(of: session)
@@ -644,6 +602,7 @@ public actor HostEngine {
 
     func remove(_ session: SessionInfo) async throws(StoreFailure) {
         needsTerminal.remove(session.id)
+        dialogState.forget(session.id)
         codexHooksSeen.remove(session.id)
         forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil

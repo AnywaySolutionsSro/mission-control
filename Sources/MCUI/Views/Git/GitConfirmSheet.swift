@@ -30,6 +30,15 @@ struct GitConfirmSheet: View {
                 .padding(Metrics.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+            if let destination = preview.destination {
+                SectionLabel(title: "Publishes to")
+                Text(verbatim: CardText.plain(destination, maxLength: AppModel.Limits.summary))
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
             SettingsNote(symbol: "clock", text: "This confirmation works once, within two minutes of the preview.")
             HStack(spacing: Metrics.sm) {
                 Spacer()

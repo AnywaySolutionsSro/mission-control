@@ -98,13 +98,65 @@ struct ClientEngineTests {
 struct ClientControlServerTests {
     private func withControl(_ body: (EngineHarness) async throws -> Void) async throws {
         let harness = try EngineHarness()
-        let control = try ControlServer(engine: harness.engine, path: harness.paths.controlSocket.path)
+        let control = try ControlServer(
+            engine: harness.engine, path: harness.paths.controlSocket.path, relay: .thisProcess)
         try control.start()
         defer {
             control.stop()
             harness.cleanup()
         }
         try await body(harness)
+    }
+
+    /// R1 G5-4: any process of this user can open the control socket. One that is not
+    /// `mc-relay` (a session's agent with `nc -U`) announcing a device is cut off, and
+    /// nothing it claimed is recorded, shown or pushed.
+    @Test func aRelayHelloFromAProcessThatIsNotTheRelayIsRefused() async throws {
+        let logs = GitLog()
+        let harness = try EngineHarness(log: logs.append)
+        defer { harness.cleanup() }
+        // The host's installed relay is another file than whatever connects here.
+        try FileManager.default.createDirectory(at: harness.paths.binDir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: harness.paths.installedRelay.path)
+        for check in [RelayPeerCheck.executable(at: harness.paths.installedRelay), .nobody] {
+            let path = harness.paths.root.appendingPathComponent("c-\(UUID().uuidString.prefix(6)).sock").path
+            let control = try ControlServer(engine: harness.engine, path: path, relay: check)
+            try control.start()
+            defer { control.stop() }
+            let recorder = StreamRecorder(await harness.engine.subscribe(from: nil))
+            defer { recorder.cancel() }
+            let forged = try await UnixSocketClient.connect(path: path)
+            try await send(ClientMessage.relayHello(address: "100.64.0.7", keyFingerprint: fingerprint), on: forged)
+            #expect(try await readMessage(ServerMessage.self, from: forged) == .error(ControlServer.relayRefused))
+            // The connection is over: no approval can follow on it.
+            #expect(try await readMessage(ServerMessage.self, from: forged) == nil)
+            #expect(await harness.engine.clients().isEmpty)
+            #expect(await harness.engine.remoteClientCount == 0)
+            #expect(!recorder.messages.contains { if case .event(_, .clientConnected) = $0 { true } else { false } })
+        }
+        #expect(logs.lines.filter { $0 == "host: refused a relay hello from a process that is not mc-relay" }.count == 2)
+        #expect(!logs.contains("100.64.0.7"))
+    }
+
+    @Test func thePeersExecutableIsReadFromTheKernel() async throws {
+        try await withControl { h in
+            let own = try #require(ProcessIdentity.executable(of: getpid()))
+            #expect(own.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: own))
+            let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            #expect(connection.peerExecutable == own)
+            await connection.close()
+            #expect(ProcessIdentity.executable(of: 0) == nil || ProcessIdentity.executable(of: 0) != own)
+            #expect(ProcessIdentity.executable(of: Int32.max) == nil)
+        }
+        // The same file, never just a name: a copy, a folder and a missing path are not it.
+        let own = try #require(ProcessIdentity.executable(of: getpid()))
+        #expect(RelayPeerCheck.isSameFile(own, own))
+        #expect(!RelayPeerCheck.isSameFile(own, "/usr/bin/true"))
+        #expect(!RelayPeerCheck.isSameFile("/usr/bin", "/usr/bin"))
+        #expect(!RelayPeerCheck.isSameFile("/nonexistent-a", own))
+        #expect(!RelayPeerCheck.isSameFile(own, "/nonexistent-b"))
+        // A peer that exited before it could be looked up is nobody.
+        #expect(!RelayPeerCheck.isSameFile(nil, own))
     }
 
     @Test func theFirstLineMayNameTheDevice() async throws {

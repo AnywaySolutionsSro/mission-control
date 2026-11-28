@@ -114,53 +114,61 @@ struct GitServiceTests {
     @Test func pushRunsOnlyAfterItsPreviewIsConfirmed() async throws {
         try await withFixture { f in
             let logs = GitLog()
+            let head = try f.startWork()
             let service = f.service(clock: { Self.now }, log: logs.append)
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
-            #expect(preview.command == ["git", "push", "-u", "origin", "main"])
+            // The previewed commit, by hash, and where it goes.
+            #expect(preview.command == ["git", "push", "origin", head + ":refs/heads/mc/work"])
+            #expect(preview.destination == f.origin)
             #expect(preview.directory == f.repo && preview.expiresAt == Self.now.addingTimeInterval(120))
             #expect((try? f.git(["ls-remote", "origin"])) == "")
             let pending = try await service.redeem(preview.token).get()
             let result = try await service.execute(pending, place: place(f)).get()
             #expect(result == GitActionResult(
-                action: .push, target: .project(path: f.repo), succeeded: true, message: "Pushed main to origin.", url: nil))
-            #expect(try f.git(["ls-remote", "origin"]).hasSuffix("refs/heads/main"))
-            #expect(try f.git(["rev-parse", "--abbrev-ref", "main@{u}"]) == "origin/main")
+                action: .push, target: .project(path: f.repo), succeeded: true, message: "Pushed mc/work to origin.", url: nil))
+            #expect(try f.git(["ls-remote", "origin"]) == head + "\trefs/heads/mc/work")
+            #expect(try f.git(["rev-parse", "--abbrev-ref", "mc/work@{u}"]) == "origin/mc/work")
             // Single use.
             #expect(await service.redeem(preview.token) == .failure(.refused(
                 "This confirmation expired or was already used: preview it again.")))
-            #expect(logs.contains("push of main"))
+            #expect(logs.contains("push of mc/work"))
         }
     }
 
     @Test func aRejectedPushIsReportedNeverForced() async throws {
         try await withFixture { f in
-            try f.git(["push", "-q", "origin", "main"])
+            try f.startWork()
+            try f.git(["push", "-q", "origin", "mc/work"])
             // origin moves on; the local branch diverges.
             let other = f.base.appendingPathComponent("other").path
-            try f.run(["clone", "-q", f.origin, other])
+            try f.run(["clone", "-q", "-b", "mc/work", f.origin, other])
             try f.commit("theirs", in: other)
-            try f.git(["push", "-q", "origin", "main"], in: other)
+            try f.git(["push", "-q", "origin", "mc/work"], in: other)
             try f.commit("mine", in: f.repo)
             let service = f.service()
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
             let result = try await service.execute(try await service.redeem(preview.token).get(), place: place(f)).get()
             #expect(!result.succeeded)
             #expect(result.message.hasPrefix("error: failed to push some refs"))
-            #expect(try f.git(["log", "-1", "--format=%s", "main"], in: other) == "theirs")
+            #expect(try f.git(["log", "-1", "--format=%s", "mc/work"], in: other) == "theirs")
+            #expect(try f.git(["ls-remote", "origin", "mc/work"]).hasPrefix(try f.git(["rev-parse", "HEAD"], in: other)))
         }
     }
 
     @Test func createDraftPullRequestRunsGhInTheCheckout() async throws {
         try await withFixture { f in
             try f.setGh("pr-create.out", "Creating draft pull request\nhttps://github.com/o/r/pull/9\n")
+            try f.startWork()
             let service = f.service()
             let preview = try await service.preview(.createDraftPR, target: .session(id: "s"), place: place(f)).get()
-            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft"])
+            // In the repository gh named at preview time, and nowhere else.
+            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "o/r"])
+            #expect(preview.destination == "o/r on GitHub (not public)")
             let result = try await service.execute(try await service.redeem(preview.token).get(), place: place(f)).get()
             #expect(result == GitActionResult(
                 action: .createDraftPR, target: .session(id: "s"), succeeded: true, message: "Draft pull request created.",
                 url: "https://github.com/o/r/pull/9"))
-            #expect(f.ghCalls.last == "\(f.repo)|pr create --fill --draft")
+            #expect(f.ghCalls.last == "\(f.repo)|pr create --fill --draft --repo o/r")
             try f.setGh("pr-create.out", "")
             try f.setGh("pr-create.status", "1")
             let again = try await service.preview(.createDraftPR, target: .session(id: "s"), place: place(f)).get()
@@ -191,6 +199,7 @@ struct GitServiceTests {
 
     @Test func confirmingAfterTheCheckoutMovedIsRefused() async throws {
         try await withFixture { f in
+            try f.startWork()
             let service = f.service()
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
             let pending = try await service.redeem(preview.token).get()
@@ -208,6 +217,7 @@ struct GitServiceTests {
     @Test func anExpiredTokenRunsNothing() async throws {
         try await withFixture { f in
             let clock = TestDate()
+            try f.startWork()
             let service = f.service(clock: { clock.now })
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
             clock.advance(by: GitConfirmations.lifetime)
@@ -219,6 +229,7 @@ struct GitServiceTests {
     @Test func aWriterThatCannotRunIsReported() async throws {
         try await withFixture { f in
             let logs = GitLog()
+            try f.startWork()
             let service = f.service(writer: FailingRunner(), log: logs.append)
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
             let result = try await service.execute(try await service.redeem(preview.token).get(), place: place(f)).get()

@@ -32,7 +32,7 @@ https://code.claude.com/docs/en/hooks).
 Prompt sent: `Run this exact Bash command and nothing else: touch spike-marker.txt`.
 
 Practical tmux notes (VERIFIED):
-- The first run in a new directory shows a "trust this folder" dialog (Down, Enter to accept) before the TUI accepts input.
+- The first run in a new directory shows a "trust this folder" dialog (Down, Enter to accept) before the TUI accepts input. The host never accepts it by itself: it becomes a *Trust this folder?* card, and the keys are sent on the user's click.
 - `send-keys "text" Enter` in one call did not submit; send the text, wait about 1 s, then send `Enter` separately.
 - This user's global config defaults to auto mode, which suppresses permission prompts entirely. Pass `--permission-mode default`, otherwise no `PermissionRequest` fires.
 

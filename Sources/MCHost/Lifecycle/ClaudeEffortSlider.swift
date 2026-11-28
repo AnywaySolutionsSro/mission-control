@@ -23,9 +23,10 @@ enum ClaudeEffortSlider {
     /// True when the footer shows `target` afterwards; false when the screen could not be
     /// read or did not look as expected (nothing was saved in that case).
     static func apply(_ target: String, keyboard: PaneKeyboard, settle: Duration) async throws -> Bool {
-        guard let goal = levels.firstIndex(of: target),
-              let current = currentLevel(in: try await keyboard.screen()),
-              let start = levels.firstIndex(of: current)
+        let first = try await keyboard.screen()
+        // Nothing is typed unless Claude sits at its prompt (`IdlePrompt`).
+        guard IdlePrompt.isShowing(first, agent: .claude), let goal = levels.firstIndex(of: target),
+              let current = currentLevel(in: first), let start = levels.firstIndex(of: current)
         else { return false }
         if goal == start { return true }
         try await keyboard.type("/effort")

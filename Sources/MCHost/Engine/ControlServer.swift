@@ -12,15 +12,21 @@ public final class ControlServer: Sendable {
     static let droppedDetail = "(detail too large)"
     /// The answer to a well-formed message this host does not know.
     static let unsupportedMessage = "unsupported message"
+    /// The answer to a relay hello from a process that is not `mc-relay`; the connection ends.
+    static let relayRefused = "relay hello refused"
 
     private let server: UnixSocketServer
 
     /// `health` serves `watchHealth`; without it the host answers that health is not available.
-    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`.
-    public init(engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil) throws {
+    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`. `relay` says which
+    /// connections may announce a device (`RelayPeerCheck`): by default none.
+    public init(
+        engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
+        relay: RelayPeerCheck = .nobody
+    ) throws {
         let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine, health: health, ports: watcher)
+            await Self.serve(connection, engine: engine, health: health, ports: watcher, relay: relay)
         }
     }
 
@@ -34,7 +40,8 @@ public final class ControlServer: Sendable {
 
     /// Serves one connection; its timeline, supervisor, health and port watches end with it.
     static func serve(
-        _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil
+        _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
+        relay: RelayPeerCheck = .nobody
     ) async {
         // The one channel for what this client is sent later than a reply: timeline pushes
         // and supervisor updates. A client that falls behind it, or whose write fails, is
@@ -49,7 +56,9 @@ public final class ControlServer: Sendable {
         let watch = HealthWatch(monitor: health, connection: connection)
         var subscription: Task<Void, Never>?
         // Only a connection's first line may say who is connecting: `mc-relay` writes it
-        // before any byte from the client, so the client behind it cannot.
+        // before any byte from the client, so the client behind it cannot. And only
+        // `mc-relay` itself may write it: any other local process claiming to be a device
+        // (to hide a later intrusion, or to flood alerts) is cut off.
         var isFirstLine = true
         // True once `mc-relay` announced this connection: its client is on another Mac.
         var isRemote = false
@@ -68,6 +77,11 @@ public final class ControlServer: Sendable {
                 continue
             }
             if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
+                guard relay.admits(connection) else {
+                    await engine.refusedRelayHello()
+                    await send(.error(relayRefused), on: connection)
+                    break
+                }
                 await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
                 isRemote = true
                 continue

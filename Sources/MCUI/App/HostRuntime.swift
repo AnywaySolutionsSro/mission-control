@@ -125,7 +125,9 @@ public final class HostRuntime {
             let health = HealthMonitor.forHost(
                 engine: engine, runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), tmuxServer: tmuxServer,
                 home: home)
-            let control = try ControlServer(engine: engine, path: paths.controlSocket.path, health: health)
+            let control = try ControlServer(
+                engine: engine, path: paths.controlSocket.path, health: health,
+                relay: .executable(at: paths.installedRelay))
             let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
             do {
@@ -189,6 +191,18 @@ public final class HostRuntime {
         }
     }
 
+    /// The file the app's tmux server is locked down with (`TmuxLockdown`): rewritten on
+    /// every start. If it cannot be written, sessions still start, on tmux's own bindings.
+    private func installTmuxConfig() -> URL? {
+        do {
+            try paths.installTmuxConfig()
+            return paths.tmuxConfig
+        } catch {
+            log("host: could not write \(paths.tmuxConfig.path) (\(error)); tmux runs with its default key bindings")
+            return nil
+        }
+    }
+
     /// `mc-relay` ships next to `mc-hook`. The host folder's copy is the one the app key's
     /// `authorized_keys` line names. A bundle without it (an older build) only logs.
     private func installRelay(nextTo hook: URL) {
@@ -246,7 +260,8 @@ public final class HostRuntime {
             rules: RuleEngine(),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
-                appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true),
+                appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
+                lockedConfig: installTmuxConfig()),
             notifier: makeNotifier(config),
             paths: paths,
             config: config,

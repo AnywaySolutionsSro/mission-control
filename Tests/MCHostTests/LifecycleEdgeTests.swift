@@ -21,8 +21,8 @@ import Testing
 
     @Test func theGreetingListsSessionsInOrder() async throws {
         try await withLifecycle { h in
-            try h.addSession(id: "b")
-            try h.addSession(id: "a")
+            try await h.addSession(id: "b")
+            try await h.addSession(id: "a")
             await h.engine.announceLifecycle(of: ["b", "a"])
             let ids = await h.engine.lifecycleGreeting().compactMap { message -> String? in
                 if case .sessionLifecycle(let state) = message { return state.sessionId }

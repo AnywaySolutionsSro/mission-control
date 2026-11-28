@@ -74,7 +74,29 @@ struct ScratchDirectory {
         #expect(app.controlPath == scratch.path + "/cm/k-%C")
         #expect(directory.appKeyControlPath == scratch.path + "/cm/k-%C")
         #expect(app.common.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
-        #expect(app.control(.exit, host: host) == ["-O", "exit", "-o", "ControlPath=" + scratch.path + "/cm/k-%C", "--", "me@studio.local"])
+        #expect(app.control(.exit, host: host)
+            == ["-O", "exit"] + identity.options + ["-o", "ControlPath=" + scratch.path + "/cm/k-%C", "--", "me@studio.local"])
+        // R1 G3-1: every argv built here for the app's key carries its identity and pinning
+        // options, before anything else could set them: the channel, a terminal, a control command.
+        let pinned = [
+            "-i", "/k/id", "IdentitiesOnly=yes", "IdentityAgent=none", "UserKnownHostsFile=\"/k/known_hosts\"",
+            "GlobalKnownHostsFile=/dev/null", "StrictHostKeyChecking=yes", "UpdateHostKeys=no",
+        ]
+        let argvs = [
+            app.arguments(host: host, remoteCommand: "x"), app.arguments(host: host, remoteCommand: "x", tty: true),
+            app.arguments(host: host, remoteCommand: nil, extra: ["-N"]),
+            try #require(app.control(.exit, host: host)), try #require(app.control(.check, host: host)),
+            try SSHCommand.arguments(host: host, socketPath: "/s/control.sock", options: app),
+        ]
+        for argv in argvs {
+            let beforeHost = Array(argv.prefix { $0 != "--" })
+            for option in pinned { #expect(beforeHost.contains(option), "\(option) in \(argv)") }
+            // ssh keeps the first value of an option: nothing may come before the identity's.
+            let firstOption = try #require(beforeHost.firstIndex(of: "-o"))
+            #expect(beforeHost[firstOption + 1] == "IdentitiesOnly=yes")
+        }
+        // The user's own setup carries none of them.
+        #expect(!personal.arguments(host: host, remoteCommand: "x").contains("-i"))
         #expect(SSHOptions.standalone.with(identity: identity).controlPath == nil)
         #expect(SSHOptions.standalone.with(identity: identity).control(.exit, host: host) == nil)
 

@@ -75,9 +75,11 @@ public struct SSHOptions: Sendable, Equatable {
         case exit
     }
 
-    /// `ssh -O <command> -o ControlPath=… -- <host>`, or nil without multiplexing.
+    /// `ssh -O <command> [<identity>] -o ControlPath=… -- <host>`, or nil without
+    /// multiplexing. The identity's options ride along here too: no ssh this client starts
+    /// for the app's key ever runs with the user's own keys or an unpinned host key.
     public func control(_ command: ControlCommand, host: HostAddress) -> [String]? {
         guard let controlPath else { return nil }
-        return ["-O", command.rawValue, "-o", "ControlPath=" + controlPath, "--", host.value]
+        return ["-O", command.rawValue] + (identity?.options ?? []) + ["-o", "ControlPath=" + controlPath, "--", host.value]
     }
 }

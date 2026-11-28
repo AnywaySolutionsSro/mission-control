@@ -13,7 +13,25 @@ struct ResumeRequest: Sendable, Equatable {
 /// Restart, resume and model changes (research lifecycle.md §4, §7.3, §7.5). A restart
 /// keeps the conversation: Claude re-execs itself with `/restart`; otherwise the agent is
 /// asked to exit and its pane runs the resume command line with every launch flag again.
+///
+/// Every command here is typed by the host, with an Enter. It is typed only into an idle
+/// session whose pane shows its agent's prompt right then (`typeCommand`): on any other
+/// screen the Enter would answer whatever dialog is there.
 extension HostEngine {
+    static let notAtPromptReason = "the session is not waiting at its prompt"
+    static let notIdleReason = "the session is not idle"
+
+    /// Types `text` and Enter into `session` (one `withSettledSession` let through), if
+    /// its screen, read just before, shows the agent's prompt. Otherwise nothing is typed.
+    func typeCommand(_ text: String, into session: SessionInfo) async throws {
+        let agent = session.agent
+        do {
+            try await tmux.sendCommand(name: session.name, text: text) { IdlePrompt.isShowing($0, agent: agent) }
+        } catch TmuxError.screenNotReady {
+            throw LifecycleFailure(Self.notAtPromptReason)
+        }
+    }
+
     // MARK: Restart
 
     func restartSession(_ sessionId: String, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
@@ -30,7 +48,7 @@ extension HostEngine {
             let command = try await codexResumeCommand(session, launch, lifecycle)
             try await relaunch(session, exit: "/quit", command: command, lifecycle)
         } else {
-            try await tmux.sendText(name: session.name, text: "/restart")
+            try await typeCommand("/restart", into: session)
         }
         launch.launchedVersion = await lifecycle.inventory.probe(session.agent)?.version?.description
         saveLaunch(launch)
@@ -53,7 +71,7 @@ extension HostEngine {
             }
             let next = LaunchChoice(model: choice.model ?? launch.model, effort: choice.effort ?? launch.effort)
             if session.agent == .codex {
-                try await self.tmux.sendText(name: session.name, text: Self.codexModelCommand(next))
+                try await self.typeCommand(Self.codexModelCommand(next), into: session)
             } else {
                 try await self.switchClaude(session, launch: launch, to: next, modelChanged: model != nil, lifecycle)
             }
@@ -200,7 +218,13 @@ extension HostEngine {
     ) async throws {
         let timing = lifecycle.timing
         try await tmux.setRemainOnExit(name: session.name, true)
-        try await tmux.sendText(name: session.name, text: exit)
+        do {
+            try await typeCommand(exit, into: session)
+        } catch {
+            // Nothing was typed: the pane goes back to ending with its agent.
+            try? await tmux.setRemainOnExit(name: session.name, false)
+            throw error
+        }
         var exited = false
         for _ in 0..<timing.exitPolls where !exited {
             try? await lifecycle.sleep(timing.exitPoll)
@@ -215,7 +239,7 @@ extension HostEngine {
         noteActivity(of: session.id)
     }
 
-    /// Runs `body` for a known session with no turn running, marked busy meanwhile.
+    /// Runs `body` for a known, idle session, marked busy meanwhile.
     func withSettledSession(
         _ sessionId: String, _ body: @escaping (SessionInfo) async throws -> Void
     ) async -> [ServerMessage] {
@@ -227,6 +251,12 @@ extension HostEngine {
         }
         guard let session = found else { return [.error("unknown session")] }
         guard isSettled(session) else { return [.error("session is busy")] }
+        guard session.status == .idle else { return [.error(Self.notIdleReason)] }
+        // Flagged as needing the user (a screen nobody recognised, a trust question, a
+        // Codex session before its first hook): the host types nothing into it.
+        guard !needsTerminal.contains(session.id), dialogState.trust[session.id] == nil, !awaitsCodexHook(session) else {
+            return [.error(Self.notAtPromptReason)]
+        }
         await setBusy(true, session)
         let replies: [ServerMessage]
         do {

@@ -40,6 +40,21 @@ struct SecurityViewTests {
         await shell.shutdown()
     }
 
+    /// R1 G5-3: Settings is behind the same lock as the main window. Locked, it shows the
+    /// lock screen and none of its pages: not the key switch, not the pinned host key.
+    @Test func settingsShowNothingButTheLockScreenWhileLocked() async throws {
+        let rig = try SecurityRig()
+        let shell = rig.shell(role: .client)
+        #expect(shell.lock.isLocked)
+        for section in [SettingsSection.general, .security] {
+            assertAppearances(of: SettingsView(shell: shell, section: section), size: SettingsView.size, named: "settings-locked")
+        }
+        await shell.lock.unlock()
+        #expect(!shell.lock.isLocked)
+        render(SettingsView(shell: shell, section: .security))
+        await shell.shutdown()
+    }
+
     @Test func theLockScreenUnlocksAndSaysWhenItCouldNot() async throws {
         let rig = try SecurityRig()
         let shell = rig.shell(role: .client)

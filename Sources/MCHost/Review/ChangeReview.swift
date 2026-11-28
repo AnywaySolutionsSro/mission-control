@@ -54,9 +54,8 @@ public struct ChangeReview: Sendable {
     static func globalOptions(root: URL) -> [String] {
         [
             "--no-pager", "--literal-pathspecs", "--no-optional-locks",
-            "-c", "core.fsmonitor=false", "-c", "core.quotePath=true", "-c", "diff.noprefix=false",
-            "-c", "color.ui=false", "-C", root.path(percentEncoded: false),
-        ]
+            "-c", "core.quotePath=true", "-c", "diff.noprefix=false", "-c", "color.ui=false",
+        ] + GitHardening.options + ["-C", root.path(percentEncoded: false)]
     }
 
     /// The options of every `git diff`.

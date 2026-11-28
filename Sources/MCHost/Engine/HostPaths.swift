@@ -34,6 +34,8 @@ public struct HostPaths: Sendable, Equatable {
     public var installedHook: URL { binDir.appendingPathComponent("mc-hook") }
     /// The `mc-relay` the app key's `authorized_keys` line runs (`installRelay(from:)`).
     public var installedRelay: URL { binDir.appendingPathComponent("mc-relay") }
+    /// What the app's tmux server is started with (`TmuxLockdown`, `installTmuxConfig()`).
+    public var tmuxConfig: URL { root.appendingPathComponent("tmux.conf") }
     /// Locked by the running host (`HostLock`).
     public var lock: URL { root.appendingPathComponent("host.lock") }
 

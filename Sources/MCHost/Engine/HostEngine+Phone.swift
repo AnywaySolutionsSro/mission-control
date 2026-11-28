@@ -14,8 +14,8 @@ extension HostEngine {
         let previous = phone
         phone = service
         await previous?.stop()
-        await service?.start { [self] id, verdict in
-            await decideFromPhone(id: id, verdict: verdict)
+        await service?.start { [self] id, verdict, commandHash in
+            await decideFromPhone(id: id, verdict: verdict, commandHash: commandHash)
         }
     }
 
@@ -51,10 +51,12 @@ extension HostEngine {
     }
 
     /// Applies a verdict whose token `PhoneApprovals` has verified. The record is read
-    /// again here: only a pending decision can be decided, and an approve only when
-    /// `PhoneScope` still allows it. Recorded as decided by `.phone`.
-    func decideFromPhone(id: UUID, verdict: Verdict) -> PhoneApprovals.Outcome {
+    /// again here: only a pending decision can be decided, only when its command is the
+    /// one the button was made for (`commandHash`), and an approve only when `PhoneScope`
+    /// still allows it. Recorded as decided by `.phone`.
+    func decideFromPhone(id: UUID, verdict: Verdict, commandHash: String) -> PhoneApprovals.Outcome {
         guard let record = pendingDecision(id) else { return .notPending }
+        guard PhoneToken.commandHash(of: record.detail) == commandHash else { return .commandChanged }
         guard verdict == .deny || PhoneScope.mayApprove(record) else { return .notApprovable }
         let errors = decide(id: id, verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, by: .phone)
         return errors.isEmpty ? .decided : .failed

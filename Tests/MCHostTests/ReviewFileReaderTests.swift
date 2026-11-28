@@ -95,7 +95,13 @@ import Testing
             try tree.link("ssh-link", to: tree.home.appendingPathComponent(".ssh/id").path)
             #expect(tree.read(".env") == .refused(ReviewFileReader.sensitive, byteSize: 0))
             #expect(tree.read("innocent.txt") == .refused(ReviewFileReader.sensitive, byteSize: 0))
-            #expect(tree.read("ssh-link") == .refused(ReviewFileReader.sensitive, byteSize: 0))
+            // A link out of the project is refused before it is followed; had it been
+            // resolved, where it leads would still be refused as sensitive.
+            #expect(tree.read("ssh-link") == .refused(ReviewFileReader.outside, byteSize: 0))
+            let scope = ReadScope(projectRoot: tree.root, cwd: tree.root, home: tree.home.path)
+            let realRoot = try #require(ReviewFileReader.realPath(tree.root.path))
+            let key = try #require(ReviewFileReader.realPath(tree.home.appendingPathComponent(".ssh/id").path))
+            #expect(ReviewFileReader.check(key, realRoot: realRoot, scope: scope) == ReviewFileReader.sensitive)
         }
     }
 

@@ -19,15 +19,15 @@ struct PhoneApprovalCard: View {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 SettingsNote(
                     symbol: "checkmark.shield.fill",
-                    text: "Can approve: short commands the rules rate low or medium risk, shown in full in the push, that stay inside the project."
+                    text: "Can approve: test runs only (npm, pnpm or yarn test, swift test, pytest, cargo test, go test, make test), shown in full."
                 )
                 SettingsNote(
                     symbol: "hand.raised.fill",
-                    text: "Deny only: secrets, anything outside the project, push or deploy, destructive commands. Open the laptop to approve those."
+                    text: "Deny only: everything else. Open the laptop to approve it."
                 )
                 SettingsNote(
                     symbol: "key.fill",
-                    text: "Each button is a signed, single-use token that expires after 10 minutes. The signing key stays in this Mac’s Keychain."
+                    text: "Each button is a signed, single-use token for that one command. Whoever can read your ntfy topic can press it: use a private or self-hosted ntfy server."
                 )
             }
             HStack(spacing: Metrics.md) {

@@ -23,6 +23,19 @@ extension HostPaths {
         try install(source, at: installedRelay.path)
     }
 
+    /// Writes `TmuxLockdown.config` to `tmuxConfig`, mode 0600, replacing whatever is there
+    /// when it differs (so an edited file never survives a start). Refuses a symlink, a
+    /// directory or another user's file at that path. Returns whether it wrote.
+    @discardableResult
+    public func installTmuxConfig() throws -> Bool {
+        let data = Data(TmuxLockdown.config.utf8)
+        if let existing = try Self.existingFile(tmuxConfig.path), existing.data == data, existing.mode == 0o600 {
+            return false
+        }
+        try Self.replaceAtomically(data, at: tmuxConfig.path, mode: 0o600)
+        return true
+    }
+
     private func install(_ source: URL, at target: String) throws -> Bool {
         try Self.secureDirectory(binDir.path)
         let data = try Self.readSource(source)

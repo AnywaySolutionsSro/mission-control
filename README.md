@@ -188,19 +188,22 @@ phone is asked when no Mac is connected, or after 2 minutes unanswered.
   topic on the same ntfy server; the Studio reads that topic over an outbound connection. No
   port is opened on the Studio.
 - **What a button is.** A single-use token, valid for 10 minutes, signed with HMAC-SHA256 over
-  the decision, the verdict, the expiry and a nonce. The 32-byte key is made on the Studio,
+  the decision, the verdict, the expiry, a nonce and the SHA-256 of the exact command the push
+  showed, so a button answers that command and no other. The 32-byte key is made on the Studio,
   kept in its Keychain and never sent anywhere. The Studio refuses anything unsigned, altered,
   expired, already used, issued before its last restart, or for a decision that is no longer
   waiting. Both topics are treated as public; only the signature counts.
-- **What the phone may approve.** Only short `Bash` commands that the rules did not escalate,
-  that the push shows in full, that name nothing outside the project and contain nothing that
-  looks like a credential. For those the push carries the command text, which the ntfy server
-  can read. Everything else (secrets, anything outside the project, push or deploy, destructive
-  commands, every other tool) shows the project and tool only and offers Deny alone: open the
-  laptop to approve. There is no setting that widens this.
+- **What the phone may approve.** Only a plain test run the rules did not escalate: `npm test`,
+  `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test` or `make test`,
+  followed by nothing or by plain test names and relative paths. No options, no shell syntax
+  of any kind, nothing absolute, no `..`. For those the push carries the command text, which
+  the ntfy server can read. Everything else (every other command and tool) shows the project
+  and tool only and offers Deny alone: open the laptop to approve. There is no setting that
+  widens this.
 - **What a leaked push topic means.** Whoever can read your pushes can press the buttons the
-  Studio issued, so they could approve what the phone may approve, and deny anything. They
-  cannot forge a button. Use a self-hosted ntfy if that is not acceptable.
+  Studio issued, so they could approve what the phone may approve (a test run), and deny
+  anything. They cannot forge a button or move one to another command. Use a private or
+  self-hosted ntfy server.
 - **Audit.** A decision made this way is recorded as decided by "phone" and shown in Decided
   for you.
 
@@ -266,15 +269,23 @@ security-critical software (spec §11a):
   - *Git `commondir`:* read-only git commands are allowed at a real repository's root, but a
     repository's `commondir` file can point git at another directory's config.
 - **First run in a new project.** Claude Code asks whether you trust the folder before
-  anything else (default answer: *No, exit*). Answer it in the session's live terminal.
+  anything else (default answer: *No, exit*). Trusting lets the folder's own hooks and MCP
+  servers run outside Mission Control's approvals, so the host never answers for you: the
+  question appears as a *Trust this folder?* card in Needs you, and *Trust Folder* (or the
+  session's live terminal) answers it. Codex's trust and hook-review questions also appear
+  as cards and are answered in the terminal only.
 - Anyone with your ssh key or a shell as your user on the Studio can approve requests. The
   app's own key narrows this to "can drive Mission Control from your networks", which is
   still a lot: whoever holds it can start sessions and approve their requests, so revoke a
   lost laptop's line at once. The app lock is a barrier in the app, not encryption: it stops
   someone at your unlocked laptop, not someone who can read your files.
 - **The live terminal is a tmux client.** With `pty` on the app key's line, whoever holds
-  the key can attach to a session and use tmux's own key bindings there. Leave *Live
-  terminal view* unticked for a key that should only ever send approvals and text.
+  the key can attach to a session and type into its pane, which includes whatever the agent
+  lets a keyboard do (Claude Code's `!` shell mode, for one). The app's tmux server runs
+  with no prefix key and no key bindings (it does not load your `~/.tmux.conf`), so tmux
+  itself offers an attached client nothing else: no command prompt, no new window. A server
+  started by an earlier build is locked when the next session starts. Leave *Live terminal
+  view* unticked for a key that should only ever send approvals and text.
 
 ## Development
 

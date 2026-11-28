@@ -20,26 +20,63 @@ public struct DialogTiming: Sendable, Equatable {
     public static let standard = DialogTiming(pollInterval: .milliseconds(500), launchPolls: 40, stallAfter: 10)
 }
 
-/// Blind dialogs: answered at launch and when a session stalls; a stalled session on a
-/// screen nobody recognises is flagged `needsTerminal` so the UI can offer the raw pane.
+/// What the host remembers about its sessions' dialogs. Kept in memory: after a restart
+/// the next look finds a waiting dialog again, and nothing is answered meanwhile.
+struct DialogState {
+    /// Sessions whose agent has run: a hook other than its start or its status line came.
+    /// From then on the pane shows the agent's own output, and no dialog is answered.
+    var ran: Set<String> = []
+    /// The trust question each session shows (`SessionInfo.trustPrompt`).
+    var trust: [String: TrustPrompt] = [:]
+
+    mutating func forget(_ sessionId: String) {
+        ran.remove(sessionId)
+        trust[sessionId] = nil
+    }
+}
+
+/// Blind dialogs. The host answers a launch dialog only while the session is starting
+/// and its agent has not run yet; a trust question becomes a card the user answers
+/// (`HostEngine+Trust`); a stalled session is only looked at, and one on a screen nobody
+/// recognises is flagged `needsTerminal` so the UI can offer the raw pane.
 extension HostEngine {
+    /// Hooks that say nothing about the agent having run a turn.
+    static let launchHooks: Set<HookKind> = [.sessionStart, .statusLine]
+
     /// Looks at a session that just started, `launchPolls` times. An unrecognised screen
-    /// is normal while Claude starts up, so it flags nothing here. Never a Codex session:
-    /// its dialogs write the user's own configuration, so they are the user's to answer.
+    /// is normal while an agent starts up, so it flags nothing here.
     func watchLaunch(of session: SessionInfo) {
-        guard session.agent != .codex else { return }
         let timing = dialogTiming
-        let dialogs = dialogs
         Task {
             for _ in 0..<timing.launchPolls {
                 guard (try? await Task.sleep(for: timing.pollInterval)) != nil, self.isKnown(session.id) else { return }
-                let outcome = await dialogs.check(name: session.name)
-                self.apply(outcome, to: session.id, stalled: false)
+                await self.lookAtLaunch(of: session)
             }
         }
     }
 
-    /// Looks at every working session without a hook or input for `stallAfter`.
+    /// One look at a starting session. Claude's launch dialogs are answered until its agent
+    /// runs, the bypass confirmation only in a session started in bypass mode. A Codex pane
+    /// is only read: its dialogs write the user's own configuration (`CodexDialog`).
+    func lookAtLaunch(of session: SessionInfo) async {
+        guard session.agent != .codex else {
+            await lookForCodexDialog(in: session)
+            return
+        }
+        let permit = DialogWatcher.Permit(
+            launching: !dialogState.ran.contains(session.id), bypass: session.permissionMode == .bypass)
+        apply(await dialogs.check(name: session.name, permit: permit), to: session.id, stalled: false)
+    }
+
+    /// Any hook but a session's start and status line means its agent ran: what the pane
+    /// shows from now on may be the agent's own text.
+    func noteRun(_ envelope: HookEnvelope) {
+        guard !Self.launchHooks.contains(envelope.kind) else { return }
+        dialogState.ran.insert(envelope.sessionId)
+    }
+
+    /// Looks at every working session without a hook or input for `stallAfter`, and at
+    /// every Codex session still waiting for its first hook. Looks only: no key is pressed.
     func checkStalledSessions() async {
         let sessions: [SessionInfo]
         do {
@@ -49,12 +86,15 @@ extension HostEngine {
             return
         }
         let now = clock()
-        // Never a Codex session: its screens are not in the table, and no key is ever
-        // pressed in one (HostEngine+CodexHook.swift).
-        for session in sessions where session.status == .working && session.agent != .codex {
+        for session in sessions {
+            guard session.agent != .codex else {
+                await lookForCodexDialog(in: session)
+                continue
+            }
+            guard session.status == .working else { continue }
             let seen = max(session.lastActivity, lastSeen[session.id] ?? session.lastActivity)
             guard now.timeIntervalSince(seen) >= dialogTiming.stallAfter else { continue }
-            apply(await dialogs.check(name: session.name), to: session.id, stalled: true)
+            apply(await dialogs.check(name: session.name, permit: .none), to: session.id, stalled: true)
         }
     }
 
@@ -64,18 +104,24 @@ extension HostEngine {
             log("host: answered the \(dialog) dialog of session \(sessionId)")
             noteActivity(of: sessionId)
         case .busy:
+            setTrustPrompt(nil, for: sessionId)
             setNeedsTerminal(false, for: sessionId)
-        case .unrecognised:
+        case .awaitsUser(DialogTable.trustFolder.id):
+            setTrustPrompt(.folder, for: sessionId)
+        case .awaitsUser, .unrecognised:
+            setTrustPrompt(nil, for: sessionId)
             if stalled { setNeedsTerminal(true, for: sessionId) }
         case .failed:
             log("host: could not look at the screen of session \(sessionId)")
         }
     }
 
-    /// A hook or the user's input: the session is alive and no longer needs the terminal.
+    /// A hook or the user's input: the session is alive, no longer needs the terminal and
+    /// shows no trust question.
     func noteActivity(of sessionId: String) {
         guard isKnown(sessionId) else { return }
         lastSeen[sessionId] = clock()
+        setTrustPrompt(nil, for: sessionId)
         setNeedsTerminal(false, for: sessionId)
     }
 
@@ -95,13 +141,17 @@ extension HostEngine {
         }
     }
 
-    /// `session` as clients see it: with the in-memory needs-terminal flag, which is set for
-    /// a stalled session and for a Codex session before its first hook.
+    /// `session` as clients see it: with the trust question it shows, and the
+    /// needs-terminal flag, which is set for a stalled session, for a Codex session before
+    /// its first hook and while a trust question waits (the terminal can always answer it,
+    /// and a client that predates the card still learns where to look).
     func flagged(_ session: SessionInfo) -> SessionInfo {
-        session.with(needsTerminal: needsTerminal.contains(session.id) || awaitsCodexHook(session) ? true : nil)
+        let trust = dialogState.trust[session.id]
+        let needsUser = needsTerminal.contains(session.id) || awaitsCodexHook(session) || trust != nil
+        return session.with(needsTerminal: needsUser ? true : nil).with(trustPrompt: trust)
     }
 
-    private func isKnown(_ sessionId: String) -> Bool {
+    func isKnown(_ sessionId: String) -> Bool {
         ((try? session(sessionId)) ?? nil) != nil
     }
 }

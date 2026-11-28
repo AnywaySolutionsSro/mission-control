@@ -170,16 +170,21 @@ struct HostEngineGitTests {
     @Test func pushGoesThroughPreviewAndConfirmation() async throws {
         try await withRig { r in
             let target = GitTarget.project(path: r.repo)
+            // The default branch is never published.
+            #expect(await r.h.engine.handle(.previewGitAction(target: target, action: .push))
+                == [.error(GitService.defaultBranchRefusal)])
+            let head = try r.fixture.startWork(in: r.repo)
             guard case .gitActionPreview(let preview)? = await r.h.engine.handle(.previewGitAction(target: target, action: .push)).first
             else { Issue.record("no preview"); return }
-            #expect(preview.command == ["git", "push", "-u", "origin", "main"] && preview.directory == r.repo)
+            #expect(preview.command == ["git", "push", "origin", head + ":refs/heads/mc/work"] && preview.directory == r.repo)
+            #expect(preview.destination == r.fixture.origin)
             let remote = try r.git(["ls-remote", "origin"])
             #expect(remote == "")
             let replies = await r.h.engine.handle(.confirmGitAction(token: preview.token))
             #expect(replies.first == .gitActionResult(GitActionResult(
-                action: .push, target: target, succeeded: true, message: "Pushed main to origin.", url: nil)))
+                action: .push, target: target, succeeded: true, message: "Pushed mc/work to origin.", url: nil)))
             guard case .gitInfo(let info)? = replies.last else { Issue.record("no refresh"); return }
-            #expect(info.upstream == "origin/main")
+            #expect(info.upstream == "origin/mc/work")
             #expect(await r.h.engine.handle(.confirmGitAction(token: preview.token))
                 == [.error("This confirmation expired or was already used: preview it again.")])
             #expect(await r.h.engine.handle(.previewGitAction(target: target, action: .createDraftPR))
@@ -189,6 +194,7 @@ struct HostEngineGitTests {
 
     @Test func aConfirmationWhoseTargetVanishedIsRefused() async throws {
         try await withRig { r in
+            try r.fixture.startWork(in: r.repo)
             let target = GitTarget.project(path: r.repo)
             guard case .gitActionPreview(let preview)? = await r.h.engine.handle(.previewGitAction(target: target, action: .push)).first
             else { Issue.record("no preview"); return }

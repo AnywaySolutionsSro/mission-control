@@ -3,7 +3,13 @@ import MCProtocol
 
 /// Serving the review: a session's change list, one file's diff, and file text. Answers go
 /// to the requesting client only, and each fits `ReviewLimits.maxAnswerBytes` encoded.
+///
+/// No file is read on the engine's actor: a read that hangs (a link onto a dead network
+/// volume) must never keep the host from answering an approval. File text is read on
+/// `reviewReads`, with a deadline.
 extension HostEngine {
+    static let readTimedOut = "the host could not read the file in time"
+
     /// Where a session's changes live: its worktree when it has one, else the project.
     func reviewRoot(of session: SessionInfo) -> URL {
         URL(fileURLWithPath: checkoutRoot(of: session).path, isDirectory: true)
@@ -33,7 +39,7 @@ extension HostEngine {
             }
         case .readFile(let sessionId, let path, let startLine):
             return await reviewing(sessionId) { session in
-                [self.fileChunk(session, path: path, startLine: startLine)]
+                [await self.fileChunk(session, path: path, startLine: startLine)]
             }
         default:
             return []
@@ -79,9 +85,20 @@ extension HostEngine {
         }
     }
 
-    private func fileChunk(_ session: SessionInfo, path: String, startLine: Int) -> ServerMessage {
+    private func fileChunk(_ session: SessionInfo, path: String, startLine: Int) async -> ServerMessage {
+        let (id, root) = (session.id, reviewRoot(of: session))
         // `chunkBytes` of sanitized text at most doubles when JSON-escaped, so a chunk fits.
-        .fileChunk(ReviewFileReader().chunk(sessionId: session.id, root: reviewRoot(of: session), path: path, startLine: startLine))
+        let chunk = await reviewReads.run {
+            ReviewFileReader().chunk(sessionId: id, root: root, path: path, startLine: startLine)
+        }
+        return .fileChunk(chunk ?? FileChunk(
+            sessionId: id, path: path, startLine: max(startLine, 1), lines: [], totalLines: 0, byteSize: 0,
+            refusal: Self.readTimedOut))
+    }
+
+    /// Replaces the queue file text is read on (tests: a short deadline).
+    func setReviewReads(_ reads: BlockingReads) {
+        reviewReads = reads
     }
 
     /// Whether `message` encodes within `ReviewLimits.maxAnswerBytes`.

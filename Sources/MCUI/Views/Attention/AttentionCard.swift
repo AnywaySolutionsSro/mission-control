@@ -81,12 +81,12 @@ struct AttentionCard: View {
         .opacity(item.isSeen ? 0.62 : 1)
         .contentShape(shape)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: item.kind.title + ", " + item.projectName))
+        .accessibilityLabel(Text(verbatim: item.title + ", " + item.projectName))
     }
 
     private var meta: some View {
         HStack(spacing: Metrics.sm) {
-            Text(verbatim: item.kind.title.uppercased())
+            Text(verbatim: item.title.uppercased())
                 .font(Typography.chip)
                 .tracking(Typography.chipTracking)
                 .foregroundStyle(AttentionStyle.color(item.kind))
@@ -104,8 +104,13 @@ struct AttentionCard: View {
         .lineLimit(1)
     }
 
+    /// The card's button. Trusting a folder is done only here, by this click.
     func open() {
-        model.openAttention(item)
+        if item.action == .trustFolder {
+            model.trustFolder(of: item)
+        } else {
+            model.openAttention(item)
+        }
     }
 
     func dismiss() {

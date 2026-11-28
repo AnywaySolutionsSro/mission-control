@@ -87,16 +87,17 @@ private func keys(_ h: EngineHarness) -> [String] {
         #expect(DialogTiming.standard == DialogTiming(pollInterval: .milliseconds(500), launchPolls: 40, stallAfter: 10))
     }
 
-    @Test func aStartingSessionHasItsTrustDialogAnswered() async throws {
+    /// R1 H4-1: a starting session's trust question is never answered by the host.
+    @Test func aStartingSessionsTrustDialogIsLeftToTheUser() async throws {
         let pane = FakePane()
         pane.show(DialogScreens.trust(selectingYes: false))
-        let log = Lines()
-        let h = try EngineHarness(respond: pane.respond, log: log.append, dialogTiming: Self.watching)
+        let h = try EngineHarness(respond: pane.respond, dialogTiming: Self.watching)
         defer { h.cleanup() }
+        let recorder = await h.subscribe()
         #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
-        #expect(await eventually { keys(h) == ["Down", "Enter"] })
-        let id = try #require(try h.store.sessions().first?.id)
-        #expect(await eventually { log.all.contains("host: answered the trust-folder dialog of session \(id)") })
+        #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.trustPrompt == .folder } })
+        #expect(await eventually { h.runner.calls.filter { $0.first == "capture-pane" }.count == Self.watching.launchPolls })
+        #expect(keys(h).isEmpty)
     }
 
     @Test func anUnknownScreenAtLaunchFlagsNothing() async throws {
@@ -172,22 +173,21 @@ private func keys(_ h: EngineHarness) -> [String] {
         #expect(keys(h).isEmpty)
     }
 
-    @Test func aStalledSessionOnAKnownDialogIsAnswered() async throws {
+    /// R1 H4-2: a stalled session is only looked at. A known dialog on its screen (which
+    /// the agent could have printed) gets no key; the session is flagged for the user.
+    @Test(arguments: [DialogScreens.chrome, DialogScreens.resume(selected: "Resume"), DialogScreens.bypass(selectingYes: true)])
+    func aStalledSessionOnAKnownDialogIsNotAnswered(screen: String) async throws {
         let pane = FakePane()
-        pane.show(DialogScreens.trust(selectingYes: false))
-        let log = Lines()
-        let h = try EngineHarness(respond: pane.respond, log: log.append)
+        pane.show(screen)
+        let h = try EngineHarness(respond: pane.respond)
         defer { h.cleanup() }
-        try h.addSession()
+        try h.store.upsert(SessionInfo(
+            id: "s-1", name: "demo-s1", projectPath: h.projectPath, status: .working, lastActivity: h.clock.now, task: nil,
+            permissionMode: .bypass))
         h.clock.advance(by: 60)
         await h.engine.checkStalledSessions()
-        #expect(keys(h) == ["Down", "Enter"])
-        #expect(log.all.contains("host: answered the trust-folder dialog of session s-1"))
-        #expect(await h.engine.needsTerminal.isEmpty)
-        // Answering counts as activity: the next check waits for another stall.
-        let before = h.runner.calls.count
-        await h.engine.checkStalledSessions()
-        #expect(h.runner.calls.count == before)
+        #expect(keys(h).isEmpty)
+        #expect(await h.engine.needsTerminal == ["s-1"])
     }
 
     @Test func onlyWorkingSessionsWithoutRecentActivityAreChecked() async throws {

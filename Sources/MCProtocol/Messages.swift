@@ -170,6 +170,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// The user's answer to a session's `SessionInfo.trustPrompt`, from its "Trust this
+    /// folder?" card: the host presses the dialog's own "yes" (or "no, exit") only now, and
+    /// only if that dialog is still what the session shows.
+    case answerTrustPrompt(sessionId: String, trust: Bool)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {

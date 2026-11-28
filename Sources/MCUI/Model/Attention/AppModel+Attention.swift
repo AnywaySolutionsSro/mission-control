@@ -62,6 +62,17 @@ extension AppModel {
         select(session: item.sessionId)
     }
 
+    /// The user's "Trust Folder" on a card: tells the host to answer the agent's question
+    /// with yes. Only while connected and while that session still asks: it is never
+    /// queued for later, and nothing but the card's own button calls it.
+    public func trustFolder(of item: AttentionItem) {
+        attention.markSeen(item.id)
+        guard item.action == .trustFolder, connection == .connected,
+              sessions.contains(where: { $0.id == item.sessionId && $0.trustPrompt == .folder })
+        else { return }
+        onSend(.answerTrustPrompt(sessionId: item.sessionId, trust: true))
+    }
+
     /// Opens the item with this id, if it is still in the queue (a notification's click).
     public func openAttention(id: String) {
         guard let item = attention.item(id: id) else {

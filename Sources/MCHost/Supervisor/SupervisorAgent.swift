@@ -80,8 +80,10 @@ struct SupervisorAgent: Sendable {
                 return Self.finalAnswer(task.kind, response, proposal: proposal)
             }
             var results: [JSONValue] = []
-            for use in uses {
-                results.append(Self.toolResult(use, task: task, remaining: &remaining, proposal: &proposal))
+            for (index, use) in uses.enumerated() {
+                results.append(index < SupervisorTools.maxCallsPerResponse
+                    ? Self.toolResult(use, task: task, remaining: &remaining, proposal: &proposal)
+                    : Self.result(use, task: task, text: SupervisorTools.tooManyCalls, isError: true))
             }
             // A reply that only proposed a session needs no further request.
             if proposal != nil, uses.allSatisfy(Self.isProposal) {
@@ -129,6 +131,12 @@ struct SupervisorAgent: Sendable {
             (text, isError) = SupervisorTools.execute(
                 name, input: use["input"] ?? .null, files: task.files, remaining: &remaining)
         }
+        return result(use, task: task, text: text, isError: isError)
+    }
+
+    /// One `tool_result` block: the text fenced as untrusted, named after the tool.
+    private static func result(_ use: JSONValue, task: SupervisorTask, text: String, isError: Bool) -> JSONValue {
+        let name = use["name"]?.stringValue ?? ""
         return .object([
             "type": .string("tool_result"),
             "tool_use_id": use["id"] ?? .string(""),

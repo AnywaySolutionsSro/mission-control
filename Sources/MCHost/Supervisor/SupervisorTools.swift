@@ -12,6 +12,10 @@ enum SupervisorTools {
     static let submitIdeas = "submit_ideas"
     /// Bytes of tool output one run may receive in total.
     static let maxRunBytes = 256 << 10
+    /// Tool calls run from one model response; the rest are answered "refused" unrun, so
+    /// one reply cannot queue unbounded file work on the host.
+    static let maxCallsPerResponse = 8
+    static let tooManyCalls = "refused: at most \(maxCallsPerResponse) tool calls per reply; ask again for the rest"
 
     static func definitions(for kind: SupervisorRunKind) -> [JSONValue] {
         let readTools: [JSONValue] = [

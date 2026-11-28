@@ -676,6 +676,18 @@ private final class AcceptScript: Sendable {
     @Test func peerCredentialsOfABadDescriptorIsNil() {
         #expect(PeerCredentials.uid(of: -1) == nil)
         #expect(!PeerCredentials.isSameUser(-1))
+        #expect(PeerCredentials.pid(of: -1) == nil)
+    }
+
+    /// Both ends of a socket pair belong to this process: the kernel names it as the peer.
+    @Test func thePeerOfASocketIsNamedByItsProcessAndExecutable() throws {
+        var pair: [Int32] = [0, 0]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { pair.forEach { close($0) } }
+        #expect(PeerCredentials.pid(of: pair[0]) == getpid())
+        let own = try #require(ProcessIdentity.executable(of: getpid()))
+        #expect(own.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: own))
+        #expect(ProcessIdentity.executable(of: Int32.max) == nil)
     }
 
     @Test func peerCredentialsOfASocketPairIsUs() {

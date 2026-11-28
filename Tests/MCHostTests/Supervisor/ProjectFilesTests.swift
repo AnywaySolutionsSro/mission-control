@@ -194,7 +194,7 @@ private func withProject(_ body: (TempProject, ProjectFiles) throws -> Void) thr
             let missing = SupervisorTools.execute("read_file", input: .null, files: files, remaining: &remaining)
             #expect(missing.isError)
             let refused = SupervisorTools.execute("read_file", input: .object(["path": .string("../x")]), files: files, remaining: &remaining)
-            #expect(refused == (ProjectFiles.Failure.notFound.message, true))
+            #expect(refused == (ProjectFiles.Failure.outside.message, true))
             let odd = SupervisorTools.execute(
                 "read_file", input: .object(["path": .string("README.md"), "offset": .number(1e300), "limit": .string("x")]),
                 files: files, remaining: &remaining)

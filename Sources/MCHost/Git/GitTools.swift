@@ -36,13 +36,13 @@ public enum GitToolError: Error, Equatable, Sendable {
 
 /// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory:
 /// `/usr/bin/env -C <dir> <fixed environment> <tool> <args>`. Prompts are off (the host has
-/// no terminal) and the repository's fsmonitor hook never runs on a read.
+/// no terminal) and no program the repository's config names ever runs (`GitHardening`).
 struct GitRunner: Sendable {
-    static let gitEnvironment = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"]
+    static let gitEnvironment = GitHardening.environment
     static let ghEnvironment = [
         "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1", "NO_COLOR=1", "LC_ALL=C",
     ]
-    static let gitOptions = ["-c", "core.fsmonitor=false", "--no-pager"]
+    static let gitOptions = GitHardening.options + ["--no-pager"]
 
     let runner: any ProcessRunning
     let tools: GitTools

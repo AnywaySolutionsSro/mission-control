@@ -14,13 +14,21 @@ struct GitCommandTests {
         #expect(GitCommands.worktreeRemove(path: "/w/x") == ["worktree", "remove", "/w/x"])
         #expect(GitCommands.deleteMergedBranch("mc/a") == ["branch", "-d", "mc/a"])
         #expect(GitCommands.unmergedCount(branch: "mc/a") == ["rev-list", "--count", "HEAD..refs/heads/mc/a"])
-        #expect(GitCommands.push(branch: "mc/a") == ["push", "-u", "origin", "mc/a"])
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        #expect(GitCommands.push(branch: "mc/a", commit: commit) == ["push", "origin", commit + ":refs/heads/mc/a"])
+        #expect(GitCommands.setUpstream(branch: "mc/a") == ["branch", "--set-upstream-to=origin/mc/a", "mc/a"])
+        #expect(GitCommands.pushURL == ["remote", "get-url", "--push", "origin"])
+        #expect(GitCommands.defaultBranch == ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+        #expect(GitCommands.ghRepository == ["repo", "view", "--json", "nameWithOwner,visibility"])
         #expect(GitCommands.ghAuthStatus == ["auth", "status", "--hostname", "github.com"])
         #expect(GitCommands.ghPullRequest(branch: "mc/a") == [
             "pr", "view", "mc/a", "--json", "number,title,state,url,isDraft,reviewDecision,mergeable,statusCheckRollup",
         ])
-        #expect(GitCommands.ghCreateDraft == ["pr", "create", "--fill", "--draft"])
-        let all = [GitCommands.worktreeRemove(path: "/w"), GitCommands.push(branch: "b"), GitCommands.ghCreateDraft]
+        #expect(GitCommands.ghCreateDraft(repository: "o/r") == ["pr", "create", "--fill", "--draft", "--repo", "o/r"])
+        let all = [
+            GitCommands.worktreeRemove(path: "/w"), GitCommands.push(branch: "b", commit: commit),
+            GitCommands.ghCreateDraft(repository: "o/r"),
+        ]
         #expect(!all.joined().contains { $0.contains("force") || $0 == "-D" || $0 == "-f" || $0.contains("merge") })
     }
 
@@ -71,8 +79,11 @@ struct GitCommandTests {
         _ = try await git.gh(["auth", "status"], in: "/repo dir")
         #expect(runner.executables == ["/usr/bin/env", "/usr/bin/env"])
         #expect(runner.calls == [
-            ["-C", "/repo dir", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", "/usr/bin/git",
-             "-c", "core.fsmonitor=false", "--no-pager", "status"],
+            ["-C", "/repo dir", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C", "/usr/bin/git",
+             "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=ssh",
+             "-c", "log.showSignature=false", "-c", "push.gpgSign=false", "-c", "gpg.program=/usr/bin/false",
+             "-c", "gpg.ssh.program=/usr/bin/false", "-c", "gpg.x509.program=/usr/bin/false",
+             "-c", "protocol.ext.allow=never", "--no-pager", "status"],
             ["-C", "/repo dir", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1", "NO_COLOR=1",
              "LC_ALL=C", "/opt/homebrew/bin/gh", "auth", "status"],
         ])

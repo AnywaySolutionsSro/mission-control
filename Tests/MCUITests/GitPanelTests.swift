@@ -305,6 +305,12 @@ struct GitPanelTests {
             expiresAt: Fixtures.now.addingTimeInterval(120))
         assertAppearances(of: GitConfirmSheet(model: model.git, preview: GitFixtures.preview), size: CGSize(width: 480, height: 400), named: "git-confirm-push")
         assertAppearances(of: GitConfirmSheet(model: model.git, preview: remove), size: CGSize(width: 480, height: 400), named: "git-confirm-remove")
+        // R1 G9-1/G9-3: the sheet names where the action publishes, and the exact commit.
+        let publishing = GitActionPreview(
+            token: UUID(), action: .push, target: GitFixtures.session, directory: GitFixtures.preview.directory,
+            command: ["git", "push", "origin", "4f0c2a9d7e1b3c5a6f8e9d0c1b2a3f4e5d6c7b8a:refs/heads/mc/7f3a1c2e-lazy-load-hero"],
+            expiresAt: Fixtures.now.addingTimeInterval(120), destination: "git@github.com:o/gallery.git")
+        assertAppearances(of: GitConfirmSheet(model: model.git, preview: publishing), size: CGSize(width: 480, height: 460), named: "git-confirm-destination")
         let sheets = GitSheets(model: model.git)
         assertAppearances(of: sheets.projectPanel(GitSheet(target: GitFixtures.project)), size: CGSize(width: 480, height: 200), named: "git-project-sheet")
         _ = sheets.confirmation(GitFixtures.preview)

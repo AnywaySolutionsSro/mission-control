@@ -22,6 +22,12 @@ extension HostEngine {
         }
     }
 
+    /// A process that is not `mc-relay` sent a relay hello on the control socket: nothing
+    /// it claimed is recorded, shown or pushed. Logged without its text.
+    func refusedRelayHello() {
+        log("host: refused a relay hello from a process that is not mc-relay")
+    }
+
     /// The devices that have connected through the relay, the latest first.
     public func clients() -> [ClientDevice] {
         do {

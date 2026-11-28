@@ -1,10 +1,12 @@
 import Foundation
 import MCProtocol
 
-/// The writing actions, in two steps: a preview says exactly what will run and issues a
-/// single-use token; only a confirmation with that token, before it expires and while the
-/// checkout is still on the previewed branch, runs it. Nothing here forces, merges or
-/// deletes unmerged work.
+/// The writing actions, in two steps: a preview says exactly what will run and where it
+/// publishes, and issues a single-use token; only a confirmation with that token, before
+/// it expires and while everything previewed still holds, runs it. A push or pull request
+/// is bound to the branch, to the commit HEAD was at and to the destination: a commit
+/// added after the preview, or a remote pointed elsewhere, refuses the confirmation.
+/// Nothing here forces, merges, deletes unmerged work or publishes a default branch.
 extension GitService {
     /// Where a target lives, as the engine resolved it.
     struct Place: Equatable, Sendable {
@@ -15,6 +17,24 @@ extension GitService {
         let isLive: Bool
     }
 
+    /// What a publishing action is bound to.
+    struct Publication: Equatable, Sendable {
+        /// HEAD, a full hash.
+        let head: String
+        /// The push URL as git resolved it, or the GitHub repository (`owner/name`).
+        let destination: String
+        /// `destination` in words for the user, without credentials.
+        let shown: String
+    }
+
+    static let defaultBranchRefusal =
+        "This is the default branch, which the app never publishes to: work on a branch (or start the session in a worktree)."
+    static let noCommitRefusal = "This checkout has no commit to publish."
+    static let pushURLRefusal = "origin has no push address the app will use (https, ssh or a local path)."
+    static let repositoryRefusal = "gh could not name the repository the pull request would go to."
+    static let movedRefusal = "New commits were made since the preview: preview it again."
+    static let destinationRefusal = "The destination changed since the preview: preview it again."
+
     func preview(_ action: GitAction, target: GitTarget, place: Place) async -> Result<GitActionPreview, GitServiceError> {
         let pending: PendingGitAction
         switch await plan(action, target: target, place: place) {
@@ -24,7 +44,7 @@ extension GitService {
         let token = confirmations.issue(pending)
         return .success(GitActionPreview(
             token: token, action: action, target: target, directory: pending.directory,
-            command: pending.command, expiresAt: pending.expiresAt
+            command: pending.command, expiresAt: pending.expiresAt, destination: pending.shownDestination
         ))
     }
 
@@ -41,15 +61,24 @@ extension GitService {
         if action == .createDraftPR, reader.tools.gh == nil {
             return .failure(.refused("GitHub's gh is not installed on the host."))
         }
-        let branch: String
-        switch await currentBranch(in: place.directory) {
-        case .success(let name): branch = name
-        case .failure(let error): return .failure(error)
+        do {
+            let branch = try await publishableBranch(in: place.directory)
+            let publication = try await publication(action, in: place.directory)
+            return .success(PendingGitAction(
+                action: action, target: target, directory: place.directory, branch: branch,
+                command: Self.command(action, branch: branch, publication), expiresAt: expires,
+                head: publication.head, destination: publication.destination, shownDestination: publication.shown
+            ))
+        } catch {
+            return .failure(error)
         }
-        let command = action == .push ? ["git"] + GitCommands.push(branch: branch) : ["gh"] + GitCommands.ghCreateDraft
-        return .success(PendingGitAction(
-            action: action, target: target, directory: place.directory, branch: branch, command: command, expiresAt: expires
-        ))
+    }
+
+    /// What runs, with the tool's name first.
+    static func command(_ action: GitAction, branch: String, _ publication: Publication) -> [String] {
+        action == .push
+            ? ["git"] + GitCommands.push(branch: branch, commit: publication.head)
+            : ["gh"] + GitCommands.ghCreateDraft(repository: publication.destination)
     }
 
     /// The branch checked out in `directory`, when it is one the host will act on.
@@ -62,6 +91,42 @@ extension GitService {
             guard BranchName.isSafe(branch) else { return .failure(.refused("This branch name is not one the app will push.")) }
             return .success(branch)
         }
+    }
+
+    /// `currentBranch`, refused when it is the repository's default branch.
+    private func publishableBranch(in directory: String) async throws(GitServiceError) -> String {
+        let branch = try await currentBranch(in: directory).get()
+        guard !(await isDefaultBranch(branch, in: directory)) else { throw .refused(Self.defaultBranchRefusal) }
+        return branch
+    }
+
+    /// `main` and `master` always, and whatever `origin` names as its default.
+    func isDefaultBranch(_ branch: String, in directory: String) async -> Bool {
+        if BranchName.protected.contains(branch) { return true }
+        return await read(GitCommands.defaultBranch, in: directory) == "origin/" + branch
+    }
+
+    /// HEAD and the place `action` would publish to, read now.
+    func publication(_ action: GitAction, in directory: String) async throws(GitServiceError) -> Publication {
+        guard let head = await read(GitCommands.head, in: directory), CommitHash.isValid(head) else {
+            throw .refused(Self.noCommitRefusal)
+        }
+        if action == .push {
+            guard let url = await read(GitCommands.pushURL, in: directory), PushDestination.isAcceptable(url) else {
+                throw .refused(Self.pushURLRefusal)
+            }
+            return Publication(head: head, destination: url, shown: PushDestination.display(url))
+        }
+        guard let result = try? await reader.gh(GitCommands.ghRepository, in: directory), result.status == 0,
+              let repository = GitHubParser.repository(result.stdout)
+        else { throw .refused(Self.repositoryRefusal) }
+        return Publication(head: head, destination: repository.name, shown: repository.shown)
+    }
+
+    /// The trimmed output of a git read, or nil when it failed.
+    private func read(_ args: [String], in directory: String) async -> String? {
+        guard let result = try? await reader.git(args, in: directory), result.status == 0 else { return nil }
+        return result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Spends `token`: the previewed action, if the token is valid now.
@@ -96,15 +161,31 @@ extension GitService {
         }
     }
 
+    /// The previewed branch, commit and destination, checked again; the first that moved
+    /// refuses the action.
+    private func stillAsPreviewed(_ pending: PendingGitAction) async throws(GitServiceError) -> (branch: String, Publication) {
+        guard let branch = try? await publishableBranch(in: pending.directory), branch == pending.branch else {
+            throw .refused("The branch changed since the preview: preview it again.")
+        }
+        let now = try await publication(pending.action, in: pending.directory)
+        guard now.head == pending.head else { throw .refused(Self.movedRefusal) }
+        guard now.destination == pending.destination else { throw .refused(Self.destinationRefusal) }
+        return (branch, now)
+    }
+
     private func run(_ pending: PendingGitAction) async -> Result<GitActionResult, GitServiceError> {
-        guard case .success(let branch) = await currentBranch(in: pending.directory), branch == pending.branch else {
-            return .failure(.refused("The branch changed since the preview: preview it again."))
+        let branch: String
+        let publication: Publication
+        do {
+            (branch, publication) = try await stillAsPreviewed(pending)
+        } catch {
+            return .failure(error)
         }
         let ran: ProcessResult
         do {
             ran = pending.action == .push
-                ? try await writer.git(GitCommands.push(branch: branch), in: pending.directory)
-                : try await writer.gh(GitCommands.ghCreateDraft, in: pending.directory)
+                ? try await writer.git(GitCommands.push(branch: branch, commit: publication.head), in: pending.directory)
+                : try await writer.gh(GitCommands.ghCreateDraft(repository: publication.destination), in: pending.directory)
         } catch {
             log("git: \(pending.action.rawValue) failed to run in \(pending.directory): \(error)")
             return .success(result(pending, succeeded: false, message: "The command could not be run.", url: nil))
@@ -115,6 +196,8 @@ extension GitService {
                 pending, succeeded: false, message: Self.problem(ran.stderrText, fallback: "The command failed."), url: nil))
         }
         if pending.action == .push {
+            // Pushing a commit sets no upstream; the branch now follows what was pushed.
+            _ = try? await writer.git(GitCommands.setUpstream(branch: branch), in: pending.directory)
             return .success(result(pending, succeeded: true, message: "Pushed \(branch) to origin.", url: nil))
         }
         return .success(result(
