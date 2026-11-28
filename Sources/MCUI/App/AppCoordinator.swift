@@ -17,16 +17,19 @@ public enum ConnectionFactory {
     }
 
     /// A connection that (re)opens a channel to `endpoint` with backoff.
+    /// `identity` is asked before every ssh connection: the app's own key (G5), nil for
+    /// the user's ssh setup, or an error that refuses the connection.
     public static func connection(
         to endpoint: Endpoint,
-        launcher: any ProcessLauncher = SSHChannel.defaultLauncher
+        launcher: any ProcessLauncher = SSHChannel.defaultLauncher,
+        identity: @escaping @Sendable () throws -> SSHIdentity? = { nil }
     ) -> HostConnection {
         HostConnection(makeChannel: {
             switch endpoint {
             case .local(let path):
                 try LocalSocketChannel(path: path)
             case .ssh(let config):
-                try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher)
+                try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher, identity: try identity())
             }
         })
     }
@@ -106,6 +109,11 @@ public final class AppCoordinator {
     /// Applies the host's edited config in place; false without a running host here.
     public func reloadHostConfig() async -> Bool {
         await host?.reloadConfig() ?? false
+    }
+
+    /// The devices that have connected to the host here through `mc-relay`.
+    public func hostClients() async -> [ClientDevice] {
+        await host?.clients() ?? []
     }
 
     /// Ends the connection and the host; `start()` then returns.

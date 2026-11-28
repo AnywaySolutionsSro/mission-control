@@ -13,9 +13,19 @@ extension HostPaths {
     /// Returns whether it copied.
     @discardableResult
     public func installHook(from source: URL) throws -> Bool {
+        try install(source, at: installedHook.path)
+    }
+
+    /// The same for `mc-relay`, which sshd runs for the app's key: the `authorized_keys`
+    /// line names this copy, so it keeps working when the app bundle moves or updates.
+    @discardableResult
+    public func installRelay(from source: URL) throws -> Bool {
+        try install(source, at: installedRelay.path)
+    }
+
+    private func install(_ source: URL, at target: String) throws -> Bool {
         try Self.secureDirectory(binDir.path)
         let data = try Self.readSource(source)
-        let target = installedHook.path
         if let existing = try Self.existingFile(target), existing.data == data, existing.mode == 0o755 {
             return false
         }

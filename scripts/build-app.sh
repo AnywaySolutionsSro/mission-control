@@ -32,7 +32,7 @@ readonly ICON="Resources/AppIcon.icns"
 readonly DEV_ICON="Resources/AppIcon-Dev.icns"
 readonly DEV_NAME="AI Mission Control Dev"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
-readonly BINARIES=(MissionControl mc-hook)
+readonly BINARIES=(MissionControl mc-hook mc-relay)
 readonly KEY_PLACEHOLDER="__SPARKLE_PUBLIC_ED_KEY__"
 readonly FRAMEWORKS_RPATH="@executable_path/../Frameworks"
 readonly LAUNCH_CHECK_SECONDS=2
@@ -185,6 +185,8 @@ sign "$sparkle/Updater.app"
 sign "$framework"
 
 sign --identifier "$BUNDLE_ID.mc-hook" "$contents/MacOS/mc-hook"
+# The forced command behind the app's SSH key. Like mc-hook it gets no entitlements.
+sign --identifier "$BUNDLE_ID.mc-relay" "$contents/MacOS/mc-relay"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$main_binary"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$staged_app"
 

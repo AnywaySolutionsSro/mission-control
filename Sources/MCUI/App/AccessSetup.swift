@@ -1,0 +1,274 @@
+import AppKit
+import Foundation
+import MCAccess
+import MCClient
+import MCHost
+import MCProtocol
+import Observation
+
+/// What the SSH setup takes from the machine, so tests use temporary folders and a
+/// private pasteboard.
+public struct AccessEnvironment {
+    public var keyPaths: AppKeyPaths
+    public var runner: any ProcessRunning
+    /// The Studio's `authorized_keys`, written only by "Install on this Mac".
+    public var authorizedKeys: AuthorizedKeysInstaller
+    public var pasteboard: NSPasteboard
+
+    public init(keyPaths: AppKeyPaths, runner: any ProcessRunning, authorizedKeys: AuthorizedKeysInstaller, pasteboard: NSPasteboard) {
+        self.keyPaths = keyPaths
+        self.runner = runner
+        self.authorizedKeys = authorizedKeys
+        self.pasteboard = pasteboard
+    }
+
+    /// The app's own folder, the real tools, the user's `~/.ssh` and the general pasteboard.
+    public static func live() -> AccessEnvironment {
+        AccessEnvironment(
+            keyPaths: .standard(), runner: SystemProcessRunner(), authorizedKeys: .standard(), pasteboard: .general
+        )
+    }
+}
+
+/// Whether the laptop connects with the app's own key, kept in `UserDefaults`.
+public struct AccessPreferences: @unchecked Sendable {
+    static let usesAppKeyKey = "MissionControl.access.usesAppKey"
+
+    // UserDefaults is documented thread-safe.
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    public var usesAppKey: Bool {
+        get { defaults.bool(forKey: Self.usesAppKeyKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.usesAppKeyKey) }
+    }
+}
+
+extension RoleStore {
+    public var lockPreferences: LockPreferences { LockPreferences(defaults: defaults) }
+    public var accessPreferences: AccessPreferences { AccessPreferences(defaults: defaults) }
+}
+
+public enum AppIdentityError: Error, Equatable, Sendable {
+    /// "Use only the app's key" is on, but the key or the pinned host key is gone. The
+    /// connection is refused rather than quietly made with the user's own keys.
+    case unavailable
+}
+
+/// The identity ssh runs with, read again for every connection.
+public struct AppIdentityProvider: Sendable {
+    let preferences: AccessPreferences
+    let store: AppKeyStore
+    let pinner: HostKeyPinner
+
+    public init(preferences: AccessPreferences, paths: AppKeyPaths) {
+        self.preferences = preferences
+        store = AppKeyStore(paths: paths)
+        pinner = HostKeyPinner(paths: paths)
+    }
+
+    /// Nil while the app's key is not in use (ssh then uses the user's own setup).
+    public func identity() throws(AppIdentityError) -> SSHIdentity? {
+        guard preferences.usesAppKey else { return nil }
+        guard store.isUsable, pinner.pinned() != nil,
+              let identity = SSHIdentity(keyPath: store.paths.privateKey.path, knownHostsPath: store.paths.knownHosts.path)
+        else { throw .unavailable }
+        return identity
+    }
+
+    /// The same for the live terminal, which shows a message instead of connecting when
+    /// the key is unavailable.
+    public var terminalAccess: TerminalAccess {
+        do {
+            return try identity().map(TerminalAccess.app) ?? .personal
+        } catch {
+            return .unavailable
+        }
+    }
+}
+
+/// How the live terminal's ssh authenticates.
+public enum TerminalAccess: Equatable, Sendable {
+    /// The user's own ssh setup (the app's key is not in use).
+    case personal
+    case app(SSHIdentity)
+    /// The app's key is required but missing: nothing may connect.
+    case unavailable
+}
+
+/// The setup assistant's state, on both Macs.
+///
+/// Laptop: make the app's key, pin the Studio's host key after the user has compared its
+/// fingerprint, show the `authorized_keys` line for the Studio, then switch the connection
+/// to that key. Studio: turn a pasted public key into the same line and, only when the
+/// user presses "Install on this Mac", add it to `~/.ssh/authorized_keys`; list the devices
+/// that have connected.
+@MainActor
+@Observable
+public final class AccessSetup {
+    public enum Notice: Equatable, Sendable {
+        case copied
+        case installed(AuthorizedKeysInstaller.Outcome)
+        case problem(String)
+    }
+
+    public private(set) var appKey: SSHPublicKey?
+    /// A host key fetched and waiting for the user to confirm its fingerprint.
+    public private(set) var scanned: ScannedHostKey?
+    public private(set) var pinned: ScannedHostKey?
+    public private(set) var isWorking = false
+    public private(set) var notice: Notice?
+    public private(set) var usesAppKey: Bool
+    public private(set) var devices: [ClientDevice] = []
+    /// The laptop's public key, pasted on the Studio.
+    public var pastedKey = ""
+    /// `from=` networks, comma separated; empty allows any address.
+    public var sourcesText = AuthorizedKeyLine.tailscaleSources.joined(separator: ", ")
+    public var allowsTerminal = true
+    public var allowsForwarding = false
+
+    @ObservationIgnored private let environment: AccessEnvironment
+    @ObservationIgnored private let preferences: AccessPreferences
+    @ObservationIgnored private let store: AppKeyStore
+    @ObservationIgnored private let pinner: HostKeyPinner
+    @ObservationIgnored private let loadDevices: @MainActor () async -> [ClientDevice]
+
+    public init(
+        environment: AccessEnvironment,
+        preferences: AccessPreferences,
+        loadDevices: @escaping @MainActor () async -> [ClientDevice] = { [] }
+    ) {
+        self.environment = environment
+        self.preferences = preferences
+        self.loadDevices = loadDevices
+        store = AppKeyStore(paths: environment.keyPaths, runner: environment.runner)
+        pinner = HostKeyPinner(paths: environment.keyPaths, runner: environment.runner)
+        usesAppKey = preferences.usesAppKey
+        refresh()
+    }
+
+    /// Reads the key and the pinned host key from disk.
+    public func refresh() {
+        do {
+            appKey = try store.publicKey()
+        } catch {
+            appKey = nil
+            notice = .problem(error.message)
+        }
+        pinned = pinner.pinned()
+    }
+
+    // MARK: Laptop
+
+    public func generateKey() async {
+        await work { () async throws(AccessError) in self.appKey = try await self.store.generate() }
+    }
+
+    /// Fetches the Studio's host key; the user then compares `scanned.fingerprint`.
+    public func scanHost(_ host: HostAddress) async {
+        await work { () async throws(AccessError) in self.scanned = try await self.pinner.scan(host) }
+    }
+
+    /// The user confirmed the fingerprint: pin it.
+    public func confirmHostKey() {
+        guard let scanned else { return }
+        do {
+            try pinner.pin(scanned)
+            pinned = scanned
+            self.scanned = nil
+            notice = nil
+        } catch {
+            notice = .problem(error.message)
+        }
+    }
+
+    public func discardScan() {
+        scanned = nil
+    }
+
+    /// The key is made and the Studio pinned: the connection may switch to it.
+    public var canUseAppKey: Bool { appKey != nil && pinned != nil }
+
+    /// Takes effect on the next (re)connection.
+    public func setUsesAppKey(_ on: Bool) {
+        guard !on || canUseAppKey else { return }
+        usesAppKey = on
+        preferences.usesAppKey = on
+    }
+
+    // MARK: The line
+
+    public var forwarding: ForwardingAccess { allowsForwarding ? .anyLoopbackPort : .none }
+
+    /// The line for the laptop's own key, with the Studio's paths taken from the control
+    /// socket the laptop is configured with (`mc-relay` is installed next to it).
+    public func laptopLine(client: ClientConfig?) -> Result<AuthorizedKeyLine, AccessError>? {
+        guard let appKey, let client else { return nil }
+        let root = URL(fileURLWithPath: client.socketPath).deletingLastPathComponent()
+        return line(key: appKey, relay: root.appendingPathComponent("bin/mc-relay").path, socket: client.socketPath)
+    }
+
+    /// The line for the pasted key, with this Mac's own paths.
+    public func studioLine(paths: HostPaths) -> Result<AuthorizedKeyLine, AccessError>? {
+        let text = pastedKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        guard let key = SSHPublicKey(line: text) else {
+            return .failure(.invalid("That isn’t an Ed25519 public key (ssh-ed25519 AAAA…)."))
+        }
+        return line(key: key, relay: paths.installedRelay.path, socket: paths.controlSocket.path)
+    }
+
+    private func line(key: SSHPublicKey, relay: String, socket: String) -> Result<AuthorizedKeyLine, AccessError> {
+        Result { () throws(AccessError) in
+            try AuthorizedKeyLine(
+                key: key, relayPath: relay, socketPath: socket,
+                sources: AuthorizedKeyLine.sources(from: sourcesText),
+                allowsTerminal: allowsTerminal, forwarding: forwarding
+            )
+        }
+    }
+
+    public func copy(_ text: String) {
+        environment.pasteboard.clearContents()
+        environment.pasteboard.setString(text, forType: .string)
+        notice = .copied
+    }
+
+    /// "Install on this Mac": the only path that writes `authorized_keys`.
+    public func install(_ line: AuthorizedKeyLine) {
+        do {
+            notice = .installed(try environment.authorizedKeys.install(line))
+        } catch {
+            notice = .problem(error.message)
+        }
+    }
+
+    // MARK: Studio
+
+    public func reloadDevices() async {
+        devices = await loadDevices()
+    }
+
+    /// How to cut a device off: its key's line in `authorized_keys` on the Studio.
+    public static func revokeGuidance(for device: ClientDevice) -> String {
+        guard let fingerprint = device.keyFingerprint else {
+            return "This device used a key AI Mission Control didn’t set up. Check ~/.ssh/authorized_keys on this Mac for keys you don’t recognise."
+        }
+        return "To revoke: on this Mac, delete the line of ~/.ssh/authorized_keys that contains “--key \(fingerprint)”."
+    }
+
+    private func work(_ body: @MainActor () async throws(AccessError) -> Void) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await body()
+            notice = nil
+        } catch {
+            notice = .problem(error.message)
+        }
+    }
+}

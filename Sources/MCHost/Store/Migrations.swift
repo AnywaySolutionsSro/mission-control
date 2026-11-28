@@ -85,6 +85,20 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
         ],
+        // Devices that connected through mc-relay: one row per address and key (G5). A
+        // connection without a key fingerprint stores ''.
+        [
+            """
+            CREATE TABLE IF NOT EXISTS clients (
+                address TEXT NOT NULL,
+                key_fingerprint TEXT NOT NULL,
+                first_seen REAL NOT NULL,
+                last_seen REAL NOT NULL,
+                connections INTEGER NOT NULL,
+                PRIMARY KEY (address, key_fingerprint)
+            ) STRICT
+            """,
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

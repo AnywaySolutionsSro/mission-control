@@ -37,6 +37,14 @@ public struct AppEnvironment {
     public var fontFamilies: @MainActor () -> [String]
     /// The home directory, for showing project folders as `~/…`.
     public var home: String
+    /// Touch ID or the account password, for the app lock.
+    public var authenticator: any DeviceAuthenticating
+    /// Where sleep, wake and screen-lock notifications are observed.
+    public var workspaceEvents: NotificationCenter
+    /// Reports keys and clicks in the app, for the lock's idle countdown.
+    public var observeActivity: @MainActor (@escaping @MainActor () -> Void) -> Void
+    /// The app's SSH key setup; nil leaves it out (tests that do not exercise it).
+    public var access: AccessEnvironment?
 
     public init(
         store: RoleStore,
@@ -56,8 +64,16 @@ public struct AppEnvironment {
         sessionDefaults: SessionDefaults = SessionDefaults(defaults: .standard),
         applyAppearance: @escaping @MainActor (AppearanceChoice) -> Void = { _ in },
         fontFamilies: @escaping @MainActor () -> [String] = TerminalFont.installedFamilies,
-        home: String = NSHomeDirectory()
+        home: String = NSHomeDirectory(),
+        authenticator: any DeviceAuthenticating = LocalDeviceAuthenticator(),
+        workspaceEvents: NotificationCenter = NotificationCenter(),
+        observeActivity: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
+        access: AccessEnvironment? = nil
     ) {
+        self.authenticator = authenticator
+        self.workspaceEvents = workspaceEvents
+        self.observeActivity = observeActivity
+        self.access = access
         self.applyAppearance = applyAppearance
         self.fontFamilies = fontFamilies
         self.home = home
@@ -99,7 +115,10 @@ public struct AppEnvironment {
             makeRuntime: HostRuntime.standard,
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
-            applyAppearance: { NSApplication.shared.appearance = $0.appearance }
+            applyAppearance: { NSApplication.shared.appearance = $0.appearance },
+            workspaceEvents: NSWorkspace.shared.notificationCenter,
+            observeActivity: { ActivityMonitor.install($0) },
+            access: .live()
         )
     }
 
@@ -202,6 +221,18 @@ public final class AppShell {
     @ObservationIgnored public private(set) var settings: AppSettings!
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
+    /// The laptop's app lock (it applies in the client role only).
+    public let lock: AppLock
+    /// The SSH key setup assistant; nil where the environment has none.
+    public private(set) var access: AccessSetup?
+    @ObservationIgnored private var lockWatch: Task<Void, Never>?
+    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
+    /// What makes the app lock: the Mac sleeping or waking, its screen sleeping, and
+    /// another user taking the screen (fast user switching, the login window).
+    static let lockingEvents = [
+        NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+        NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+    ]
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -212,6 +243,7 @@ public final class AppShell {
         setup = SetupForm(role: store.role ?? .both, client: client)
         sidebar = SidebarLayout(preferences: environment.sidebarPreferences)
         phase = .choosingRole
+        lock = AppLock(preferences: store.lockPreferences, authenticator: environment.authenticator)
         updater = environment.makeUpdater { [weak self] in self?.updateNotice }
         settings = AppSettings(
             preferences: store.preferences,
@@ -225,6 +257,13 @@ public final class AppShell {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.prepareForTermination() }
         }
+        let lock = lock
+        workspaceObservers = Self.lockingEvents.map { name in
+            environment.workspaceEvents.addObserver(forName: name, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { lock.lock() }
+            }
+        }
+        environment.observeActivity { lock.noteActivity() }
         let options: LaunchOptions
         switch environment.options {
         case .success(let parsed):
@@ -268,14 +307,20 @@ public final class AppShell {
         start(setup.role, client: client)
     }
 
-    /// Stops the current role and shows the picker again.
+    /// Stops the current role and shows the picker again. Refused while the app is locked:
+    /// leaving the role would also leave the lock.
     public func changeRole() {
-        guard case .running = phase else { return }
+        guard case .running = phase, !lock.isLocked else { return }
         environment.store.reset()
         let stopping = coordinator
         coordinator = nil
         notifications = nil
         hostSettings = nil
+        access = nil
+        model.approvalGate = nil
+        lock.deactivate()
+        lockWatch?.cancel()
+        lockWatch = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
@@ -323,16 +368,28 @@ public final class AppShell {
             isEnabled: { [settings] in settings!.showsNotifications }
         )
         let launcher = environment.launcher
+        let identity = identityProvider
         let coordinator = AppCoordinator(
             role: role,
             model: model,
-            makeConnection: { _ in ConnectionFactory.connection(to: endpoint, launcher: launcher) },
+            makeConnection: { _ in
+                ConnectionFactory.connection(to: endpoint, launcher: launcher, identity: { try identity?.identity() })
+            },
             host: host,
             notifications: router
         )
         self.coordinator = coordinator
         notifications = router
         hostSettings = role.runsHost ? makeHostSettings(options.paths.config, coordinator: coordinator) : nil
+        access = environment.access.map { access in
+            AccessSetup(environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients)
+        }
+        if role == .client {
+            // The laptop: locked from launch, and approvals go through the lock.
+            lock.activate()
+            model.approvalGate = lock
+            lockWatch = Task { [lock] in await lock.runIdleWatch() }
+        }
         phase = .running(role)
         let previous = pendingStop
         running = Task {
@@ -343,6 +400,27 @@ public final class AppShell {
 
     private func makeHostSettings(_ config: URL, coordinator: AppCoordinator) -> HostSettings {
         HostSettings(url: config, home: environment.home, reload: coordinator.reloadHostConfig)
+    }
+
+    /// The app's SSH identity for connections from this Mac, where the setup is available.
+    private var identityProvider: AppIdentityProvider? {
+        environment.access.map { AppIdentityProvider(preferences: environment.store.accessPreferences, paths: $0.keyPaths) }
+    }
+
+    /// How the live terminal's ssh authenticates right now.
+    public var terminalAccess: TerminalAccess {
+        identityProvider?.terminalAccess ?? .personal
+    }
+
+    /// The Studio this laptop is set up for, in the client role.
+    public var clientConfig: ClientConfig? {
+        role == .client ? environment.store.clientConfig : nil
+    }
+
+    /// The host's folder on this Mac, where it runs one.
+    public var hostPaths: HostPaths? {
+        guard role?.runsHost == true, case .success(let options) = environment.options else { return nil }
+        return options.paths
     }
 
     private var loginItem: LoginItem? {

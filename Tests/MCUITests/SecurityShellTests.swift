@@ -1,0 +1,260 @@
+import AppKit
+import Foundation
+import MCAccess
+import MCClient
+import MCHost
+import MCProtocol
+import SnapshotTesting
+import SwiftUI
+import Synchronization
+import Testing
+@testable import MCUI
+
+/// A shell in the client or Studio role with a fake authenticator and a temporary SSH setup.
+@MainActor
+final class SecurityRig {
+    let shellRig: ShellRig
+    let access: AccessRig
+    let authenticator = FakeAuthenticator()
+    let workspace = NotificationCenter()
+    var activity: (@MainActor () -> Void)?
+
+    init() throws {
+        shellRig = try ShellRig()
+        access = try AccessRig()
+    }
+
+    func shell(role: AppRole?, withAccess: Bool = true) -> AppShell {
+        switch role {
+        case .client?: shellRig.store.save(role: .client, clientConfig: access.client)
+        case let role?: shellRig.store.save(role: role, clientConfig: nil)
+        case nil: break
+        }
+        var environment = shellRig.environment()
+        environment.authenticator = authenticator
+        environment.workspaceEvents = workspace
+        environment.observeActivity = { [unowned self] note in activity = note }
+        environment.fontFamilies = { SettingsViewTests.families }
+        if withAccess {
+            var files = access.environment
+            // The shell's own defaults hold "use the app's key".
+            files.keyPaths = access.keyPaths
+            environment.access = files
+        }
+        return AppShell(environment: environment)
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct SecurityShellTests {
+    @Test func theLaptopLocksAtLaunchAndApprovalsGoThroughTheLock() async throws {
+        let rig = try SecurityRig()
+        let shell = rig.shell(role: .client)
+        #expect(shell.lock.applies)
+        #expect(shell.lock.isLocked)
+        #expect(shell.model.approvalGate === shell.lock)
+        #expect(shell.clientConfig == rig.access.client)
+        #expect(shell.hostPaths == nil)
+
+        await shell.lock.unlock()
+        #expect(!shell.lock.isLocked)
+        // Sleep, wake, the screen sleeping or another user taking the screen: locked again.
+        for name in AppShell.lockingEvents {
+            await shell.lock.unlock()
+            rig.workspace.post(name: name, object: nil)
+            #expect(shell.lock.isLocked, "\(name.rawValue)")
+        }
+        // Keys and clicks reach the lock's idle countdown.
+        #expect(rig.activity != nil)
+        rig.activity?()
+
+        // Locked, the role cannot be changed (that would drop the lock).
+        shell.changeRole()
+        #expect(shell.phase == .running(.client))
+        await shell.lock.unlock()
+        shell.changeRole()
+        #expect(shell.phase == .choosingRole)
+        #expect(!shell.lock.applies)
+        #expect(!shell.lock.isLocked)
+        #expect(shell.model.approvalGate == nil)
+        #expect(shell.access == nil)
+        await shell.shutdown()
+    }
+
+    @Test func theStudioNeverLocks() async throws {
+        let rig = try SecurityRig()
+        let shell = rig.shell(role: .both)
+        #expect(!shell.lock.applies)
+        #expect(shell.model.approvalGate == nil)
+        rig.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(!shell.lock.isLocked)
+        #expect(shell.hostPaths == rig.shellRig.root.paths)
+        #expect(shell.clientConfig == nil)
+        #expect(shell.access != nil)
+        #expect(shell.terminalAccess == .personal)
+        await shell.shutdown()
+    }
+
+    @Test func withoutASetupEnvironmentThereIsNoAssistantAndNoIdentity() async throws {
+        let rig = try SecurityRig()
+        let shell = rig.shell(role: .client, withAccess: false)
+        #expect(shell.access == nil)
+        #expect(shell.terminalAccess == .personal)
+        #expect(await eventually { !rig.shellRig.launcher.launches.withLock { $0.isEmpty } })
+        let arguments = try #require(rig.shellRig.launcher.launches.withLock { $0.first })
+        #expect(!arguments.contains("-i"))
+        await shell.shutdown()
+        // No role yet: neither a Studio nor a host folder.
+        let fresh = try SecurityRig().shell(role: nil)
+        #expect(fresh.hostPaths == nil)
+        #expect(fresh.clientConfig == nil)
+    }
+
+    @Test func theLaptopConnectsWithItsOwnKeyOnceSetUp() async throws {
+        let rig = try SecurityRig()
+        // Set the key up first, as the assistant would, in the shell's own defaults.
+        let preferences = rig.shellRig.store.accessPreferences
+        let setup = AccessSetup(environment: rig.access.environment, preferences: preferences)
+        await setup.generateKey()
+        await setup.scanHost(rig.access.client.host)
+        setup.confirmHostKey()
+        setup.setUsesAppKey(true)
+
+        let shell = rig.shell(role: .client)
+        #expect(await eventually { !rig.shellRig.launcher.launches.withLock { $0.isEmpty } })
+        let arguments = try #require(rig.shellRig.launcher.launches.withLock { $0.first })
+        #expect(Array(arguments[1...2]) == ["-i", rig.access.keyPaths.privateKey.path])
+        #expect(arguments.contains("IdentityAgent=none"))
+        guard case .app(let identity) = shell.terminalAccess else {
+            Issue.record("expected the app identity")
+            return
+        }
+        #expect(identity.knownHostsPath == rig.access.keyPaths.knownHosts.path)
+        #expect(shell.access?.usesAppKey == true)
+        await shell.shutdown()
+    }
+
+    @Test func lockNowIsACommand() async throws {
+        let rig = try SecurityRig()
+        let shell = rig.shell(role: .client)
+        let actions = CommandActions(shell: shell)
+        #expect(!actions.canLock) // already locked
+        // Locked: the Go menu does nothing.
+        actions.showSessions()
+        #expect(shell.model.selection.area == .inbox)
+
+        await shell.lock.unlock()
+        #expect(actions.canLock)
+        actions.showSessions()
+        #expect(shell.model.selection.area == .sessions)
+        actions.lockNow()
+        #expect(shell.lock.isLocked)
+        await shell.shutdown()
+
+        let studio = try SecurityRig().shell(role: .both)
+        #expect(!CommandActions(shell: studio).canLock)
+        await studio.shutdown()
+    }
+
+    @Test func theLiveEnvironmentWiresTheLock() {
+        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() })
+        #expect(live.workspaceEvents === NSWorkspace.shared.notificationCenter)
+        #expect(live.access?.keyPaths == .standard())
+        live.observeActivity({})
+        // The default environment observes nothing.
+        let rig = try? ShellRig()
+        rig?.environment().observeActivity({})
+    }
+}
+
+final class LogBox: Sendable {
+    let lines = Mutex<[String]>([])
+}
+
+@MainActor
+@Suite(.serialized)
+struct RelayRuntimeTests {
+    /// A folder holding a stand-in `mc-hook` and, optionally, `mc-relay`.
+    func bundle(_ root: HostRoot, relay: Bool) throws -> URL {
+        let directory = root.base.appendingPathComponent("bundle")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in relay ? ["mc-hook", "mc-relay"] : ["mc-hook"] {
+            let file = directory.appendingPathComponent(name)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
+            chmod(file.path, 0o755)
+        }
+        return directory.appendingPathComponent("mc-hook")
+    }
+
+    func runtime(_ root: HostRoot, hook: URL, logged: LogBox) -> HostRuntime {
+        HostRuntime(
+            paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
+            log: { line in logged.lines.withLock { $0.append(line) } }
+        )
+    }
+
+    @Test func theHostInstallsTheRelayAndListsItsClients() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let logged = LogBox()
+        let runtime = runtime(root, hook: try bundle(root, relay: true), logged: logged)
+        #expect(await runtime.clients().isEmpty) // not started
+        try await runtime.start()
+        defer { runtime.stop() }
+        #expect(FileManager.default.isExecutableFile(atPath: root.paths.installedRelay.path))
+        #expect(logged.lines.withLock { $0.contains("host: installed mc-relay at \(root.paths.installedRelay.path)") })
+
+        // What the relay does: its hello, on the control socket.
+        let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
+        try await channel.write(LineCodec.encode(ClientMessage.relayHello(address: "100.64.0.9", keyFingerprint: nil)))
+        var devices: [ClientDevice] = []
+        for _ in 0..<500 where devices.isEmpty {
+            devices = await runtime.clients()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(devices.map(\.address) == ["100.64.0.9"])
+        await channel.close()
+    }
+
+    @Test func aBundleWithoutTheRelayStillHosts() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let logged = LogBox()
+        let runtime = runtime(root, hook: try bundle(root, relay: false), logged: logged)
+        try await runtime.start()
+        runtime.stop()
+        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: no mc-relay next to mc-hook") } })
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
+    }
+
+    @Test func aRelayThatCannotBeInstalledIsOnlyLogged() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        // Something else is where the relay goes.
+        try FileManager.default.createDirectory(
+            at: root.paths.installedRelay, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let logged = LogBox()
+        let runtime = runtime(root, hook: try bundle(root, relay: true), logged: logged)
+        try await runtime.start()
+        runtime.stop()
+        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: could not install mc-relay") } })
+    }
+
+    @Test func theCoordinatorAsksItsHostForClients() async throws {
+        let rig = try ShellRig()
+        let shell = AppShell(environment: rig.environment())
+        shell.setup.role = .both
+        shell.choose()
+        let coordinator = try #require(shell.coordinator)
+        #expect(await eventually { shell.model.connection == .connected })
+        #expect(await coordinator.hostClients().isEmpty)
+        await shell.shutdown()
+
+        let config = try #require(ClientConfig(host: "studio", socketPath: "/s/control.sock"))
+        rig.store.save(role: .client, clientConfig: config)
+        let laptop = AppShell(environment: rig.environment())
+        #expect(await laptop.coordinator?.hostClients().isEmpty == true)
+        await laptop.shutdown()
+    }
+}

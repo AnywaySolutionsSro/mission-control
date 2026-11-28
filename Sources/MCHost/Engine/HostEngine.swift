@@ -276,7 +276,7 @@ public actor HostEngine {
         notify(URL(fileURLWithPath: session.projectPath).lastPathComponent + " needs you")
     }
 
-    private func notify(_ headline: String) {
+    func notify(_ headline: String) {
         guard let notifier else { return }
         Task { await notifier.notify(headline: headline) }
     }
@@ -289,6 +289,9 @@ public actor HostEngine {
         switch message {
         case .hello:
             return []
+        case .relayHello:
+            // Honoured only as a connection's first line (`ControlServer`), never here.
+            return [.error("unexpected relay hello")]
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
         case .startSession(let projectPath, let prompt, let mode):

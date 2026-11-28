@@ -6,10 +6,12 @@ public struct MenuBarView: View {
     static let maxRows = 5
 
     let model: AppModel
+    let lock: AppLock?
     let onOpen: @MainActor () -> Void
 
-    public init(model: AppModel, onOpen: @escaping @MainActor () -> Void) {
+    public init(model: AppModel, lock: AppLock? = nil, onOpen: @escaping @MainActor () -> Void) {
         self.model = model
+        self.lock = lock
         self.onOpen = onOpen
     }
 
@@ -27,7 +29,12 @@ public struct MenuBarView: View {
                 }
                 ConnectionDot(state: model.connection)
             }
-            if model.pendingCards.isEmpty {
+            if lock?.isLocked == true {
+                // Locked: the count above, but no commands and nothing to approve here.
+                Label("Locked. Open the app to unlock.", systemImage: "lock.fill")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textSecondary)
+            } else if model.pendingCards.isEmpty {
                 Text("Nothing needs you right now.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)

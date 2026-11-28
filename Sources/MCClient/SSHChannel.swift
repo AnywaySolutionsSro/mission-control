@@ -93,9 +93,10 @@ public final class SSHChannel: ByteChannel {
         host: HostAddress,
         socketPath: String,
         launcher: any ProcessLauncher,
+        identity: SSHIdentity? = nil,
         diagnosticsGrace: Duration = .seconds(1)
     ) throws {
-        let arguments = try SSHCommand.arguments(host: host, socketPath: socketPath)
+        let arguments = try SSHCommand.arguments(host: host, socketPath: socketPath, identity: identity)
         let process = try launcher.launch(executable: SSHCommand.executable, arguments: arguments)
         stderr = StderrCollector(fd: process.errorFD)
         self.diagnosticsGrace = diagnosticsGrace

@@ -103,6 +103,60 @@ is the only way in.
 The laptop runs `ssh -T -o BatchMode=yes … -- you@studio "nc -U '<socket>'"`. The live
 terminal view attaches to the session's tmux pane over the same kind of ssh connection.
 
+### Lock down the laptop's access (do this before using it away from home)
+
+Out of the box the laptop uses your own SSH key, and that key is a full shell on the
+Studio. **Settings › Security** replaces it with a key that can only open Mission Control:
+
+1. **On the laptop**, in Settings › Security: *Create Key* (an Ed25519 key in
+   `~/Library/Application Support/AI Mission Control/ssh/`, used by nothing else), then
+   *Fetch Host Key*, compare the fingerprint with the Studio
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there) and press *It Matches*.
+2. **On the Studio**, in Settings › Security › *Authorize a laptop*: paste the laptop's
+   public key (*Copy Public Key* on the laptop) and press *Install on This Mac*. Or paste
+   the laptop's *Copy Command* into Terminal on the Studio. Either adds one line to
+   `~/.ssh/authorized_keys` (the old file is kept as `authorized_keys.mc-backup-<time>`):
+
+   ```
+   restrict,pty,command="'<host folder>/bin/mc-relay' --socket '<host folder>/control.sock' --key SHA256:<fingerprint>",from="100.64.0.0/10,fd7a:115c:a1e0::/48" ssh-ed25519 AAAA… ai-mission-control
+   ```
+
+3. **On the laptop**, turn on *Use only the app's key*. Then remove your personal key's
+   line from the Studio's `authorized_keys` if the laptop no longer needs a shell there.
+
+What the line does: `restrict` turns off port, agent and X11 forwarding, PTYs and
+`~/.ssh/rc`; `command=` runs `mc-relay` whatever the client asks for; `pty` gives back the
+terminal the live view needs (untick *Live terminal view* to leave it out); `from=` limits
+the key to Tailscale's address ranges (add your home network, e.g. `192.168.1.0/24`, to
+connect on Wi-Fi without Tailscale). `mc-relay` bridges the control socket, or attaches
+to one named session of the app's own tmux server; it refuses everything else and never
+starts a shell. The laptop's ssh then runs with `-i <app key> -o IdentitiesOnly=yes -o
+IdentityAgent=none`, trusts only the pinned host key (`StrictHostKeyChecking=yes` against
+the app's own `known_hosts`), and refuses to connect at all if the key or the pin is gone.
+
+- **App lock.** On the laptop the app locks with Touch ID (or your Mac's password) when it
+  starts, when the Mac sleeps or wakes, and after 15 minutes without a key or click in
+  it. Locked, the window and the menu bar show nothing of your sessions. Approving a
+  dangerous request (one the rules always send to you) asks for Touch ID again; Settings
+  can make that every approval, or never.
+- **New devices.** The Studio records every device that connects through the relay
+  (address, key fingerprint, when). The first time a device connects you are told on the
+  Studio, on every connected client and by ntfy (the push names no address). Settings › Security on the Studio lists
+  them, with the `authorized_keys` line to delete to revoke one.
+- **Port forwarding** is off for the app's key. OpenSSH's `permitopen` takes one port or
+  `*`, never a range, so "unprivileged ports only" cannot be expressed. Ticking *Port
+  forwarding* adds `port-forwarding,permitopen="127.0.0.1:*",permitopen="[::1]:*"`: every
+  loopback port on the Studio, databases and admin pages included, becomes reachable with
+  that key. Prefer a second key with exact `permitopen="127.0.0.1:<port>"` entries.
+- **Tailscale ACLs.** Also restrict the tailnet so only the laptop reaches the Studio's
+  port 22, and leave key expiry on, so a stolen laptop can be cut off from the admin console.
+- **Why a key file and not the Secure Enclave.** The connection is a background
+  `ssh -o BatchMode=yes` that reconnects by itself on every wake. A Secure Enclave key
+  (`ecdsa-sk` through `/usr/lib/ssh-keychain.dylib`) needs a CryptoTokenKit identity and a
+  presence check per signature, and a passphrase would need an agent or an askpass helper
+  holding it next to the key. The key file is 0600 in a 0700 folder under FileVault, and
+  what limits a copy of it is the line above: no shell, no forwarding, your networks only.
+
 If the Studio runs a newer Mission Control whose protocol the laptop doesn't speak yet,
 the laptop stops and says "Update Mission Control on this Mac" instead of retrying.
 
@@ -126,7 +180,8 @@ security-critical software (spec §11a):
 
 - **No network exposure.** Unix sockets only (0600, in a 0700 folder). The peer's uid is
   checked on every connection. There are no TCP listeners and no hosted relay. The laptop
-  connects only through ssh with your keys.
+  connects only through ssh: with your keys, or with the app's own restricted key (see
+  "Lock down the laptop's access").
 - **Hard rules are code, not prompts.** The always-escalate set (`git push`,
   `git reset --hard`, `git clean`, `rm -r`/`rm -f`, `sudo`, `ssh`/`scp`/`rsync`, uploading
   with `curl`, publishing, deploys, database migrations, and more) can only be allowed by your
@@ -179,7 +234,14 @@ security-critical software (spec §11a):
     repository's `commondir` file can point git at another directory's config.
 - **First run in a new project.** Claude Code asks whether you trust the folder before
   anything else (default answer: *No, exit*). Answer it in the session's live terminal.
-- Anyone with your ssh key or a shell as your user on the Studio can approve requests.
+- Anyone with your ssh key or a shell as your user on the Studio can approve requests. The
+  app's own key narrows this to "can drive Mission Control from your networks", which is
+  still a lot: whoever holds it can start sessions and approve their requests, so revoke a
+  lost laptop's line at once. The app lock is a barrier in the app, not encryption: it stops
+  someone at your unlocked laptop, not someone who can read your files.
+- **The live terminal is a tmux client.** With `pty` on the app key's line, whoever holds
+  the key can attach to a session and use tmux's own key bindings there. Leave *Live
+  terminal view* unticked for a key that should only ever send approvals and text.
 
 ## Development
 

@@ -124,6 +124,10 @@ public final class AppModel {
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
+    /// Asked before an approval is sent (the laptop's app lock); nil sends at once.
+    @ObservationIgnored public weak var approvalGate: (any ApprovalGate)?
+    /// Approvals waiting for the user to authenticate.
+    @ObservationIgnored var authorizing: Set<UUID> = []
     /// Where the New session panel's choices are remembered; nil remembers nothing.
     @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
@@ -209,6 +213,9 @@ public final class AppModel {
             }
         case .decisionResolved(let record):
             resolve(record)
+        case .clientConnected(let device):
+            showToast(.info, Self.newDeviceMessage(device))
+            return
         case .unknown:
             return
         }
@@ -267,6 +274,10 @@ public final class AppModel {
                 onSend(.decide(id: record.id, verdict: entry.verdict, message: entry.message))
             }
         }
+    }
+
+    static func newDeviceMessage(_ device: ClientDevice) -> String {
+        "A new device connected from \(device.address). Review it in Settings › Security on the Studio."
     }
 
     private static func lostMessage(_ record: DecisionRecord) -> String {

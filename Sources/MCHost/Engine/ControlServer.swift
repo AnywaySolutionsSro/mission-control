@@ -30,10 +30,18 @@ public final class ControlServer: Sendable {
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
         var subscription: Task<Void, Never>?
         defer { subscription?.cancel() }
+        // Only a connection's first line may say who is connecting: `mc-relay` writes it
+        // before any byte from the client, so the client behind it cannot.
+        var isFirstLine = true
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
                 return
+            }
+            defer { isFirstLine = false }
+            if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
+                await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
+                continue
             }
             guard case .hello(let cursor, _) = message else {
                 for reply in await engine.handle(message) {
@@ -97,7 +105,7 @@ extension ServerMessage {
             return .event(seq: seq, .decisionCreated(map(record)))
         case .decisionResolved(let record):
             return .event(seq: seq, .decisionResolved(map(record)))
-        case .sessionUpdated, .sessionRemoved, .unknown:
+        case .sessionUpdated, .sessionRemoved, .clientConnected, .unknown:
             return self
         }
     }
