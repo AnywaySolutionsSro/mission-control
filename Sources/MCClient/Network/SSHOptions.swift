@@ -18,9 +18,24 @@ public struct SSHOptions: Sendable, Equatable {
 
     /// Where the multiplexing sockets live, or nil to open a separate connection each time.
     public let controlDirectory: SSHControlDirectory?
+    /// The app's own key and pinned host key (G5), or nil for the user's ssh setup.
+    public let identity: SSHIdentity?
 
-    public init(controlDirectory: SSHControlDirectory?) {
+    public init(controlDirectory: SSHControlDirectory?, identity: SSHIdentity? = nil) {
         self.controlDirectory = controlDirectory
+        self.identity = identity
+    }
+
+    /// The same options authenticating with `identity` (nil: the user's ssh setup).
+    public func with(identity: SSHIdentity?) -> SSHOptions {
+        SSHOptions(controlDirectory: controlDirectory, identity: identity)
+    }
+
+    /// The `ControlPath` value. A connection made with the app's key never shares a master
+    /// with one made with the user's own keys: riding the other's authenticated connection
+    /// would skip the restrictions (`mc-relay`) or the pinning that key stands for.
+    public var controlPath: String? {
+        controlDirectory.map { identity == nil ? $0.controlPath : $0.appKeyControlPath }
     }
 
     /// Without multiplexing: what this client used before.
@@ -35,20 +50,22 @@ public struct SSHOptions: Sendable, Equatable {
             "ServerAliveCountMax=\(Self.serverAliveCountMax)",
             "ConnectTimeout=\(Self.connectTimeout)",
         ]
-        if let controlDirectory {
+        if let controlPath {
             options += [
                 "ControlMaster=auto",
-                "ControlPath=" + controlDirectory.controlPath,
+                "ControlPath=" + controlPath,
                 "ControlPersist=\(Self.controlPersist)",
             ]
         }
         return options.flatMap { ["-o", $0] }
     }
 
-    /// `ssh -T|-t <common> <extra> -- <host> [<remote command>]`. `--` ends the options and
-    /// `HostAddress` cannot start with `-`, so the host is never read as an option.
+    /// `ssh [<identity>] -T|-t <common> <extra> -- <host> [<remote command>]`. `--` ends the
+    /// options and `HostAddress` cannot start with `-`, so the host is never read as an
+    /// option. The identity's options come first: ssh keeps the first value of each option.
     public func arguments(host: HostAddress, remoteCommand: String?, tty: Bool = false, extra: [String] = []) -> [String] {
-        [tty ? "-t" : "-T"] + common + extra + ["--", host.value] + (remoteCommand.map { [$0] } ?? [])
+        (identity?.options ?? []) + [tty ? "-t" : "-T"] + common + extra + ["--", host.value]
+            + (remoteCommand.map { [$0] } ?? [])
     }
 
     public enum ControlCommand: String, Sendable {
@@ -60,7 +77,7 @@ public struct SSHOptions: Sendable, Equatable {
 
     /// `ssh -O <command> -o ControlPath=… -- <host>`, or nil without multiplexing.
     public func control(_ command: ControlCommand, host: HostAddress) -> [String]? {
-        guard let controlDirectory else { return nil }
-        return ["-O", command.rawValue, "-o", "ControlPath=" + controlDirectory.controlPath, "--", host.value]
+        guard let controlPath else { return nil }
+        return ["-O", command.rawValue, "-o", "ControlPath=" + controlPath, "--", host.value]
     }
 }

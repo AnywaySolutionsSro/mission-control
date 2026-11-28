@@ -111,6 +111,8 @@ actor LinkScript {
         }
         // The answer to ping 1 arrives after ping 2 went out: alive, but no round trip.
         channel.serve(.pong(nonce: 1))
+        // The next beat must find it counted, or it would be the second miss and end the link.
+        await waitUntil { await connection.pinger.missed == 0 }
         await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
         ticker.fire()
         await waitUntil { channel.pings.count == 3 }

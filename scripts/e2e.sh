@@ -3,7 +3,8 @@
 # root and a private tmux server, a fake "claude" that asks permission through the real
 # mc-hook, and the control socket driven with `nc -U` JSON lines.
 #
-# Cases: a user allow, a rule auto-allow (no decision shown) and a user deny with a message.
+# Cases: the installed mc-relay (bridges the control socket, refuses a shell command), a
+# user allow, a rule auto-allow (no decision shown) and a user deny with a message.
 # MC_E2E_REAL=1 adds one run of the real `claude` (a harmless `git push --dry-run` in a
 # scratch repository with no remote), asserts a pending decision appears and denies it.
 #
@@ -284,6 +285,22 @@ expect_idle() {
         || fail "session $1 never went idle after Stop"
 }
 
+# The forced command behind the app's SSH key, run as sshd would run it: it bridges the
+# control socket and nothing else.
+case_relay() {
+    local relay="$work/root/bin/mc-relay" socket="$work/root/control.sock" out status=0
+    [[ -x "$relay" ]] || fail "the host did not install mc-relay at $relay"
+    # The relay ends when its stdin does; head has the snapshot long before that.
+    out="$( { printf '%s\n' '{"hello":{}}'; sleep 2; } \
+        | SSH_CONNECTION="100.64.0.9 50000 100.64.0.1 22" SSH_ORIGINAL_COMMAND="nc -U '$socket'" \
+            "$relay" --socket "$socket" 2>/dev/null | head -n 1 || true)"
+    jq -e '.event._1.snapshot' <<<"$out" > /dev/null || fail "no snapshot through mc-relay: $out"
+    SSH_ORIGINAL_COMMAND='id; cat /etc/passwd' "$relay" --socket "$socket" < /dev/null > "$work/relay.out" 2>&1 || status=$?
+    [[ $status -eq 77 ]] || fail "mc-relay answered a shell command with status $status, not 77"
+    grep -q 'this key only opens AI Mission Control' "$work/relay.out" || fail "mc-relay did not say why it refused"
+    log "mc-relay bridges the control socket and refuses a shell command"
+}
+
 case_user_allows() {
     local project="$work/projects/approve" session decision
     start_session "$project" "e2e approve"
@@ -393,6 +410,7 @@ main() {
     write_config "$work/bin/fake-claude" "$work/projects"
 
     start_host
+    case_relay
     connect
     case_user_allows
     case_rule_allows

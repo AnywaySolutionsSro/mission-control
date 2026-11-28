@@ -32,8 +32,29 @@ extension AppModel {
     /// decision. Approve is refused for a request the user cannot see in full (see
     /// `canApprove(id:)`).
     public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
+        decide(id: id, verdict: verdict, message: message, authorized: false)
+    }
+
+    static let authenticationRequiredMessage = "Not approved: authentication is required."
+
+    /// `authorized` is true only on the way back from the approval gate. Until the user
+    /// has authenticated nothing is sent and the card stays; a refusal sends nothing.
+    private func decide(id: UUID, verdict: Verdict, message: String?, authorized: Bool) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
         guard verdict == .deny || canApprove(id: id) else { return }
+        if verdict == .allow, !authorized, let gate = approvalGate, gate.needsAuthentication(for: record) {
+            guard authorizing.insert(id).inserted else { return }
+            Task {
+                let passed = await gate.authorize(record)
+                authorizing.remove(id)
+                if passed {
+                    decide(id: id, verdict: verdict, message: message, authorized: true)
+                } else {
+                    showToast(.error, Self.authenticationRequiredMessage)
+                }
+            }
+            return
+        }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // A reply in progress belongs to the selected card: deciding another card (from a
         // notification or the menu bar) leaves it, its draft and the selection alone.

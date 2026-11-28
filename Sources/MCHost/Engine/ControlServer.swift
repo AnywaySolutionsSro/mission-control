@@ -32,7 +32,11 @@ public final class ControlServer: Sendable {
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
         let pushes = TimelinePushes(connection: connection)
         var subscription: Task<Void, Never>?
+        // Only a connection's first line may say who is connecting: `mc-relay` writes it
+        // before any byte from the client, so the client behind it cannot.
+        var isFirstLine = true
         while let line = try? await connection.readLine() {
+            defer { isFirstLine = false }
             let decoded: ClientMessage?
             do {
                 decoded = try LineCodec.decodeKnown(ClientMessage.self, from: line)
@@ -43,6 +47,10 @@ public final class ControlServer: Sendable {
             guard let message = decoded else {
                 // A newer client's message: say so and keep the link.
                 await send(.error(unsupportedMessage), on: connection)
+                continue
+            }
+            if case .relayHello(let address, let keyFingerprint) = message, isFirstLine {
+                await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
                 continue
             }
             guard case .hello(let cursor, _) = message else {
@@ -142,7 +150,7 @@ extension ServerMessage {
             return .event(seq: seq, .decisionCreated(map(record)))
         case .decisionResolved(let record):
             return .event(seq: seq, .decisionResolved(map(record)))
-        case .sessionUpdated, .sessionRemoved, .usage, .unknown:
+        case .sessionUpdated, .sessionRemoved, .usage, .clientConnected, .unknown:
             return self
         }
     }

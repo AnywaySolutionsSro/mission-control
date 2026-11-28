@@ -186,6 +186,60 @@ struct OfflineCoordinatorTests {
     }
 }
 
+@MainActor
+@Suite(.serialized)
+struct SSHIdentityFactoryTests {
+    struct KeyGone: Error {}
+
+    @Test func theAppKeyRidesAndResetsItsOwnMaster() async throws {
+        let launcher = RecordingLauncher()
+        let config = try #require(ClientConfig(host: "me@studio.local", socketPath: "/Users/me/mc/control.sock"))
+        let directory = "/private/tmp/mc-i-" + String(UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [directory]))
+        let identity = try #require(SSHIdentity(keyPath: "/k/id", knownHostsPath: "/k/known_hosts"))
+        let connection = ConnectionFactory.connection(
+            to: .ssh(config), launcher: launcher, sshOptions: options, identity: { identity })
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        _ = await states.next()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await connection.checkNow()
+        #expect(await eventually { launcher.launches.withLock { $0.contains { $0.contains("-O") } } })
+        await connection.stop()
+        let launches = launcher.launches.withLock { $0 }
+        let first = try #require(launches.first)
+        #expect(Array(first.dropFirst().prefix(2)) == ["-i", "/k/id"])
+        #expect(first.contains("ControlPath=" + directory + "/k-%C"))
+        let reset = try #require(launches.first { $0.contains("-O") })
+        #expect(reset.contains("ControlPath=" + directory + "/k-%C"))
+    }
+
+    @Test func withoutItsKeyNothingConnectsAndNoMasterIsTouched() async throws {
+        let launcher = RecordingLauncher()
+        let config = try #require(ClientConfig(host: "me@studio.local", socketPath: "/Users/me/mc/control.sock"))
+        let directory = "/private/tmp/mc-i-" + String(UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [directory]))
+        let asked = Mutex(0)
+        let connection = ConnectionFactory.connection(
+            to: .ssh(config), launcher: launcher, sshOptions: options,
+            identity: {
+                asked.withLock { $0 += 1 }
+                throw KeyGone()
+            })
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        _ = await states.next()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await connection.checkNow()
+        // The first attempt, the reset, and the attempt after it each asked for the key.
+        #expect(await eventually { asked.withLock { $0 } >= 3 })
+        await connection.stop()
+        #expect(launcher.launches.withLock { $0.isEmpty })
+    }
+}
+
 /// "Launches" ssh as three pipes whose far ends close on terminate, like a child exiting.
 final class PipeLauncher: ProcessLauncher, Sendable {
     let launches = Mutex<[[String]]>([])
@@ -240,6 +294,7 @@ struct RemotePartsTests {
         environment.sshControlDirectory = { try? SSHControlDirectory.prepare(candidates: [directory]) }
         environment.reconnectTriggers = { triggers.stream }
         environment.offlineCache = cache
+        environment.authenticator = FakeAuthenticator()
 
         let shell = AppShell(environment: environment)
         #expect(shell.sshOptions?.controlDirectory?.path == directory)
@@ -248,6 +303,8 @@ struct RemotePartsTests {
 
         shell.prepareForTermination()
         #expect(rig.launcher.launches.withLock { $0.contains { $0.contains("-O") && $0.contains("exit") } })
+        // The laptop starts locked, and a locked app keeps its role.
+        await shell.lock.unlock()
         shell.changeRole()
         #expect(shell.sshOptions == nil)
         #expect(shell.sshMaster == nil)

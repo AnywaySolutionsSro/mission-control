@@ -46,6 +46,14 @@ public struct AppEnvironment {
     public var reconnectTriggers: @MainActor () -> AsyncStream<ReconnectTrigger>?
     /// Where a client keeps the Studio's state for offline reading; nil keeps nothing.
     public var offlineCache: OfflineCache?
+    /// Touch ID or the account password, for the app lock.
+    public var authenticator: any DeviceAuthenticating
+    /// Where sleep, wake and screen-lock notifications are observed.
+    public var workspaceEvents: NotificationCenter
+    /// Reports keys and clicks in the app, for the lock's idle countdown.
+    public var observeActivity: @MainActor (@escaping @MainActor () -> Void) -> Void
+    /// The app's SSH key setup; nil leaves it out (tests that do not exercise it).
+    public var access: AccessEnvironment?
 
     public init(
         store: RoleStore,
@@ -69,12 +77,20 @@ public struct AppEnvironment {
         relaunchAgent: RelaunchAgent? = nil,
         sshControlDirectory: @escaping @MainActor () -> SSHControlDirectory? = { nil },
         reconnectTriggers: @escaping @MainActor () -> AsyncStream<ReconnectTrigger>? = { nil },
-        offlineCache: OfflineCache? = nil
+        offlineCache: OfflineCache? = nil,
+        authenticator: any DeviceAuthenticating = LocalDeviceAuthenticator(),
+        workspaceEvents: NotificationCenter = NotificationCenter(),
+        observeActivity: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
+        access: AccessEnvironment? = nil
     ) {
         self.relaunchAgent = relaunchAgent
         self.sshControlDirectory = sshControlDirectory
         self.reconnectTriggers = reconnectTriggers
         self.offlineCache = offlineCache
+        self.authenticator = authenticator
+        self.workspaceEvents = workspaceEvents
+        self.observeActivity = observeActivity
+        self.access = access
         self.applyAppearance = applyAppearance
         self.fontFamilies = fontFamilies
         self.home = home
@@ -120,7 +136,10 @@ public struct AppEnvironment {
             relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
             sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
             reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
-            offlineCache: .standard()
+            offlineCache: .standard(),
+            workspaceEvents: NSWorkspace.shared.notificationCenter,
+            observeActivity: { ActivityMonitor.install($0) },
+            access: .live()
         )
     }
 
@@ -242,6 +261,18 @@ public final class AppShell {
     public private(set) var sshOptions: SSHOptions?
     /// A client's shared ssh master, closed when quitting.
     @ObservationIgnored private(set) var sshMaster: SSHMaster?
+    /// The laptop's app lock (it applies in the client role only).
+    public let lock: AppLock
+    /// The SSH key setup assistant; nil where the environment has none.
+    public private(set) var access: AccessSetup?
+    @ObservationIgnored private var lockWatch: Task<Void, Never>?
+    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
+    /// What makes the app lock: the Mac sleeping or waking, its screen sleeping, and
+    /// another user taking the screen (fast user switching, the login window).
+    static let lockingEvents = [
+        NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+        NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+    ]
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -252,6 +283,7 @@ public final class AppShell {
         setup = SetupForm(role: store.role ?? .both, client: client)
         sidebar = SidebarLayout(preferences: environment.sidebarPreferences)
         phase = .choosingRole
+        lock = AppLock(preferences: store.lockPreferences, authenticator: environment.authenticator)
         updater = environment.makeUpdater { [weak self] in self?.updateNotice }
         settings = AppSettings(
             preferences: store.preferences,
@@ -265,6 +297,13 @@ public final class AppShell {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.prepareForTermination() }
         }
+        let lock = lock
+        workspaceObservers = Self.lockingEvents.map { name in
+            environment.workspaceEvents.addObserver(forName: name, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { lock.lock() }
+            }
+        }
+        environment.observeActivity { lock.noteActivity() }
         let options: LaunchOptions
         switch environment.options {
         case .success(let parsed):
@@ -308,9 +347,10 @@ public final class AppShell {
         start(setup.role, client: client)
     }
 
-    /// Stops the current role and shows the picker again.
+    /// Stops the current role and shows the picker again. Refused while the app is locked:
+    /// leaving the role would also leave the lock.
     public func changeRole() {
-        guard case .running = phase else { return }
+        guard case .running = phase, !lock.isLocked else { return }
         environment.store.reset()
         // The cache belongs to the old role's Studio.
         environment.offlineCache?.clear()
@@ -321,6 +361,11 @@ public final class AppShell {
         resilience = nil
         sshOptions = nil
         sshMaster = nil
+        access = nil
+        model.approvalGate = nil
+        lock.deactivate()
+        lockWatch?.cancel()
+        lockWatch = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
@@ -337,6 +382,10 @@ public final class AppShell {
     func prepareForTermination() {
         coordinator?.stopHost()
         sshMaster?.exitBlocking()
+        // The app's key has a master of its own (`SSHOptions.controlPath`).
+        if case .app(let identity) = terminalAccess, let master = sshMaster {
+            master.with(identity: identity).exitBlocking()
+        }
         Task { await shutdown() }
     }
 
@@ -373,10 +422,14 @@ public final class AppShell {
         sshOptions = remote?.options
         sshMaster = remote?.master
         let shared = remote?.options ?? .standalone
+        let identity = identityProvider
         let coordinator = AppCoordinator(
             role: role,
             model: model,
-            makeConnection: { _ in ConnectionFactory.connection(to: endpoint, launcher: launcher, sshOptions: shared) },
+            makeConnection: { _ in
+                ConnectionFactory.connection(
+                    to: endpoint, launcher: launcher, sshOptions: shared, identity: { try identity?.identity() })
+            },
             host: host,
             notifications: router,
             triggers: remote?.triggers,
@@ -386,6 +439,15 @@ public final class AppShell {
         notifications = router
         hostSettings = role.runsHost ? makeHostSettings(options.paths.config, coordinator: coordinator) : nil
         resilience = host.map { makeResilience(options.paths, runtime: $0) }
+        access = environment.access.map { access in
+            AccessSetup(environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients)
+        }
+        if role == .client {
+            // The laptop: locked from launch, and approvals go through the lock.
+            lock.activate()
+            model.approvalGate = lock
+            lockWatch = Task { [lock] in await lock.runIdleWatch() }
+        }
         phase = .running(role)
         let previous = pendingStop
         running = Task {
@@ -402,6 +464,27 @@ public final class AppShell {
         StudioResilience(
             url: paths.resilienceConfig, runtime: runtime, agent: environment.relaunchAgent,
             executable: environment.executable, loginItem: loginItem, loginService: environment.loginService)
+    }
+
+    /// The app's SSH identity for connections from this Mac, where the setup is available.
+    private var identityProvider: AppIdentityProvider? {
+        environment.access.map { AppIdentityProvider(preferences: environment.store.accessPreferences, paths: $0.keyPaths) }
+    }
+
+    /// How the live terminal's ssh authenticates right now.
+    public var terminalAccess: TerminalAccess {
+        identityProvider?.terminalAccess ?? .personal
+    }
+
+    /// The Studio this laptop is set up for, in the client role.
+    public var clientConfig: ClientConfig? {
+        role == .client ? environment.store.clientConfig : nil
+    }
+
+    /// The host's folder on this Mac, where it runs one.
+    public var hostPaths: HostPaths? {
+        guard role?.runsHost == true, case .success(let options) = environment.options else { return nil }
+        return options.paths
     }
 
     private var loginItem: LoginItem? {

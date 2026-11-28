@@ -19,8 +19,10 @@ public enum SSHControlDirectoryError: Error, Equatable, Sendable {
 public struct SSHControlDirectory: Sendable, Equatable {
     /// `sun_path` holds 104 bytes including the terminating NUL.
     static let socketPathLimit = 103
+    /// What the app key's sockets are named with, in front of `%C`.
+    static let appKeyPrefix = "k-"
     /// `%C` expands to 40 hex characters; while binding, ssh appends a 17-character suffix.
-    static let expandedNameLength = 1 + 40 + 17
+    static let expandedNameLength = 1 + appKeyPrefix.utf8.count + 40 + 17
     /// ssh's config parser splits on spaces and expands `%`, so only these characters pass.
     private static let pathScalars = Set(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-".unicodeScalars)
@@ -30,6 +32,9 @@ public struct SSHControlDirectory: Sendable, Equatable {
 
     /// The `ControlPath` value: one socket per local user, host, port and remote user.
     public var controlPath: String { path + "/%C" }
+
+    /// The `ControlPath` of connections made with the app's own key (`SSHOptions.controlPath`).
+    public var appKeyControlPath: String { path + "/" + Self.appKeyPrefix + "%C" }
 
     private init(validated path: String) {
         self.path = path

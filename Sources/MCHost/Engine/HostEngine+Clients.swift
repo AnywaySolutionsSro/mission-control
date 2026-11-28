@@ -1,0 +1,38 @@
+import Foundation
+import MCProtocol
+
+/// Who connects from outside (G5): every connection `mc-relay` announces is recorded, and
+/// a device never seen before is announced to the Studio, to every connected client and
+/// to the phone.
+extension HostEngine {
+    /// Records one connection. The address and fingerprint are reduced to their strict
+    /// forms first (`ClientDevice.address(from:)`, `.fingerprint(from:)`), so nothing a
+    /// relay sends reaches the log, a notification or the store as free text.
+    public func noteClient(address rawAddress: String, keyFingerprint rawFingerprint: String?) {
+        let address = ClientDevice.address(from: rawAddress)
+        let fingerprint = ClientDevice.fingerprint(from: rawFingerprint)
+        do {
+            let (device, isNew) = try store.recordClient(address: address, keyFingerprint: fingerprint, at: clock())
+            log("host: client connected from \(address) with key \(fingerprint ?? "unknown")\(isNew ? " (new device)" : "")")
+            guard isNew else { return }
+            notify(Self.newClientHeadline)
+            try emit(.clientConnected(device))
+        } catch {
+            log("host: could not record the client from \(address): \(error)")
+        }
+    }
+
+    /// The devices that have connected through the relay, the latest first.
+    public func clients() -> [ClientDevice] {
+        do {
+            return try store.clients()
+        } catch {
+            log("host: could not list clients: \(error)")
+            return []
+        }
+    }
+
+    /// The phone push. It names no address: ntfy is a third party, and the Studio's
+    /// Settings › Security has the details.
+    public static let newClientHeadline = "A new device connected to AI Mission Control"
+}

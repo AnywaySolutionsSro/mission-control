@@ -17,23 +17,31 @@ public enum ConnectionFactory {
     }
 
     /// A connection that (re)opens a channel to `endpoint` with backoff. Over ssh it uses
-    /// `sshOptions` (with multiplexing, one shared master per Studio), and a link found
-    /// dead also closes that master, so the next attempt starts a fresh TCP connection.
+    /// `sshOptions` (with multiplexing, one shared master per Studio and key), and a link
+    /// found dead also closes that master, so the next attempt starts a fresh TCP connection.
+    /// `identity` is asked before every ssh connection: the app's own key (G5), nil for
+    /// the user's ssh setup, or an error that refuses the connection.
     public static func connection(
         to endpoint: Endpoint,
         launcher: any ProcessLauncher = SSHChannel.defaultLauncher,
-        sshOptions: SSHOptions = .standalone
+        sshOptions: SSHOptions = .standalone,
+        identity: @escaping @Sendable () throws -> SSHIdentity? = { nil }
     ) -> HostConnection {
         switch endpoint {
         case .local(let path):
             return HostConnection(makeChannel: { try LocalSocketChannel(path: path) })
         case .ssh(let config):
-            let master = SSHMaster(host: config.host, options: sshOptions, launcher: launcher)
             return HostConnection(
                 makeChannel: {
-                    try SSHChannel(host: config.host, socketPath: config.socketPath, launcher: launcher, options: sshOptions)
+                    try SSHChannel(
+                        host: config.host, socketPath: config.socketPath, launcher: launcher,
+                        options: sshOptions.with(identity: try identity()))
                 },
-                resetTransport: { await master.exit() }
+                resetTransport: {
+                    // The master of the key in use now; with the key unavailable nothing connects.
+                    guard let options = try? sshOptions.with(identity: identity()) else { return }
+                    await SSHMaster(host: config.host, options: options, launcher: launcher).exit()
+                }
             )
         }
     }
@@ -131,6 +139,11 @@ public final class AppCoordinator {
     /// Applies the host's edited config in place; false without a running host here.
     public func reloadHostConfig() async -> Bool {
         await host?.reloadConfig() ?? false
+    }
+
+    /// The devices that have connected to the host here through `mc-relay`.
+    public func hostClients() async -> [ClientDevice] {
+        await host?.clients() ?? []
     }
 
     /// Ends the connection and the host; `start()` then returns.

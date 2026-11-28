@@ -100,6 +100,14 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
             }
         case .decisionResolved(let record):
             center.removeDeliveredNotifications(withIdentifiers: [record.id.uuidString])
+        case .clientConnected(let device) where isEnabled():
+            // Posted whatever area is selected. (Frontmost with the inbox shown, the banner is
+            // held back like any other and the in-app toast says the same.)
+            do {
+                try await center.add(Self.request(for: device))
+            } catch {
+                log("notifications: posting failed")
+            }
         default:
             break
         }
@@ -115,6 +123,17 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         content.categoryIdentifier = command == nil ? reviewCategory : decisionCategory
         content.sound = .default
         return UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil)
+    }
+
+    static let devicesThread = "devices"
+
+    static func request(for device: ClientDevice) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = AppModel.newDeviceMessage(device)
+        content.threadIdentifier = devicesThread
+        content.sound = .default
+        return UNNotificationRequest(identifier: "device-" + device.id, content: content, trigger: nil)
     }
 
     /// The command to show in full on the body's second line when Approve may be offered;

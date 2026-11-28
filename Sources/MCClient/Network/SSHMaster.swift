@@ -23,6 +23,11 @@ public struct SSHMaster: Sendable {
         self.timeout = timeout
     }
 
+    /// The master of connections made with `identity` (each key has its own).
+    public func with(identity: SSHIdentity?) -> SSHMaster {
+        SSHMaster(host: host, options: options.with(identity: identity), launcher: launcher, timeout: timeout)
+    }
+
     /// Asks the master to close every channel and exit, then removes stale sockets.
     /// Does nothing without multiplexing; failures (no master running) are ignored.
     public func exit() async {

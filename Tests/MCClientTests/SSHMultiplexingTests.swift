@@ -54,6 +54,49 @@ struct ScratchDirectory {
     }
 }
 
+/// The app's own key (G5) composed with the shared master (G3).
+@Suite struct SSHIdentityOptionsTests {
+    private let host = HostAddress("me@studio.local")!
+
+    @Test func theAppKeyHasItsOwnMasterAndItsOptionsComeFirst() async throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let identity = try #require(SSHIdentity(keyPath: "/k/id", knownHostsPath: "/k/known_hosts"))
+        let personal = SSHOptions(controlDirectory: directory)
+        let app = personal.with(identity: identity)
+        #expect(app.identity == identity)
+        #expect(app.controlDirectory == directory)
+        #expect(app.with(identity: nil) == personal)
+
+        // Never one master for both keys: riding the other's connection would skip mc-relay.
+        #expect(personal.controlPath == scratch.path + "/cm/%C")
+        #expect(app.controlPath == scratch.path + "/cm/k-%C")
+        #expect(directory.appKeyControlPath == scratch.path + "/cm/k-%C")
+        #expect(app.common.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
+        #expect(app.control(.exit, host: host) == ["-O", "exit", "-o", "ControlPath=" + scratch.path + "/cm/k-%C", "--", "me@studio.local"])
+        #expect(SSHOptions.standalone.with(identity: identity).controlPath == nil)
+        #expect(SSHOptions.standalone.with(identity: identity).control(.exit, host: host) == nil)
+
+        // ssh keeps the first value of an option, so the identity leads.
+        #expect(app.arguments(host: host, remoteCommand: "x", tty: true)
+            == identity.options + ["-t"] + app.common + ["--", "me@studio.local", "x"])
+
+        let launcher = FakeLauncher()
+        let channel = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: app)
+        let launched = try #require(launcher.launches.first?.arguments)
+        #expect(launched.prefix(2) == ["-i", "/k/id"])
+        #expect(launched.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
+        await channel.close()
+        // The `identity:` shorthand is the same thing.
+        let short = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: personal, identity: identity)
+        #expect(launcher.launches.last?.arguments == launched)
+        await short.close()
+
+        #expect(SSHMaster(host: host, options: personal, launcher: launcher).with(identity: identity).options == app)
+    }
+}
+
 @Suite struct SSHControlDirectoryTests {
     @Test func createsAMissingDirectoryPrivate() throws {
         let scratch = ScratchDirectory()

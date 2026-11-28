@@ -1,6 +1,7 @@
 import Foundation
 import MCCore
 import MCHost
+import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
     /// `mc-hook` is not next to the app's executable, so sessions could not report back.
@@ -106,6 +107,7 @@ public final class HostRuntime {
             let lock = try HostLock.acquire(at: paths.lock)
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
+            installRelay(nextTo: hookBinary)
             let engine = try makeEngine(hookBinary: installHook(hookBinary))
             try await engine.start(after: marker.previousCause())
             let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
@@ -170,6 +172,28 @@ public final class HostRuntime {
             log("host: could not install mc-hook (\(error)); sessions run \(bundled.path)")
             return bundled
         }
+    }
+
+    /// `mc-relay` ships next to `mc-hook`. The host folder's copy is the one the app key's
+    /// `authorized_keys` line names. A bundle without it (an older build) only logs.
+    private func installRelay(nextTo hook: URL) {
+        let bundled = hook.deletingLastPathComponent().appendingPathComponent("mc-relay")
+        guard FileManager.default.isExecutableFile(atPath: bundled.path) else {
+            log("host: no mc-relay next to \(hook.lastPathComponent); the app's SSH key cannot be used")
+            return
+        }
+        do {
+            if try paths.installRelay(from: bundled) {
+                log("host: installed mc-relay at \(paths.installedRelay.path)")
+            }
+        } catch {
+            log("host: could not install mc-relay: \(error)")
+        }
+    }
+
+    /// The devices that have connected through `mc-relay`; empty while the host is stopped.
+    public func clients() async -> [ClientDevice] {
+        await servers?.engine.clients() ?? []
     }
 
     private func makeEngine(hookBinary: URL) throws -> HostEngine {

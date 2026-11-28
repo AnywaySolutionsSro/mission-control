@@ -60,6 +60,9 @@ public enum HostEvent: Codable, Sendable, Hashable {
     case decisionResolved(DecisionRecord)
     /// The Claude subscription's 5-hour and 7-day limits changed (or a client just subscribed).
     case usage(SubscriptionUsage)
+    /// A device the host had never seen connected through `mc-relay` (G5). An older client
+    /// reads it as `.unknown`.
+    case clientConnected(ClientDevice)
     /// An event from a newer host. Decoded so the stream goes on; skipped, never sent.
     case unknown
 }
@@ -116,6 +119,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
     case ping(nonce: Int64)
+    /// Written by `mc-relay` before any byte from the client: who is on the other end of
+    /// this connection. The host honours it only as a connection's first line, so a client
+    /// behind the relay can never claim another identity.
+    case relayHello(address: String, keyFingerprint: String?)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -155,7 +162,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 /// newer host's extra snapshot fields default and its unknown events decode as `.unknown`.
 extension HostEvent {
     private enum Case: String, CodingKey {
-        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved, usage
+        case snapshot, sessionUpdated, sessionRemoved, decisionCreated, decisionResolved, usage, clientConnected
     }
 
     private enum Fields: String, CodingKey {
@@ -187,6 +194,7 @@ extension HostEvent {
         case .decisionCreated: self = .decisionCreated(try fields.decode(DecisionRecord.self, forKey: .value))
         case .decisionResolved: self = .decisionResolved(try fields.decode(DecisionRecord.self, forKey: .value))
         case .usage: self = .usage(try fields.decode(SubscriptionUsage.self, forKey: .value))
+        case .clientConnected: self = .clientConnected(try fields.decode(ClientDevice.self, forKey: .value))
         }
     }
 
@@ -215,6 +223,9 @@ extension HostEvent {
         case .usage(let usage):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .usage)
             try fields.encode(usage, forKey: .value)
+        case .clientConnected(let device):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .clientConnected)
+            try fields.encode(device, forKey: .value)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "unknown events are never sent"))
