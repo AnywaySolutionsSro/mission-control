@@ -158,9 +158,12 @@ extension AppModel {
         onSend(.sendText(sessionId: sessionId, text: text))
     }
 
+    /// Sends Escape to the session and confirms it with a toast: the agent may take a
+    /// moment to stop, so the button gives feedback of its own.
     public func interrupt(sessionId: String) {
-        guard sessions.contains(where: { $0.id == sessionId }) else { return }
+        guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
         onSend(.interrupt(sessionId: sessionId))
+        showToast(.info, "Interrupt sent to " + SessionRowModel(session).name)
     }
 
     public func submitSessionDraft() {

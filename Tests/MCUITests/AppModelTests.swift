@@ -405,6 +405,25 @@ struct AppModelTests {
         #expect(sent.all.isEmpty)
     }
 
+    @Test func interruptConfirmsWithAToast() {
+        let model = makeModel()
+        model.interrupt(sessionId: "nope")
+        #expect(model.toast == nil)
+        model.interrupt(sessionId: "s-9b10")
+        let name = try? #require(model.sessions.first { $0.id == "s-9b10" }?.name)
+        #expect(model.toast?.kind == .info)
+        #expect(model.toast?.message == "Interrupt sent to " + (name ?? "?"))
+    }
+
+    @Test(arguments: [
+        (SessionStatus.working, true), (.waitingOnMe, true), (.idle, false), (.done, false),
+        (.errored, false), (.unknown, false),
+    ])
+    func onlyAWorkingOrWaitingSessionCanBeInterrupted(status: SessionStatus, expected: Bool) {
+        let info = SessionInfo(id: "s", name: "n", projectPath: "/p", status: status, lastActivity: Date(), task: nil)
+        #expect(SessionRowModel(info).canInterrupt == expected)
+    }
+
     @Test func newSessionFlow() {
         let model = makeModel()
         model.beginNewSession()

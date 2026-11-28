@@ -249,6 +249,27 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// Deletes resolved decisions decided before `cutoff`; pending ones always stay.
+    /// Returns how many were deleted.
+    @discardableResult
+    public func pruneDecisions(resolvedBefore cutoff: Date) throws -> Int {
+        try queue.sync {
+            try database.transaction {
+                try database.execute("UPDATE maintenance SET active = 1 WHERE id = 1")
+                let deleted = try database.query(
+                    """
+                    DELETE FROM decisions
+                    WHERE status != 'pending' AND COALESCE(decided_at, created_at) < ?
+                    RETURNING 1
+                    """,
+                    [.real(cutoff.timeIntervalSince1970)]
+                ) { $0.int(0) }.count
+                try database.execute("UPDATE maintenance SET active = 0 WHERE id = 1")
+                return deleted
+            }
+        }
+    }
+
     // MARK: Helpers
 
     /// `condition` and `order` are always constants from this file; values are bound.

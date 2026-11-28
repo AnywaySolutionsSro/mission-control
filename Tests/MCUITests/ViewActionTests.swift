@@ -171,6 +171,7 @@ struct ViewActionTests {
     @Test func toastTones() {
         #expect(ToastView.tone(.conflict) == .accent)
         #expect(ToastView.tone(.error) == .danger)
+        #expect(ToastView.tone(.info) == .accent)
     }
 
     @Test func searchFocusRing() {
@@ -225,6 +226,7 @@ struct ViewActionTests {
 
     @Test func toastSymbols() {
         #expect(ToastView.symbol(.conflict) != ToastView.symbol(.error))
+        #expect(ToastView.symbol(.info) == "checkmark.circle")
     }
 
     @Test(arguments: [

@@ -34,6 +34,8 @@ public final class HostRuntime {
     private let log: @Sendable (String) -> Void
     private let loginPath: LoginShellPath?
     private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock)?
+    /// Reconciles sessions with tmux and prunes old decisions while the host runs.
+    private var maintenance: Task<Void, Never>?
 
     /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
@@ -96,6 +98,7 @@ public final class HostRuntime {
                 throw error
             }
             servers = (control, hooks, lock)
+            maintenance = Task { await engine.maintain() }
         } catch HostLockError.alreadyRunning {
             log("host: another instance holds \(paths.lock.path); not starting")
             throw .alreadyRunning
@@ -140,8 +143,10 @@ public final class HostRuntime {
         )
     }
 
-    /// Closes both sockets and removes their files.
+    /// Stops maintenance, closes both sockets and removes their files.
     public func stop() {
+        maintenance?.cancel()
+        maintenance = nil
         servers?.control.stop()
         servers?.hooks.stop()
         servers = nil
