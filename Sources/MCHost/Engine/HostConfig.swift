@@ -10,6 +10,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidFile(String)
     /// The config file could not be written.
     case writeFailed(String)
+    /// The supervisor's spend limits are unusable (the reason, for Settings).
+    case invalidSupervisor(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -26,12 +28,29 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var claudePath: String
     /// Absolute path of the `tmux` executable, resolved at first run.
     public var tmuxPath: String
+    /// The supervisor's switch and monthly spend limits.
+    public var supervisor: SupervisorConfig
 
-    public init(projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String) {
+    public init(
+        projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String,
+        supervisor: SupervisorConfig = .standard
+    ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
         self.claudePath = claudePath
         self.tmuxPath = tmuxPath
+        self.supervisor = supervisor
+    }
+
+    /// Files written before the supervisor existed have no `supervisor`: it starts off,
+    /// with the standard limits.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectRoots = try container.decode([String].self, forKey: .projectRoots)
+        ntfy = try container.decode(NtfyConfig.self, forKey: .ntfy)
+        claudePath = try container.decode(String.self, forKey: .claudePath)
+        tmuxPath = try container.decode(String.self, forKey: .tmuxPath)
+        supervisor = try container.decodeIfPresent(SupervisorConfig.self, forKey: .supervisor) ?? .standard
     }
 
     /// The first-run config: `~/code`, a fresh ntfy topic that stays disabled until the user
@@ -62,6 +81,9 @@ public struct HostConfig: Codable, Sendable, Equatable {
         }
         for root in projectRoots where !(root.hasPrefix("/") || root == "~" || root.hasPrefix("~/")) {
             throw HostConfigError.notAbsolute(root)
+        }
+        if let problem = supervisor.problem {
+            throw HostConfigError.invalidSupervisor(problem)
         }
     }
 

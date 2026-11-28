@@ -77,13 +77,17 @@ public actor HostEngine {
         self.log = log
     }
 
-    /// Applies edited settings while running: the project roots and ntfy. The `claude` and
-    /// `tmux` executables stay as they were at start.
+    /// Applies edited settings while running: the project roots, ntfy and the supervisor's
+    /// limits. The `claude` and `tmux` executables stay as they were at start.
     public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
+        config.supervisor = edited.supervisor
         self.notifier = notifier
     }
+
+    /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
+    public var supervisorConfig: SupervisorConfig { config.supervisor }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
     /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings

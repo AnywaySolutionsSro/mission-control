@@ -46,6 +46,8 @@ public final class AppModel {
     public var selection = InboxSelection()
     public private(set) var toast: Toast?
     public private(set) var now: Date
+    /// The supervisor's spend this billing period, once the host reports it.
+    public internal(set) var supervisorBudget: SupervisorBudget?
 
     // MARK: Drafts and modes
 
@@ -169,7 +171,9 @@ public final class AppModel {
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
+        case .supervisorBudget(let budget):
+            supervisorBudget = budget
+        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
         }

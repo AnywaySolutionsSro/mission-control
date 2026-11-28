@@ -16,6 +16,8 @@ final class ShellRig {
     let login = FakeLoginService(status: .notRegistered)
     let launcher = RecordingLauncher()
     let appEvents = NotificationCenter()
+    /// Never the real Keychain.
+    let keys = FakeAPIKeyStore()
     var activations = 0
     var runtimes: [(HostPaths, URL?, Bool)] = []
 
@@ -63,6 +65,7 @@ final class ShellRig {
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath()
                 )
             },
+            apiKeys: keys,
             appEvents: appEvents,
             log: log,
             sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),
