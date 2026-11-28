@@ -418,6 +418,13 @@ struct AppModelTests {
         #expect(model.selection.area == .inbox)
     }
 
+    @Test func timelineMessagesAreIgnoredForNow() {
+        let model = makeModel()
+        let before = model.sessionRows
+        model.apply(.timeline(sessionId: "s-9b10", items: [], reset: true))
+        #expect(model.sessionRows == before)
+    }
+
     @Test func interruptSelectedNeedsASession() {
         let model = makeModel()
         model.interruptSelected()

@@ -67,12 +67,20 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case interrupt(sessionId: String)
     case retire(sessionId: String)
     case listProjects
+    /// Starts streaming a session's conversation to this client: everything after the
+    /// item `after` (all of it when nil), then each new or updated item as it happens.
+    case watchTimeline(sessionId: String, after: String?)
+    case unwatchTimeline(sessionId: String)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
     case event(seq: Int64, HostEvent)
     case projects([ProjectInfo])
     case error(String)
+    /// Conversation items for a watched session. `reset` replaces what the client holds
+    /// (first answer to a watch, or the transcript was rewritten); otherwise items are
+    /// appended, or replace an earlier item with the same id.
+    case timeline(sessionId: String, items: [TimelineItem], reset: Bool)
 }
 
 // MARK: - HostEvent coding

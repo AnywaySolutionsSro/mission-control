@@ -172,6 +172,9 @@ public final class AppModel {
             }
         case .error(let text):
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+        case .timeline:
+            // Drawn by the session view (session-view plan); ignored until then.
+            return
         }
     }
 

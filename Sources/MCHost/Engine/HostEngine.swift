@@ -297,6 +297,9 @@ public actor HostEngine {
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
+        case .watchTimeline, .unwatchTimeline:
+            // The conversation timeline is not served yet (session-view plan).
+            return [.error("timeline not available")]
         }
     }
 

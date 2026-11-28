@@ -641,6 +641,13 @@ import Testing
         }
     }
 
+    @Test func timelineIsNotServedYet() async throws {
+        try await withHarness { h in
+            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil)) == [.error("timeline not available")])
+            #expect(await h.engine.handle(.unwatchTimeline(sessionId: "s-1")) == [.error("timeline not available")])
+        }
+    }
+
     @Test func sendTextAndInterruptReachTmux() async throws {
         try await withHarness { h in
             let session = try h.addSession()
