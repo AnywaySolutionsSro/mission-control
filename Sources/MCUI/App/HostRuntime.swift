@@ -86,9 +86,10 @@ public final class HostRuntime {
         do {
             try paths.prepare()
             let lock = try HostLock.acquire(at: paths.lock)
-            let engine = try makeEngine(hookBinary: installHook(hookBinary))
+            let (engine, tmux) = try makeEngine(hookBinary: installHook(hookBinary))
             try await engine.start()
-            let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
+            let health = HealthMonitor.forHost(engine: engine, runner: runner, tmux: tmux, tmuxServer: tmuxServer, home: home)
+            let control = try ControlServer(engine: engine, path: paths.controlSocket.path, health: health)
             let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
             do {
@@ -123,15 +124,17 @@ public final class HostRuntime {
         }
     }
 
-    private func makeEngine(hookBinary: URL) throws -> HostEngine {
+    /// The engine, and the tmux it drives (the health monitor reads its panes).
+    private func makeEngine(hookBinary: URL) throws -> (HostEngine, URL) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
+        let tmux = URL(fileURLWithPath: config.tmuxPath)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
         let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
-        return HostEngine(
+        let engine = HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
-            tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
+            tmux: TmuxController(runner: runner, tmux: tmux, server: tmuxServer),
             notifier: makeNotifier(config),
             paths: paths,
             config: config,
@@ -140,6 +143,7 @@ public final class HostRuntime {
             log: log,
             sessionPath: { await pathTask?.value }
         )
+        return (engine, tmux)
     }
 
     private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {

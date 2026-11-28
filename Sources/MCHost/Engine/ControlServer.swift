@@ -13,9 +13,10 @@ public final class ControlServer: Sendable {
 
     private let server: UnixSocketServer
 
-    public init(engine: HostEngine, path: String) throws {
+    /// `health` serves `watchHealth`; without it the host answers that health is not available.
+    public init(engine: HostEngine, path: String, health: HealthMonitor? = nil) throws {
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine)
+            await Self.serve(connection, engine: engine, health: health)
         }
     }
 
@@ -27,14 +28,19 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
-    static func serve(_ connection: LineConnection, engine: HostEngine) async {
+    static func serve(_ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil) async {
         var subscription: Task<Void, Never>?
-        defer { subscription?.cancel() }
+        let watch = HealthWatch(monitor: health, connection: connection)
+        defer {
+            subscription?.cancel()
+            watch.stop()
+        }
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
                 return
             }
+            if await watch.handle(message) { continue }
             guard case .hello(let cursor, _) = message else {
                 for reply in await engine.handle(message) {
                     await send(reply, on: connection)

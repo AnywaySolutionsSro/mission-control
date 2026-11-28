@@ -43,7 +43,11 @@ public final class AppModel {
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
     public internal(set) var projects: [ProjectInfo] = []
-    public var selection = InboxSelection()
+    public var selection = InboxSelection() {
+        didSet { healthAreaChanged(from: oldValue.area) }
+    }
+    /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).
+    public internal(set) var dashboardData = DashboardData()
     public private(set) var toast: Toast?
     public private(set) var now: Date
 
@@ -169,7 +173,11 @@ public final class AppModel {
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return
-        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .supervisorBudget, .newSessionDraft:
+        case .health(let health):
+            dashboardData.health = health
+        case .supervisorBudget(let budget):
+            dashboardData.budget = budget
+        case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return
         }
@@ -193,6 +201,7 @@ public final class AppModel {
             inFlight = inFlight.filter { entry in newPending.contains { $0.id == entry.key } }
             retryLostVerdicts(newPending)
             pending = newPending.filter { inFlight[$0.id] == nil }
+            rewatchHealth()
         case .sessionUpdated(let session):
             let isNew = !sessions.contains { $0.id == session.id }
             sessions.removeAll { $0.id == session.id }

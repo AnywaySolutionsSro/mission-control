@@ -80,6 +80,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Dashboard: the host sends `health` now and every 10 s until `unwatchHealth` or the
+    /// connection closes.
+    case watchHealth
+    case unwatchHealth
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -98,6 +102,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// A sample of the Studio's health, for a client that watches it.
+    case health(StudioHealth)
 }
 
 // MARK: - HostEvent coding

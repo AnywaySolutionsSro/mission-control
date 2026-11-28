@@ -321,6 +321,9 @@ public actor HostEngine {
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]
+        case .watchHealth, .unwatchHealth:
+            // Served per connection by `ControlServer` when the host has a `HealthMonitor`.
+            return [.error(HealthWatch.unavailable)]
         }
     }
 

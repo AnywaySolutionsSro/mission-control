@@ -42,6 +42,7 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
             Spacer(minLength: Metrics.md)
+            SidebarUsageMeter(model: model, isExpanded: expanded)
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
             SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded)
@@ -102,6 +103,7 @@ struct Sidebar: View {
         case .inbox: model.waitingCount
         case .sessions: model.sessions.count
         case .decided: model.decided.count
+        case .dashboard: 0
         }
     }
 }
