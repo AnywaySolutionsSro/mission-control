@@ -79,11 +79,9 @@ extension AppModel {
         }
     }
 
+    /// The keyboard follows the step: `PromptEditor` takes it for the prompt,
+    /// `NewSessionKeyCatcher` for the others.
     public func goToNewSessionStep(_ step: NewSessionStep) {
-        // Leaving the prompt hands the keyboard back to the window, whose keys run the steps.
-        if newSessionStep == .prompt, step != .prompt {
-            blurToken += 1
-        }
         newSessionStep = step
         newSessionTypeahead = ""
     }

@@ -164,22 +164,19 @@ struct NewSessionFlowTests {
             == .pickMode(mode))
     }
 
-    @Test func tabAndShiftTabMoveBetweenStepsAndLeavingThePromptBlurs() {
+    @Test func tabAndShiftTabMoveBetweenStepsInOrder() {
         let model = makeModel()
         model.beginNewSession()
         #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .permissions)
         #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .prompt)
-        let blur = model.blurToken
         #expect(press(model, Self.tab))
         #expect(model.newSessionStep == .project)
-        #expect(model.blurToken == blur + 1)
         #expect(press(model, Self.tab, .shift))
         #expect(model.newSessionStep == .prompt)
         #expect(press(model, NewSessionKeyMap.backtab, .shift))
         #expect(model.newSessionStep == .permissions)
-        #expect(model.blurToken == blur + 2)
         // The prompt's own keys belong to its editor.
         model.goToNewSessionStep(.prompt)
         #expect(!press(model, "a"))
@@ -322,10 +319,8 @@ struct NewSessionFlowTests {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
         #expect(model.showsLiveTerminal)
-        #expect(!model.rootTakesKeyboard)
         #expect(!press(model, "j"))
         model.beginNewSession()
-        #expect(model.rootTakesKeyboard)
         #expect(press(model, "j"))
         #expect(model.newSessionProjectPath == path("billing-api"))
     }

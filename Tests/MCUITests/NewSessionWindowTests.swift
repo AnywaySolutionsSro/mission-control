@@ -1,0 +1,130 @@
+import AppKit
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// The New session panel hosted in a real window: who has the keyboard on open and after
+/// each step, and that key events sent through the window reach the steps.
+@MainActor
+struct NewSessionWindowTests {
+    let sent = SentMessages()
+
+    func makeModel() -> AppModel {
+        let sent = sent
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.onSend = { sent.record($0) }
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.apply(.projects(Fixtures.projects))
+        return model
+    }
+
+    func makeWindow() -> NSWindow {
+        NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 620, height: 640), styleMask: [.titled], backing: .buffered,
+            defer: true)
+    }
+
+    func key(
+        _ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+            keyCode: code))
+    }
+
+    func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
+        guard let view else { return nil }
+        return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+
+    func settle() async throws {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    static let down = String(KeyEquivalent.downArrow.character)
+    static let enter = String(KeyEquivalent.return.character)
+
+    @Test func theProjectStepHasTheKeyboardOnOpenAndThePromptComesLast() async throws {
+        let model = makeModel()
+        model.beginNewSession()
+        let window = makeWindow()
+        window.contentView = NSHostingView(rootView: NewSessionSheet(model: model))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await settle()
+
+        let keys = try #require(find(NewSessionKeyView.self, in: window.contentView))
+        let prompt = try #require(find(PromptTextView.self, in: window.contentView))
+        #expect(window.firstResponder === keys)
+
+        // ↓ moves the highlight; Return goes to permissions, then to the prompt (last).
+        window.sendEvent(try key(Self.down, code: 125, in: window))
+        #expect(model.newSessionProjectPath == "/Users/me/code/billing-api")
+        window.sendEvent(try key(Self.enter, code: 36, in: window))
+        #expect(model.newSessionStep == .permissions)
+        try await settle()
+        #expect(window.firstResponder === keys)
+        window.sendEvent(try key("3", code: 20, in: window))
+        #expect(model.newSessionPermissionMode == .bypass)
+        #expect(model.newSessionStep == .prompt)
+        try await settle()
+        #expect(window.firstResponder === prompt)
+
+        // Shift-Tab in the prompt goes back to permissions, and the keyboard with it.
+        window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
+        #expect(model.newSessionStep == .permissions)
+        try await settle()
+        #expect(window.firstResponder === keys)
+
+        // A key the panel does not use goes on up the responder chain.
+        window.sendEvent(try key("x", code: 7, .control, in: window))
+        #expect(model.newSessionStep == .permissions)
+        #expect(!keys.handle(try key("", code: 0, in: window)))
+
+        window.sendEvent(try key(Self.enter, code: 36, .command, in: window))
+        #expect(sent.all.last == .startSession(
+            projectPath: "/Users/me/code/billing-api", prompt: nil, permissionMode: .bypass))
+        #expect(!model.isComposingSession)
+    }
+
+    @Test func closingThePanelOverALiveTerminalGivesItTheKeyboardBack() async throws {
+        let model = makeModel()
+        model.openLiveView(sessionId: Fixtures.sessions[0].id)
+        model.beginNewSession()
+        let window = makeWindow()
+        let holder = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
+        holder.addSubview(terminal)
+        window.contentView?.addSubview(holder)
+        let keys = NewSessionKeyView(frame: .zero)
+        keys.model = model
+        window.contentView?.addSubview(keys)
+        try await settle()
+        #expect(window.firstResponder === keys)
+
+        model.cancelNewSession()
+        keys.removeFromSuperview()
+        try await settle()
+        #expect(window.firstResponder === terminal)
+        #expect(FocusingTerminalView.first(in: nil) == nil)
+        #expect(FocusingTerminalView.first(in: NSView()) == nil)
+    }
+
+    @Test func withoutAModelTheKeyViewStaysOutOfTheWay() async throws {
+        let window = makeWindow()
+        let keys = NewSessionKeyView(frame: .zero)
+        window.contentView?.addSubview(keys)
+        try await settle()
+        #expect(window.firstResponder !== keys)
+        #expect(!keys.handle(try key("j", code: 38, in: window)))
+        keys.removeFromSuperview()
+    }
+
+    @Test func keyEventsBecomeKeyInputs() throws {
+        let window = makeWindow()
+        let event = try key("\t", code: 48, [.shift, .command, .option, .control, .function, .numericPad], in: window)
+        #expect(KeyInput(event: event) == KeyInput(key: "\t", modifiers: [.shift, .command, .option, .control]))
+    }
+}

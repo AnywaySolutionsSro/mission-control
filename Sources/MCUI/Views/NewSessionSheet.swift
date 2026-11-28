@@ -42,6 +42,7 @@ struct NewSessionSheet: View {
                 buttons
             }
             .padding(Metrics.xl + 4)
+            .background(NewSessionKeyCatcher(model: model, step: model.newSessionStep))
             .frame(width: Metrics.sheetWidth)
             .background(Palette.surface.opacity(0.6), in: panel)
             .mcGlass(in: panel)
