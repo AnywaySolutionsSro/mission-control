@@ -232,7 +232,6 @@ struct GitPanelTests {
         ProjectGitCard(model: git, projectPath: "/p").open()
         #expect(git.sheet?.target == .project(path: "/p"))
         GitChip(model: git, info: info, projectPath: "/p").toggle()
-        NewSessionOptions(git: git).toggle()
         #expect(sent.all == [
             .gitStatus(target: GitFixtures.session),
             .previewGitAction(target: GitFixtures.session, action: .push),
@@ -316,8 +315,7 @@ struct GitPanelTests {
         model.git.separateWorktree = true
         let view = Canvas(alignment: .top) {
             VStack(alignment: .leading, spacing: 16) {
-                NewSessionOptions(git: model.git)
-                NewSessionOptions(git: model.git, isExpanded: true)
+                WorktreeOptionRow(git: model.git)
                 WorktreeDefaultCard(git: model.git)
             }
             .frame(width: 520)

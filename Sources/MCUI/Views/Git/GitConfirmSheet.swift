@@ -111,8 +111,9 @@ struct ProjectGitCard: View {
                 .buttonStyle(PillStyle(kind: .outline))
                 .fixedSize()
         }
-        .padding(Metrics.md)
-        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .padding(.horizontal, Metrics.lg)
+        .padding(.vertical, Metrics.md)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .modifier(GitRefresh(model: model, target: .project(path: projectPath)))
     }
 

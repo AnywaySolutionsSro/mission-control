@@ -122,6 +122,9 @@ struct NewSessionAgentTests {
         model.beginNewSession()
         #expect(!model.isNewSessionOptionsOpen)
         #expect(model.newSessionOptionsSummary == "Default model · default effort")
+        model.git.separateWorktree = true
+        #expect(model.newSessionOptionsSummary == "Default model · default effort · own worktree")
+        model.git.separateWorktree = false
         model.toggleNewSessionOptions()
         #expect(model.isNewSessionOptionsOpen)
         model.chooseNewSessionModel("sonnet")

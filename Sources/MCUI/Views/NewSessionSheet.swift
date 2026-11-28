@@ -37,7 +37,6 @@ struct NewSessionSheet: View {
                 if model.newSessionMode == .start {
                     NewSessionOptionsRow(model: model)
                 }
-                NewSessionOptions(git: model.git)
                 buttons
             }
             .padding(Metrics.xl + 4)

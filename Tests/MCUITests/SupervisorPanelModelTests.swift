@@ -121,6 +121,8 @@ struct SupervisorPanelModelTests {
         #expect(model.supervisorTarget == .session("s-9b10"))
         model.show(.decided)
         #expect(model.supervisorTarget == .decided)
+        model.show(.dashboard)
+        #expect(model.supervisorTarget == .dashboard)
         model.openProject(ProjectFixtures.path)
         #expect(model.supervisorTarget == .project(ProjectFixtures.path))
         #expect(self.model { Models.empty() }.supervisorTarget == .inbox)

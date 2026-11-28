@@ -134,6 +134,7 @@ struct NewSessionOptionsRow: View {
                 OptionLine(
                     title: "Effort", choices: model.newSessionEfforts.map { ($0, $0.capitalized) },
                     selected: model.newSessionEffort, onChoose: model.chooseNewSessionEffort)
+                WorktreeOptionRow(git: model.git)
             }
         }
         .padding(Metrics.md)

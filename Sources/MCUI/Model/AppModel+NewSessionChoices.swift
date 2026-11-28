@@ -103,12 +103,13 @@ extension AppModel {
         (newSessionModel ?? defaultModel, newSessionEffort ?? defaultEffort)
     }
 
-    /// The Options row's summary: "Default model · default effort", or the choices.
+    /// The Options row's summary: "Default model · default effort", or the choices, and
+    /// "own worktree" when the session gets one.
     public var newSessionOptionsSummary: String {
         let choice = newSessionLaunchChoice
         let model = agents.modelLabel(choice.model, agent: newSessionAgent) ?? "Default model"
         let effort = choice.effort.map { $0.capitalized + " effort" } ?? "default effort"
-        return model + " · " + effort
+        return model + " · " + effort + (git.separateWorktree ? " · own worktree" : "")
     }
 
     /// The efforts the Options offer for the model they would start.
