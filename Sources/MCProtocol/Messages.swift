@@ -91,6 +91,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// whenever they change, until `unwatchPorts` or the connection ends.
     case watchPorts(sessionId: String)
     case unwatchPorts(sessionId: String)
+    /// Sent by `mc-relay` in forward mode before it connects to a Studio port: may this
+    /// connection reach `port`? The host answers `forwardAuthorized`. An allowed forward
+    /// holds one of the host's `PortWatcher.maxForwards` leases until this connection ends.
+    case authorizeForward(port: Int)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -111,6 +115,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case newSessionDraft(projectPath: String, prompt: String)
     /// Ports: every port a watched session listens on (empty once it has none or ended).
     case ports(sessionId: String, ports: [SessionPort])
+    /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
+    /// `address.forwardTarget`), or nil when the port may not be reached.
+    case forwardAuthorized(port: Int, address: ListenAddress?)
 }
 
 // MARK: - HostEvent coding

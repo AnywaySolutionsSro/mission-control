@@ -30,8 +30,9 @@ In scope, for example:
 - approving, auto-allowing or forging a decision without the user;
 - escaping the always-escalate rules;
 - reaching the control socket other than through the user's own SSH access;
-- getting anything but Mission Control's control channel or a session attach out of the
-  app's restricted SSH key (`mc-relay`), or past its `authorized_keys` options;
+- getting anything but Mission Control's control channel, a session attach or a forward of
+  a live session's own dev-server port out of the app's restricted SSH key (`mc-relay`),
+  or past its `authorized_keys` options;
 - approving on a locked laptop, or a dangerous request without the re-authentication the
   user asked for;
 - the update path: anything that gets an update installed, or an appcast accepted, without a

@@ -180,6 +180,9 @@ public final class AppModel {
         case .ports:
             // Kept by `ports`.
             return
+        case .forwardAuthorized:
+            // Only ever sent to `mc-relay`, which asked for it.
+            return
         case .timeline:
             // Drawn by the session view (session-view plan); ignored until then.
             return

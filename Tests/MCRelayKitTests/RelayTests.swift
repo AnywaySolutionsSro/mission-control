@@ -213,6 +213,8 @@ struct RelayTests {
         let rig = RelayRig()
         rig.input.close(rig.input.write)
         #expect(rig.run(["--socket", host.path], command: nil, connection: nil) == 0)
+        // The relay may end before the host's thread has read what it wrote.
+        for _ in 0..<200 where !host.text.hasSuffix("\n") { Thread.sleep(forTimeInterval: 0.01) }
         let hello = try LineCodec.decode(ClientMessage.self, from: Data(host.text.utf8))
         #expect(hello == .relayHello(address: "unknown", keyFingerprint: nil))
     }

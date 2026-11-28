@@ -5,10 +5,11 @@ import MCProtocol
 /// `mc-relay`: the forced command behind the app's SSH key on the Studio.
 ///
 /// sshd runs it for every connection made with that key, whatever the client asked for.
-/// It does one of two things and nothing else: bridge the connection to the host's
-/// control socket (telling the host first which device this is), or replace itself with
-/// `tmux attach` to one named session of the app's own tmux server. It never starts a
-/// shell and never runs the client's text.
+/// It does one of three things and nothing else: bridge the connection to the host's
+/// control socket (telling the host first which device this is), replace itself with
+/// `tmux attach` to one named session of the app's own tmux server, or carry one TCP
+/// connection to a Studio loopback port the host names as a live session's dev server
+/// (`RelayForward`). It never starts a shell and never runs the client's text.
 public enum Relay {
     public static let refusedStatus: Int32 = 77
     public static let failedStatus: Int32 = 1
@@ -23,19 +24,22 @@ public enum Relay {
         public var isExecutable: (String) -> Bool
         /// Replaces the process (`execv`); returns only when that failed.
         public var exec: (String, [String]) -> Void
+        public var forwardLimits: RelayForward.Limits
 
         public init(
             input: Int32,
             output: Int32,
             errorOutput: Int32,
             isExecutable: @escaping (String) -> Bool,
-            exec: @escaping (String, [String]) -> Void
+            exec: @escaping (String, [String]) -> Void,
+            forwardLimits: RelayForward.Limits = RelayForward.Limits()
         ) {
             self.input = input
             self.output = output
             self.errorOutput = errorOutput
             self.isExecutable = isExecutable
             self.exec = exec
+            self.forwardLimits = forwardLimits
         }
     }
 
@@ -56,6 +60,8 @@ public enum Relay {
             return fail("mc-relay: could not start tmux", system)
         case .control:
             return bridge(config, connection: environment["SSH_CONNECTION"], system: system)
+        case .forward(let port):
+            return forward(port, config: config, connection: environment["SSH_CONNECTION"], system: system)
         }
     }
 
@@ -75,6 +81,33 @@ public enum Relay {
               RelayBridge.pump(input: system.input, output: system.output, socket: socket)
         else { return failedStatus }
         return 0
+    }
+
+    /// Forward mode: the host must name `port` as a live session's dev server first; the
+    /// control connection is held open (the host's lease) until the forward ends.
+    private static func forward(_ port: Int, config: RelayConfig, connection: String?, system: System) -> Int32 {
+        guard let control = RelayBridge.connect(path: config.socketPath) else {
+            return fail("mc-relay: AI Mission Control is not running on the host", system)
+        }
+        defer { close(control) }
+        guard let hello = hello(config: config, connection: connection),
+              let address = RelayForward.authorize(
+                port: port, control: control, hello: hello, timeoutMs: system.forwardLimits.authorizationTimeoutMs)
+        else {
+            return refuse("mc-relay: port \(port) is not a dev server of a live session", system)
+        }
+        guard let socket = RelayForward.connect(port: port, address: address) else {
+            return fail("mc-relay: nothing accepts connections on port \(port)", system)
+        }
+        defer { close(socket) }
+        let ending = RelayForward.pump(
+            input: system.input, output: system.output, socket: socket, control: control,
+            idleTimeoutMs: system.forwardLimits.idleTimeoutMs)
+        switch ending {
+        case .closed, .idle: return 0
+        case .hostGone: return fail("mc-relay: AI Mission Control stopped", system)
+        case .failed: return failedStatus
+        }
     }
 
     private static func refuse(_ message: String, _ system: System) -> Int32 {

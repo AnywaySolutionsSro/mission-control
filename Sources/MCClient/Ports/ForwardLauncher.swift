@@ -16,9 +16,18 @@ public protocol ForwardLaunching: Sendable {
     ) throws -> any ForwardProcess
 }
 
-/// Launches with Foundation's `Process`: stdin and stdout on /dev/null, stderr drained into
-/// a short sanitized tail.
-public struct FoundationForwardLauncher: ForwardLaunching {
+/// Starts one process per forwarded connection (P2), whose stdin and stdout are that
+/// connection's socket, so ssh itself carries the bytes both ways.
+public protocol ConnectionLaunching: Sendable {
+    /// `stdio` stays the caller's to close; the process gets its own copy of it.
+    func launch(
+        executable: URL, arguments: [String], stdio: Int32, onExit: @escaping @Sendable (String?) -> Void
+    ) throws -> any ForwardProcess
+}
+
+/// Launches with Foundation's `Process`: stdin and stdout on /dev/null (or a connection's
+/// socket), stderr drained into a short sanitized tail.
+public struct FoundationForwardLauncher: ForwardLaunching, ConnectionLaunching {
     /// How long the exit report waits for stderr to end after the process exits.
     static let stderrGrace: Duration = .seconds(1)
 
@@ -40,6 +49,20 @@ public struct FoundationForwardLauncher: ForwardLaunching {
     public func launch(
         executable: URL, arguments: [String], onExit: @escaping @Sendable (String?) -> Void
     ) throws -> any ForwardProcess {
+        try start(executable, arguments, input: .nullDevice, output: .nullDevice, onExit: onExit)
+    }
+
+    public func launch(
+        executable: URL, arguments: [String], stdio: Int32, onExit: @escaping @Sendable (String?) -> Void
+    ) throws -> any ForwardProcess {
+        let connection = FileHandle(fileDescriptor: stdio, closeOnDealloc: false)
+        return try start(executable, arguments, input: connection, output: connection, onExit: onExit)
+    }
+
+    private func start(
+        _ executable: URL, _ arguments: [String], input: FileHandle, output: FileHandle,
+        onExit: @escaping @Sendable (String?) -> Void
+    ) throws -> any ForwardProcess {
         var fds: [Int32] = [-1, -1]
         try check(pipe(&fds))
         let (readEnd, writeEnd) = (fds[0], fds[1])
@@ -51,8 +74,8 @@ public struct FoundationForwardLauncher: ForwardLaunching {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardInput = input
+        process.standardOutput = output
         process.standardError = FileHandle(fileDescriptor: writeEnd, closeOnDealloc: false)
         // Set before `run()`, so an exit right after launch is still reported.
         process.terminationHandler = { _ in

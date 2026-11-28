@@ -14,10 +14,16 @@ public actor PortWatcher {
     /// Sessions one client may watch at once; further watches are refused.
     public static let maxWatchesPerClient = 32
     static let tooManyWatches = "too many port watches"
+    /// Forwards (`authorizeForward` leases) open at once across every connection (P2).
+    public static let maxForwards = 32
+    /// How old a scan may be and still authorize a forward.
+    public static let authorizationMaxAge: Duration = .seconds(2)
 
     private let scanner: any PortScanning
     /// A session's tmux name, or nil once it is gone.
     private let resolve: @Sendable (String) async -> String?
+    /// The ids of every session the host knows, for authorizing forwards.
+    private let sessions: @Sendable () async -> [String]
     private let interval: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
     private let log: @Sendable (String) -> Void
@@ -29,16 +35,23 @@ public actor PortWatcher {
     private var latest: [String: [SessionPort]] = [:]
     private var scanning: Set<String> = []
     private var loop: Task<Void, Never>?
+    /// Forwards each connection holds; released when it ends (`drop`).
+    private var leases: [UUID: Int] = [:]
+    /// The last scan of every session, and the one running now (shared by every caller).
+    private var fullScan: (at: ContinuousClock.Instant, ports: [SessionPort])?
+    private var fullScanTask: Task<[SessionPort], Never>?
 
     public init(
         scanner: any PortScanning,
         resolve: @escaping @Sendable (String) async -> String?,
+        sessions: @escaping @Sendable () async -> [String] = { [] },
         interval: Duration = PortWatcher.defaultInterval,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.scanner = scanner
         self.resolve = resolve
+        self.sessions = sessions
         self.interval = interval
         self.sleep = sleep
         self.log = log
@@ -76,6 +89,7 @@ public actor PortWatcher {
         }
         clients[client] = nil
         told[client] = nil
+        leases[client] = nil
     }
 
     private func forgetIfUnwatched(_ sessionId: String) {
@@ -137,7 +151,54 @@ public actor PortWatcher {
         await send(.ports(sessionId: sessionId, ports: ports))
     }
 
+    // MARK: - Forwards (P2)
+
+    /// Where a live session listens on `port`, by a scan of every session at most
+    /// `authorizationMaxAge` old; nil for a privileged or invalid port, a port no session
+    /// listens on, or when `maxForwards` are open. An answer takes a lease for `client`.
+    public func authorize(port: Int, client: UUID) async -> ListenAddress? {
+        guard SessionPort.isValid(port: port) else { return nil }
+        guard leases.values.reduce(0, +) < Self.maxForwards else {
+            log("host: refused a forward of port \(port): \(Self.maxForwards) forwards are open")
+            return nil
+        }
+        let listening = await currentPorts().first { $0.port == port }
+        // Checked again: other forwards may have been authorized while this one waited.
+        guard let listening, leases.values.reduce(0, +) < Self.maxForwards else {
+            log("host: refused a forward of port \(port)")
+            return nil
+        }
+        leases[client, default: 0] += 1
+        return listening.address
+    }
+
+    private func currentPorts() async -> [SessionPort] {
+        if let fullScan, ContinuousClock.now - fullScan.at <= Self.authorizationMaxAge { return fullScan.ports }
+        if let fullScanTask { return await fullScanTask.value }
+        let task = Task { await self.scanAll() }
+        fullScanTask = task
+        let ports = await task.value
+        fullScan = (ContinuousClock.now, ports)
+        fullScanTask = nil
+        return ports
+    }
+
+    private func scanAll() async -> [SessionPort] {
+        var found: [SessionPort] = []
+        for sessionId in await sessions() {
+            guard let name = await resolve(sessionId) else { continue }
+            do {
+                found += try await scanner.scan(sessionId: sessionId, tmuxName: name)
+            } catch {
+                log("host: scanning the ports of session \(sessionId) failed: \(error)")
+            }
+        }
+        return found
+    }
+
     // MARK: - Test hooks
+
+    var openForwards: Int { leases.values.reduce(0, +) }
 
     var watchedSessions: Set<String> { Set(watchers.keys) }
     var isRunning: Bool { loop != nil }

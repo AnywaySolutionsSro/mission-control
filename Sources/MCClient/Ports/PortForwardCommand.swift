@@ -18,6 +18,8 @@ public enum PortForwardError: Error, Equatable, Sendable {
     case exited(String?)
     /// The forward did not accept connections within `PortForwarder.readyTimeout`.
     case notReady
+    /// The app's own key is required ("Use only the app's key") but is not set up.
+    case identityUnavailable
 }
 
 /// The argv of a separate ssh that only forwards one Studio port to this Mac:

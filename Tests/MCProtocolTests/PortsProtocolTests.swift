@@ -13,6 +13,19 @@ struct PortsProtocolTests {
         #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(reply)) == reply)
     }
 
+    @Test func forwardAuthorizationRoundTripsWithAStableShape() throws {
+        let ask = ClientMessage.authorizeForward(port: 5173)
+        #expect(String(decoding: try LineCodec.encode(ask), as: UTF8.self) == #"{"authorizeForward":{"port":5173}}"# + "\n")
+        #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(ask)) == ask)
+        for reply in [ServerMessage.forwardAuthorized(port: 5173, address: .loopbackV6), .forwardAuthorized(port: 22, address: nil)] {
+            #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(reply)) == reply)
+        }
+        let allowed = #"{"forwardAuthorized":{"port":5173,"address":"*"}}"#
+        #expect(try LineCodec.decode(ServerMessage.self, from: Data(allowed.utf8)) == .forwardAuthorized(port: 5173, address: .any))
+        let refused = #"{"forwardAuthorized":{"port":5173}}"#
+        #expect(try LineCodec.decode(ServerMessage.self, from: Data(refused.utf8)) == .forwardAuthorized(port: 5173, address: nil))
+    }
+
     @Test func theWireShape() throws {
         let line = String(decoding: try LineCodec.encode(ClientMessage.watchPorts(sessionId: "s-1")), as: UTF8.self)
         #expect(line == #"{"watchPorts":{"sessionId":"s-1"}}"# + "\n")

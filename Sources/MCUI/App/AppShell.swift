@@ -371,7 +371,7 @@ public final class AppShell {
         )
         let launcher = environment.launcher
         let identity = identityProvider
-        model.ports.use(PortsModel.forwarder(role: role, client: client))
+        model.ports.use(PortsModel.forwarder(role: role, client: client, identity: identity))
         let coordinator = AppCoordinator(
             role: role,
             model: model,
