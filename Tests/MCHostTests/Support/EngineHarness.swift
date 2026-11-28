@@ -141,7 +141,9 @@ struct EngineHarness {
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = EngineHarness.quietDialogs
+        dialogTiming: DialogTiming = EngineHarness.quietDialogs,
+        timeline: TimelineService? = nil,
+        codexPath: String? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -161,7 +163,8 @@ struct EngineHarness {
             projectRoots: [projects.path],
             ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "mc-topic", enabled: ntfyEnabled),
             claudePath: "/opt/claude/bin/claude",
-            tmuxPath: "/opt/homebrew/bin/tmux"
+            tmuxPath: "/opt/homebrew/bin/tmux",
+            codexPath: codexPath
         )
         let clock = clock
         engine = HostEngine(
@@ -178,7 +181,8 @@ struct EngineHarness {
             eventsKept: eventsKept,
             log: log,
             sessionPath: sessionPath,
-            dialogTiming: dialogTiming
+            dialogTiming: dialogTiming,
+            timeline: timeline
         )
     }
 

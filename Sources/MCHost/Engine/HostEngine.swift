@@ -35,19 +35,28 @@ public actor HostEngine {
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
     let paths: HostPaths
-    private var config: HostConfig
-    private let hookBinary: URL
+    private(set) var config: HostConfig
+    let hookBinary: URL
     let clock: @Sendable () -> Date
     private let gracePeriod: Duration
     private let eventsKept: Int
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
     private let sessionPath: @Sendable () async -> String?
+    /// Serves session conversations; `nil` answers timeline requests with an error.
+    let timeline: TimelineService?
+    /// The project-page supervisor; `nil` answers its messages with an error.
+    let supervisor: SupervisorService?
 
     var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     private var lastSeq: Int64 = 0
     private var lastSnapshotAt: Date?
+    /// Sessions whose agent reported `SessionEnd`: reconciled away as soon as tmux has
+    /// no session for them, without waiting out `sessionStartGrace`.
+    var endedSessions: Set<String> = []
+    /// The subscription limits the status line last reported, shared by every session.
+    var usage: SubscriptionUsage?
 
     let dialogs: DialogWatcher
     let dialogTiming: DialogTiming
@@ -56,6 +65,8 @@ public actor HostEngine {
     var needsTerminal: Set<String> = []
     /// When each session last had a hook or input from the user.
     var lastSeen: [String: Date] = [:]
+    /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
+    var codexHooksSeen: Set<String> = []
 
     public init(
         store: Store,
@@ -70,11 +81,15 @@ public actor HostEngine {
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = .standard
+        dialogTiming: DialogTiming = .standard,
+        timeline: TimelineService? = nil,
+        supervisor: SupervisorService? = nil
     ) {
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
+        self.timeline = timeline
+        self.supervisor = supervisor
         self.store = store
         self.rules = rules
         self.tmux = tmux
@@ -88,13 +103,28 @@ public actor HostEngine {
         self.log = log
     }
 
-    /// Applies edited settings while running: the project roots and ntfy. The `claude` and
-    /// `tmux` executables stay as they were at start.
-    public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) {
+    /// Applies edited settings while running: the project roots, ntfy and the supervisor's
+    /// limits. The `claude`, `codex` and `tmux` executables stay as they were at start.
+    /// Every client then hears the supervisor's budget again: it also changes when only
+    /// the stored API key did.
+    public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) async {
         config.projectRoots = edited.projectRoots
         config.ntfy = edited.ntfy
+        config.supervisor = edited.supervisor
         self.notifier = notifier
+        guard let supervisor else { return }
+        await supervisor.reconfigure(budget: SupervisorBudgetConfig(edited.supervisor))
+        deliver(.supervisorBudget(await supervisor.budgetSnapshot()))
     }
+
+    /// The projects under the configured roots (`nil` when they cannot be scanned): the
+    /// only ones a session can start in or the supervisor can open.
+    public func knownProjects() -> [ProjectInfo]? {
+        scanProjects()
+    }
+
+    /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
+    public var supervisorConfig: SupervisorConfig { config.supervisor }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
     /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
@@ -104,6 +134,7 @@ public actor HostEngine {
     public func start() async throws {
         try rewriteSettings()
         try await reconcileSessions()
+        try await restoreAgentState()
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
@@ -131,6 +162,7 @@ public actor HostEngine {
 
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
+        noteHook(from: envelope.sessionId)
         noteActivity(of: envelope.sessionId)
         switch envelope.kind {
         case .permissionRequest:
@@ -141,6 +173,18 @@ public actor HostEngine {
             _ = setStatus(of: envelope.sessionId, to: .idle)
         case .stopFailure:
             _ = setStatus(of: envelope.sessionId, to: .errored)
+        case .sessionStart, .preToolUse:
+            // Both agents report these two; each has its own handling.
+            await sharedLifecycle(envelope)
+        case .userPromptSubmit, .postToolUse, .postToolUseFailure, .subagentStart, .subagentStop, .preCompact:
+            markWorking(envelope.sessionId)
+        case .postCompact:
+            // Compaction is over; the turn goes on and its next hook says what happens.
+            break
+        case .sessionEnd:
+            sessionEnded(envelope)
+        case .statusLine:
+            statusLine(envelope)
         }
         return none
     }
@@ -284,20 +328,24 @@ public actor HostEngine {
     // MARK: - Client messages
 
     /// Replies for the requesting client only. Broadcast events reach every client through
-    /// its subscription; `hello` is answered by `subscribe(from:)`.
-    public func handle(_ message: ClientMessage) async -> [ServerMessage] {
+    /// its subscription; `hello` is answered by `subscribe(from:)`. `client` is the requesting
+    /// connection's outbox, for what comes later than the reply: timeline pushes (a watch
+    /// needs it) and supervisor updates.
+    public func handle(_ message: ClientMessage, client: ClientOutbox? = nil) async -> [ServerMessage] {
         switch message {
         case .hello:
             return []
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt, let mode):
-            // An older client sends no mode: its sessions ask through the rules.
-            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
+        case .startSession(let projectPath, let prompt, let mode, let agent):
+            // An older client sends no mode (its sessions ask through the rules) and no
+            // agent (it starts Claude Code).
+            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules, agent: agent ?? .claude)
         case .sendText(let sessionId, let raw):
             let text = Self.normalizeLineBreaks(raw)
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
+            if let refusal = terminalOnlyRefusal(sessionId) { return refusal }
             return await withSession(sessionId) { session in
                 try await self.tmux.sendText(name: session.name, text: text)
                 self.noteActivity(of: session.id)
@@ -316,11 +364,12 @@ public actor HostEngine {
             return [.projects(projects)]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
              .sendThreadMessage:
-            // The supervisor is not served yet (supervisor plan).
-            return [.error("supervisor not available")]
-        case .watchTimeline, .unwatchTimeline:
-            // The conversation timeline is not served yet (session-view plan).
-            return [.error("timeline not available")]
+            guard let supervisor else { return [.error("supervisor not available")] }
+            return await supervisor.handle(message, client: client)
+        case .watchTimeline(let sessionId, let after):
+            return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
+        case .unwatchTimeline(let sessionId):
+            return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
         }
     }
 
@@ -407,8 +456,13 @@ public actor HostEngine {
     }
 
     private func startSession(
-        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode
+        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode, agent: AgentKind
     ) async -> [ServerMessage] {
+        let launcher: AgentLauncher
+        switch agentLauncher(agent) {
+        case .success(let found): launcher = found
+        case .failure(let error): return [.error(error.message)]
+        }
         let prompt: String?
         switch Self.checkPrompt(rawPrompt) {
         case .success(let checked): prompt = checked
@@ -422,12 +476,14 @@ public actor HostEngine {
         let session = SessionInfo(
             id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
-            agent: .claude, permissionMode: mode
+            agent: agent, permissionMode: mode
         )
-        var env = ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path]
+        var env = Self.agentEnvironment(launcher)
+        env["MC_SESSION_ID"] = id
+        env["MC_HOOK_SOCKET"] = paths.hookSocket.path
         env["PATH"] = await sessionPath()
         do {
-            let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: id)
+            let command = try launchCommand(launcher, sessionId: id, projectPath: project.path, mode: mode, prompt: prompt)
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
@@ -436,10 +492,10 @@ public actor HostEngine {
                     name: name,
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
-                    command: ClaudeCommand.arguments(
-                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
+                    command: command
                 )
-                watchLaunch(of: session)
+                // Codex's dialogs are the user's to answer: nothing looks for them.
+                if launcher == .claude { watchLaunch(of: session) }
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
@@ -462,16 +518,20 @@ public actor HostEngine {
             } catch {
                 self.log("host: tmux kill failed (session may already be gone): \(error)")
             }
-            try self.remove(session)
+            try await self.remove(session)
         }
     }
 
-    func remove(_ session: SessionInfo) throws(StoreFailure) {
+    func remove(_ session: SessionInfo) async throws(StoreFailure) {
         needsTerminal.remove(session.id)
+        codexHooksSeen.remove(session.id)
         lastSeen[session.id] = nil
         do {
             try store.removeSession(id: session.id)
+            // Before clients hear of the removal: no timeline push follows it.
+            await timeline?.remove(sessionId: session.id)
             paths.removeSettings(sessionId: session.id)
+            endedSessions.remove(session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()
@@ -520,7 +580,7 @@ public actor HostEngine {
     }
 
     /// The session, after moving it to `status`; `nil` for an unknown session or a store error.
-    private func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
+    func setStatus(of sessionId: String, to status: SessionStatus) -> SessionInfo? {
         do {
             guard let session = try session(sessionId) else { return nil }
             try transition(session, to: status)
@@ -531,7 +591,7 @@ public actor HostEngine {
         }
     }
 
-    private func transition(_ session: SessionInfo, to status: SessionStatus) throws {
+    func transition(_ session: SessionInfo, to status: SessionStatus) throws {
         guard session.status != status else { return }
         let updated = session.with(status: status, lastActivity: clock())
         try store.upsert(updated)
@@ -550,15 +610,23 @@ public actor HostEngine {
 
     /// A snapshot first, then live events. Every subscription starts from a snapshot, so
     /// `cursor` is not needed to catch up: nothing pending is lost and nothing resolved repeats.
-    public func subscribe(from cursor: Int64?) -> AsyncStream<ServerMessage> {
+    public func subscribe(from cursor: Int64?) async -> AsyncStream<ServerMessage> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
             continuation.yield(try snapshot())
+            // The limits are host state, not in the snapshot: a new subscriber gets them at once.
+            if let usage {
+                continuation.yield(.event(seq: lastSeq, .usage(usage)))
+            }
             let id = UUID()
             subscribers[id] = continuation
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
+            }
+            // Nor is the supervisor's budget: Settings shows it without a project open.
+            if let supervisor {
+                continuation.yield(.supervisorBudget(await supervisor.budgetSnapshot()))
             }
         } catch {
             log("host: building a snapshot failed: \(error)")
@@ -597,7 +665,11 @@ public actor HostEngine {
             event = raw
         }
         lastSeq = try store.append(event)
-        let message = ServerMessage.event(seq: lastSeq, event)
+        deliver(.event(seq: lastSeq, event))
+    }
+
+    /// To every subscribed client; one that has fallen behind is dropped and reconnects.
+    private func deliver(_ message: ServerMessage) {
         for (id, continuation) in subscribers {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil

@@ -47,7 +47,9 @@ extension HostEngine {
             return
         }
         let now = clock()
-        for session in sessions where session.status == .working {
+        // Never a Codex session: its screens are not in the table, and no key is ever
+        // pressed in one (HostEngine+CodexHook.swift).
+        for session in sessions where session.status == .working && session.agent != .codex {
             let seen = max(session.lastActivity, lastSeen[session.id] ?? session.lastActivity)
             guard now.timeIntervalSince(seen) >= dialogTiming.stallAfter else { continue }
             apply(await dialogs.check(name: session.name), to: session.id, stalled: true)
@@ -90,9 +92,10 @@ extension HostEngine {
         }
     }
 
-    /// `session` as clients see it: with the in-memory needs-terminal flag.
+    /// `session` as clients see it: with the in-memory needs-terminal flag, which is set for
+    /// a stalled session and for a Codex session before its first hook.
     func flagged(_ session: SessionInfo) -> SessionInfo {
-        session.with(needsTerminal: needsTerminal.contains(session.id) ? true : nil)
+        session.with(needsTerminal: needsTerminal.contains(session.id) || awaitsCodexHook(session) ? true : nil)
     }
 
     private func isKnown(_ sessionId: String) -> Bool {

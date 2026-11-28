@@ -6,9 +6,10 @@ extension AppModel {
     // MARK: Deciding
 
     /// The card the decision keys act on, or nil while offline or settling: the selected
-    /// card in the inbox, the shown session's front card in the Sessions area.
+    /// card in the inbox, the shown session's front card in the Sessions area. None while
+    /// a project page covers the area (no card is on screen).
     var decidableCard: DecisionCardModel? {
-        guard canDecide, !isSettling else { return nil }
+        guard !isShowingProject, canDecide, !isSettling else { return nil }
         switch selection.area {
         case .inbox: return selectedCard
         case .sessions: return sessionDecisionCard
@@ -106,6 +107,7 @@ extension AppModel {
 
     public func show(_ area: AppArea) {
         selection.area = area
+        selection.projectPath = nil
     }
 
     public func select(decision id: UUID) {
@@ -113,13 +115,19 @@ extension AppModel {
         settleUntil = nil
     }
 
+    /// Opens a session; picked from the full list, the list folds back into the rail.
     public func select(session id: String) {
         selection.sessionId = id
+        isSessionListShown = false
     }
 
     /// Moves through cards (inbox) or sessions (sessions area), wrapping at both ends.
     public func moveSelection(by offset: Int) {
         settleUntil = nil
+        if isShowingProject {
+            selection.sessionId = Self.step(projectPageSessions.map(\.id), from: selection.sessionId, by: offset)
+            return
+        }
         switch selection.area {
         case .inbox:
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
@@ -142,6 +150,7 @@ extension AppModel {
     public func openLiveView(sessionId: String) {
         selection.sessionId = sessionId
         selection.area = .sessions
+        selection.projectPath = nil
     }
 
     public func requestSearchFocus() {
@@ -216,21 +225,30 @@ extension AppModel {
         if intent == .cancel {
             return cancel()
         }
-        guard !isComposingSession, !isReplying, !isEditingText else { return false }
+        guard !isComposingSession else { return false }
+        if let handled = performSessionCommand(intent) {
+            return handled
+        }
+        guard !isReplying, !isEditingText else { return false }
         switch intent {
-        case .moveNext: moveSelection(by: 1)
-        case .movePrevious: moveSelection(by: -1)
+        case .moveNext: moveCursor(by: 1)
+        case .movePrevious: moveCursor(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
-        default: return performOnSelection(intent)
+        case .openProject: return openSelectedProject()
+        default: return isShowingProject ? performOnProjectPage(intent) : performOnSelection(intent)
         }
         return true
     }
 
     private func performOnSelection(_ intent: KeyIntent) -> Bool {
         if selection.area == .sessions {
-            return intent == .openLiveView ? selection.sessionId != nil : performOnSession(intent)
+            switch intent {
+            case .openLiveView: return selection.sessionId != nil
+            case .reply where decidableCard == nil: return focusComposer()
+            default: return performOnSession(intent)
+            }
         }
         guard selection.area == .inbox, let card = selectedCard else { return false }
         if intent != .openLiveView, decidableCard == nil {
@@ -247,18 +265,37 @@ extension AppModel {
         return true
     }
 
-    /// Escape: close the composer, else the reply, else clear the search. If a text
-    /// field had focus, focus also returns to the window so the keys work again.
+    /// On the project page `o`/Return open the highlighted session and `r` writes to the
+    /// supervisor; deciding keys do nothing (no card is on screen).
+    private func performOnProjectPage(_ intent: KeyIntent) -> Bool {
+        switch intent {
+        case .openLiveView:
+            guard let id = selection.sessionId, projectPageSessions.contains(where: { $0.id == id }) else { return false }
+            openLiveView(sessionId: id)
+        case .reply:
+            projectPage?.focusComposer()
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// Escape: close the composer, else the reply, else clear the search, else leave the
+    /// project page. If a text field had focus, focus also returns to the window so the
+    /// keys work again (and the page stays).
     private func cancel() -> Bool {
         let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
         } else if isReplying {
             cancelReply()
+        } else if turnCursorId != nil {
+            conversationJumpedToLatest()
         } else if !query.isEmpty {
             query = ""
         } else if !wasEditing {
-            return false
+            guard isShowingProject else { return false }
+            closeProjectPage()
         }
         if wasEditing {
             blurToken += 1

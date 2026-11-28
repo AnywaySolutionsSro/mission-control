@@ -1,0 +1,252 @@
+import MCHost
+import MCProtocol
+import SwiftUI
+
+// MARK: - Supervisor
+
+/// The project supervisor: its switch, the API key it alone uses, and its monthly limits.
+/// Everything here is the host's: on a laptop the page only says so.
+struct SupervisorSettingsPage: View {
+    let host: HostSettings?
+    let key: SupervisorKeySettings?
+    let budget: SupervisorBudget?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xl) {
+            SettingsHeader(
+                title: "Supervisor",
+                subtitle: "Reads your projects and suggests what to do next, paid from your API credit."
+            )
+            if let host, let key {
+                HostSettingsGate(host: host) { draft in
+                    SupervisorSwitchCard(enabled: draft.supervisor.enabled)
+                    SupervisorSpendCard(budget: budget)
+                    SupervisorKeyCard(key: key)
+                    SupervisorLimitsCard(limits: draft.supervisor)
+                }
+                .onAppear(perform: key.load)
+            } else {
+                SettingsCard(title: "Supervisor") {
+                    SettingsNote(
+                        symbol: "desktopcomputer",
+                        text: "The supervisor and its API key are configured on the Studio. Change them in Settings there."
+                    )
+                }
+                SupervisorSpendCard(budget: budget)
+            }
+        }
+    }
+}
+
+struct SupervisorSwitchCard: View {
+    @Binding var enabled: Bool
+
+    var body: some View {
+        SettingsCard(title: "Switch") {
+            SettingsRow(
+                title: "Run the supervisor",
+                detail: "Only the supervisor uses the API key below, and only up to the monthly cap. Work sessions never use it."
+            ) {
+                SettingsSwitch(isOn: $enabled)
+            }
+        }
+    }
+}
+
+/// The key: stored or not, a secure field to store (or replace) one, and Remove.
+struct SupervisorKeyCard: View {
+    @Bindable var key: SupervisorKeySettings
+
+    var body: some View {
+        SettingsCard(title: "Anthropic API key") {
+            if let hint = key.hint {
+                StoredKeyRow(key: key, hint: hint)
+            } else {
+                SettingsNote(symbol: "key", text: "No key stored. The supervisor does nothing without one.")
+            }
+            HStack(spacing: Metrics.sm) {
+                SecureField(key.hint == nil ? "sk-ant-…" : "Paste a new key to replace it", text: $key.input)
+                    .textFieldStyle(.plain)
+                    .font(Typography.monoSmall)
+                    .autocorrectionDisabled()
+                    .onSubmit(key.save)
+                    .padding(.horizontal, Metrics.md)
+                    .frame(height: Metrics.controlHeight + 4)
+                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
+                            .strokeBorder(Palette.stroke, lineWidth: 1)
+                    )
+                Button(action: key.save) {
+                    PillLabel(title: "Save Key", symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .primary))
+                .fixedSize()
+                .disabled(!key.canSave)
+            }
+            if let problem = key.problem {
+                SettingsNote(symbol: "exclamationmark.triangle.fill", text: problem, color: Palette.danger)
+            }
+            SettingsNote(
+                symbol: "lock.fill",
+                text: "Kept in this Mac’s Keychain (this device only, never synced). It never leaves the Studio, and only its last four characters are shown.",
+                color: Palette.textTertiary
+            )
+        }
+    }
+}
+
+/// "Key stored · ending …XXXX", with Remove asked twice.
+struct StoredKeyRow: View {
+    let key: SupervisorKeySettings
+    let hint: String
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Image(systemName: "key.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.success)
+            Text(verbatim: key.confirmingRemoval ? "Remove the key? The supervisor stops until you store a new one." : "Key stored · ending …\(hint)")
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.textPrimary)
+            Spacer(minLength: Metrics.md)
+            if key.confirmingRemoval {
+                Button(action: key.cancelRemoval) {
+                    PillLabel(title: "Cancel", symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .quiet))
+                .fixedSize()
+                Button(action: key.remove) {
+                    PillLabel(title: "Remove", symbol: "trash", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .deny))
+                .fixedSize()
+            } else {
+                Button(action: key.askToRemove) {
+                    PillLabel(title: "Remove Key…", symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, Metrics.md)
+        .frame(height: 44)
+        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+    }
+}
+
+/// The cap, warning, hard stop and billing day, and the Console backstop.
+struct SupervisorLimitsCard: View {
+    @Binding var limits: SupervisorConfig
+
+    var body: some View {
+        SettingsCard(title: "Monthly limits") {
+            SettingsRow(title: "Monthly cap", detail: "The API credit for one billing period.") {
+                DollarField(amount: $limits.monthlyCapUSD)
+            }
+            SettingsRow(title: "Warn at", detail: "Past this, only work you ask for runs.") {
+                DollarField(amount: $limits.warnUSD)
+            }
+            SettingsRow(title: "Hard stop at", detail: "Past this, nothing runs until the next period.") {
+                DollarField(amount: $limits.hardStopUSD)
+            }
+            SettingsRow(title: "Billing day", detail: "The day of the month your credit resets.") {
+                HStack(spacing: Metrics.md) {
+                    Text(verbatim: "Day \(limits.billingDay)")
+                        .font(Typography.numeric)
+                        .foregroundStyle(Palette.textPrimary)
+                        .frame(width: 56, alignment: .trailing)
+                    Stepper("", value: $limits.billingDay, in: SupervisorConfig.billingDays)
+                        .labelsHidden()
+                }
+            }
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                SettingsNote(
+                    symbol: "exclamationmark.shield.fill",
+                    text: "Set a matching spend limit in the Anthropic Console as a hard backstop:",
+                    color: Palette.warning
+                )
+                Text(verbatim: SupervisorKeySettings.consoleURL)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .textSelection(.enabled)
+                    .padding(.leading, Metrics.lg + 2)
+            }
+        }
+    }
+}
+
+/// A dollar amount in a small well.
+struct DollarField: View {
+    @Binding var amount: Double
+
+    var body: some View {
+        HStack(spacing: Metrics.xxs) {
+            Text(verbatim: "$")
+                .foregroundStyle(Palette.textTertiary)
+            TextField("", value: $amount, format: .number.precision(.fractionLength(0...2)))
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(Typography.numeric)
+        .padding(.horizontal, Metrics.md)
+        .frame(width: 110, height: Metrics.controlHeight + 2)
+        .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+    }
+}
+
+/// What the host last reported: this period's spend and the supervisor's state.
+struct SupervisorSpendCard: View {
+    let budget: SupervisorBudget?
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
+    var body: some View {
+        SettingsCard(title: "This period") {
+            if let budget {
+                let state = Self.state(budget.state)
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
+                    Text(verbatim: Self.spend(budget))
+                        .font(Typography.title)
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(verbatim: state.title)
+                        .font(Typography.small.weight(.semibold))
+                        .foregroundStyle(state.color)
+                        .padding(.horizontal, Metrics.sm)
+                        .padding(.vertical, Metrics.xxs)
+                        .background(state.color.opacity(0.14), in: Capsule())
+                    Spacer(minLength: Metrics.md)
+                    Text(verbatim: Self.period(budget, locale: locale, timeZone: timeZone))
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textSecondary)
+                }
+                if let reason = budget.reason {
+                    SettingsNote(symbol: "info.circle", text: CardText.plain(reason, maxLength: 200))
+                }
+            } else {
+                SettingsNote(symbol: "chart.bar", text: "No runs yet.")
+            }
+        }
+    }
+
+    static func spend(_ budget: SupervisorBudget) -> String {
+        String(format: "$%.2f of $%.2f", budget.spentUSD, budget.monthlyCapUSD)
+    }
+
+    static func period(_ budget: SupervisorBudget, locale: Locale, timeZone: TimeZone) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: timeZone)
+        style.calendar = Calendar(identifier: .gregorian)
+        return "\(budget.periodStart.formatted(style)) – \(budget.periodEnd.formatted(style))"
+    }
+
+    static func state(_ state: SupervisorBudget.State) -> (title: String, color: Color) {
+        switch state {
+        case .notConfigured: ("Not configured", Palette.textSecondary)
+        case .active: ("Active", Palette.success)
+        case .limited: ("Limited", Palette.warning)
+        case .stopped: ("Stopped", Palette.danger)
+        }
+    }
+}

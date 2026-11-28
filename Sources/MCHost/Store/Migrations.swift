@@ -85,6 +85,24 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
         ],
+        // What the agent's status line last reported: model, context used, cost estimate.
+        [
+            "ALTER TABLE sessions ADD COLUMN model TEXT",
+            "ALTER TABLE sessions ADD COLUMN context_used_percent REAL",
+            "ALTER TABLE sessions ADD COLUMN cost_usd REAL",
+        ],
+        // Which agent runs each session (its transcripts live elsewhere); older ones ran Claude.
+        [
+            "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'",
+        ],
+        // What the host learned from a session's hooks and must not forget in a restart:
+        // where its agent writes the conversation, and that a Codex session's hooks run.
+        [
+            "ALTER TABLE sessions ADD COLUMN transcript_path TEXT",
+            "ALTER TABLE sessions ADD COLUMN hooks_seen INTEGER",
+        ],
+        // The supervisor: its ledger of runs, summaries, ideas and thread messages.
+        SupervisorStore.migration,
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

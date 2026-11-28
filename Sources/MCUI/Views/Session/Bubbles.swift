@@ -91,17 +91,12 @@ struct AssistantBubble: View {
     }
 }
 
-/// The assistant's text. A seam: plain text for now; the Markdown renderer
-/// (`MarkdownBlocksView`) replaces this body at integration.
+/// The assistant's text, rendered as Markdown through the shared cache (each reply is
+/// parsed once however often the conversation redraws).
 struct AssistantText: View {
     let text: String
 
     var body: some View {
-        Text(verbatim: text)
-            .font(Typography.body)
-            .lineSpacing(BubbleText.lineSpacing)
-            .foregroundStyle(Palette.textPrimary)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        MarkdownBlocksView(markdown: text)
     }
 }

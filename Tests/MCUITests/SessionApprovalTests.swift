@@ -41,7 +41,13 @@ struct SessionApprovalTests {
         let sent = sent
         let clock = clock
         let model = AppModel(now: Fixtures.now, clock: { clock.date })
-        model.onSend = { sent.record($0) }
+        // Opening a session watches its timeline; these tests look at decisions only.
+        model.onSend = { message in
+            switch message {
+            case .watchTimeline, .unwatchTimeline: break
+            default: sent.record(message)
+            }
+        }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         model.show(.sessions)
@@ -88,7 +94,9 @@ struct SessionApprovalTests {
         let calm = makeModel(showing: "s-9b10")
         #expect(!calm.perform(.approve))
         #expect(!calm.perform(.deny))
-        #expect(!calm.perform(.reply))
+        // With nothing to decide, `r` focuses the composer instead (W7).
+        #expect(calm.perform(.reply))
+        #expect(calm.isComposerFocused)
         #expect(calm.perform(.openLiveView))
         #expect(sent.all.isEmpty)
     }

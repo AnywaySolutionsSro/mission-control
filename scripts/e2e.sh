@@ -156,18 +156,21 @@ write_config() {
     chmod 600 "$work/root/config.json"
 }
 
-# Called as `<claude> --settings <file> --permission-mode default "e2e <case>"`. Like Claude Code,
-# it runs the PermissionRequest hook command from the settings through a shell with the
-# payload on stdin, then reports the Stop hook. The hook's stdout lands in hook-output.json.
+# Called as `<claude> --settings <file> --permission-mode default --session-id <id> -- "e2e <case>"`.
+# Like Claude Code, it runs the SessionStart hook and the status line command, then the
+# PermissionRequest hook command from the settings through a shell with the payload on
+# stdin, then reports the Stop hook. The hook's stdout lands in hook-output.json.
 write_fake_claude() {
     cat > "$work/bin/fake-claude" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
-settings="" mode="" prompt=""
+settings="" mode="" prompt="" claude_session=""
 while (($#)); do
     case "$1" in
         --settings) settings="$2"; shift 2 ;;
         --permission-mode) mode="$2"; shift 2 ;;
+        --session-id) claude_session="$2"; shift 2 ;;
+        --) shift ;;
         *) prompt="$1"; shift ;;
     esac
 done
@@ -179,6 +182,8 @@ for _ in $(seq 100); do
 done
 [[ "$mode" == "default" ]] || complain "permission mode was '$mode'"
 [[ -n "${MC_SESSION_ID:-}" && -n "${MC_HOOK_SOCKET:-}" ]] || complain "MC_SESSION_ID or MC_HOOK_SOCKET missing"
+[[ "$claude_session" == "$MC_SESSION_ID" ]] || complain "--session-id was '$claude_session', not the session's id"
+[[ "${CLAUDE_CODE_ENABLE_TODO_TOOLS:-}" == "1" ]] || complain "CLAUDE_CODE_ENABLE_TODO_TOOLS is not 1"
 [[ -f "$settings" ]] || complain "no settings file"
 permission_hook="$(jq -er '.hooks.PermissionRequest[0].hooks[0].command' "$settings")" || complain "no PermissionRequest hook"
 stop_hook="$(jq -er '.hooks.Stop[0].hooks[0].command' "$settings")" || complain "no Stop hook"
@@ -186,6 +191,13 @@ stop_hook="$(jq -er '.hooks.Stop[0].hooks[0].command' "$settings")" || complain 
 # the app cannot break a running session. The host root is where the hook socket is.
 expected_hook="'$(dirname "$MC_HOOK_SOCKET")/bin/mc-hook' permissionRequest"
 [[ "$permission_hook" == "$expected_hook" ]] || complain "hook runs '$permission_hook', not '$expected_hook'"
+start_hook="$(jq -er '.hooks.SessionStart[0].hooks[0].command' "$settings")" || complain "no SessionStart hook"
+status_command="$(jq -er '.statusLine.command' "$settings")" || complain "no status line"
+# No `source`: a startup would idle the session, and expect_idle must see the Stop's idle.
+jq -nc '{hook_event_name: "SessionStart"}' | /bin/sh -c "$start_hook" > /dev/null
+status_line="$(jq -nc '{model: {display_name: "Haiku 5.5"}, context_window: {used_percentage: 12}}' \
+    | /bin/sh -c "$status_command")"
+[[ "$status_line" == "Haiku 5.5 · ctx 12%" ]] || complain "status line printed '$status_line'"
 # The session's PATH is the login shell's (or the fallback), never empty.
 [[ ":${PATH:-}:" == *:/usr/bin:* ]] || complain "PATH '${PATH:-}' lacks /usr/bin"
 case "$prompt" in

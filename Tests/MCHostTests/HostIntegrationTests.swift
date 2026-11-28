@@ -20,7 +20,8 @@ private func builtHookBinary() -> URL? {
 
 private let allowJSON = #"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"# + "\n"
 
-/// A stand-in for `claude`: invoked as `agent --settings <file> --permission-mode default -- <prompt>`,
+/// A stand-in for `claude`: invoked as
+/// `agent --settings <file> --permission-mode default --session-id <id> -- <prompt>`,
 /// it records its arguments, then pipes one PermissionRequest payload through the real
 /// `mc-hook` and saves what the hook printed. A prompt starting `read` asks for a Read, anything else
 /// for `git push origin main`.
@@ -29,7 +30,7 @@ private func writeAgentScript(at url: URL, hook: URL, out: URL) throws {
         #!/bin/sh
         out=\(ShellQuote.quote(out.path))
         printf '%s\\n' "$@" > "$out/$MC_SESSION_ID.args"
-        if [ "${6%% *}" = "read" ]; then
+        if [ "${8%% *}" = "read" ]; then
           payload='{"hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"/usr/include/stdio.h"}}'
         else
           payload='{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push origin main"}}'
@@ -120,7 +121,7 @@ struct HostIntegrationTests {
 
             let args = try String(contentsOf: rig.out.appendingPathComponent(session + ".args"), encoding: .utf8)
             let settings = rig.paths.settingsDir.appendingPathComponent(session + ".json").path
-            #expect(args == "--settings\n\(settings)\n--permission-mode\ndefault\n--\npush it\n")
+            #expect(args == "--settings\n\(settings)\n--permission-mode\ndefault\n--session-id\n\(session)\n--\npush it\n")
         }
     }
 

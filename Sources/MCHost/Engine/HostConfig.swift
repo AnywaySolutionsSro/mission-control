@@ -10,6 +10,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidFile(String)
     /// The config file could not be written.
     case writeFailed(String)
+    /// The supervisor's spend limits are unusable (the reason, for Settings).
+    case invalidSupervisor(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -18,6 +20,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
     static let maxFileBytes = 65_536
     static let claudeCandidates = ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
     static let tmuxCandidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
+    static let codexCandidates = ["~/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
 
     /// Directories whose git children are the startable projects. `~` means the home directory.
     public var projectRoots: [String]
@@ -26,12 +29,40 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var claudePath: String
     /// Absolute path of the `tmux` executable, resolved at first run.
     public var tmuxPath: String
+    /// Absolute path of the `codex` executable, or `nil` when none was found. Codex is
+    /// optional: a config written before this field decodes it as `nil`, and
+    /// `loadOrCreate` fills it in once a `codex` executable exists.
+    public var codexPath: String?
+    /// The supervisor's switch and monthly spend limits.
+    public var supervisor: SupervisorConfig
 
-    public init(projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String) {
+    public init(
+        projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String, codexPath: String? = nil,
+        supervisor: SupervisorConfig = .standard
+    ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
         self.claudePath = claudePath
         self.tmuxPath = tmuxPath
+        self.codexPath = codexPath
+        self.supervisor = supervisor
+    }
+
+    /// Files written before Codex or the supervisor existed have neither field: no Codex
+    /// until one is found, and the supervisor starts off with the standard limits.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectRoots = try container.decode([String].self, forKey: .projectRoots)
+        ntfy = try container.decode(NtfyConfig.self, forKey: .ntfy)
+        claudePath = try container.decode(String.self, forKey: .claudePath)
+        tmuxPath = try container.decode(String.self, forKey: .tmuxPath)
+        codexPath = try container.decodeIfPresent(String.self, forKey: .codexPath)
+        supervisor = try container.decodeIfPresent(SupervisorConfig.self, forKey: .supervisor) ?? .standard
+    }
+
+    /// The first existing `codex` executable, if any.
+    static func locateCodex(home: String, isExecutable: (String) -> Bool) -> String? {
+        codexCandidates.map { expand($0, home: home) }.first(where: isExecutable)
     }
 
     /// The first-run config: `~/code`, a fresh ntfy topic that stays disabled until the user
@@ -52,16 +83,20 @@ public struct HostConfig: Codable, Sendable, Equatable {
             projectRoots: defaultProjectRoots,
             ntfy: ntfy,
             claudePath: try resolve("claude", claudeCandidates),
-            tmuxPath: try resolve("tmux", tmuxCandidates)
+            tmuxPath: try resolve("tmux", tmuxCandidates),
+            codexPath: locateCodex(home: home, isExecutable: isExecutable)
         )
     }
 
     public func validate() throws {
-        for path in [claudePath, tmuxPath] where !path.hasPrefix("/") {
+        for path in [claudePath, tmuxPath] + (codexPath.map { [$0] } ?? []) where !path.hasPrefix("/") {
             throw HostConfigError.notAbsolute(path)
         }
         for root in projectRoots where !(root.hasPrefix("/") || root == "~" || root.hasPrefix("~/")) {
             throw HostConfigError.notAbsolute(root)
+        }
+        if let problem = supervisor.problem {
+            throw HostConfigError.invalidSupervisor(problem)
         }
     }
 
@@ -106,6 +141,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
     }
 
     /// Loads the config, or creates and saves the first-run default when there is none.
+    /// A loaded config without `codexPath` gets the first existing `codex`, saved best effort.
     public static func loadOrCreate(
         at url: URL,
         home: String,
@@ -113,7 +149,12 @@ public struct HostConfig: Codable, Sendable, Equatable {
     ) throws -> HostConfig {
         var info = stat()
         guard lstat(url.path, &info) != 0, errno == ENOENT else {
-            return try load(from: url)
+            var loaded = try load(from: url)
+            if loaded.codexPath == nil, let codex = locateCodex(home: home, isExecutable: isExecutable) {
+                loaded.codexPath = codex
+                try? loaded.save(to: url)
+            }
+            return loaded
         }
         let config = try makeDefault(home: home, isExecutable: isExecutable)
         try config.save(to: url)

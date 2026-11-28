@@ -28,15 +28,23 @@ public final class ControlServer: Sendable {
     }
 
     static func serve(_ connection: LineConnection, engine: HostEngine) async {
+        // The one channel for what this client is sent later than a reply: timeline pushes
+        // and supervisor updates. A client that falls behind it, or whose write fails, is
+        // disconnected.
+        let outbox = ClientOutbox()
+        let writer = Task {
+            var messages = outbox.messages.makeAsyncIterator()
+            while let message = await messages.next(), await send(message, on: connection) {}
+            await connection.close()
+        }
         var subscription: Task<Void, Never>?
-        defer { subscription?.cancel() }
         while let line = try? await connection.readLine() {
             guard let message = try? LineCodec.decode(ClientMessage.self, from: line) else {
                 await send(.error("invalid message"), on: connection)
-                return
+                break
             }
             guard case .hello(let cursor, _) = message else {
-                for reply in await engine.handle(message) {
+                for reply in await engine.handle(message, client: outbox) {
                     await send(reply, on: connection)
                 }
                 continue
@@ -54,6 +62,10 @@ public final class ControlServer: Sendable {
                 await connection.close()
             }
         }
+        subscription?.cancel()
+        outbox.finish()
+        writer.cancel()
+        await engine.clientGone(outbox.id)
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
@@ -97,7 +109,7 @@ extension ServerMessage {
             return .event(seq: seq, .decisionCreated(map(record)))
         case .decisionResolved(let record):
             return .event(seq: seq, .decisionResolved(map(record)))
-        case .sessionUpdated, .sessionRemoved, .unknown:
+        case .sessionUpdated, .sessionRemoved, .usage, .unknown:
             return self
         }
     }

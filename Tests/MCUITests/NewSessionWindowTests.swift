@@ -92,6 +92,7 @@ struct NewSessionWindowTests {
     @Test func closingThePanelOverALiveTerminalGivesItTheKeyboardBack() async throws {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
+        model.sessionPane = .terminal
         model.beginNewSession()
         let window = makeWindow()
         let holder = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))

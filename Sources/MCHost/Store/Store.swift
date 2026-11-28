@@ -9,6 +9,12 @@ public final class Store: @unchecked Sendable {
     /// Test-only access to the raw connection, on the store's queue.
     var rawDatabase: SQLiteDatabase { queue.sync { database } }
 
+    /// Runs `body` with the connection on the store's queue: for the tables of other host
+    /// features (the supervisor's), which keep their own queries in their own files.
+    func withDatabase<T>(_ body: (SQLiteDatabase) throws -> T) throws -> T {
+        try queue.sync { try body(database) }
+    }
+
     /// `path` may be ":memory:" for tests. A file store is a regular file owned by the
     /// caller, created (or tightened) to mode 0600; symlinks and other types are refused.
     public init(path: String) throws {
@@ -128,16 +134,21 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode,
+                    model, context_used_percent, cost_usd, agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, project_path = excluded.project_path,
                     status = excluded.status, last_activity = excluded.last_activity, task = excluded.task,
-                    permission_mode = excluded.permission_mode
+                    permission_mode = excluded.permission_mode, model = excluded.model,
+                    context_used_percent = excluded.context_used_percent, cost_usd = excluded.cost_usd,
+                    agent = excluded.agent
                 """,
                 [
                     .text(session.id), .text(session.name), .text(session.projectPath),
                     .text(session.status.rawValue), .real(session.lastActivity.timeIntervalSince1970),
                     Self.optional(session.task), .text(session.permissionMode.rawValue),
+                    Self.optional(session.model), Self.optional(session.contextUsedPercent),
+                    Self.optional(session.costUSD), .text(session.agent.rawValue),
                 ]
             )
         }
@@ -147,7 +158,8 @@ public final class Store: @unchecked Sendable {
         try queue.sync {
             try database.query(
                 """
-                SELECT id, name, project_path, status, last_activity, task, permission_mode
+                SELECT id, name, project_path, status, last_activity, task, permission_mode,
+                    model, context_used_percent, cost_usd, agent
                 FROM sessions ORDER BY rowid
                 """
             ) { row in
@@ -156,9 +168,43 @@ public final class Store: @unchecked Sendable {
                     status: try Self.parse(try row.text(3)),
                     lastActivity: Date(timeIntervalSince1970: row.real(4)),
                     task: try row.optionalText(5),
-                    permissionMode: try Self.parse(try row.text(6))
+                    agent: try Self.parse(try row.text(10)),
+                    permissionMode: try Self.parse(try row.text(6)),
+                    model: try row.optionalText(7),
+                    contextUsedPercent: row.optionalReal(8),
+                    costUSD: row.optionalReal(9)
                 )
             }
+        }
+    }
+
+    // Host-only session state: never part of `SessionInfo`, and left alone by `upsert`.
+
+    /// Where the session's agent writes its conversation, once a hook reported it.
+    public func setTranscriptPath(_ path: String, sessionId: String) throws {
+        try queue.sync {
+            try database.execute("UPDATE sessions SET transcript_path = ? WHERE id = ?", [.text(path), .text(sessionId)])
+        }
+    }
+
+    public func transcriptPath(sessionId: String) throws -> String? {
+        try queue.sync {
+            try database.query("SELECT transcript_path FROM sessions WHERE id = ?", [.text(sessionId)]) { row in
+                try row.optionalText(0)
+            }.first.flatMap { $0 }
+        }
+    }
+
+    /// A hook of the session has reached the host.
+    public func markHooksSeen(sessionId: String) throws {
+        try queue.sync {
+            try database.execute("UPDATE sessions SET hooks_seen = 1 WHERE id = ?", [.text(sessionId)])
+        }
+    }
+
+    public func sessionsWithHooksSeen() throws -> Set<String> {
+        try queue.sync {
+            Set(try database.query("SELECT id FROM sessions WHERE hooks_seen = 1") { try $0.text(0) })
         }
     }
 
@@ -307,6 +353,10 @@ public final class Store: @unchecked Sendable {
 
     private static func optional(_ text: String?) -> SQLValue {
         text.map { .text($0) } ?? .null
+    }
+
+    private static func optional(_ number: Double?) -> SQLValue {
+        number.map { .real($0) } ?? .null
     }
 
     private static func parse<E: RawRepresentable<String>>(_ raw: String) throws -> E {

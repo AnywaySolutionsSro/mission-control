@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One page of the Settings window.
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case general, terminal, notifications, projects, updates
+    case general, terminal, notifications, projects, supervisor, updates
 
     public var id: String { rawValue }
 
@@ -12,6 +12,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .terminal: "Terminal"
         case .notifications: "Notifications"
         case .projects: "Projects"
+        case .supervisor: "Supervisor"
         case .updates: "Updates"
         }
     }
@@ -22,6 +23,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .terminal: "terminal"
         case .notifications: "bell.badge"
         case .projects: "folder"
+        case .supervisor: "sparkles"
         case .updates: "arrow.triangle.2.circlepath"
         }
     }
@@ -70,6 +72,8 @@ public struct SettingsView: View {
         case .terminal: TerminalSettingsPage(settings: shell.settings)
         case .notifications: NotificationSettingsPage(settings: shell.settings, host: shell.hostSettings)
         case .projects: ProjectSettingsPage(host: shell.hostSettings)
+        case .supervisor:
+            SupervisorSettingsPage(host: shell.hostSettings, key: shell.supervisorKey, budget: shell.model.supervisorBudget)
         case .updates: UpdateSettingsPage(settings: shell.settings)
         }
     }

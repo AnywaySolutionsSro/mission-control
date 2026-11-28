@@ -1,0 +1,72 @@
+import Foundation
+import MCProtocol
+
+/// Serving session conversations to the clients that watch them.
+extension HostEngine {
+    static let timelineUnavailable = "timeline not available"
+
+    func watchTimeline(sessionId: String, after: String?, client: TimelineClient?) async -> [ServerMessage] {
+        guard let timeline, let client else { return [.error(Self.timelineUnavailable)] }
+        do {
+            guard let found = try session(sessionId) else { return [.error("unknown session")] }
+            // A Codex rollout is found only through the path its SessionStart hook reports.
+            // Until one is known there is no conversation to serve; the terminal shows it.
+            if found.agent == .codex, try store.transcriptPath(sessionId: sessionId) == nil {
+                return [.error(Self.timelineUnavailable)]
+            }
+            await timeline.watch(found, after: after, client: client)
+            return []
+        } catch {
+            return [.error("store failure")]
+        }
+    }
+
+    /// Unwatching what is not watched (or no longer exists) is not an error.
+    func unwatchTimeline(sessionId: String, client: TimelineClient?) async -> [ServerMessage] {
+        guard let timeline, let client else { return [.error(Self.timelineUnavailable)] }
+        await timeline.unwatch(sessionId: sessionId, clientId: client.id)
+        return []
+    }
+
+    /// The connection of `clientId` closed: its timeline watches and its supervisor
+    /// subscriptions end.
+    public func clientGone(_ clientId: UUID) async {
+        await timeline?.clientGone(clientId)
+        await supervisor?.clientGone(clientId)
+    }
+
+    /// The session's agent moved to another transcript (Claude Code's SessionStart hook
+    /// reports `transcript_path` after `/clear`, a fork or a resume; a Codex session reports
+    /// its rollout). Accepted only for a known session and a path its agent may write:
+    /// `~/.claude/projects/<project>/<uuid>.jsonl`, or for Codex an existing
+    /// `~/.codex/sessions/…/rollout-*.jsonl` regular file owned by this user.
+    /// An accepted path is kept in the store, so the conversation is found again after a
+    /// host restart (`restoreTranscripts`).
+    @discardableResult
+    public func transcriptMoved(sessionId: String, path: String) async -> Bool {
+        guard let timeline, let session = try? session(sessionId), await timeline.move(session, to: path) else {
+            log("host: ignored a transcript path for session \(sessionId)")
+            return false
+        }
+        do {
+            try store.setTranscriptPath(path, sessionId: sessionId)
+        } catch {
+            log("host: could not keep the transcript path of session \(sessionId): \(error)")
+        }
+        return true
+    }
+
+    /// At start: what earlier runs learned from the sessions' hooks. Which Codex sessions
+    /// have reported one, and where each session's agent writes its conversation (validated
+    /// again; a file that is gone is ignored and the agent's default applies).
+    func restoreAgentState() async throws {
+        codexHooksSeen = try store.sessionsWithHooksSeen()
+        guard let timeline else { return }
+        for session in try store.sessions() {
+            guard let path = try store.transcriptPath(sessionId: session.id) else { continue }
+            if await !timeline.move(session, to: path) {
+                log("host: the kept transcript path of session \(session.id) is no longer usable")
+            }
+        }
+    }
+}

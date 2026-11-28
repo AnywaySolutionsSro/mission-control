@@ -1,0 +1,279 @@
+import CryptoKit
+import Foundation
+import MCProtocol
+
+/// The project-page supervisor: summaries, ideas and a discussion thread per project, made
+/// by the Anthropic Messages API under a hard monthly budget. Read-and-propose only: it
+/// never edits files, runs commands or starts sessions; accepting an idea only hands the
+/// requesting client a New Session draft that the user still confirms.
+///
+/// One run per project at a time, on demand (a daily digest hook exists, nothing calls it
+/// by default). Clients subscribe per project with `openProject`; later updates reach them
+/// through their `ClientOutbox`.
+public actor SupervisorService {
+    public static let maxThreadMessageBytes = 16 << 10
+    public static let maxSummaryBytes = 16 << 10
+    static let maxDismissReasonBytes = 500
+    static let maxStateThreadBytes = 192 << 10
+    static let maxStateIdeas = 24
+    static let minBackoff: TimeInterval = 60
+    static let maxBackoff: TimeInterval = 900
+
+    let ledger: SupervisorStore
+    let sessions: Store
+    let agent: SupervisorAgent
+    let keys: any APIKeyProvider
+    let gatherer: ProjectContextGatherer
+    let projects: @Sendable () async -> [ProjectInfo]?
+    let timeline: @Sendable (String) async -> [String]
+    let clock: @Sendable () -> Date
+    let calendar: Calendar
+    let log: @Sendable (String) -> Void
+
+    var config: SupervisorBudgetConfig
+    /// SHA-256 of the key the API last rejected; a different key clears it.
+    var rejectedKey: String?
+    var billingStop: (reason: String, until: Date)?
+    var backoffUntil: Date?
+    var backoff: TimeInterval = 0
+    var subscribers: [String: [UUID: ClientOutbox]] = [:]
+    var busy: Set<String> = []
+    var runs: [UUID: Task<Void, Never>] = [:]
+    var lastBudget: SupervisorBudget?
+
+    /// `projects` lists the projects the host knows (only those can be opened);
+    /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
+    public init(
+        store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
+        projects: @escaping @Sendable () async -> [ProjectInfo]?,
+        timeline: @escaping @Sendable (String) async -> [String] = { _ in [] },
+        runner: any ProcessRunning = SystemProcessRunner(),
+        clock: @escaping @Sendable () -> Date = { Date() },
+        calendar: Calendar = .current,
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
+        self.init(
+            store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, runner: runner,
+            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log)
+    }
+
+    init(
+        store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
+        projects: @escaping @Sendable () async -> [ProjectInfo]?,
+        timeline: @escaping @Sendable (String) async -> [String], runner: any ProcessRunning,
+        http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
+        log: @escaping @Sendable (String) -> Void
+    ) {
+        ledger = SupervisorStore(store: store)
+        sessions = store
+        agent = SupervisorAgent(client: AnthropicClient(http: http), keys: keys)
+        self.keys = keys
+        gatherer = ProjectContextGatherer(runner: runner)
+        self.projects = projects
+        self.timeline = timeline
+        self.clock = clock
+        self.calendar = calendar
+        self.log = log
+        config = budget
+        do {
+            try ledger.abandonInFlight(at: clock())
+        } catch {
+            log("supervisor: could not settle runs left in flight: \(error)")
+        }
+    }
+
+    /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
+    public func reconfigure(budget: SupervisorBudgetConfig) async {
+        config = budget
+        billingStop = nil
+        await broadcastBudget()
+    }
+
+    // MARK: - Client messages
+
+    /// Replies for the requesting client; later updates go through `client`.
+    public func handle(_ message: ClientMessage, client: ClientOutbox?) async -> [ServerMessage] {
+        switch message {
+        case .openProject(let path):
+            guard let client else { return [.error("no client channel")] }
+            guard let project = await project(path) else { return [.error("unknown project")] }
+            subscribers[project.path, default: [:]][client.id] = client
+            do {
+                return [.projectState(try state(of: project.path)), .supervisorBudget(await budget())]
+            } catch {
+                return [.error("store failure")]
+            }
+        case .closeProject(let path):
+            subscribers[path]?[client?.id ?? UUID()] = nil
+            return []
+        case .refreshProjectSummary(let path):
+            return await start(.summary, path: path, origin: .onDemand, client: client)
+        case .requestIdeas(let path):
+            return await start(.ideas, path: path, origin: .onDemand, client: client)
+        case .acceptIdea(let id):
+            return accept(id)
+        case .dismissIdea(let id, let reason):
+            return dismiss(id, reason: reason)
+        case .sendThreadMessage(let path, let text, let ideaId):
+            return await send(text, path: path, ideaId: ideaId, client: client)
+        default:
+            return [.error("not a supervisor message")]
+        }
+    }
+
+    /// The hook point for a daily digest: a scheduled summary (refused past the warning
+    /// threshold). Nothing calls it by default. `nil` when it started, else why not.
+    public func digest(projectPath: String) async -> String? {
+        guard case .error(let reason)? = await start(.summary, path: projectPath, origin: .scheduled, client: nil).first
+        else { return nil }
+        return reason
+    }
+
+    public func budgetSnapshot() async -> SupervisorBudget {
+        await budget()
+    }
+
+    func project(_ path: String) async -> ProjectInfo? {
+        await projects()?.first { $0.path == path }
+    }
+
+    /// The project's state, bounded so it always fits one protocol line (1 MiB, with room for
+    /// JSON escaping): the newest ideas and the latest messages within a byte budget.
+    func state(of path: String) throws -> ProjectSupervisorState {
+        var budget = Self.maxStateThreadBytes
+        let thread = try ledger.thread(projectPath: path).reversed().prefix { message in
+            budget -= message.body.utf8.count
+            return budget >= 0
+        }
+        return ProjectSupervisorState(
+            projectPath: path, summary: try ledger.latestSummary(projectPath: path),
+            ideas: Array(try ledger.openIdeas(projectPath: path).prefix(Self.maxStateIdeas)),
+            thread: thread.reversed(), busy: busy.contains(path))
+    }
+
+    private func accept(_ id: UUID) -> [ServerMessage] {
+        do {
+            guard let idea = try ledger.idea(id: id) else { return [.error("unknown idea")] }
+            guard idea.status != .dismissed else { return [.error("the idea was dismissed")] }
+            try ledger.setStatus(.accepted, of: id, reason: nil, at: clock())
+            if let updated = try ledger.idea(id: id) { broadcast(.ideaUpdated(updated), to: idea.projectPath) }
+            return [.newSessionDraft(projectPath: idea.projectPath, prompt: idea.proposedPrompt ?? idea.title)]
+        } catch {
+            return [.error("store failure")]
+        }
+    }
+
+    private func dismiss(_ id: UUID, reason: String?) -> [ServerMessage] {
+        do {
+            guard let idea = try ledger.idea(id: id) else { return [.error("unknown idea")] }
+            let cleaned = reason.map { SupervisorText.line($0, maxBytes: Self.maxDismissReasonBytes) }
+            try ledger.setStatus(.dismissed, of: id, reason: cleaned?.isEmpty == false ? cleaned : nil, at: clock())
+            if let updated = try ledger.idea(id: id) { broadcast(.ideaUpdated(updated), to: idea.projectPath) }
+            return []
+        } catch {
+            return [.error("store failure")]
+        }
+    }
+
+    private func send(_ text: String, path: String, ideaId: UUID?, client: ClientOutbox?) async -> [ServerMessage] {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [.error("empty message")] }
+        guard text.utf8.count <= Self.maxThreadMessageBytes else { return [.error("message too long")] }
+        guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
+        guard let project = await project(path) else { return [.error("unknown project")] }
+        do {
+            if let ideaId {
+                guard let idea = try ledger.idea(id: ideaId), idea.projectPath == path else { return [.error("unknown idea")] }
+            }
+        } catch {
+            return [.error("store failure")]
+        }
+        // From here to the launch nothing suspends: no other run can start in between.
+        if let refusal = await refusal(path: path, origin: .onDemand) { return [.error(refusal)] }
+        let message = ThreadMessage(id: UUID(), projectPath: path, role: .user, body: text, at: clock(), ideaId: ideaId)
+        do {
+            try ledger.insert(message, runId: nil)
+        } catch {
+            return [.error("store failure")]
+        }
+        broadcast(.threadMessage(message), to: path)
+        return launch(.chat(message), project: project, origin: .onDemand, client: client)
+    }
+
+    // MARK: - Pushing
+
+    /// The client's connection closed: it is no longer subscribed to any project. A run it
+    /// started still finishes and is kept for whoever opens the project next.
+    public func clientGone(_ clientId: UUID) {
+        for path in subscribers.keys {
+            subscribers[path]?[clientId] = nil
+        }
+    }
+
+    func broadcast(_ message: ServerMessage, to path: String) {
+        for (id, client) in subscribers[path] ?? [:] where !client.send(message) {
+            subscribers[path]?[id] = nil
+        }
+    }
+
+    /// Sends the budget to every subscribed client when it changed.
+    func broadcastBudget() async {
+        let budget = await budget()
+        guard budget != lastBudget else { return }
+        lastBudget = budget
+        var sent: Set<UUID> = []
+        for (path, clients) in subscribers {
+            for (id, client) in clients where !sent.contains(id) {
+                sent.insert(id)
+                if !client.send(.supervisorBudget(budget)) { subscribers[path]?[id] = nil }
+            }
+        }
+    }
+
+    // MARK: - Budget
+
+    func currentPeriod() -> DateInterval? {
+        config.validBillingDay.map { BudgetPolicy.period(containing: clock(), billingDay: $0, calendar: calendar) }
+    }
+
+    func budgetInputs() async -> BudgetPolicy.Inputs {
+        let key = await keys.apiKey()
+        let usable = APIKeyCheck.isUsable(key)
+        if let stop = billingStop, clock() >= stop.until { billingStop = nil }
+        let spent = currentPeriod().map { period in
+            do {
+                return try ledger.spent(in: period)
+            } catch {
+                // Fail closed: an unreadable ledger reads as the whole cap spent.
+                log("supervisor: cannot read the ledger: \(error)")
+                return SupervisorBudgetConfig.creditUSD
+            }
+        } ?? 0
+        return BudgetPolicy.Inputs(
+            hasKey: usable, keyRejected: usable && rejectedKey != nil && Self.fingerprint(key!) == rejectedKey,
+            billingStop: billingStop?.reason, config: config, spentUSD: spent)
+    }
+
+    func budget() async -> SupervisorBudget {
+        let inputs = await budgetInputs()
+        let (state, reason) = BudgetPolicy.state(inputs)
+        let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
+        return SupervisorBudget(
+            state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,
+            periodStart: period.start, periodEnd: period.end, reason: reason)
+    }
+
+    static func fingerprint(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - Test hooks
+
+    /// Waits for every run in flight to finish.
+    func waitForRuns() async {
+        while let task = runs.values.first {
+            await task.value
+        }
+    }
+
+    var subscriberCount: Int { subscribers.values.reduce(0) { $0 + $1.count } }
+}
