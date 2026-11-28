@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Mission Control.app (the full merge gate runs first) and installs it.
+# Builds AI Mission Control.app (the full merge gate runs first) and installs it.
 #
 #   scripts/install.sh --local            this Mac: /Applications, or ~/Applications when
 #                                          /Applications is not writable
@@ -11,7 +11,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_NAME="Mission Control.app"
+readonly APP_NAME="AI Mission Control.app"
 readonly APP="build/$APP_NAME"
 readonly HOST_PART='[A-Za-z0-9][A-Za-z0-9._-]*'
 readonly HOST_REGEX="^${HOST_PART}(@${HOST_PART})?$"
@@ -53,7 +53,7 @@ install_local() {
 
 install_remote() {
     local host=$1
-    # The destination is relative to the remote home: ~/Applications/Mission Control.app.
+    # The destination is relative to the remote home: ~/Applications/AI Mission Control.app.
     rsync -a --delete -e ssh "$APP" "$host:Applications/"
     echo "install: installed $host:~/Applications/$APP_NAME"
 }
@@ -77,7 +77,7 @@ EOF
     if [[ -n "$remote_host" ]]; then
         cat <<EOF
   The laptop ($remote_host):
-    1. Open ~/Applications/Mission Control.app and choose "Connect to my Studio" (role client).
+    1. Open ~/Applications/AI Mission Control.app and choose "Connect to my Studio" (role client).
     2. Enter the Studio as user@studio (your ssh destination) and its control socket,
        /Users/<studio-user>/Library/Application Support/MissionControl/control.sock.
     3. Check first that 'ssh user@studio true' works without a password prompt (keys only).

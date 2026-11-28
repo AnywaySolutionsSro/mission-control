@@ -191,7 +191,7 @@ scripts/install.sh --local             # the gate, then build, sign ad hoc and c
 scripts/install.sh --to you@laptop     # the same app pushed to a laptop over ssh (rsync)
 scripts/check.sh        # the merge gate: build, 100% coverage, no debug output in Sources/
 MC_SKIP_CHECK=1 scripts/build-app.sh   # fast local bundle without the gate (loud warning)
-scripts/build-app.sh    # the gate, then build/Mission Control.app
+scripts/build-app.sh    # the gate, then build/AI Mission Control.app
 scripts/e2e.sh          # end-to-end test of the built bundle
 MC_E2E_REAL=1 scripts/e2e.sh           # also one run of the real claude
 ```

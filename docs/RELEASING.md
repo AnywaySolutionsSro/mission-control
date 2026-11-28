@@ -437,8 +437,8 @@ built="$(git rev-parse HEAD)"               # the commit you build: publish chec
 eval "$(scripts/release.sh version v1.00.00)"; export MC_VERSION MC_BUILD
 export MC_SPARKLE_PUBLIC_KEY="<public key>" APPLE_TEAM_ID=ABCDE12345 MC_NOTARY_PROFILE=mc-notary
 MC_SIGN_IDENTITY="-" scripts/build-app.sh
-scripts/release.sh pin-sparkle "build/Mission Control.app"
-MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/Mission Control.app"
+scripts/release.sh pin-sparkle "build/AI Mission Control.app"
+MC_SIGN_IDENTITY="Developer ID Application: … (ABCDE12345)" scripts/sign-app.sh "build/AI Mission Control.app"
 scripts/release.sh package                  # Sparkle-signs (archive and appcast) with the key in your login Keychain
 MC_SPARKLE_PUBLIC_KEY="<public key>" scripts/release.sh verify
 # Uploads a draft; publishes it only with MC_AUTO_PUBLISH=true and while the tag still points at the built commit.
@@ -450,8 +450,8 @@ MC_EXPECTED_SHA="$built" scripts/release.sh publish v1.00.00   # needs gh with w
 The dry run works on an ad hoc bundle:
 
 ```sh
-scripts/release.sh pin-sparkle "build/Mission Control.app"
-MC_DRY_RUN=1 MC_SIGN_IDENTITY=- scripts/sign-app.sh "build/Mission Control.app"
+scripts/release.sh pin-sparkle "build/AI Mission Control.app"
+MC_DRY_RUN=1 MC_SIGN_IDENTITY=- scripts/sign-app.sh "build/AI Mission Control.app"
 MC_DRY_RUN=1 scripts/release.sh package
 ```
 

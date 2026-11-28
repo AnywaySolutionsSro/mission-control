@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turns a Developer ID signed build/Mission Control.app (scripts/sign-app.sh) into a
+# Turns a Developer ID signed build/AI Mission Control.app (scripts/sign-app.sh) into a
 # release: notarise, staple, zip, Sparkle-sign, write appcast.xml and SHA256SUMS, and
 # publish them as a GitHub Release. The release workflow (.github/workflows/release.yml)
 # runs exactly these commands, and you can run them on your own Mac too. Pure shell plus
@@ -67,7 +67,7 @@ umask 077
 readonly CALLER_DIR="$PWD"
 cd "$(dirname "$0")/.."
 
-readonly APP="build/Mission Control.app"
+readonly APP="build/AI Mission Control.app"
 readonly OUT_DIR="build/release"
 readonly DRY_RUN_MARKER="$OUT_DIR/.dry-run"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
@@ -354,7 +354,7 @@ is_mach_o() {
 # had (for example without XPCServices), so whatever the build produced, the shipped
 # framework is the hash-verified release.
 cmd_pin_sparkle() {
-    [[ $# -eq 1 ]] || fail "usage: release.sh pin-sparkle <path to Mission Control.app>"
+    [[ $# -eq 1 ]] || fail "usage: release.sh pin-sparkle <path to AI Mission Control.app>"
     local framework="${1%/}/Contents/Frameworks/Sparkle.framework"
     if [[ ! -e "$framework" ]]; then
         log "no Sparkle.framework in the bundle, nothing to pin"

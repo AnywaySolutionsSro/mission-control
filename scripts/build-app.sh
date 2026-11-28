@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/Mission Control.app from the SwiftPM release products, with Sparkle.framework
+# Builds build/AI Mission Control.app from the SwiftPM release products, with Sparkle.framework
 # embedded, and signs it inside-out.
 #
 # Environment (the contract with the release workflow):
@@ -23,7 +23,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_NAME="Mission Control.app"
+readonly APP_NAME="AI Mission Control.app"
 readonly BUILD_DIR="build"
 readonly APP="$BUILD_DIR/$APP_NAME"
 readonly INFO_PLIST="Resources/Info.plist"
@@ -119,7 +119,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Assemble in a private staging directory, then swap it into place, so a failed build
-# never leaves a half-built bundle at build/Mission Control.app.
+# never leaves a half-built bundle at build/AI Mission Control.app.
 mkdir -p "$BUILD_DIR"
 staging="$(mktemp -d "$BUILD_DIR/.staging.XXXXXX")"
 staged_app="$staging/$APP_NAME"

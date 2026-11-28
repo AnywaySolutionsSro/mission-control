@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
-readonly APP="build/Mission Control.app"
+readonly APP="build/AI Mission Control.app"
 readonly PROCESS="MissionControl"
 
 run=1

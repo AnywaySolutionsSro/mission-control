@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Re-signs an already built (ad hoc) Mission Control.app with a Developer ID, inside out:
+# Re-signs an already built (ad hoc) AI Mission Control.app with a Developer ID, inside out:
 # Sparkle's XPC services, Autoupdate and Updater.app, each framework, the helper
 # executables, the main executable, then the bundle. Hardened runtime and a secure
 # timestamp throughout. Pure shell plus Apple tools: it never builds or runs project code,
 # which is why the release workflow may run it next to the signing secrets.
 #
-#   scripts/sign-app.sh "build/Mission Control.app"
+#   scripts/sign-app.sh "build/AI Mission Control.app"
 #
 # Inputs:
 #   MC_SIGN_IDENTITY   the codesign identity, e.g. "Developer ID Application: … (TEAMID)".
@@ -147,7 +147,7 @@ verify() {
 }
 
 main() {
-    [[ $# -eq 1 ]] || fail "usage: sign-app.sh <path to Mission Control.app>"
+    [[ $# -eq 1 ]] || fail "usage: sign-app.sh <path to AI Mission Control.app>"
     local app="${1%/}"
     check_inputs
     check_bundle "$app"

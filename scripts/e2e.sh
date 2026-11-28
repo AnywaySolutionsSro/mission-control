@@ -7,13 +7,13 @@
 # MC_E2E_REAL=1 adds one run of the real `claude` (a harmless `git push --dry-run` in a
 # scratch repository with no remote), asserts a pending decision appears and denies it.
 #
-# Needs build/Mission Control.app (scripts/build-app.sh), tmux, jq and nc.
+# Needs build/AI Mission Control.app (scripts/build-app.sh), tmux, jq and nc.
 # Never touches ~/Library/Application Support/MissionControl or your own tmux servers.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_BIN="build/Mission Control.app/Contents/MacOS/MissionControl"
+readonly APP_BIN="build/AI Mission Control.app/Contents/MacOS/MissionControl"
 readonly WAIT_SECONDS="${MC_E2E_WAIT:-20}"
 readonly REAL_WAIT_SECONDS=180
 readonly MAX_SOCKET_PATH=103
