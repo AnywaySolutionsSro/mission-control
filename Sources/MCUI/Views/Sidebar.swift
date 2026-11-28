@@ -2,13 +2,20 @@ import MCProtocol
 import SwiftUI
 
 /// The floating Liquid Glass sidebar: areas, projects and the host connection.
+///
+/// Its content is always laid out at the full width and clipped to the current one, so
+/// nothing wraps or squeezes while it expands: the icon column stays put, the labels fade.
 struct Sidebar: View {
     let model: AppModel
     let hostLabel: String
+    let layout: SidebarLayout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let expanded = layout.isExpanded
+        let shape = RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            brand
+            brand(expanded: expanded)
                 .padding(.top, Metrics.xxl + Metrics.sm)
                 .padding(.bottom, Metrics.xl)
             VStack(spacing: Metrics.xxs) {
@@ -17,44 +24,73 @@ struct Sidebar: View {
                         model: model,
                         area: area,
                         count: count(for: area),
-                        isSelected: model.selection.area == area
+                        isSelected: model.selection.area == area,
+                        isExpanded: expanded
                     )
                 }
             }
-            SectionLabel(title: "Projects")
-                .padding(.horizontal, Metrics.md)
-                .padding(.top, Metrics.xxl)
-                .padding(.bottom, Metrics.sm)
+            projectsHeader(expanded: expanded)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.sidebarProjects) { project in
-                        ProjectRow(project: project)
+                        ProjectRow(project: project, isExpanded: expanded)
                         ForEach(project.sessions) { row in
-                            SidebarSessionRow(model: model, row: row, isSelected: isSelected(row))
+                            SidebarSessionRow(model: model, row: row, isSelected: isSelected(row), isExpanded: expanded)
                         }
                     }
                 }
             }
             .scrollIndicators(.never)
             Spacer(minLength: Metrics.md)
-            ConnectionView(state: model.connection, hostLabel: hostLabel)
+            SidebarPinButton(layout: layout)
+                .padding(.bottom, Metrics.sm)
+            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded)
         }
         .padding(Metrics.md)
-        .frame(width: Metrics.sidebarWidth)
+        .frame(width: Metrics.sidebarWidth, alignment: .leading)
+        .frame(width: layout.width, alignment: .leading)
         .frame(maxHeight: .infinity)
-        .mcGlass(in: RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous))
+        .clipShape(shape)
+        // Over the content, a backing keeps the labels legible through the glass.
+        .background(Palette.surface.opacity(layout.isOverlaying ? 0.7 : 0), in: shape)
+        .mcGlass(in: shape)
+        .shadow(color: .black.opacity(layout.isOverlaying ? 0.28 : 0), radius: 22, x: 6)
+        .contentShape(shape)
+        .onHover(perform: layout.setPointerInside)
+        .animation(Motion.sidebar(reduceMotion: reduceMotion), value: expanded)
     }
 
-    private var brand: some View {
+    private func brand(expanded: Bool) -> some View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "scope")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.accent)
+                .frame(width: Metrics.sidebarIconWidth)
             Text("AI Mission Control")
                 .font(Typography.title)
                 .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+                .opacity(expanded ? 1 : 0)
         }
         .padding(.horizontal, Metrics.md)
+        .help("AI Mission Control")
+    }
+
+    /// "Projects", or a short rule in the rail.
+    private func projectsHeader(expanded: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            SectionLabel(title: "Projects")
+                .padding(.horizontal, Metrics.md)
+                .opacity(expanded ? 1 : 0)
+            Capsule()
+                .fill(Palette.strokeStrong)
+                .frame(width: Metrics.lg + Metrics.xs, height: 1)
+                .frame(width: Metrics.sidebarRailItem)
+                .opacity(expanded ? 0 : 1)
+        }
+        .padding(.top, Metrics.xxl)
+        .padding(.bottom, Metrics.sm)
     }
 
     private func isSelected(_ row: SessionRowModel) -> Bool {
@@ -70,12 +106,14 @@ struct Sidebar: View {
     }
 }
 
-/// One area in the sidebar. The inbox count is the amber badge when anything waits.
+/// One area in the sidebar. The inbox count is the amber badge when anything waits; in
+/// the rail the count sits on the icon's corner.
 struct SidebarItem: View {
     let model: AppModel
     let area: AppArea
     let count: Int
     let isSelected: Bool
+    let isExpanded: Bool
 
     private var isSignal: Bool { area == .inbox && count > 0 }
 
@@ -84,23 +122,33 @@ struct SidebarItem: View {
             HStack(spacing: Metrics.md) {
                 Image(systemName: area.symbol)
                     .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
+                    .frame(width: Metrics.sidebarIconWidth)
                     .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
+                    .overlay(alignment: .topTrailing) {
+                        railBadge
+                            .fixedSize()
+                            .offset(x: 9, y: -9)
+                            .opacity(isExpanded ? 0 : 1)
+                    }
                 Text(verbatim: area.title)
                     .font(isSelected ? Typography.bodyEmphasis : Typography.body)
                     .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .opacity(isExpanded ? 1 : 0)
                 Spacer()
                 badge
+                    .opacity(isExpanded ? 1 : 0)
             }
             .padding(.horizontal, Metrics.md)
             .frame(height: 34)
-            .background(
-                isSelected ? Palette.accentSoft : .clear,
-                in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-            )
+            .background(alignment: .leading) {
+                SidebarHighlight(isSelected: isSelected, isExpanded: isExpanded)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(area.title)
     }
 
     @ViewBuilder private var badge: some View {
@@ -118,60 +166,138 @@ struct SidebarItem: View {
         }
     }
 
+    /// The rail's corner badge: amber while anything waits, otherwise a quiet count.
+    @ViewBuilder private var railBadge: some View {
+        if isSignal {
+            Text(verbatim: "\(count)")
+                .font(Typography.railBadge)
+                .foregroundStyle(Palette.primaryText)
+                .padding(.horizontal, Metrics.xs)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(Palette.warning, in: Capsule())
+        } else if count > 0 {
+            Text(verbatim: "\(count)")
+                .font(Typography.railBadge)
+                .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)
+                .padding(.horizontal, Metrics.xs)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(Palette.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(Palette.stroke, lineWidth: 1))
+        }
+    }
+
     func select() {
         model.show(area)
     }
 }
 
-/// A project with an amber dot while one of its sessions waits on you.
+/// The selected row's tint: the whole row, or the icon's tile in the rail.
+struct SidebarHighlight: View {
+    let isSelected: Bool
+    let isExpanded: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
+            .fill(isSelected ? Palette.accentSoft : .clear)
+            .frame(width: isExpanded ? nil : Metrics.sidebarRailItem)
+    }
+}
+
+/// A project with an amber dot while one of its sessions waits on you. In the rail it is
+/// its initial, with the same dot.
 struct ProjectRow: View {
+    let project: SidebarProject
+    let isExpanded: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            HStack(spacing: Metrics.sm + 2) {
+                Circle()
+                    .fill(project.isWaiting ? Palette.signal : Palette.textTertiary.opacity(0.5))
+                    .frame(width: Metrics.dotSize, height: Metrics.dotSize)
+                Text(verbatim: project.name)
+                    .font(Typography.body)
+                    .foregroundStyle(project.isWaiting ? Palette.textPrimary : Palette.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Metrics.md)
+            .opacity(isExpanded ? 1 : 0)
+            ProjectMonogram(project: project)
+                .frame(width: Metrics.sidebarRailItem)
+                .opacity(isExpanded ? 0 : 1)
+        }
+        .frame(height: 30)
+        .help(project.name)
+    }
+}
+
+/// A project in the rail: its initial on a small tile, with the amber dot while it waits.
+struct ProjectMonogram: View {
     let project: SidebarProject
 
     var body: some View {
-        HStack(spacing: Metrics.sm + 2) {
-            Circle()
-                .fill(project.isWaiting ? Palette.signal : Palette.textTertiary.opacity(0.5))
-                .frame(width: Metrics.dotSize, height: Metrics.dotSize)
-            Text(verbatim: project.name)
-                .font(Typography.body)
-                .foregroundStyle(project.isWaiting ? Palette.textPrimary : Palette.textSecondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, Metrics.md)
-        .frame(height: 28)
+        let tile = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        Text(verbatim: Self.initial(of: project.name))
+            .font(Typography.railBadge)
+            .foregroundStyle(project.isWaiting ? Palette.textPrimary : Palette.textSecondary)
+            .frame(width: 22, height: 22)
+            .background(Palette.neutralSoft, in: tile)
+            .overlay(tile.strokeBorder(Palette.stroke, lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                Circle()
+                    .fill(Palette.signal)
+                    .frame(width: Metrics.dotSize + 1, height: Metrics.dotSize + 1)
+                    .offset(x: 2.5, y: -2.5)
+                    .opacity(project.isWaiting ? 1 : 0)
+            }
+    }
+
+    /// The project's first letter, upper-cased, or a dot for a nameless one.
+    static func initial(of name: String) -> String {
+        name.first.map { String($0).uppercased() } ?? "·"
     }
 }
 
 /// A session under its project: status dot, name and agent. Opens it in the Sessions area.
+/// In the rail only its status dot shows.
 struct SidebarSessionRow: View {
     let model: AppModel
     let row: SessionRowModel
     let isSelected: Bool
+    let isExpanded: Bool
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: Metrics.sm) {
+            ZStack(alignment: .leading) {
+                HStack(spacing: Metrics.sm) {
+                    Circle()
+                        .fill(Self.dotColor(for: row.status))
+                        .frame(width: 5, height: 5)
+                    Text(verbatim: row.shortName)
+                        .font(Typography.monoSmall)
+                        .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: Metrics.xs)
+                    AgentBadge(agent: row.agent)
+                }
+                .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)
+                .padding(.trailing, Metrics.sm)
+                .opacity(isExpanded ? 1 : 0)
                 Circle()
                     .fill(Self.dotColor(for: row.status))
-                    .frame(width: 5, height: 5)
-                Text(verbatim: row.shortName)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: Metrics.xs)
-                AgentBadge(agent: row.agent)
+                    .frame(width: Metrics.dotSize, height: Metrics.dotSize)
+                    .frame(width: Metrics.sidebarRailItem)
+                    .opacity(isExpanded ? 0 : 1)
             }
-            .padding(.leading, Metrics.md + Metrics.dotSize + Metrics.sm + 2)
-            .padding(.trailing, Metrics.sm)
             .frame(height: 26)
-            .background(
-                isSelected ? Palette.accentSoft : .clear,
-                in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-            )
+            .background(alignment: .leading) {
+                SidebarHighlight(isSelected: isSelected, isExpanded: isExpanded)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(row.shortName)
     }
 
     /// The status chip's colour as a dot: amber waits on you, blue works, red failed,
@@ -188,5 +314,66 @@ struct SidebarSessionRow: View {
 
     func open() {
         model.openLiveView(sessionId: row.id)
+    }
+}
+
+/// Keeps the sidebar open (pinned) or lets it collapse to the rail again.
+struct SidebarPinButton: View {
+    let layout: SidebarLayout
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: Metrics.md) {
+                Image(systemName: layout.isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 12, weight: .medium))
+                    .rotationEffect(.degrees(layout.isPinned ? 0 : 45))
+                    .frame(width: Metrics.sidebarIconWidth)
+                    .foregroundStyle(layout.isPinned ? Palette.accent : Palette.textTertiary)
+                Text(verbatim: "Keep sidebar open")
+                    .font(Typography.small)
+                    .foregroundStyle(layout.isPinned ? Palette.textSecondary : Palette.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .opacity(layout.isExpanded ? 1 : 0)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Metrics.md)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Self.help(isPinned: layout.isPinned))
+    }
+
+    static func help(isPinned: Bool) -> String {
+        isPinned ? "Let the sidebar collapse (⌃⌘S)" : "Keep the sidebar open (⌃⌘S)"
+    }
+
+    func toggle() {
+        layout.togglePin()
+    }
+}
+
+/// The host status at the bottom: the full tile, or its dot in the rail.
+struct SidebarConnection: View {
+    let state: ConnectionState
+    let hostLabel: String
+    let isExpanded: Bool
+
+    var body: some View {
+        let description = ConnectionDescription.describe(state)
+        let tile = RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous)
+        ZStack(alignment: .bottomLeading) {
+            ConnectionView(state: state, hostLabel: hostLabel)
+                .opacity(isExpanded ? 1 : 0)
+            Circle()
+                .fill(description.tone.color)
+                .frame(width: 8, height: 8)
+                .frame(width: Metrics.sidebarRailItem, height: Metrics.sidebarRailItem)
+                .background(description.tone.soft, in: tile)
+                .overlay(tile.strokeBorder(description.tone.color.opacity(0.25), lineWidth: 1))
+                .opacity(isExpanded ? 0 : 1)
+        }
+        .help("\(hostLabel) · \(description.status)")
     }
 }

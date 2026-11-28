@@ -27,6 +27,8 @@ public struct AppEnvironment {
     public var makeUpdater: @MainActor (@escaping @MainActor () -> String?) -> (any Updater)?
     /// "AI Mission Control 1.00.00", shown in the role picker.
     public var versionLabel: String
+    /// Where "Keep sidebar open" is saved.
+    public var sidebarPreferences: SidebarPreferences
 
     public init(
         store: RoleStore,
@@ -41,7 +43,8 @@ public struct AppEnvironment {
         appEvents: NotificationCenter = .default,
         log: @escaping @MainActor (String) -> Void = AppLog.notice,
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
-        versionLabel: String = AppVersion.label(info: nil)
+        versionLabel: String = AppVersion.label(info: nil),
+        sidebarPreferences: SidebarPreferences = SidebarPreferences(defaults: .standard)
     ) {
         self.store = store
         self.options = options
@@ -56,6 +59,7 @@ public struct AppEnvironment {
         self.log = log
         self.makeUpdater = makeUpdater
         self.versionLabel = versionLabel
+        self.sidebarPreferences = sidebarPreferences
     }
 
     /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
@@ -163,6 +167,8 @@ public final class AppShell {
 
     public let model: AppModel
     public let setup: SetupForm
+    /// The main window's sidebar: rail or pinned open, kept across windows and launches.
+    public let sidebar: SidebarLayout
     public private(set) var phase: Phase
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private(set) var coordinator: AppCoordinator?
@@ -182,6 +188,7 @@ public final class AppShell {
         let store = environment.store
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)
+        sidebar = SidebarLayout(preferences: environment.sidebarPreferences)
         phase = .choosingRole
         updater = environment.makeUpdater { [weak self] in self?.updateNotice }
         // Posted on the main thread just before the app exits; the block runs synchronously.

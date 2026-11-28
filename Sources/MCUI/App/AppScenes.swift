@@ -18,7 +18,7 @@ public struct ShellView: View {
             RoleSetupView(shell: shell)
                 .frame(minWidth: 760, minHeight: 560)
         case .running:
-            RootView(model: shell.model, terminalHost: shell.terminalHost)
+            RootView(model: shell.model, terminalHost: shell.terminalHost, sidebar: shell.sidebar)
         case .failed(let message):
             EmptyStateView(symbol: "exclamationmark.triangle", title: "AI Mission Control can’t start", message: message)
                 .frame(minWidth: 760, minHeight: 560)
@@ -62,7 +62,7 @@ struct WindowOpenerRegistration: ViewModifier {
     }
 }
 
-/// App menu commands, so ⌘N and ⌘1–⌘3 work even while the terminal has focus.
+/// App menu commands, so ⌘N, ⌘1–⌘3 and ⌃⌘S work even while the terminal has focus.
 public struct AppCommands: Commands {
     let actions: CommandActions
 
@@ -91,6 +91,10 @@ public struct AppCommands: Commands {
             Button("Decided for You", action: actions.showDecided)
                 .keyboardShortcut("3")
         }
+        CommandGroup(after: .sidebar) {
+            Toggle("Keep Sidebar Open", isOn: actions.keepSidebarOpen)
+                .keyboardShortcut("s", modifiers: [.control, .command])
+        }
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
                 .disabled(!actions.isRunning)
@@ -112,6 +116,12 @@ struct CommandActions {
     func showInbox() { perform(.showArea(.inbox)) }
     func showSessions() { perform(.showArea(.sessions)) }
     func showDecided() { perform(.showArea(.decided)) }
+
+    /// The sidebar's pin, for the View menu. It applies in every phase.
+    var keepSidebarOpen: Binding<Bool> {
+        let sidebar = shell.sidebar
+        return Binding(get: { sidebar.isPinned }, set: { sidebar.setPinned($0) })
+    }
 
     func changeRole() {
         shell.changeRole()

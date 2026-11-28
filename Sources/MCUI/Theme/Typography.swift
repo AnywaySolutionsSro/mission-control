@@ -16,6 +16,8 @@ public enum Typography {
     public static let mono = Font.system(size: 13, design: .monospaced)
     public static let monoSmall = Font.system(size: 11.5, design: .monospaced)
     public static let numeric = Font.system(size: 11.5, weight: .medium).monospacedDigit()
+    /// Counts on the sidebar rail's icons and the project initials.
+    public static let railBadge = Font.system(size: 9.5, weight: .bold).monospacedDigit()
 
     /// Letter spacing for uppercase section labels.
     public static let sectionTracking: CGFloat = 1.4

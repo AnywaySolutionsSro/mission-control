@@ -11,34 +11,66 @@ import Testing
 struct ViewSnapshotTests {
     static let studio = HostAddress("studio.local")
 
+    /// The window with the sidebar pinned open, so the full sidebar shows.
+    static func pinned(_ model: AppModel, _ host: HostAddress?) -> RootView {
+        RootView(model: model, terminalHost: host, sidebar: SidebarLayout(isPinned: true))
+    }
+
+    // MARK: Root, sidebar rail
+
+    @Test func inboxCompactRail() {
+        let model = Models.typical()
+        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-rail")
+    }
+
+    @Test func sessionsCompactRail() {
+        let model = Models.typical(connection: .reconnecting(attempt: 2))
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "sessions-rail")
+    }
+
+    /// Hovered, the sidebar opens over the content (which keeps the rail's layout).
+    @Test func inboxHoverExpandedOverlay() async {
+        let model = Models.typical()
+        let sidebar = SidebarLayout(delays: .init(enter: .zero, exit: .zero), sleep: { _ in })
+        sidebar.setPointerInside(true)
+        await sidebar.pendingHover?.value
+        assertAppearances(
+            of: RootView(model: model, terminalHost: Self.studio, sidebar: sidebar),
+            size: SnapshotSize.window,
+            named: "inbox-hover"
+        )
+    }
+
     // MARK: Root, inbox
 
     @Test func inboxTypical() {
         let model = Models.typical()
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox")
     }
 
     @Test func inboxEmpty() {
         let model = Models.empty()
-        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "inbox-empty")
+        assertAppearances(of: Self.pinned(model, nil), size: SnapshotSize.window, named: "inbox-empty")
     }
 
     @Test func inboxHostile() {
         let model = Models.hostile()
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-hostile")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox-hostile")
     }
 
     @Test func inboxNoMatchesWhileReconnecting() {
         let model = Models.typical(connection: .reconnecting(attempt: 3))
         model.query = "nothing-matches-this"
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-no-matches")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox-no-matches")
     }
 
     @Test func inboxConflictToast() {
         let model = Models.typical()
         model.approveSelected()
         model.apply(.event(seq: 30, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .denied))))
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-toast")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox-toast")
     }
 
     /// Liquid Glass renders blank and nondeterministically offscreen, so this path is
@@ -46,7 +78,7 @@ struct ViewSnapshotTests {
     @Test func inboxLiquidGlassRenders() {
         let model = Models.typical(connection: .failed("ssh: connect to host studio.local port 22: Connection refused"))
         model.apply(.error("socket closed"))
-        let root = RootView(model: model, terminalHost: Self.studio)
+        let root = Self.pinned(model, Self.studio)
             .environment(\.glassRendering, .liquid)
             .environment(\.terminalLauncher, .inert)
             .environment(\.terminalSystem, .fake())
@@ -63,7 +95,7 @@ struct ViewSnapshotTests {
         let model = Models.typical()
         model.show(.sessions)
         model.select(session: "s-9b10")
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "sessions")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "sessions")
     }
 
     @Test func sessionsConfirmingEnd() {
@@ -80,7 +112,7 @@ struct ViewSnapshotTests {
         model.apply(.event(seq: 40, .sessionUpdated(quiet)))
         model.beginReply()
         model.replyDraft = "Use a feature branch"
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "inbox-replying")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "inbox-replying")
     }
 
     @Test func sessionsUnsafeNameAndNoTask() {
@@ -89,42 +121,42 @@ struct ViewSnapshotTests {
         model.apply(.event(seq: 2, .sessionUpdated(odd)))
         model.show(.sessions)
         model.select(session: "s-x")
-        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "sessions-unsafe")
+        assertAppearances(of: Self.pinned(model, nil), size: SnapshotSize.window, named: "sessions-unsafe")
     }
 
     @Test func sessionsNothingSelected() {
         let model = Models.typical(connection: .connecting)
         model.show(.sessions)
-        assertAppearances(of: RootView(model: model, terminalHost: nil), size: SnapshotSize.window, named: "sessions-unselected")
+        assertAppearances(of: Self.pinned(model, nil), size: SnapshotSize.window, named: "sessions-unselected")
     }
 
     @Test func sessionsEmptyAndNoMatches() {
         let empty = Models.empty()
         empty.show(.sessions)
-        assertAppearances(of: RootView(model: empty, terminalHost: nil), size: SnapshotSize.window, named: "sessions-empty")
+        assertAppearances(of: Self.pinned(empty, nil), size: SnapshotSize.window, named: "sessions-empty")
         let filtered = Models.typical()
         filtered.show(.sessions)
         filtered.query = "zzz"
-        assertAppearances(of: RootView(model: filtered, terminalHost: nil), size: SnapshotSize.window, named: "sessions-no-matches")
+        assertAppearances(of: Self.pinned(filtered, nil), size: SnapshotSize.window, named: "sessions-no-matches")
     }
 
     @Test func decidedFeed() {
         let model = Models.typical()
         model.show(.decided)
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "decided")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "decided")
         let empty = Models.empty()
         empty.show(.decided)
-        assertAppearances(of: RootView(model: empty, terminalHost: nil), size: SnapshotSize.window, named: "decided-empty")
+        assertAppearances(of: Self.pinned(empty, nil), size: SnapshotSize.window, named: "decided-empty")
     }
 
     @Test func newSessionComposer() {
         let model = Models.typical()
         model.beginNewSession()
         model.newSessionPrompt = "Polish the gallery grid spacing"
-        assertAppearances(of: RootView(model: model, terminalHost: Self.studio), size: SnapshotSize.window, named: "new-session")
+        assertAppearances(of: Self.pinned(model, Self.studio), size: SnapshotSize.window, named: "new-session")
         let loading = Models.empty()
         loading.beginNewSession()
-        assertAppearances(of: RootView(model: loading, terminalHost: nil), size: SnapshotSize.window, named: "new-session-loading")
+        assertAppearances(of: Self.pinned(loading, nil), size: SnapshotSize.window, named: "new-session-loading")
     }
 
     // MARK: Components
