@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the test suite with coverage and fails unless every TOTAL column
-# (regions, functions, lines, branches) is 100.00%.
+# Runs the test suite with coverage and fails unless nothing is missed: every TOTAL
+# missed count (regions, functions, lines, branches) is exactly 0. A percentage alone
+# is rounded to two decimals, so 1 missed region in ~20,000 still read "100.00%".
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -93,8 +94,10 @@ if [[ -z "$TOTAL" ]]; then
     exit 1
 fi
 
-# TOTAL columns: 2 regions, 4 regions %, 7 functions %, 10 lines %, 13 branches %.
+# TOTAL columns: 2 regions, 3 missed, 4 %; 5 functions, 6 missed, 7 %; 8 lines, 9 missed,
+# 10 %; 11 branches, 12 missed, 13 %.
 read -r FIELDS REGIONS REGION_PCT FUNCTION_PCT LINE_PCT BRANCH_PCT <<<"$(awk '{ print NF, $2, $4, $7, $10, $13 }' <<<"$TOTAL")"
+read -r MISSED_REGIONS MISSED_FUNCTIONS MISSED_LINES MISSED_BRANCHES <<<"$(awk '{ print $3, $6, $9, $12 }' <<<"$TOTAL")"
 
 fail() {
     echo "$REPORT"
@@ -105,6 +108,11 @@ fail() {
 [[ "$FIELDS" == 13 ]] || fail "expected 13 columns in TOTAL row, got $FIELDS"
 # Nothing measured (for example every file ignored) must not pass.
 [[ "$REGIONS" =~ ^[0-9]+$ && "$REGIONS" -gt 0 ]] || fail "no regions measured"
+# Exact counts, not rounded percentages: nothing may be missed.
+for missed in "$MISSED_REGIONS" "$MISSED_FUNCTIONS" "$MISSED_LINES" "$MISSED_BRANCHES"; do
+    [[ "$missed" == 0 ]] \
+        || fail "not everything is covered: $MISSED_REGIONS regions, $MISSED_FUNCTIONS functions, $MISSED_LINES lines, $MISSED_BRANCHES branches missed"
+done
 for percent in "$REGION_PCT" "$FUNCTION_PCT" "$LINE_PCT"; do
     [[ "$percent" == "100.00%" ]] \
         || fail "TOTAL is not 100.00% (regions $REGION_PCT, functions $FUNCTION_PCT, lines $LINE_PCT, branches $BRANCH_PCT)"

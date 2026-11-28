@@ -27,6 +27,6 @@ extension TmuxController {
             guard Self.isValidEnvironmentKey(key) else { throw TmuxError.invalidEnvironmentKey(key) }
             args += ["-e", "\(key)=\(value)"]
         }
-        try await execute(args + ["--"] + (await scrubPrefix(keeping: Set(env.keys))) + command)
+        try await execute(args + ["--"] + (await scrubPrefix(env: env)) + command)
     }
 }

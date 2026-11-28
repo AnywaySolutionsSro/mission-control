@@ -132,7 +132,8 @@ private func pendingDecision(session: String, at date: Date) -> DecisionRecord {
             "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
             "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e", "MC_SESSION_ID=s-1",
             "-e", "PATH=" + SessionPath.cleaned("/opt/homebrew/bin:/usr/bin"),
-            "--", "/opt/claude/bin/claude", "--resume", conversation, "--settings", settings.path,
+            "--", "/usr/bin/env", "PATH=" + SessionPath.cleaned("/opt/homebrew/bin:/usr/bin"),
+            "/opt/claude/bin/claude", "--resume", conversation, "--settings", settings.path,
             "--permission-mode", "acceptEdits", "--model", "opus", "--effort", "high",
         ]])
         #expect(try h.session("s-1")?.status == .working)

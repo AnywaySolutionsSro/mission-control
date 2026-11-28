@@ -23,7 +23,10 @@ private final class LogLines: Sendable {
             "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
             "-e", "MC_HOOK_SOCKET=\(harness.paths.hookSocket.path)", "-e", "MC_SESSION_ID=\(session.id)",
             "-e", "PATH=\(SessionPath.cleaned("/opt/homebrew/bin:/usr/bin:/bin"))",
-            "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default",
+            // tmux gives a new pane the requesting process's PATH, whatever -e says: the wrapper
+            // sets it again (live bug: sessions ran with /usr/bin:/bin:/usr/sbin:/sbin, no node).
+            "--", "/usr/bin/env", "PATH=\(SessionPath.cleaned("/opt/homebrew/bin:/usr/bin:/bin"))",
+            "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default",
             "--session-id", session.id,
         ]])
     }

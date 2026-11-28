@@ -75,6 +75,16 @@ func freeLoopbackPort() -> Int {
     }
 }
 
+/// A listener bound to a fresh loopback port, and the port. Binds directly (retrying on a
+/// new port), so no other test run can take the port between a check and the bind.
+func boundLoopbackListener() -> (Int, LoopbackListener)? {
+    for _ in 0..<50 {
+        let port = Int.random(in: 20000..<40000)
+        if let listener = LoopbackListener.bind(port: port) { return (port, listener) }
+    }
+    return nil
+}
+
 /// A connected client socket to 127.0.0.1:port, or -1.
 func connectLoopback(_ port: Int) -> Int32 {
     let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
@@ -138,8 +148,7 @@ struct RelayForwardCommandTests {
 
 struct LoopbackListenerTests {
     @Test func aTakenPortCannotBeBound() throws {
-        let port = freeLoopbackPort()
-        let first = try #require(LoopbackListener.bind(port: port))
+        let (port, first) = try #require(boundLoopbackListener())
         #expect(LoopbackListener.bind(port: port) == nil)
         first.stop()
         first.stop()
@@ -150,8 +159,7 @@ struct LoopbackListenerTests {
     }
 
     @Test func acceptsUntilStoppedAndStartsOnce() throws {
-        let port = freeLoopbackPort()
-        let listener = try #require(LoopbackListener.bind(port: port))
+        let (port, listener) = try #require(boundLoopbackListener())
         let accepted = Mutex(0)
         listener.start { fd in
             _ = "hi".withCString { write(fd, $0, 2) }

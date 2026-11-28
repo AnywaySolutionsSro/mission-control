@@ -288,6 +288,9 @@ struct LeftoverFixture {
         try f.folder(home + "/.ssh")
         try f.folder(home + "/.config")
         try f.folder(home + "/secrets")
+        // Outside the allowed set without a secret-looking name: skipped by the scope itself.
+        try f.folder(home + "/.private-notes")
+        try f.folder(home + "/Library/Mail")
         try FileManager.default.createSymbolicLink(atPath: home + "/link", withDestinationPath: f.outside.path)
         try Data(count: 10).write(to: URL(fileURLWithPath: home + "/note.txt"))
         let scope = DiskScope(home: home, projects: [], appSupport: home + "/app", scratchRoot: home + "/scratch")
@@ -302,9 +305,13 @@ struct LeftoverFixture {
         #expect(DiskMeter.modified(home) != nil && DiskMeter.modified(home + "/missing") == nil)
 
         let flat = DiskListing.lines(of: home, depth: 1, scope: scope, deadline: .distantFuture)
-        #expect(flat.count == 4)
+        #expect(flat.count == 4, "\(flat)")
         #expect(flat[0].hasSuffix("  big/") && flat[1].hasSuffix("  small/") && flat[2].hasSuffix("  note.txt"))
-        #expect(flat[3] == "0 KB  link@")
+        #expect(flat.contains("0 KB  link@"))
+        // ~/Library itself and what in it is not allowed (Mail) are never listed.
+        #expect(!flat.contains { $0.contains(".private-notes") })
+        let library = DiskListing.lines(of: home + "/Library", depth: 1, scope: scope, deadline: .distantFuture)
+        #expect(!library.contains { $0.contains("Mail") })
         // Hidden folders that are not listed and secret-looking names are not shown.
         #expect(!flat.contains { $0.contains(".ssh") || $0.contains("secrets") || $0.contains(".config") })
         let deep = DiskListing.lines(of: home, depth: 2, scope: scope, deadline: .distantFuture)

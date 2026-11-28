@@ -21,7 +21,14 @@ import Testing
             var info = stat()
             #expect(lstat(url.path, &info) == 0 && info.st_mode & 0o777 == 0o600)
             first = nil
-            _ = try HostLock.acquire(at: url)
+            // Released on close. Another test's process start forks this process, and the
+            // child holds a copy of the descriptor (so the lock) until it execs: retry briefly.
+            var again: HostLock?
+            for _ in 0..<100 where again == nil {
+                again = try? HostLock.acquire(at: url)
+                if again == nil { usleep(10_000) }
+            }
+            #expect(again != nil)
         }
     }
 

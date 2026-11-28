@@ -85,7 +85,7 @@ public struct TmuxController: Sendable {
             args += ["-e", "\(key)=\(value)"]
         }
         args.append("--")
-        args += await scrubPrefix(keeping: Set(env.keys))
+        args += await scrubPrefix(env: env)
         args += command
         try await execute(args)
         await unbindRemainingTables()
@@ -114,10 +114,15 @@ public struct TmuxController: Sendable {
     /// What goes in front of every command a session's pane runs (a new session, and a
     /// respawn for a restart or resume): `/usr/bin/env -u …` for each leaked variable, so
     /// the command runs without them even if the server's environment still has them.
-    /// Empty when nothing leaks. `keeping` are the variables the session is given on purpose.
-    func scrubPrefix(keeping: Set<String>) async -> [String] {
-        let leaked = await scrubbedNames(keeping: keeping)
-        return leaked.isEmpty ? [] : ["/usr/bin/env"] + leaked.flatMap { ["-u", $0] }
+    /// `env` are the variables the session is given on purpose: never removed, and its `PATH`
+    /// is set here too, because tmux runs a new pane with the PATH of the process that asked
+    /// for it (the app's, the bare launchd one) whatever `-e PATH=` says. Empty when there is
+    /// nothing to remove or set.
+    func scrubPrefix(env: [String: String]) async -> [String] {
+        let leaked = await scrubbedNames(keeping: Set(env.keys))
+        let path = env["PATH"].map { ["PATH=" + $0] } ?? []
+        guard !leaked.isEmpty || !path.isEmpty else { return [] }
+        return ["/usr/bin/env"] + leaked.flatMap { ["-u", $0] } + path
     }
 
     /// Agent and secret variables that must not reach a session: a host started from inside an
