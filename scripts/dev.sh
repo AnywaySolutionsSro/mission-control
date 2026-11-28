@@ -7,7 +7,8 @@
 #   scripts/dev.sh --no-run  build only
 #
 # For iterating only. Before a PR, scripts/check.sh must pass (the merge gate runs it).
-# The dev build has no Sparkle key, so it never updates itself; reopen the copy in
+# The dev build is named "AI Mission Control Dev" with a DEV-ribboned icon (MC_DEV=1), but
+# shares the released app's bundle identifier, data and settings. It has no Sparkle key, so it never updates itself; reopen the copy in
 # /Applications to go back to the released app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,7 +24,7 @@ case "${1:-}" in
     *) echo "usage: scripts/dev.sh [--no-run]" >&2; exit 2 ;;
 esac
 
-MC_SKIP_CHECK=1 MC_SIGN_IDENTITY=- scripts/build-app.sh 2>&1 | grep -v '^# ' || exit 1
+MC_DEV=1 MC_SKIP_CHECK=1 MC_SIGN_IDENTITY=- scripts/build-app.sh 2>&1 | grep -v '^# ' || exit 1
 ((run)) || exit 0
 
 if pgrep -x "$PROCESS" >/dev/null; then

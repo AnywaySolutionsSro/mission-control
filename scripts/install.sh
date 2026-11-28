@@ -115,7 +115,7 @@ done
 (( local_flag == 1 )) || [[ -n "$remote_host" ]] || usage
 
 # Always the full gate: never a build that skipped check.sh.
-env -u MC_SKIP_CHECK scripts/build-app.sh
+env -u MC_SKIP_CHECK -u MC_DEV scripts/build-app.sh
 
 if (( local_flag == 1 )); then
     install_local

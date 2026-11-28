@@ -11,6 +11,10 @@
 #   MC_VERSION             CFBundleShortVersionString, MAJOR.MINOR.PATCH with two-digit MINOR
 #                          and PATCH (e.g. 1.00.00); default 0.00.00 (development).
 #   MC_BUILD               CFBundleVersion, MAJOR*10000+MINOR*100+PATCH (e.g. 10000); default 0.
+#   MC_DEV                 1 marks a local development build (scripts/dev.sh): it is named
+#                          "AI Mission Control Dev" and has the DEV-ribboned icon, so it cannot
+#                          be mistaken for the released app. The bundle identifier stays the
+#                          same, so it shares the released app's data and settings. Ad hoc only.
 #
 # The merge gate (scripts/check.sh) runs first and a failure stops the build.
 # MC_SKIP_CHECK=1 skips it for fast local ad hoc iteration only: a signed release build
@@ -24,6 +28,9 @@ readonly BUILD_DIR="build"
 readonly APP="$BUILD_DIR/$APP_NAME"
 readonly INFO_PLIST="Resources/Info.plist"
 readonly ENTITLEMENTS="Resources/MissionControl.entitlements"
+readonly ICON="Resources/AppIcon.icns"
+readonly DEV_ICON="Resources/AppIcon-Dev.icns"
+readonly DEV_NAME="AI Mission Control Dev"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
 readonly BINARIES=(MissionControl mc-hook)
 readonly KEY_PLACEHOLDER="__SPARKLE_PUBLIC_ED_KEY__"
@@ -34,6 +41,7 @@ readonly SIGN_IDENTITY="${MC_SIGN_IDENTITY:--}"
 readonly SPARKLE_KEY="${MC_SPARKLE_PUBLIC_KEY:-}"
 readonly VERSION="${MC_VERSION:-0.00.00}"
 readonly BUILD="${MC_BUILD:-0}"
+readonly DEV="${MC_DEV:-}"
 
 die() {
     echo "build-app: $*" >&2
@@ -41,10 +49,12 @@ die() {
 }
 
 is_release() { [[ "$SIGN_IDENTITY" != "-" ]]; }
+is_dev() { [[ "$DEV" == "1" ]]; }
 
 # --- inputs, checked before anything is built ----------------------------------------
 
 [[ -n "$SIGN_IDENTITY" ]] || die "MC_SIGN_IDENTITY is empty (use - for ad hoc)"
+[[ -z "$DEV" || "$DEV" == "1" ]] || die "MC_DEV must be 1 or unset, got '$DEV'"
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.([0-9]{2})\.([0-9]{2})$ ]] \
     || die "MC_VERSION must be MAJOR.MINOR.PATCH with two-digit MINOR and PATCH and no leading zero in MAJOR (e.g. 1.00.00), got '$VERSION'"
 expected_build=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
@@ -60,6 +70,7 @@ if [[ -n "$SPARKLE_KEY" ]]; then
     fi
 fi
 if is_release; then
+    ! is_dev || die "MC_DEV=1 is refused for a signed release build (MC_SIGN_IDENTITY must be -)"
     [[ -n "$SPARKLE_KEY" ]] || die "MC_SPARKLE_PUBLIC_KEY is required for a signed release build"
     [[ "$BUILD" != 0 ]] || die "a signed release build needs MC_VERSION and MC_BUILD"
     [[ "${MC_SKIP_CHECK:-}" != "1" ]] || die "MC_SKIP_CHECK=1 is refused for a signed release build"
@@ -85,6 +96,7 @@ done
 [[ -d "$bin_path/Sparkle.framework" ]] || die "missing $bin_path/Sparkle.framework"
 plutil -lint "$INFO_PLIST" >/dev/null
 plutil -lint "$ENTITLEMENTS" >/dev/null
+[[ -s "$ICON" && -s "$DEV_ICON" ]] || die "missing $ICON or $DEV_ICON (swift scripts/make-icon.swift)"
 
 # --- assemble ------------------------------------------------------------------------
 
@@ -124,6 +136,13 @@ else
 fi
 [[ "$(plutil -extract SUPublicEDKey raw "$contents/Info.plist")" != "$KEY_PLACEHOLDER" ]] || ! is_release \
     || die "the Sparkle key placeholder is still in Info.plist"
+if is_dev; then
+    plutil -replace CFBundleName -string "$DEV_NAME" "$contents/Info.plist"
+    plutil -replace CFBundleDisplayName -string "$DEV_NAME" "$contents/Info.plist"
+    cp "$DEV_ICON" "$contents/Resources/AppIcon.icns"
+else
+    cp "$ICON" "$contents/Resources/AppIcon.icns"
+fi
 printf 'APPL????' > "$contents/PkgInfo"
 for binary in "${BINARIES[@]}"; do
     install -m 0755 "$bin_path/$binary" "$contents/MacOS/$binary"
@@ -217,4 +236,5 @@ fi
 rm -rf "$APP"
 mv "$staged_app" "$APP"
 
-echo "build-app: built $(pwd)/$APP ($VERSION, build $BUILD, identity $SIGN_IDENTITY)"
+kind="$(is_dev && echo ", dev" || true)"
+echo "build-app: built $(pwd)/$APP ($VERSION, build $BUILD, identity $SIGN_IDENTITY$kind)"
