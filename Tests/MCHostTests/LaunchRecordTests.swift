@@ -1,0 +1,132 @@
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCHost
+
+@Suite struct LaunchRecordTests {
+    static let conversation = "7f3a2b1c-0d4e-4f5a-8b6c-1234567890ab"
+
+    @Test(arguments: [conversation, "a", "019a-thread"])
+    func safeIdsAreAccepted(_ id: String) {
+        #expect(LaunchRecord.isSafeId(id))
+    }
+
+    @Test(arguments: ["", "-rf", "a b", "a;b", "é1", String(repeating: "a", count: 129), "a\n"])
+    func unsafeIdsAreRefused(_ id: String) {
+        #expect(!LaunchRecord.isSafeId(id))
+    }
+
+    @Test(arguments: ["opus", "opus[1m]", "gpt-5.5", "xhigh", "claude_x:1"])
+    func safeOptionsAreAccepted(_ value: String) {
+        #expect(LaunchRecord.isSafeOption(value))
+    }
+
+    @Test(arguments: ["", "-m", "a b", "x/y", String(repeating: "a", count: 65), "[1m]"])
+    func unsafeOptionsAreRefused(_ value: String) {
+        #expect(!LaunchRecord.isSafeOption(value))
+    }
+
+    @Test func argumentsAreBoundedAndPlain() {
+        #expect(LaunchRecord.areSafeArguments([]))
+        #expect(LaunchRecord.areSafeArguments(["-c", "hooks.x=\"a b\""]))
+        #expect(!LaunchRecord.areSafeArguments([""]))
+        #expect(!LaunchRecord.areSafeArguments(["a\u{7}"]))
+        #expect(!LaunchRecord.areSafeArguments([String(repeating: "a", count: 1_025)]))
+        #expect(!LaunchRecord.areSafeArguments(Array(repeating: "a", count: 33)))
+    }
+
+    @Test func anOlderSessionIsAssumedToBeClaudeInItsProject() {
+        let session = SessionInfo(id: "s-1", name: "demo-s-1", projectPath: "/p/demo", status: .working, lastActivity: Date(), task: nil)
+        let assumed = LaunchRecord.assumed(for: session)
+        #expect(assumed == LaunchRecord(sessionId: "s-1", agent: .claude, conversationId: nil, workingDirectory: "/p/demo"))
+        let bound = assumed.with(conversationId: "c-1")
+        #expect(bound.conversationId == "c-1")
+        #expect(bound.workingDirectory == "/p/demo")
+    }
+
+    // MARK: Store
+
+    @Test func theStoreKeepsOneRecordPerSessionAndDropsItWithTheSession() throws {
+        let store = try Store(path: ":memory:")
+        #expect(try store.launch(sessionId: "s-1") == nil)
+        let record = LaunchRecord(
+            sessionId: "s-1", agent: .codex, conversationId: Self.conversation, model: "gpt-5.5", effort: "high",
+            workingDirectory: "/p/demo-wt", extraArguments: ["-c", "hooks.a=1"])
+        try store.saveLaunch(record)
+        #expect(try store.launch(sessionId: "s-1") == record)
+        let replaced = record.with(conversationId: "other")
+        try store.saveLaunch(replaced)
+        #expect(try store.launch(sessionId: "s-1") == replaced)
+        try store.removeSession(id: "s-1")
+        #expect(try store.launch(sessionId: "s-1") == nil)
+    }
+
+    @Test func anUnknownAgentReadsAsUnknown() throws {
+        let store = try Store(path: ":memory:")
+        try store.rawDatabase.execute(
+            "INSERT INTO session_launch VALUES ('s', 'gemini', NULL, NULL, NULL, '/p', '[]')")
+        #expect(try store.launch(sessionId: "s")?.agent == .unknown)
+    }
+
+    @Test func undecodableArgumentsAreCorrupt() throws {
+        let store = try Store(path: ":memory:")
+        try store.rawDatabase.execute(
+            "INSERT INTO session_launch VALUES ('s', 'claude', NULL, NULL, NULL, '/p', 'not json')")
+        #expect(throws: StoreError.corrupt("launch arguments of s cannot be decoded")) { try store.launch(sessionId: "s") }
+    }
+
+    // MARK: Commands
+
+    static let settings = URL(fileURLWithPath: "/h/settings/s-1.json")
+
+    func record(
+        _ agent: AgentKind = .claude, conversation: String? = conversation, model: String? = nil,
+        effort: String? = nil, extra: [String] = []
+    ) -> LaunchRecord {
+        LaunchRecord(
+            sessionId: "s-1", agent: agent, conversationId: conversation, model: model, effort: effort,
+            workingDirectory: "/p", extraArguments: extra)
+    }
+
+    func command(_ record: LaunchRecord, mode: PermissionMode = .rules) throws(ResumeError) -> [String] {
+        try ResumeCommand.arguments(for: record, mode: mode, claudePath: "/c/claude", settings: Self.settings)
+    }
+
+    @Test func claudeResumesWithItsSettingsModeModelAndEffort() throws {
+        #expect(try command(record(model: "opus", effort: "xhigh", extra: ["--add-dir", "/x"]), mode: .acceptEdits) == [
+            "/c/claude", "--resume", Self.conversation, "--settings", Self.settings.path,
+            "--permission-mode", "acceptEdits", "--model", "opus", "--effort", "xhigh", "--add-dir", "/x",
+        ])
+        #expect(try command(record()) == [
+            "/c/claude", "--resume", Self.conversation, "--settings", Self.settings.path, "--permission-mode", "default",
+        ])
+    }
+
+    @Test func codexResumesItsThreadWithEveryOverrideAgain() throws {
+        #expect(try command(record(.codex, model: "gpt-5.5", effort: "high", extra: ["-c", "hooks.a=1"])) == [
+            "/usr/bin/env", "codex", "resume", Self.conversation, "-c", "check_for_update_on_startup=false",
+            "-c", "hooks.a=1", "--sandbox", "workspace-write", "--ask-for-approval", "on-request",
+            "-m", "gpt-5.5", "-c", "model_reasoning_effort=high",
+        ])
+        #expect(try command(record(.codex), mode: .bypass) == [
+            "/usr/bin/env", "codex", "resume", Self.conversation, "-c", "check_for_update_on_startup=false",
+            "--sandbox", "workspace-write", "--ask-for-approval", "never",
+        ])
+        #expect(ResumeCommand.codexApproval(for: .acceptEdits) == "on-request")
+    }
+
+    @Test func unsafeOrIncompleteLaunchesAreRefused() {
+        #expect(throws: ResumeError.noConversation) { try command(record(conversation: nil)) }
+        #expect(throws: ResumeError.invalidLaunch) { try command(record(conversation: "--dangerously")) }
+        #expect(throws: ResumeError.invalidLaunch) { try command(record(model: "-x")) }
+        #expect(throws: ResumeError.invalidLaunch) { try command(record(effort: "a b")) }
+        #expect(throws: ResumeError.invalidLaunch) { try command(record(extra: ["a\u{0}"])) }
+        #expect(throws: ResumeError.unsupportedAgent) { try command(record(.unknown)) }
+    }
+
+    @Test func errorsHaveMessages() {
+        #expect(ResumeError.noConversation.message == "no conversation to resume")
+        #expect(ResumeError.invalidLaunch.message == "the session’s launch settings are invalid")
+        #expect(ResumeError.unsupportedAgent.message == "this agent cannot be resumed")
+    }
+}

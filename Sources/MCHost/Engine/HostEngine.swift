@@ -35,14 +35,14 @@ public actor HostEngine {
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
     let paths: HostPaths
-    private var config: HostConfig
-    private let hookBinary: URL
+    private(set) var config: HostConfig
+    let hookBinary: URL
     let clock: @Sendable () -> Date
     private let gracePeriod: Duration
     private let eventsKept: Int
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
-    private let sessionPath: @Sendable () async -> String?
+    let sessionPath: @Sendable () async -> String?
 
     var waiters = DecisionWaiters()
     private var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
@@ -97,13 +97,14 @@ public actor HostEngine {
     }
 
     /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
-    /// that ended while the host was away (`reconcileSessions`), deletes orphaned settings
+    /// that ended while the host was away or marks them interrupted when `cause` says the
+    /// Studio or host restarted under them (`recoverSessions`), deletes orphaned settings
     /// files, prunes old resolved decisions, and gives decisions left pending by an earlier
     /// run a grace period in which their hooks can re-attach. Runs before any client can
     /// start a session.
-    public func start() async throws {
+    public func start(after cause: RestartCause = .clean) async throws {
         try rewriteSettings()
-        try await reconcileSessions()
+        try await recoverSessions(after: cause)
         removeOrphanSettings()
         pruneDecisions()
         for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
@@ -132,6 +133,7 @@ public actor HostEngine {
     public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
         let none = HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
         noteActivity(of: envelope.sessionId)
+        bindConversation(of: envelope)
         switch envelope.kind {
         case .permissionRequest:
             return await permission(envelope) ?? none
@@ -311,6 +313,8 @@ public actor HostEngine {
             }
         case .retire(let sessionId):
             return await retire(sessionId)
+        case .resumeSession(let sessionId):
+            return await resumeInterrupted(sessionId)
         case .listProjects:
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
@@ -431,13 +435,15 @@ public actor HostEngine {
             // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
             do {
+                try store.saveLaunch(LaunchRecord(
+                    sessionId: id, agent: .claude, conversationId: id, workingDirectory: project.path))
                 try emit(.sessionUpdated(session))
                 try await tmux.start(
                     name: name,
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
                     command: ClaudeCommand.arguments(
-                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
+                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt, sessionId: id)
                 )
                 watchLaunch(of: session)
             } catch {
@@ -531,7 +537,7 @@ public actor HostEngine {
         }
     }
 
-    private func transition(_ session: SessionInfo, to status: SessionStatus) throws {
+    func transition(_ session: SessionInfo, to status: SessionStatus) throws {
         guard session.status != status else { return }
         let updated = session.with(status: status, lastActivity: clock())
         try store.upsert(updated)

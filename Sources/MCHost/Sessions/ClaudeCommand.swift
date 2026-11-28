@@ -13,10 +13,14 @@ enum ClaudeCommand {
         }
     }
 
-    /// An argument array (never a shell string). `--` keeps the prompt from ever being
-    /// read as an option.
-    static func arguments(claudePath: String, settings: URL, mode: PermissionMode, prompt: String?) -> [String] {
+    /// An argument array (never a shell string). `--session-id` fixes the conversation id
+    /// up front, so a session interrupted before any hook fired can still be resumed. `--`
+    /// keeps the prompt from ever being read as an option.
+    static func arguments(
+        claudePath: String, settings: URL, mode: PermissionMode, prompt: String?, sessionId: String? = nil
+    ) -> [String] {
         [claudePath, "--settings", settings.path, "--permission-mode", permissionModeValue(for: mode)]
+            + (sessionId.map { ["--session-id", $0] } ?? [])
             + (prompt.map { ["--", $0] } ?? [])
     }
 }

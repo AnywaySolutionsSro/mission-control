@@ -29,7 +29,10 @@ public struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    ConnectionBanner(state: model.connection, hostLabel: hostLabel)
+                    VStack(spacing: 0) {
+                        ConnectionBanner(state: model.connection, hostLabel: hostLabel)
+                        RecoveryBanner(model: model)
+                    }
                 }
         }
         .overlay(alignment: .leading) {

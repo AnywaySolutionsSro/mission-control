@@ -85,6 +85,21 @@ enum Migrations {
         [
             "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
         ],
+        // How each session was launched and which conversation it holds, so a session
+        // interrupted by a restart can be resumed (`LaunchRecord`).
+        [
+            """
+            CREATE TABLE session_launch (
+                session_id TEXT PRIMARY KEY NOT NULL,
+                agent TEXT NOT NULL,
+                conversation_id TEXT,
+                model TEXT,
+                effort TEXT,
+                working_directory TEXT NOT NULL,
+                extra_arguments TEXT NOT NULL
+            ) STRICT
+            """,
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

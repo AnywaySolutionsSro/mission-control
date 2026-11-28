@@ -128,6 +128,7 @@ struct NowCard: View {
         case .idle: "Idle"
         case .done: "Ended"
         case .errored: "Stopped with an error"
+        case .interrupted: "Interrupted by a restart"
         case .unknown: "Status unknown"
         }
     }
@@ -163,6 +164,7 @@ struct StatusMedallion: View {
         case .idle: "pause.fill"
         case .done: "checkmark"
         case .errored: "exclamationmark"
+        case .interrupted: "arrow.counterclockwise"
         case .unknown: "questionmark"
         }
     }

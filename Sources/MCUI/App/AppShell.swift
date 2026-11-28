@@ -37,6 +37,9 @@ public struct AppEnvironment {
     public var fontFamilies: @MainActor () -> [String]
     /// The home directory, for showing project folders as `~/…`.
     public var home: String
+    /// The LaunchAgent that relaunches the app after a crash; nil where it cannot exist
+    /// (tests, `swift run`).
+    public var relaunchAgent: RelaunchAgent?
 
     public init(
         store: RoleStore,
@@ -56,8 +59,10 @@ public struct AppEnvironment {
         sessionDefaults: SessionDefaults = SessionDefaults(defaults: .standard),
         applyAppearance: @escaping @MainActor (AppearanceChoice) -> Void = { _ in },
         fontFamilies: @escaping @MainActor () -> [String] = TerminalFont.installedFamilies,
-        home: String = NSHomeDirectory()
+        home: String = NSHomeDirectory(),
+        relaunchAgent: RelaunchAgent? = nil
     ) {
+        self.relaunchAgent = relaunchAgent
         self.applyAppearance = applyAppearance
         self.fontFamilies = fontFamilies
         self.home = home
@@ -99,7 +104,8 @@ public struct AppEnvironment {
             makeRuntime: HostRuntime.standard,
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
-            applyAppearance: { NSApplication.shared.appearance = $0.appearance }
+            applyAppearance: { NSApplication.shared.appearance = $0.appearance },
+            relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier)
         )
     }
 
@@ -202,6 +208,8 @@ public final class AppShell {
     @ObservationIgnored public private(set) var settings: AppSettings!
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
+    /// Keeping the Studio awake and recovering it, while this Mac runs the host.
+    public private(set) var resilience: StudioResilience?
 
     public init(environment: AppEnvironment, model: AppModel = AppModel()) {
         self.environment = environment
@@ -276,6 +284,7 @@ public final class AppShell {
         coordinator = nil
         notifications = nil
         hostSettings = nil
+        resilience = nil
         running = nil
         phase = .choosingRole
         pendingStop = Task { await stopping?.stop() }
@@ -333,6 +342,7 @@ public final class AppShell {
         self.coordinator = coordinator
         notifications = router
         hostSettings = role.runsHost ? makeHostSettings(options.paths.config, coordinator: coordinator) : nil
+        resilience = host.map { makeResilience(options.paths, runtime: $0) }
         phase = .running(role)
         let previous = pendingStop
         running = Task {
@@ -343,6 +353,12 @@ public final class AppShell {
 
     private func makeHostSettings(_ config: URL, coordinator: AppCoordinator) -> HostSettings {
         HostSettings(url: config, home: environment.home, reload: coordinator.reloadHostConfig)
+    }
+
+    private func makeResilience(_ paths: HostPaths, runtime: HostRuntime) -> StudioResilience {
+        StudioResilience(
+            url: paths.resilienceConfig, runtime: runtime, agent: environment.relaunchAgent,
+            executable: environment.executable, loginItem: loginItem, loginService: environment.loginService)
     }
 
     private var loginItem: LoginItem? {

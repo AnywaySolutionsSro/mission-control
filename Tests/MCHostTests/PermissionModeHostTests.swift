@@ -40,8 +40,9 @@ import Testing
             #expect(session.permissionMode == stored)
             let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json")
             let call = try #require(h.runner.calls.first)
-            #expect(Array(call.suffix(7)) == [
-                "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", flag, "--", "fix the bug",
+            #expect(Array(call.suffix(9)) == [
+                "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", flag,
+                "--session-id", session.id, "--", "fix the bug",
             ])
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.permissionMode == stored } })
         }
@@ -96,6 +97,7 @@ import Testing
         do {
             let raw = try Store(path: path).rawDatabase
             try raw.execute("DROP TABLE sessions")
+            try raw.execute("DROP TABLE session_launch")
             for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
                 try raw.execute(statement)
             }

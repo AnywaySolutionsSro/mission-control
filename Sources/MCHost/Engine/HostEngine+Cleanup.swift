@@ -18,23 +18,32 @@ extension HostEngine {
     /// session was closed) and that is past `sessionStartGrace` gets the same cleanup as
     /// `retire`: its pending decisions expire, then its row and settings file go and
     /// clients hear `sessionRemoved`. A tmux server that is not running has no sessions.
-    /// Returns the ids of the sessions removed.
+    /// Interrupted sessions have no tmux session by definition and stay until resumed or
+    /// retired. Returns the ids of the sessions removed.
     @discardableResult
     func reconcileSessions() async throws -> [String] {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
         for session in try store.sessions()
-        where !live.contains(session.name) && now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace {
+        where !live.contains(session.name) && session.status != .interrupted
+            && now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace {
             try end(session)
             removed.append(session.id)
         }
         return removed
     }
 
-    private func end(_ session: SessionInfo) throws {
+    func end(_ session: SessionInfo) throws {
+        try expirePending(of: session, reason: Self.expiredReason)
+        try remove(session)
+        log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
+    }
+
+    /// Expires the session's pending decisions and lets their hooks go without a verdict.
+    func expirePending(of session: SessionInfo, reason: String) throws {
         for decision in try store.pendingDecisions() where decision.sessionId == session.id {
-            try store.expire(id: decision.id, at: clock(), reason: Self.expiredReason)
+            try store.expire(id: decision.id, at: clock(), reason: reason)
             let reply = HookReply(verdict: nil, message: nil, requestId: UUID(uuidString: decision.requestId))
             for waiter in waiters.removeAll(for: decision.id) {
                 waiter.resume(returning: reply)
@@ -43,8 +52,6 @@ extension HostEngine {
                 try emit(.decisionResolved(expired))
             }
         }
-        try remove(session)
-        log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
     }
 
     /// Runs until its task is cancelled: every `interval` reconciles sessions with tmux,

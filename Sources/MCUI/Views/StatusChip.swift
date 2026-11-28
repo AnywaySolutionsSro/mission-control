@@ -103,6 +103,7 @@ struct StatusChip: View {
         case .idle: ("idle", .neutral, nil)
         case .done: ("done", .success, "checkmark")
         case .errored: ("errored", .danger, "exclamationmark")
+        case .interrupted: ("interrupted", .signal, "arrow.counterclockwise")
         case .unknown: ("unknown", .neutral, nil)
         }
     }
