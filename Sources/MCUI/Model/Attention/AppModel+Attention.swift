@@ -33,14 +33,10 @@ extension AppModel {
         }
     }
 
-    /// The host's lifecycle state of one session: whether its agent must sign in again.
-    func applyLifecycle(_ state: SessionLifecycleState) {
-        if state.needsLogin {
-            sessionsNeedingLogin.insert(state.sessionId)
-        } else {
-            sessionsNeedingLogin.remove(state.sessionId)
-        }
-        rebuildAttention()
+    /// Sessions whose agent reported that its sign-in ended: read from the one lifecycle
+    /// state the host sends per session (`AgentStore.lifecycles`).
+    public var sessionsNeedingLogin: Set<String> {
+        Set(agents.lifecycles.values.filter(\.needsLogin).map(\.sessionId))
     }
 
     /// Re-derives the queue from the current sessions, pending cards, search and clock.

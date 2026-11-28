@@ -33,6 +33,11 @@ struct SessionView: View {
     private var conversation: some View {
         let store = model.selectedTimeline
         return VStack(spacing: Metrics.md + 2) {
+            if !isEnded, model.lifecycle(for: session).needsLogin {
+                NeedsLoginBanner(agent: session.agent, onSignIn: signIn)
+                    .frame(maxWidth: Self.columnWidth)
+                    .frame(maxWidth: .infinity)
+            }
             // An ended session has no "now" (its last status would mislead); the header says Ended.
             if !isEnded {
                 NowCard(
@@ -65,7 +70,7 @@ struct SessionView: View {
     @ViewBuilder private var composer: some View {
         switch ConversationPhase.composerState(isEnded: isEnded, isConnected: model.connection == .connected) {
         case .ended:
-            SessionEndedBar()
+            SessionEndedBar(onResume: resume)
         case .live:
             composer(disabledReason: nil)
         case .disconnected:
@@ -83,8 +88,38 @@ struct SessionView: View {
             modelName: session.modelName,
             contextUsed: session.contextUsed,
             disabledReason: disabledReason,
+            menus: menus,
             onSend: model.sendComposer
         )
+    }
+
+    /// The chips' menus, once the host reports what the session can change.
+    var menus: ComposerMenus? {
+        let lifecycle = model.lifecycle(for: session)
+        guard lifecycle.isKnown else { return nil }
+        return ComposerMenus(
+            lifecycle: lifecycle,
+            open: model.composerMenu,
+            actions: ComposerMenuActions(
+                toggle: model.toggleComposerMenu,
+                chooseModel: model.chooseSessionModel,
+                chooseEffort: model.chooseSessionEffort,
+                restart: restart,
+                signIn: signIn))
+    }
+
+    func signIn() {
+        model.closeComposerMenu()
+        model.beginLogin(session.agent)
+    }
+
+    func restart() {
+        model.closeComposerMenu()
+        model.restartSession(session.id)
+    }
+
+    func resume() {
+        model.resumeEnded(session)
     }
 
     // MARK: Terminal
@@ -248,8 +283,11 @@ struct NeedsTerminalBar: View {
     }
 }
 
-/// The composer's place once the session is gone.
+/// The composer's place once the session is gone, with Resume: a new session that
+/// continues this conversation.
 struct SessionEndedBar: View {
+    let onResume: () -> Void
+
     var body: some View {
         HStack(spacing: Metrics.md) {
             Image(systemName: "stop.circle")
@@ -259,12 +297,19 @@ struct SessionEndedBar: View {
                 Text(verbatim: Composer.ended)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
-                Text(verbatim: "Its conversation stays here to read until you leave it.")
+                Text(verbatim: "Its conversation stays here to read. Resume it to carry on where it stopped.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             }
             Spacer(minLength: 0)
+            Button(action: onResume) {
+                PillLabel(title: "Resume", symbol: "clock.arrow.circlepath", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .primary))
+            .fixedSize()
+            .help("Start a new session that continues this conversation")
         }
+
         .padding(.horizontal, Metrics.lg)
         .padding(.vertical, 14)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)

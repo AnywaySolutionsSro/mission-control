@@ -29,6 +29,7 @@ extension AppModel {
             || old.projectPath != selection.projectPath else { return }
         isComposerFocused = false
         turnCursorId = nil
+        composerMenu = nil
     }
 
     // MARK: Composer

@@ -108,6 +108,11 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button("Interrupt", action: actions.interrupt)
                 .keyboardShortcut(".")
+            Divider()
+            Button("Restart Session (Apply Update)", action: actions.restartSession)
+                .disabled(!actions.canRestartSession)
+            Button("Resume a Conversation…", action: actions.resumeConversation)
+                .disabled(!actions.isRunning)
         }
         CommandGroup(after: .sidebar) {
             Toggle("Keep Sidebar Open", isOn: actions.keepSidebarOpen)
@@ -141,6 +146,22 @@ struct CommandActions {
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
     func showDashboard() { perform(.showArea(.dashboard)) }
+
+    /// The shown session runs an older build than the one installed, and is idle.
+    var canRestartSession: Bool {
+        isRunning && shell.model.canRestartShownSession
+    }
+
+    func restartSession() {
+        guard isRunning else { return }
+        shell.model.restartShownSession()
+    }
+
+    func resumeConversation() {
+        guard isRunning else { return }
+        shell.model.beginResume()
+    }
+
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

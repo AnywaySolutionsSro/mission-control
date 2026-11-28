@@ -22,6 +22,8 @@ struct Composer: View {
     var isSending = false
     /// Why the composer is off ("Disconnected", "Session ended"); nil while it works.
     var disabledReason: String?
+    /// A live session's model, effort and restart state: its chips become menus.
+    var menus: ComposerMenus?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
 
@@ -44,7 +46,9 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             editor
             HStack(spacing: Metrics.sm) {
-                ComposerChips(agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed)
+                ComposerChips(
+                    agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed,
+                    menus: menus)
                 Spacer(minLength: Metrics.sm)
                 SendPill(isSending: isSending, action: send)
                     // Sending stays at full strength (Send itself ignores it).
@@ -57,7 +61,11 @@ struct Composer: View {
             RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
             stroke: Palette.strokeStrong, floating: true)
         .overlay(alignment: .topLeading) {
-            if !items.isEmpty {
+            if let menus, let open = menus.open, items.isEmpty {
+                ComposerMenuPanel(menu: open, lifecycle: menus.lifecycle, actions: menus.actions)
+                    .padding(.bottom, Metrics.sm)
+                    .frame(height: 0, alignment: .bottom)
+            } else if !items.isEmpty {
                 SlashSuggestionList(
                     items: items, highlighted: suggestions.highlighted(in: items, text: text), onAccept: accept)
                     .padding(.bottom, Metrics.sm)
@@ -109,20 +117,27 @@ struct Composer: View {
 }
 
 /// The composer's chips: agent (Claude violet, Codex teal), model, permission mode and
-/// context used. Model and context only when known.
+/// context used. Model and context only when known. With a lifecycle, agent, model and
+/// effort are menus (`LifecycleChips`).
 struct ComposerChips: View {
     let agent: AgentKind
     let permissionMode: PermissionMode
     let modelName: String?
     let contextUsed: Double?
+    var menus: ComposerMenus?
 
     var body: some View {
         let agentStyle = AgentBadge.style(for: agent)
         let mode = PermissionModeStyle.of(permissionMode)
         HStack(spacing: Metrics.sm) {
-            ComposerChip(text: agentStyle.label, tone: agentStyle.tone, symbol: agentStyle.symbol)
-            if let modelName {
-                ComposerChip(text: modelName, tone: agentStyle.tone, symbol: nil)
+            if let menus {
+                LifecycleChips(lifecycle: menus.lifecycle, openMenu: menus.open, actions: menus.actions)
+
+            } else {
+                ComposerChip(text: agentStyle.label, tone: agentStyle.tone, symbol: agentStyle.symbol)
+                if let modelName {
+                    ComposerChip(text: modelName, tone: agentStyle.tone, symbol: nil)
+                }
             }
             ComposerChip(text: mode.title, tone: Self.tone(for: permissionMode), symbol: mode.symbol)
                 .help(mode.title + ": " + mode.explanation)
@@ -148,6 +163,8 @@ struct ComposerChip: View {
     let text: String
     let tone: ChipTone
     let symbol: String?
+    /// A chevron marks a chip that opens a menu.
+    var showsMenu = false
 
     var body: some View {
         HStack(spacing: Metrics.xs) {
@@ -155,7 +172,11 @@ struct ComposerChip: View {
                 Image(systemName: symbol).font(.system(size: 9, weight: .bold))
             }
             Text(verbatim: text).font(.system(size: 12, weight: .medium))
+            if showsMenu {
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+            }
         }
+
         .foregroundStyle(tone.foreground)
         .padding(.horizontal, 10)
         .padding(.vertical, Metrics.xs)

@@ -1,23 +1,44 @@
 import MCProtocol
 import SwiftUI
 
-/// The New session panel's steps, in the order the keyboard walks them.
-public enum NewSessionStep: String, CaseIterable, Sendable {
-    case project, permissions, prompt
+/// Whether the New session panel starts a new conversation or resumes a saved one.
+public enum NewSessionMode: String, CaseIterable, Sendable {
+    case start, resume
 
-    var number: Int {
+    var title: String {
         switch self {
-        case .project: 1
-        case .permissions: 2
-        case .prompt: 3
+        case .start: "New"
+        case .resume: "Resume"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .start: "plus.bubble"
+        case .resume: "clock.arrow.circlepath"
+        }
+    }
+
+    /// The steps the keyboard walks in this mode; the agent step only when there is a choice.
+    func steps(showsAgent: Bool) -> [NewSessionStep] {
+        switch self {
+        case .start: showsAgent ? [.project, .agent, .permissions, .prompt] : [.project, .permissions, .prompt]
+        case .resume: [.project, .conversation]
+        }
+    }
+}
+
+/// The New session panel's steps, in the order the keyboard walks them.
+public enum NewSessionStep: String, CaseIterable, Sendable {
+    case project, agent, permissions, prompt, conversation
 
     var title: String {
         switch self {
         case .project: "Project"
+        case .agent: "Agent"
         case .permissions: "Permissions"
         case .prompt: "First prompt"
+        case .conversation: "Conversation"
         }
     }
 
@@ -25,8 +46,10 @@ public enum NewSessionStep: String, CaseIterable, Sendable {
     var keyHint: String {
         switch self {
         case .project: "↑↓ choose · type to jump · ↩ next"
+        case .agent: "←→ or 1–2 choose · ↩ next"
         case .permissions: "←→ or 1–3 choose · ↩ next"
         case .prompt: "↩ start · ⇧↩ new line"
+        case .conversation: "↑↓ choose · ↩ resume"
         }
     }
 }
@@ -37,6 +60,8 @@ public enum NewSessionKey: Equatable, Sendable {
     case move(Int)
     case typeAhead(Character)
     case pickMode(PermissionMode)
+    /// 1–2 in the agent step: the agent at that place.
+    case pickAgent(Int)
 }
 
 /// The New session panel's keys. Return confirms a step, Tab and Shift-Tab move between
@@ -60,7 +85,9 @@ public enum NewSessionKeyMap {
         guard input.modifiers.isEmpty || input.modifiers == .shift else { return nil }
         switch step {
         case .project: return projectKey(key, plain: input.modifiers.isEmpty, isTyping: isTyping)
+        case .agent: return input.modifiers.isEmpty ? agentKey(key) : nil
         case .permissions: return input.modifiers.isEmpty ? permissionKey(key) : nil
+        case .conversation: return input.modifiers.isEmpty ? projectMoves[key].map(NewSessionKey.move) : nil
         case .prompt: return nil
         }
     }
@@ -76,6 +103,14 @@ public enum NewSessionKeyMap {
             return .move(offset)
         }
         return key.isLetter || key.isNumber || "-_.".contains(key) ? .typeAhead(key) : nil
+    }
+
+    private static func agentKey(_ key: Character) -> NewSessionKey? {
+        if let offset = permissionMoves[key] {
+            return .move(offset)
+        }
+        guard let digit = key.wholeNumberValue, (1...2).contains(digit) else { return nil }
+        return .pickAgent(digit - 1)
     }
 
     private static let projectMoves: [Character: Int] = [

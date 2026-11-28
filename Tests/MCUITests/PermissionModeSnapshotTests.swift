@@ -25,7 +25,7 @@ struct PermissionModeSnapshotTests {
 
     /// Each step as the keyboard reaches it: the current step in the accent, done steps
     /// with a check and their choice, later steps dimmed.
-    @Test(arguments: NewSessionStep.allCases)
+    @Test(arguments: [NewSessionStep.project, .permissions, .prompt])
     func newSessionStep(_ step: NewSessionStep) {
         let model = Models.typical()
         model.beginNewSession()

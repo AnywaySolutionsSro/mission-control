@@ -22,22 +22,20 @@ struct NewSessionSheet: View {
                 .ignoresSafeArea()
                 .onTapGesture(perform: model.cancelNewSession)
             VStack(alignment: .leading, spacing: Metrics.md) {
-                Text("New session")
-                    .font(Typography.headline)
-                    .foregroundStyle(Palette.textPrimary)
-                NewSessionStepSection(model: model, step: .project, summary: projectSummary) {
-                    if model.newSessionStep == .project {
-                        projectList
+                HStack(spacing: Metrics.md) {
+                    Text("New session")
+                        .font(Typography.headline)
+                        .foregroundStyle(Palette.textPrimary)
+                    Spacer(minLength: Metrics.sm)
+                    NewSessionModeSwitch(model: model)
+                }
+                ForEach(model.newSessionSteps, id: \.self) { step in
+                    NewSessionStepSection(model: model, step: step, summary: summary(for: step)) {
+                        content(for: step)
                     }
                 }
-                NewSessionStepSection(
-                    model: model, step: .permissions,
-                    summary: PermissionModeStyle.of(model.newSessionPermissionMode).title
-                ) {
-                    PermissionModePicker(model: model)
-                }
-                NewSessionStepSection(model: model, step: .prompt, summary: nil) {
-                    promptField
+                if model.newSessionMode == .start {
+                    NewSessionOptionsRow(model: model)
                 }
                 NewSessionOptions(git: model.git)
                 buttons
@@ -53,6 +51,28 @@ struct NewSessionSheet: View {
 
     private var projectSummary: String? {
         model.projectChoices.first { $0.id == model.newSessionProjectPath }?.name
+    }
+
+    func summary(for step: NewSessionStep) -> String? {
+        switch step {
+        case .project: projectSummary
+        case .agent: AgentBadge.style(for: model.newSessionAgent).label
+        case .permissions: PermissionModeStyle.of(model.newSessionPermissionMode).title
+        case .prompt, .conversation: nil
+        }
+    }
+
+    @ViewBuilder private func content(for step: NewSessionStep) -> some View {
+        switch step {
+        case .project:
+            if model.newSessionStep == .project {
+                projectList
+            }
+        case .agent: NewSessionAgentPicker(model: model)
+        case .permissions: PermissionModePicker(model: model)
+        case .prompt: promptField
+        case .conversation: ResumeList(model: model)
+        }
     }
 
     @ViewBuilder private var projectList: some View {
@@ -106,7 +126,7 @@ struct NewSessionSheet: View {
 
     @ViewBuilder private var placeholder: some View {
         if model.newSessionPrompt.isEmpty {
-            Text("What should Claude work on? (optional)")
+            Text(verbatim: "What should \(AgentBadge.style(for: model.newSessionAgent).label) work on? (optional)")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textTertiary)
                 .allowsHitTesting(false)
@@ -122,12 +142,24 @@ struct NewSessionSheet: View {
             Spacer(minLength: Metrics.sm)
             Button(action: model.cancelNewSession) { PillLabel(title: "Cancel", symbol: nil, key: "esc") }
                 .buttonStyle(PillStyle(kind: .quiet))
-            Button(action: model.submitNewSession) { PillLabel(title: "Start session", symbol: "play.fill", key: "⌘↩") }
+            Button(action: model.submitNewSession) { submitLabel }
                 .buttonStyle(PillStyle(kind: .primary))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(model.newSessionProjectPath == nil)
+                .disabled(!canSubmit)
         }
+    }
+
+    @ViewBuilder private var submitLabel: some View {
+        if model.newSessionMode == .resume {
+            PillLabel(title: "Resume", symbol: "clock.arrow.circlepath", key: "⌘↩")
+        } else {
+            PillLabel(title: "Start session", symbol: "play.fill", key: "⌘↩")
+        }
+    }
+
+    private var canSubmit: Bool {
+        model.newSessionProjectPath != nil && (model.newSessionMode == .start || !model.newSessionConversations.isEmpty)
     }
 
     func endEditing() {
@@ -139,8 +171,15 @@ struct NewSessionSheet: View {
 enum NewSessionStepState: Equatable {
     case done, current, upcoming
 
-    init(_ step: NewSessionStep, current: NewSessionStep) {
-        self = step == current ? .current : (step.number < current.number ? .done : .upcoming)
+    init(_ step: NewSessionStep, current: NewSessionStep, steps: [NewSessionStep] = NewSessionMode.start.steps(showsAgent: false)) {
+        let index = Self.position(of: step, in: steps)
+        let currentIndex = Self.position(of: current, in: steps)
+        self = step == current ? .current : (index < currentIndex ? .done : .upcoming)
+    }
+
+    /// The step's place in the walk, from 0 (0 too for a step the walk does not show).
+    static func position(of step: NewSessionStep, in steps: [NewSessionStep]) -> Int {
+        steps.firstIndex(of: step) ?? 0
     }
 }
 
@@ -158,12 +197,14 @@ struct NewSessionStepSection<Content: View>: View {
     }
 
     var body: some View {
-        let state = NewSessionStepState(step, current: model.newSessionStep)
+        let steps = model.newSessionSteps
+        let state = NewSessionStepState(step, current: model.newSessionStep, steps: steps)
         let isCurrent = state == .current
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Button(action: select) {
                 HStack(spacing: Metrics.sm) {
-                    StepBadge(number: step.number, state: state)
+                    StepBadge(number: NewSessionStepState.position(of: step, in: steps) + 1, state: state)
+
                     Text(verbatim: step.title.uppercased())
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)

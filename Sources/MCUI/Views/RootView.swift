@@ -46,6 +46,7 @@ public struct RootView: View {
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
+        .overlay { signIn }
         // While a live terminal or the composer has the keyboard, the root takes no focus: it would take it
         // back, and keys typed into the session would never arrive.
         .focusable(model.rootTakesKeyboard)
@@ -88,6 +89,14 @@ public struct RootView: View {
     @ViewBuilder private var composer: some View {
         if model.isComposingSession {
             NewSessionSheet(model: model)
+                .transition(.opacity)
+        }
+    }
+
+    /// The sign-in a session (its banner or agent menu) started.
+    @ViewBuilder private var signIn: some View {
+        if let flow = model.agents.login, flow.origin == .session {
+            SignInSheet(model: model, flow: flow)
                 .transition(.opacity)
         }
     }

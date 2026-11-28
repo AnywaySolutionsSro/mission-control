@@ -96,7 +96,7 @@ struct SettingsViewTests {
         let rig = try ShellRig()
         let shell = try shell(rig, role: .client)
         #expect(SettingsSection.available(hostsHere: false) == [
-            .general, .security, .terminal, .notifications, .supervisor, .updates,
+            .general, .agents, .security, .terminal, .notifications, .supervisor, .updates,
         ])
         render(SettingsView(shell: shell, section: .projects)) // falls back to General
         render(SettingsView(shell: shell, section: .notifications))
