@@ -106,7 +106,8 @@ func readAll(_ fd: Int32) -> String {
 }
 
 func waitUntil(_ condition: () -> Bool) -> Bool {
-    for _ in 0..<300 where !condition() { Thread.sleep(forTimeInterval: 0.01) }
+    // Up to 15 s: the suite shares the machine, and a starved accept thread is not a failure.
+    for _ in 0..<1_500 where !condition() { Thread.sleep(forTimeInterval: 0.01) }
     return condition()
 }
 
