@@ -63,11 +63,15 @@ public struct ClosedArguments: Sendable, Equatable {
     public var required: [String]
     /// Accept `-<digits>` (`git log -5`).
     public var allowsNumericFlag: Bool
+    /// Value options that may end a cluster with ASCII digits attached (`-A1`, `-rnA1`).
+    public var attachedCountFlags: Set<String>
 
     public init(
         flags: Set<String> = [], valueFlags: [String: ValueCheck] = [:], operands: ValueCheck? = nil,
-        doubleDashOperands: ValueCheck? = nil, required: [String] = [], allowsNumericFlag: Bool = false
+        doubleDashOperands: ValueCheck? = nil, required: [String] = [], allowsNumericFlag: Bool = false,
+        attachedCountFlags: Set<String> = []
     ) {
+        self.attachedCountFlags = attachedCountFlags
         self.flags = flags
         self.valueFlags = valueFlags
         self.operands = operands
@@ -158,7 +162,7 @@ private let grep = ArgumentRule.closed(ClosedArguments(
         "-A": .any, "-B": .any, "-C": .any, "-e": .any,
         "--include": .any, "--exclude": .any, "--exclude-dir": .any, "--color": .oneOf(["never"]),
     ],
-    operands: .any, doubleDashOperands: .any
+    operands: .any, doubleDashOperands: .any, attachedCountFlags: ["-A", "-B", "-C"]
 ))
 
 private let defaultAllow: [CommandPattern] =

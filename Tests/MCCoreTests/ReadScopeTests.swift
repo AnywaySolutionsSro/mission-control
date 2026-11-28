@@ -273,6 +273,35 @@ import Testing
         #expect(box.tool("Glob", ["pattern": .string("src/{a,b}/*.swift")]) == allowedTool)
     }
 
+    /// A word starting with `~` is expanded by the shell before git (or any reader) sees it.
+    @Test func tildeOperandsNeverReachAReadUnasked() throws {
+        let box = try Box()
+        defer { box.remove() }
+        try FileManager.default.createDirectory(at: box.project.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        for command in [
+            "git diff --no-ext-diff notes.txt ~", "git diff --no-ext-diff notes.txt ~/x", "git diff --no-ext-diff ~/x notes.txt",
+            "git diff --no-ext-diff a ~-", "git diff --no-ext-diff a ~root/x", "git log -- ~/x",
+            "cat ~/x", "rg foo ~", "ls ~-", "grep -r x ~+",
+        ] {
+            #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
+        }
+        #expect(box.bash("git diff --no-ext-diff notes.txt ~/.ssh/id_ed25519", cwd: box.project) == sensitive)
+        #expect(box.bash("git log --oneline HEAD~2", cwd: box.project) == .allow(rule: "git log"))
+        // A path read from a cwd inside a secret folder escalates too.
+        #expect(box.bash("git log -- id_ed25519", cwd: box.home.appendingPathComponent(".ssh")) == sensitive)
+    }
+
+    @Test func grepTakesAttachedContextCounts() throws {
+        let box = try Box()
+        defer { box.remove() }
+        for command in ["grep -A1 x src", "grep -rnA1 x .", "grep -C3 x src", "grep -B12 x src"] {
+            #expect(box.bash(command, cwd: box.project) == .allow(rule: "grep"), "\(command)")
+        }
+        for command in ["grep -A1r x .", "grep -Ax x .", "grep -rA x .", "grep -SA1 x .", "grep -A1\u{0663} x .", "grep -nr1 x .", "grep -12 x ."] {
+            #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
+        }
+    }
+
     @Test func theDefaultHomeIsTheUsers() {
         #expect(RuleEngine().home == FileManager.default.homeDirectoryForCurrentUser.path)
     }

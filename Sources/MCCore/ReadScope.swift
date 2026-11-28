@@ -220,6 +220,8 @@ extension ReadScope {
     }
 
     private func gitOperandPlace(_ word: String, isPath: Bool) -> Place {
+        // The shell expands a leading `~` (`~`, `~/x`, `~-`, `~user`) before git sees it.
+        if word.hasPrefix("~") { return isSecret(lexical: word) ? .sensitive : .outside }
         guard !word.isEmpty, word.allSatisfy(Self.revisionCharacters.contains), !word.hasPrefix("/"),
               !word.split(separator: "/").contains("..") else { return .outside }
         guard isPath || word.contains("/") || exists(word) else { return .allowed }

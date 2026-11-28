@@ -376,10 +376,18 @@ extension ClosedArguments {
         allowsNumericFlag && arg.count > 1 && arg.hasPrefix("-") && arg.dropFirst().isASCIIDigits
     }
 
-    /// `-qx` as `-q` and `-x`, when every letter is a flag without a value.
+    /// `-qx` as `-q` and `-x`, when every letter is a flag without a value; the last letter
+    /// may instead be an `attachedCountFlags` option followed by ASCII digits (`-rnA1`).
     private func clusterFlags(_ arg: String) -> [String]? {
         guard arg.count > 2, arg.hasPrefix("-"), !arg.hasPrefix("--") else { return nil }
-        let letters = arg.dropFirst().map { "-\($0)" }
+        var body = arg.dropFirst()
+        let digits = body.reversed().prefix { $0.isASCII && $0.isNumber }.count
+        if digits > 0 {
+            body = body.dropLast(digits)
+            guard let last = body.last, attachedCountFlags.contains("-\(last)") else { return nil }
+            body = body.dropLast()
+        }
+        let letters = body.map { "-\($0)" }
         return letters.allSatisfy(flags.contains) ? letters : nil
     }
 }
