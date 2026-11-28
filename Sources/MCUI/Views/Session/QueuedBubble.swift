@@ -11,6 +11,10 @@ enum QueuedText {
 
     static let stale = "May not have been received"
 
+    static let sendNow = "Send now"
+    static let sendNowKey = "⌃↩"
+    static let sendNowHelp = "Sends every queued message now, without waiting for the current step"
+
     static func accessibilityLabel(_ text: String, stale: Bool, agentName: String) -> String {
         (stale ? Self.stale : "Queued") + ", not yet read by \(agentName): \(text)"
     }
@@ -18,10 +22,12 @@ enum QueuedText {
 
 /// A message sent to the agent that its conversation does not show yet: the user's bubble,
 /// dimmed, with a clock and what is known about it. After five minutes unmatched it says
-/// it may not have been received and offers the terminal, where the truth is.
+/// it may not have been received and offers the terminal, where the truth is. While Claude
+/// works, a fresh one offers "Send now" (Claude sends all its queued messages at once).
 struct QueuedBubble: View {
     let message: QueuedBubbleModel
     let agentName: String
+    var onSendNow: (() -> Void)?
     let onOpenTerminal: () -> Void
 
     var body: some View {
@@ -51,6 +57,14 @@ struct QueuedBubble: View {
                 .font(.system(size: 11, weight: .semibold))
             Text(verbatim: message.isStale ? QueuedText.stale : QueuedText.caption(agentName: agentName))
                 .font(Typography.small)
+            if let onSendNow, !message.isStale {
+                Button(action: onSendNow) {
+                    PillLabel(title: QueuedText.sendNow, symbol: "paperplane", key: QueuedText.sendNowKey)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+                .help(QueuedText.sendNowHelp)
+            }
             if message.isStale {
                 Button(action: onOpenTerminal) {
                     PillLabel(title: "Open terminal", symbol: "terminal", key: nil)

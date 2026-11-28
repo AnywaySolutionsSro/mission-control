@@ -16,6 +16,12 @@ public enum TmuxKey: String, Sendable, Equatable {
     case escape = "Escape"
     case left = "Left"
     case right = "Right"
+    case ctrlX = "C-x"
+    case ctrlS = "C-s"
+
+    /// Claude Code's `chat:sendNow` as `Ctrl+X Ctrl+S`: its `Ctrl+Enter` binding needs
+    /// extended keys, which reach it through tmux as a plain `Enter` (that only queues).
+    public static let sendNow: [TmuxKey] = [.ctrlX, .ctrlS]
 }
 
 /// Drives one dedicated tmux server. Every call is an argument array.
@@ -129,6 +135,19 @@ public struct TmuxController: Sendable {
         }
     }
 
+    /// Claude only: types `text` like `sendText`, then presses "send now" instead of `Enter`.
+    /// Empty text presses only the chord, which sends what Claude already has queued.
+    public func sendNow(name: String, text: String) async throws {
+        let enterDelay = enterDelay
+        try await withKeyboard(name: name) { keyboard in
+            if !text.isEmpty {
+                try await keyboard.type(text)
+                try await keyboard.pause(enterDelay)
+            }
+            try await keyboard.press(TmuxKey.sendNow)
+        }
+    }
+
     public func interrupt(name: String) async throws {
         try await withKeyboard(name: name) { try await $0.press(.escape) }
     }
@@ -144,7 +163,12 @@ public struct TmuxController: Sendable {
     }
 
     fileprivate func pressKey(_ key: TmuxKey, name: String) async throws {
-        try await execute(["send-keys", "-t", Self.paneTarget(name), key.rawValue])
+        try await pressKeys([key], name: name)
+    }
+
+    /// Several keys in one `send-keys`, in order (a chord).
+    fileprivate func pressKeys(_ keys: [TmuxKey], name: String) async throws {
+        try await execute(["send-keys", "-t", Self.paneTarget(name)] + keys.map(\.rawValue))
     }
 
     fileprivate func typeText(_ text: String, name: String) async throws {
@@ -260,6 +284,7 @@ struct PaneKeyboard: Sendable {
 
     func type(_ text: String) async throws { try await controller.typeText(text, name: name) }
     func press(_ key: TmuxKey) async throws { try await controller.pressKey(key, name: name) }
+    func press(_ keys: [TmuxKey]) async throws { try await controller.pressKeys(keys, name: name) }
     func screen() async throws -> String { try await controller.screen(name: name) }
     func pause(_ duration: Duration) async throws { try await controller.sleep(duration) }
 }

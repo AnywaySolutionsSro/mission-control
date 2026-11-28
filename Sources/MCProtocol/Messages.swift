@@ -91,6 +91,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil,
         model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil)
     case sendText(sessionId: String, text: String)
+    /// "Send now": Claude Code sends its queued messages, and `text` (empty: none) with
+    /// them, without waiting for the current step. Other agents get an ordinary send. A host
+    /// that predates it answers with an error and types nothing.
+    case sendNow(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)
     /// Resumes an interrupted session's conversation with its original launch settings.

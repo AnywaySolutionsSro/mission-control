@@ -197,10 +197,10 @@ struct EngineHarness {
 
     /// A known session `s-1` in `demo`, stored directly.
     @discardableResult
-    func addSession(id: String = "s-1", status: SessionStatus = .working) throws -> SessionInfo {
+    func addSession(id: String = "s-1", status: SessionStatus = .working, agent: AgentKind = .claude) throws -> SessionInfo {
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath,
-            status: status, lastActivity: clock.now, task: nil)
+            status: status, lastActivity: clock.now, task: nil, agent: agent)
         try store.upsert(session)
         return session
     }

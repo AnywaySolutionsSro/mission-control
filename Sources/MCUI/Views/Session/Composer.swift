@@ -30,6 +30,8 @@ struct Composer: View {
     var attachments: [ComposerAttachment] = []
     /// Paste, drop and the paperclip add attachments only with these.
     var attachmentActions: AttachmentActions?
+    /// Control-Return: "send now" (the model decides what that means for the session).
+    var onSendNow: (() -> Void)?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var isPickingFiles = false
@@ -68,6 +70,7 @@ struct Composer: View {
                 SendPill(isSending: isSending, action: send)
                     // Sending stays at full strength (Send itself ignores it).
                     .disabled(!canSubmit && !isSending)
+                    .help(Self.sendHelp(agent))
             }
         }
         .padding(.horizontal, Metrics.lg)
@@ -104,7 +107,8 @@ struct Composer: View {
     private var editor: some View {
         ComposerEditor(
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey,
-            onPasteboard: pasteboardHandler)
+            onPasteboard: pasteboardHandler,
+            onSendNow: editorSendNow)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -127,6 +131,26 @@ struct Composer: View {
     func send() {
         guard canSubmit else { return }
         onSend()
+    }
+
+    /// The editor's Control-Return; without a handler it keeps AppKit's line break.
+    var editorSendNow: (() -> Void)? {
+        guard onSendNow != nil else { return nil }
+        return sendNow
+    }
+
+    /// Control-Return: also without a draft (Claude then sends what it has queued).
+    func sendNow() {
+        guard isEnabled, canSend, !isSending else { return }
+        onSendNow?()
+    }
+
+    /// The Send pill's tooltip: the composer's keys.
+    static func sendHelp(_ agent: AgentKind) -> String {
+        switch agent {
+        case .claude: "Return sends; Claude reads it after the current step. Control-Return sends now."
+        case .codex, .unknown: "Return sends; Codex reads it after the current step."
+        }
     }
 
     /// The editor's keys, for the suggestion list while it is open.

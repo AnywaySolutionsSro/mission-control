@@ -45,3 +45,42 @@ extension AppModel {
         }
     }
 }
+
+/// "Send now" (Control-Return): Claude Code's `chat:sendNow`, which sends its queued
+/// messages, and the draft with them, without waiting for the current step. Only for a
+/// working Claude session on a connected host; anything else is an ordinary send.
+extension AppModel {
+    /// Whether "send now" acts on `sessionId` rather than sending as usual.
+    public func canSendNow(_ sessionId: String) -> Bool {
+        guard connection == .connected, let session = sessions.first(where: { $0.id == sessionId }) else { return false }
+        return session.agent == .claude && session.status == .working
+    }
+
+    /// Control-Return in the composer. With a draft: sent now while Claude works, sent as
+    /// usual otherwise. Without one: what Claude has queued goes now (`sendQueuedNow`).
+    public func sendComposerNow() {
+        guard let id = selection.sessionId else { return }
+        // Attachments upload first: Control-Return then sends the ordinary way, with them.
+        guard !attachments.hasAttachments(id) else { return sendComposer() }
+        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            sendQueuedNow(sessionId: id)
+            return
+        }
+        guard canSendNow(id) else {
+            sendComposer()
+            return
+        }
+        onSend(.sendNow(sessionId: id, text: text))
+        noteQueued(text, for: id)
+        composerDrafts[id] = nil
+        conversationJumpedToLatest()
+    }
+
+    /// A queued bubble's "Send now": Claude sends everything it has queued, at once (it
+    /// cannot pick one message).
+    public func sendQueuedNow(sessionId: String) {
+        guard canSendNow(sessionId) else { return }
+        onSend(.sendNow(sessionId: sessionId, text: ""))
+    }
+}
