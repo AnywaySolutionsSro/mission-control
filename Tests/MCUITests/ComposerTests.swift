@@ -36,6 +36,27 @@ struct ComposerHarness: View {
 /// editor, and from there to the suggestion list, the draft and Send.
 @MainActor
 struct ComposerWindowTests {
+    /// Regression: a click into the composer took the keyboard, and the next SwiftUI update
+    /// (before the click's focus report reached the model) took it straight back.
+    @Test func aClickIntoTheComposerKeepsTheKeyboardThroughUpdates() async throws {
+        let box = ComposerBox()
+        box.focused = false
+        let (window, textView) = try await host(ComposerHarness(box: box))
+        #expect(window.firstResponder !== textView)
+        // The click: AppKit gives the text view the keyboard; then an unrelated update runs
+        // while the model still says "not focused".
+        window.makeFirstResponder(textView)
+        box.text = "x"
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await settle()
+        #expect(window.firstResponder === textView)
+        #expect(box.focused)
+        // A real request to leave still works.
+        box.focused = false
+        try await settle()
+        #expect(window.firstResponder !== textView)
+    }
+
     func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered,
