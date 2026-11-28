@@ -4,6 +4,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# A failed snapshot's actual image goes to $SNAPSHOT_ARTIFACTS: one folder per run, so
+# runs in parallel worktrees never overwrite each other's (the default is shared /tmp).
+if [[ -z "${SNAPSHOT_ARTIFACTS:-}" ]]; then
+    SNAPSHOT_ARTIFACTS="$(mktemp -d "${TMPDIR:-/tmp}/mc-snapshots.XXXXXX")"
+    export SNAPSHOT_ARTIFACTS
+    echo "check: failed snapshots go to $SNAPSHOT_ARTIFACTS"
+fi
+
 swift build
 scripts/coverage.sh
 
