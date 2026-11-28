@@ -54,9 +54,10 @@ expected_build=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 +
 
 if [[ -n "$SPARKLE_KEY" ]]; then
     # An Ed25519 public key: 32 bytes, so 44 base64 characters ending in one "=".
-    [[ "$SPARKLE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
-        && [[ "$(printf '%s' "$SPARKLE_KEY" | base64 -D | wc -c | tr -d ' ')" == 32 ]] \
-        || die "MC_SPARKLE_PUBLIC_KEY is not a base64 Ed25519 public key"
+    if ! [[ "$SPARKLE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+        || [[ "$(printf '%s' "$SPARKLE_KEY" | base64 -D | wc -c | tr -d ' ')" != 32 ]]; then
+        die "MC_SPARKLE_PUBLIC_KEY is not a base64 Ed25519 public key"
+    fi
 fi
 if is_release; then
     [[ -n "$SPARKLE_KEY" ]] || die "MC_SPARKLE_PUBLIC_KEY is required for a signed release build"
