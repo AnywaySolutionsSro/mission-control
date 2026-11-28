@@ -212,6 +212,12 @@ public final class HostRuntime {
         await servers?.engine.supervisorExcerpts(projectPath: projectPath) ?? []
     }
 
+    /// A session's messages as the running host's supervisor tools read them; nothing while
+    /// the host is stopped.
+    func supervisorReads(sessionId: String) async -> [String] {
+        await servers?.engine.supervisorReads(sessionId: sessionId) ?? []
+    }
+
     /// The devices that have connected through `mc-relay`; empty while the host is stopped.
     public func clients() async -> [ClientDevice] {
         await servers?.engine.clients() ?? []
@@ -238,6 +244,8 @@ public final class HostRuntime {
             // What its sessions recently said, through the timeline service (bounded,
             // cleaned and fenced before it reaches the model).
             timeline: { await link.excerpts(projectPath: $0) },
+            // The app's read tools (usage, git, artifacts, a session's messages): reads only.
+            app: .reading { link.engine },
             runner: runner,
             log: log
         )

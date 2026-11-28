@@ -170,6 +170,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// Project logos (`ProjectLogos.swift`). The host answers with `projectLogo`.
+    case fetchProjectLogo(projectPath: String)
+    /// Searches the project's repository for images that could be its logo; answered with
+    /// `projectLogoCandidates`. Sets nothing.
+    case findProjectLogos(projectPath: String)
+    /// Sets the project's logo from a repository image (`candidatePath`, relative to the
+    /// project) or from `image` (PNG or JPEG bytes the user picked); neither clears it. The
+    /// host validates and rasterizes either, then sends every client the projects again.
+    case setProjectLogo(projectPath: String, candidatePath: String? = nil, image: Data? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -224,6 +233,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The global thread, oldest first, replacing what the client holds (on `openSupervisor`).
     /// Its new messages come as `threadMessage` with `ThreadMessage.globalThread` as project.
     case supervisorThread([ThreadMessage])
+    /// The answer to `fetchProjectLogo`.
+    case projectLogo(ProjectLogo)
+    /// The answer to `findProjectLogos`, best match first.
+    case projectLogoCandidates(projectPath: String, items: [ProjectLogoCandidate])
 }
 
 // MARK: - HostEvent coding

@@ -232,10 +232,14 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
 public struct ProjectInfo: Codable, Sendable, Hashable {
     public let name: String
     public let path: String
+    /// The SHA-256 of the project's logo (`ProjectLogo.hash`), when it has one. Absent from
+    /// a host that predates logos.
+    public let logoHash: String?
 
-    public init(name: String, path: String) {
+    public init(name: String, path: String, logoHash: String? = nil) {
         self.name = name
         self.path = path
+        self.logoHash = logoHash
     }
 }
 

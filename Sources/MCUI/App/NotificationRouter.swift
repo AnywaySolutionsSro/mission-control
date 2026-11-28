@@ -40,6 +40,8 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// At most one notification per session and kind every two minutes (not approvals).
     var coalescer = AttentionCoalescer()
     let log: @MainActor (String) -> Void
+    /// Where a notification's logo is written before the system takes it.
+    var logoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("MissionControl-notification-logos")
 
     /// `center` is nil where notifications are unavailable (an unbundled executable).
     public init(
@@ -102,7 +104,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         switch event {
         case .decisionCreated(let record) where shouldPost && kindEnabled(.approval):
             do {
-                try await center.add(Self.request(for: record))
+                try await center.add(withLogo(Self.request(for: record), sessionId: record.sessionId))
             } catch {
                 log("notifications: posting failed")
             }

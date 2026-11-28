@@ -1,10 +1,19 @@
 import Foundation
 import MCProtocol
 
-/// The tools the supervisor's model may call. Three read-only file tools run by the host in
-/// Swift inside the project root (no shell, no writes, no network); for ideas runs
-/// `submit_ideas`, whose input is the structured answer; for chat runs `propose_session`,
-/// which only proposes (`SessionProposal`).
+/// The supervisor's tool layer: one registry of MCP-style tools (`SupervisorTool`) over the
+/// app's features.
+///
+/// - Read tools run on the host in Swift and return text: the project's files (confined to
+///   its root, no shell, no writes, no network), its git state and logo candidates, and the
+///   app's projects, sessions, decisions, usage and artifacts.
+/// - Mutating tools never act. Each returns a proposal (`ThreadAction`) that reaches the
+///   user as a confirmation card; only the user's click does anything, through the same
+///   request any other click sends.
+/// - An ideas run answers through `submit_ideas`, whose input is the structured answer.
+///
+/// The registry lists itself the way an MCP server does (`mcpToolList`), so it can later be
+/// served to sessions. That server is not built, and `isExposedToSessions` is off.
 enum SupervisorTools {
     static let readFile = "read_file"
     static let listDirectory = "list_dir"
@@ -13,83 +22,65 @@ enum SupervisorTools {
     /// Bytes of tool output one run may receive in total.
     static let maxRunBytes = 256 << 10
 
-    static func definitions(for kind: SupervisorRunKind) -> [JSONValue] {
-        let readTools: [JSONValue] = [
-            tool(readFile, "Read lines of a text file in the project. Paths are relative to the project root.",
-                 properties: ["path": string, "offset": integer("First line, 1-based"), "limit": integer("At most 400 lines")],
-                 required: ["path"]),
-            tool(listDirectory, "List a directory in the project. Use \".\" for the root.",
-                 properties: ["path": string], required: ["path"]),
-            tool(search, "Find lines holding a literal text (case-insensitive) under a path in the project.",
-                 properties: ["pattern": string, "path": string], required: ["pattern"]),
-        ]
-        switch kind {
-        case .summary:
-            return readTools
-        case .chat:
-            return readTools + [SessionProposal.definition]
-        case .ideas:
-            return readTools + [.object([
-                "name": .string(submitIdeas),
-                "description": .string("Submit your ideas. Call this exactly once, as your final answer."),
-                "input_schema": ideaSchema,
-            ])]
-        }
-    }
+    static let registry = SupervisorToolRegistry(tools: ProjectReadTools.all + AppReadTools.all + ProposalTools.all)
 
     static let ideaSchema: JSONValue = try! JSONDecoder().decode(JSONValue.self, from: Data(IdeaSchema.json.utf8))
 
-    private static let string: JSONValue = .object(["type": .string("string")])
+    static let submitIdeasDefinition: JSONValue = .object([
+        "name": .string(submitIdeas),
+        "description": .string("Submit your ideas. Call this exactly once, as your final answer."),
+        "input_schema": ideaSchema,
+    ])
+}
 
-    private static func integer(_ description: String) -> JSONValue {
-        .object(["type": .string("integer"), "description": .string(description)])
+struct SupervisorToolRegistry: Sendable {
+    /// Whether sessions may reach these tools through an MCP server. Nothing serves them
+    /// yet; turning this on is a decision for the user, with that server.
+    static let isExposedToSessions = false
+
+    let tools: [SupervisorTool]
+
+    func tool(named name: String) -> SupervisorTool? {
+        tools.first { $0.name == name }
     }
 
-    private static func tool(_ name: String, _ description: String, properties: [String: JSONValue], required: [String])
-        -> JSONValue
-    {
-        .object([
-            "name": .string(name),
-            "description": .string(description),
-            "input_schema": .object([
-                "type": .string("object"),
-                "properties": .object(properties),
-                "required": .array(required.map(JSONValue.string)),
-                "additionalProperties": .bool(false),
-            ]),
-        ])
+    func offered(in context: ToolContext) -> [SupervisorTool] {
+        tools.filter { $0.isOffered(in: context) }
     }
 
-    /// Runs one read tool. The text is untrusted (repository content); `remaining` is the
-    /// run's tool-output allowance, reduced by what is returned.
-    static func execute(_ name: String, input: JSONValue, files: ProjectFiles?, remaining: inout Int)
-        -> (text: String, isError: Bool)
-    {
-        guard let files else { return ("refused: no project is attached, so nothing can be read", true) }
-        guard remaining > 0 else { return ("refused: this run has read all it may", true) }
-        let result: Result<String, ProjectFiles.Failure>
-        switch (name, input["path"]?.stringValue, input["pattern"]?.stringValue) {
-        case (readFile, let path?, _):
-            result = files.readFile(path, offset: int(input["offset"]), limit: int(input["limit"]))
-        case (listDirectory, let path?, _):
-            result = files.listDirectory(path)
-        case (search, _, let pattern?):
-            result = files.search(pattern, in: input["path"]?.stringValue)
-        default:
-            return ("unknown tool or missing arguments", true)
+    /// The `tools` of a Messages API request for this run.
+    func definitions(in context: ToolContext) -> [JSONValue] {
+        offered(in: context).map(\.apiDefinition) + (context.kind == .ideas ? [SupervisorTools.submitIdeasDefinition] : [])
+    }
+
+    /// Every tool as the result of an MCP `tools/list` request.
+    var mcpToolList: JSONValue {
+        .object(["tools": .array(tools.map(\.mcpDefinition))])
+    }
+
+    /// Runs one call. A read tool's text is untrusted (repository and session content);
+    /// `remaining` is the run's tool-output allowance, reduced by what is returned. A
+    /// mutating tool only ever yields a proposal.
+    func call(_ name: String, input: JSONValue, context: ToolContext, remaining: inout Int) async -> ToolOutcome {
+        guard let tool = tool(named: name), tool.isOffered(in: context) else {
+            return .refused("unknown tool or missing arguments")
         }
-        switch result {
-        case .success(let text):
-            let bounded = SupervisorText.bounded(text, maxBytes: remaining)
-            remaining -= max(bounded.utf8.count, 1)
-            return (bounded, false)
-        case .failure(let failure):
-            return (failure.message, true)
+        switch tool.handler {
+        case .propose(let propose):
+            switch await propose(input, context) {
+            case .success(let action): return .proposal(action)
+            case .failure(let refusal): return .refused(refusal.reason)
+            }
+        case .read(let read):
+            guard remaining > 0 else { return .refused("refused: this run has read all it may") }
+            switch await read(input, context) {
+            case .success(let text):
+                let bounded = SupervisorText.bounded(text, maxBytes: remaining)
+                remaining -= max(bounded.utf8.count, 1)
+                return .text(bounded)
+            case .failure(let refusal):
+                return .refused(refusal.reason)
+            }
         }
-    }
-
-    private static func int(_ value: JSONValue?) -> Int? {
-        guard case .number(let number)? = value, number.isFinite, abs(number) < 1e9 else { return nil }
-        return Int(number)
     }
 }

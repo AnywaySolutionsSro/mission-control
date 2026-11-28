@@ -34,6 +34,8 @@ public struct HostPaths: Sendable, Equatable {
     public var installedHook: URL { binDir.appendingPathComponent("mc-hook") }
     /// The `mc-relay` the app key's `authorized_keys` line runs (`installRelay(from:)`).
     public var installedRelay: URL { binDir.appendingPathComponent("mc-relay") }
+    /// Project logos, one PNG per project (`ProjectLogoStore`).
+    public var logosDir: URL { root.appendingPathComponent("logos") }
     /// Locked by the running host (`HostLock`).
     public var lock: URL { root.appendingPathComponent("host.lock") }
 

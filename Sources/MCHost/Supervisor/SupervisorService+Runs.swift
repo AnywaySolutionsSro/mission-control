@@ -84,7 +84,8 @@ extension SupervisorService {
     private func perform(_ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo) async -> String? {
         let repo = URL(fileURLWithPath: project.path)
         guard let files = ProjectFiles(root: repo) else { return "the project cannot be read" }
-        let mine = ((try? sessions.sessions()) ?? []).filter { $0.projectPath == project.path }
+        let running = (try? sessions.sessions()) ?? []
+        let mine = running.filter { $0.projectPath == project.path }
         let context = await gatherer.gather(repo: repo, sessions: mine, timeline: await timeline(project.path))
         let fence = UntrustedFence()
         let prompt: String
@@ -98,7 +99,8 @@ extension SupervisorService {
         }
         let task = SupervisorTask(
             kind: run.kind, system: SupervisorPrompts.system(run.kind, fence: fence), user: prompt, files: files,
-            fence: fence, projectPath: project.path, ideas: ideas)
+            fence: fence, projectPath: project.path, ideas: ideas, projects: await listedProjects(), sessions: running,
+            decisions: recentDecisions(), app: app)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })

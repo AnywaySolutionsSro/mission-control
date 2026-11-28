@@ -12,22 +12,11 @@ enum SessionProposal {
         let reason: String
     }
 
-    static let definition: JSONValue = .object([
-        "name": .string(tool),
-        "description": .string(
-            "Propose a session for the user to start, only when the user asks to start one (for example \"start the "
-                + "second idea\"). Give ideaId (from the open ideas list) to carry out an idea, and/or prompt (the "
-                + "session's first prompt). The user sees a card and picks how much the session may do; nothing "
-                + "starts until then. Call it at most once per reply."),
-        "input_schema": .object([
-            "type": .string("object"),
-            "properties": .object([
-                "ideaId": .object(["type": .string("string"), "description": .string("The id of an open idea")]),
-                "prompt": .object(["type": .string("string"), "maxLength": .number(Double(maxPromptBytes))]),
-            ]),
-            "additionalProperties": .bool(false),
-        ]),
-    ])
+    static let description =
+        "Propose a session for the user to start, only when the user asks to start one (for example \"start the "
+        + "second idea\"). Give ideaId (from the open ideas list) to carry out an idea, and/or prompt (the "
+        + "session's first prompt). The user sees a card and picks how much the session may do; nothing "
+        + "starts until then. Call it at most once per reply."
 
     /// The action for a `propose_session` input. The idea must be one of `ideas` (the open
     /// ideas of `projectPath`); the prompt is cleaned and bounded, and falls back to the

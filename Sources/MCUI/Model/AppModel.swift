@@ -77,6 +77,8 @@ public final class AppModel {
     public internal(set) var dashboardData = DashboardData()
     /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
     public let supervisorPanel = SupervisorPanelStore()
+    /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
+    public let logos = ProjectLogos()
     public private(set) var toast: Toast?
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
@@ -275,6 +277,7 @@ public final class AppModel {
         self.ports = ports
         git.send = { [unowned self] message in self.onSend(message) }
         ports.send = { [weak self] in self?.onSend($0) }
+        logos.send = { [weak self] in self?.onSend($0) }
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -299,6 +302,7 @@ public final class AppModel {
             apply(event)
         case .projects(let list):
             projects = list.sorted { $0.name < $1.name }
+            logos.update(list)
             rebuildProjects()
             if isComposingSession, !projects.contains(where: { $0.path == newSessionProjectPath }) {
                 preselectProject()
@@ -344,6 +348,10 @@ public final class AppModel {
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)
+        case .projectLogo(let logo):
+            logos.apply(logo)
+        case .projectLogoCandidates(let path, let items):
+            logos.apply(candidates: items, of: path)
         }
     }
 
@@ -416,6 +424,7 @@ public final class AppModel {
         if state == .connected {
             flushQueueIfLive()
             if !wasConnected {
+                logos.linkRestored()
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
             }

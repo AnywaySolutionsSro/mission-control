@@ -127,6 +127,9 @@ struct SupervisorContextChip: View {
         HStack(spacing: Metrics.xs + 2) {
             Image(systemName: Self.symbol(panel.contextMode))
                 .font(.system(size: 9, weight: .bold))
+            if let project = model.panelContextProject {
+                ProjectBadge(logos: model.logos, projectPath: project.path, name: project.name, size: 14)
+            }
             Text(verbatim: Self.text(panel.contextMode, label: model.panelContextLabel))
                 .font(Typography.small.weight(.semibold))
                 .lineLimit(1)

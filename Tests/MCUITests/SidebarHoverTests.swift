@@ -51,9 +51,9 @@ struct SidebarHoverTests {
 
     // MARK: Snapshots
 
-    /// An area, a project, the selected session, the pin and the connection, hovered.
+    /// An area, a project, the pin and the connection, hovered.
     func hovered(_ model: AppModel) -> Set<SidebarHoverTarget> {
-        [.area(.inbox), .project(model.sidebarProjects[2].id), .session("s-21c9"), .pin, .connection]
+        [.area(.inbox), .project(model.sidebarProjects[2].id), .pin, .connection]
     }
 
     @Test func hoveredRail() {

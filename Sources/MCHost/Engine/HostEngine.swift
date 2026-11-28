@@ -85,6 +85,8 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts = ArtifactService()
+    /// Project logos (`HostEngine+Logos`).
+    lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
     public init(
         store: Store,
@@ -426,6 +428,8 @@ public actor HostEngine {
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
+        case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
+            return await handleLogos(message)
         case .watchTimeline(let sessionId, let after):
             return await watchTimeline(sessionId: sessionId, after: after, client: client?.timelineClient)
         case .unwatchTimeline(let sessionId):
@@ -682,16 +686,6 @@ public actor HostEngine {
         } catch {
             log("host: tmux failed: \(error)")
             return [.error("tmux failed")]
-        }
-    }
-
-    func scanProjects() -> [ProjectInfo]? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        do {
-            return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan()
-        } catch {
-            log("host: project scan failed: \(error)")
-            return nil
         }
     }
 

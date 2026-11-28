@@ -152,8 +152,11 @@ struct SidebarLayoutTests {
     }
 
     @Test func railPiecesNameAndToggle() {
-        #expect(ProjectMonogram.initial(of: "atelier") == "A")
-        #expect(ProjectMonogram.initial(of: "") == "·")
+        #expect(ProjectBadge.initials(of: "atelier") == "A")
+        #expect(ProjectBadge.initials(of: "mission-control") == "MC")
+        #expect(ProjectBadge.initials(of: "a b c") == "AB")
+        #expect(ProjectBadge.initials(of: "--") == "·")
+        #expect(ProjectBadge.initials(of: "") == "·")
         #expect(SidebarPinButton.help(isPinned: false) == "Keep the sidebar open (⌃⌘S)")
         #expect(SidebarPinButton.help(isPinned: true) == "Let the sidebar collapse (⌃⌘S)")
         let layout = SidebarLayout()
