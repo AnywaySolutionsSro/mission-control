@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -168,6 +169,26 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
             try dir.write("a hi\n")
             #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.rollout.path))
             #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.root.path + "/notes.jsonl") == false)
+            await service.remove(sessionId: "s-1")
+        }
+    }
+
+    /// The rollout a Codex session's SessionStart hook reports reaches the timeline
+    /// service, which refuses a file that does not exist under its root.
+    @Test func aCodexSessionStartHandsItsRolloutToTheTimelineService() async throws {
+        try await withRollouts { dir in
+            let service = codexService(dir)
+            let lines = Mutex<[String]>([])
+            let h = try EngineHarness(log: { line in lines.withLock { $0.append(line) } }, timeline: service)
+            defer { h.cleanup() }
+            let session = SessionInfo(
+                id: "s-1", name: "mc-demo", projectPath: h.projectPath, status: .working, lastActivity: Date(), task: nil,
+                agent: .codex)
+            try h.store.upsert(session)
+            let reported = FileManager.default.homeDirectoryForCurrentUser.path
+                + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-55-13-0199.jsonl"
+            _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["transcript_path": .string(reported)]))
+            #expect(lines.withLock { $0 } == ["host: ignored a transcript path for session s-1"])
             await service.remove(sessionId: "s-1")
         }
     }

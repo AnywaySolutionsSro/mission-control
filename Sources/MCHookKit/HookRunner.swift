@@ -17,7 +17,11 @@ public struct HookRunner {
         environment: [String: String],
         input: FileHandle
     ) async -> HookOutput {
-        await run(
+        // `mc-hook codex <Event>`: a Codex session (CodexHookRunner).
+        if arguments.dropFirst().first == CodexHookRunner.mode {
+            return await CodexHookRunner.runCommand(arguments: arguments, environment: environment, input: input)
+        }
+        return await run(
             kind: arguments.dropFirst().first ?? "",
             stdin: readInput(from: input),
             env: environment,
@@ -43,7 +47,8 @@ public struct HookRunner {
     ///   last dropped a delivered request (`noReply`); terminal errors stop at once.
     /// - `notification`, `stop`, `stopFailure`: the whole input, posted once without waiting
     ///   for a reply; errors are ignored.
-    /// - The other lifecycle hooks: a `LifecycleReport` (only validated fields), posted the same way.
+    /// - The other lifecycle hooks: a `LifecycleReport` (only validated fields), posted the same
+    ///   way. `lifecycleIsChecked` (Codex) posts the already checked payload instead.
     /// - `statusline`: a `StatusReport`, posted the same way, and a short status line printed.
     public static func run(
         kind: String,
@@ -68,7 +73,8 @@ public struct HookRunner {
         retryDelay: Duration,
         maxAttempts: Int,
         maxRetryDuration: Duration,
-        clock: C
+        clock: C,
+        lifecycleIsChecked: Bool = false
     ) async -> HookOutput where C.Duration == Duration {
         guard let hookKind = HookKind(rawValue: kind) else { return .noDecision }
         switch hookKind {
@@ -84,9 +90,11 @@ public struct HookRunner {
         case .sessionStart, .userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure,
              .subagentStart, .subagentStop, .preCompact, .postCompact, .sessionEnd:
             // Only the validated fields travel. Input too large or malformed to read (a huge
-            // tool response) still reports the event itself.
-            let report = LifecycleReport(payload: object(stdin) ?? .object([:]))
-            await post(envelope(kind: hookKind, payload: report.payload, env: env), via: transport)
+            // tool response) still reports the event itself. A Codex payload was already
+            // reduced to checked fields (`CodexHookPayload`) and travels as it is.
+            let input = object(stdin)
+            let payload = lifecycleIsChecked ? input : LifecycleReport(payload: input ?? .object([:])).payload
+            await post(envelope(kind: hookKind, payload: payload, env: env), via: transport)
             return .noDecision
         case .statusLine:
             // The line is printed whatever happens to the relay, so the terminal keeps one.

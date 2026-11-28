@@ -1,7 +1,9 @@
 import Foundation
 
 /// One Claude Code hook (or the status line) that `mc-hook` relays. The raw value is both
-/// the wire value and `mc-hook`'s command-line argument.
+/// the wire value and `mc-hook`'s command-line argument. Codex sessions report four of
+/// them (`mc-hook codex <Event>`): permission requests, stops, `sessionStart` and
+/// `preToolUse`. The host tells the agents apart by the session, never by the envelope.
 public enum HookKind: String, Codable, Sendable, CaseIterable {
     case permissionRequest, notification, stop, stopFailure
     case sessionStart, userPromptSubmit, preToolUse, postToolUse, postToolUseFailure
@@ -69,8 +71,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
-    /// `.rules`); a host that predates it ignores it.
-    case startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil)
+    /// `.rules`); a host that predates it ignores it. `agent` is `nil` from a client that
+    /// predates it (the host starts Claude Code); a host refuses `.unknown`.
+    case startSession(
+        projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil, agent: AgentKind? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)

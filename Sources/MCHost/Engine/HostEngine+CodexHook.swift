@@ -1,0 +1,125 @@
+import Foundation
+import MCProtocol
+
+/// Starting Codex sessions and the hooks only they report (C2).
+///
+/// Codex's first-run dialogs (trust this folder, hooks need review) write the user's global
+/// `~/.codex/config.toml` when accepted, so Mission Control never answers them and never
+/// sends approvals as keystrokes. Until a Codex session's first hook arrives, one of them
+/// may be on screen (or the user declined our hooks, and Codex asks in its own prompt), so
+/// the session needs the user in the terminal and the host refuses to type into it.
+extension HostEngine {
+    static let unknownAgentReason = "unknown agent"
+    static let codexMissingReason = "codex not found"
+    static let needsTerminalReason = "session needs the terminal"
+
+    /// What starts a session's agent.
+    enum AgentLauncher: Equatable {
+        case claude
+        case codex(path: String)
+    }
+
+    func agentLauncher(_ agent: AgentKind) -> Result<AgentLauncher, PromptError> {
+        switch agent {
+        case .claude: .success(.claude)
+        case .codex: config.codexPath.map { .success(.codex(path: $0)) } ?? .failure(PromptError(Self.codexMissingReason))
+        case .unknown: .failure(PromptError(Self.unknownAgentReason))
+        }
+    }
+
+    /// Claude reads its hooks from a per-session settings file; Codex gets them as `-c`
+    /// overrides that are the same for every session.
+    func launchCommand(
+        _ launcher: AgentLauncher, sessionId: String, projectPath: String, mode: PermissionMode, prompt: String?
+    ) throws -> [String] {
+        switch launcher {
+        case .claude:
+            let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: sessionId)
+            return ClaudeCommand.arguments(
+                claudePath: config.claudePath, sessionId: sessionId, settings: settings, mode: mode, prompt: prompt)
+        case .codex(let path):
+            return try CodexCommand.arguments(
+                codexPath: path, hookBinary: hookBinary, projectPath: projectPath, mode: mode, prompt: prompt)
+        }
+    }
+
+    /// What the agent itself reads from its environment, besides the session's id and socket.
+    static func agentEnvironment(_ launcher: AgentLauncher) -> [String: String] {
+        switch launcher {
+        case .claude: ClaudeCommand.environment
+        case .codex: [:]
+        }
+    }
+
+    // MARK: - Needs the terminal
+
+    /// A Codex session none of whose hooks has reached this host run: clients see it as
+    /// `SessionInfo.needsTerminal` (`flagged`), and the host does not type into it.
+    func awaitsCodexHook(_ session: SessionInfo) -> Bool {
+        session.agent == .codex && !codexHooksSeen.contains(session.id)
+    }
+
+    /// Whether clients see the session flagged `needsTerminal`: stalled on a screen nobody
+    /// recognises, or a Codex session before its first hook. `false` for an unknown one.
+    public func needsTerminal(sessionId: String) -> Bool {
+        guard let session = try? session(sessionId) else { return false }
+        return flagged(session).needsTerminal == true
+    }
+
+    /// Any hook from a Codex session means its dialogs are behind it and our hooks run:
+    /// the flag clears, and clients hear of it.
+    func noteHook(from sessionId: String) {
+        guard let session = try? session(sessionId), awaitsCodexHook(session) else { return }
+        codexHooksSeen.insert(sessionId)
+        do {
+            try emit(.sessionUpdated(session))
+        } catch {
+            // Clients catch up with the session's next update or their next snapshot.
+            log("host: announcing the first hook of session \(sessionId) failed: \(error)")
+        }
+    }
+
+    /// Typing into a session that may show a dialog could answer it.
+    func terminalOnlyRefusal(_ sessionId: String) -> [ServerMessage]? {
+        guard let session = try? session(sessionId), awaitsCodexHook(session) else { return nil }
+        return [.error(Self.needsTerminalReason)]
+    }
+
+    // MARK: - Lifecycle hooks
+
+    /// `sessionStart` and `preToolUse`, the lifecycle hooks both agents report: handled by
+    /// the session's agent (Claude's state machine is in HostEngine+Lifecycle.swift).
+    func sharedLifecycle(_ envelope: HookEnvelope) async {
+        if let session = try? session(envelope.sessionId), session.agent == .codex {
+            await codexLifecycle(session, envelope)
+        } else if envelope.kind == .sessionStart {
+            await sessionStarted(envelope)
+        } else {
+            markWorking(envelope.sessionId)
+        }
+    }
+
+    private func codexLifecycle(_ session: SessionInfo, _ envelope: HookEnvelope) async {
+        if envelope.kind == .sessionStart {
+            await codexSessionStarted(session, payload: envelope.payload)
+        } else if session.status != .waitingOnMe {
+            // A tool is about to run. A pending approval keeps the session waiting on the user.
+            _ = setStatus(of: session.id, to: .working)
+        }
+    }
+
+    /// `mc-hook` already checked `transcript_path`; the host checks it again against its own
+    /// home directory, because anything on the hook socket could have sent it. The timeline
+    /// service then accepts it only as an existing rollout file of this user
+    /// (`CodexRolloutPath`) and follows it.
+    private func codexSessionStarted(_ session: SessionInfo, payload: JSONValue) async {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard let raw = payload["transcript_path"]?.stringValue,
+              let path = CodexTranscriptPath.validated(raw, home: home)
+        else {
+            log("host: Codex session \(session.id) started without a usable transcript path")
+            return
+        }
+        await transcriptMoved(sessionId: session.id, path: path)
+    }
+}
