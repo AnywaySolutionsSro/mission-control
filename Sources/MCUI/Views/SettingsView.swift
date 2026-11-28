@@ -32,7 +32,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The Settings window (⌘,): a glass sidebar of sections and the selected page, in the
+/// The Settings window (⌘,): a flat sidebar of sections and the selected page, in the
 /// main window's look.
 public struct SettingsView: View {
     static let size = CGSize(width: 820, height: 580)
@@ -108,7 +108,7 @@ struct SettingsSidebar: View {
         .padding(Metrics.md)
         .frame(width: 204)
         .frame(maxHeight: .infinity)
-        .mcGlass(in: RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous))
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous), fill: Layers.rail)
     }
 }
 

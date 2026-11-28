@@ -49,7 +49,7 @@ struct AppViewTests {
         rig.store.save(role: .both, clientConfig: nil)
         let shell = shell(rig)
         // Rendered and laid out only: live host data is not deterministic.
-        let controller = NSHostingController(rootView: ShellView(shell: shell).environment(\.glassRendering, .material))
+        let controller = NSHostingController(rootView: ShellView(shell: shell))
         controller.view.frame = CGRect(origin: .zero, size: SnapshotSize.window)
         controller.view.layoutSubtreeIfNeeded()
         #expect(controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) != nil)

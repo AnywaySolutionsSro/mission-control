@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// The floating Liquid Glass sidebar: areas, projects and the host connection.
+/// The floating sidebar, a flat layer: areas, projects and the host connection.
 ///
 /// Its content is always laid out at the full width and clipped to the current one, so
 /// nothing wraps or squeezes while it expands: the icon column stays put, the labels fade.
@@ -51,9 +51,9 @@ struct Sidebar: View {
         .frame(width: layout.width, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipShape(shape)
-        // Over the content, a backing keeps the labels legible through the glass.
-        .background(Palette.surface.opacity(layout.isOverlaying ? 0.7 : 0), in: shape)
-        .mcGlass(in: shape)
+        // Over the content, a near-opaque backing keeps the labels legible.
+        .background(layout.isOverlaying ? Layers.sheet : .clear, in: shape)
+        .flatLayer(shape, fill: Layers.rail)
         .shadow(color: .black.opacity(layout.isOverlaying ? 0.28 : 0), radius: 22, x: 6)
         .contentShape(shape)
         .onHover(perform: layout.setPointerInside)
