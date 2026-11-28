@@ -62,13 +62,16 @@ struct TerminalPaneTests {
         TerminalHostView.dismantleNSView(view, coordinator: ())
     }
 
-    @Test func theTerminalTakesTheKeyboardWhenClicked() async throws {
+    @Test func theTerminalTakesTheKeyboardWhenShownAndWhenClicked() async throws {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
         let other = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
         let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
         window.contentView?.addSubview(other)
         window.contentView?.addSubview(terminal)
-        // The input has the keyboard; a click on the terminal takes it.
+        try await settle()
+        #expect(window.firstResponder === terminal)
+
+        // Something else takes the keyboard; a click on the terminal takes it back.
         window.makeFirstResponder(other)
         #expect(window.firstResponder !== terminal)
         let click = try #require(NSEvent.mouseEvent(

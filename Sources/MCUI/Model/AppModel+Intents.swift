@@ -163,18 +163,6 @@ extension AppModel {
         onSend(.interrupt(sessionId: sessionId))
     }
 
-    public func submitSessionDraft() {
-        guard let id = selection.sessionId else { return }
-        sendText(sessionId: id, text: sessionDraft)
-        sessionDraft = ""
-    }
-
-    /// Presses Enter in the selected session (⌘↩): answers a prompt without typing into it.
-    public func pressEnterInSelected() {
-        guard let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return }
-        onSend(.sendText(sessionId: id, text: ""))
-    }
-
     /// Ends a session for good: the host kills its tmux session, so the agent stops, and
     /// forgets it. Asked twice in the UI (`requestEndSelected`, then `confirmEnd`).
     public func retire(sessionId: String) {

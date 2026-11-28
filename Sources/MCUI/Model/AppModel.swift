@@ -4,7 +4,7 @@ import Observation
 
 /// A text field that, while focused, takes the keyboard away from the decision keys.
 public enum TextInput: Hashable, Sendable {
-    case search, reply, sessionDraft, newSessionPrompt
+    case search, reply, newSessionPrompt
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -57,7 +57,6 @@ public final class AppModel {
     public internal(set) var blurToken = 0
     public internal(set) var isReplying = false
     public var replyDraft = ""
-    public var sessionDraft = ""
     public internal(set) var isComposingSession = false
     public var newSessionProjectPath: String?
     public var newSessionPrompt = ""

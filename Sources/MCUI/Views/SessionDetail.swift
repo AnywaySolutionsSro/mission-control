@@ -6,7 +6,6 @@ struct SessionDetail: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
     let host: HostAddress?
-    @FocusState private var draftFocused: Bool
 
     private var panel: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -21,7 +20,6 @@ struct SessionDetail: View {
                 .background(Palette.terminal, in: panel)
                 .overlay(panel.strokeBorder(Palette.stroke, lineWidth: 1))
                 .id(session.id)
-            sendBar
         }
     }
 
@@ -70,48 +68,5 @@ struct SessionDetail: View {
                 .help("Stop the agent and close the session")
             }
         }
-    }
-
-    private var sendBar: some View {
-        HStack(spacing: Metrics.sm) {
-            TextField("Send text to this session", text: $model.sessionDraft)
-                .textFieldStyle(.plain)
-                .font(Typography.body)
-                .onSubmit(model.submitSessionDraft)
-                .focused($draftFocused)
-                .onChange(of: draftFocused, reportFocus)
-                .onDisappear(perform: endEditing)
-                .padding(.horizontal, Metrics.md)
-                .frame(height: Metrics.pillHeight + 4)
-                .background(Palette.well, in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.stroke, lineWidth: 1))
-            Button(action: model.submitSessionDraft) {
-                PillLabel(title: "Send", symbol: "arrow.up", key: "↩")
-            }
-            .buttonStyle(PillStyle(kind: .primary))
-            Button(action: model.pressEnterInSelected) {
-                PillLabel(title: "Enter", symbol: "return", key: "⌘↩")
-            }
-            .buttonStyle(PillStyle(kind: .outline))
-            .help("Press Enter in the session, for example to accept a prompt")
-            // The new-session sheet uses ⌘↩ too; it wins while it is open.
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(model.isComposingSession)
-        }
-        .onAppear(perform: focusDraft)
-        .onChange(of: session.id, focusDraft)
-    }
-
-    /// Typing goes to the input; a click in the terminal gives it the keyboard instead.
-    func focusDraft() {
-        draftFocused = true
-    }
-
-    func reportFocus() {
-        model.setEditing(.sessionDraft, draftFocused)
-    }
-
-    func endEditing() {
-        model.setEditing(.sessionDraft, false)
     }
 }

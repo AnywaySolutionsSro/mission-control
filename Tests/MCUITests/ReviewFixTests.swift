@@ -35,7 +35,7 @@ struct ReviewFixTests {
 
     // MARK: I1 — no decision keys while a text field has focus
 
-    @Test(arguments: [TextInput.search, .sessionDraft, .reply, .newSessionPrompt])
+    @Test(arguments: [TextInput.search, .reply, .newSessionPrompt])
     func keysAreRefusedWhileEditingText(input: TextInput) {
         let model = makeModel()
         model.setEditing(input, true)

@@ -191,9 +191,15 @@ struct TerminalPane: View {
     }
 }
 
-/// SwiftTerm's view, taking the keyboard whenever it is clicked. (The session's input box
-/// has it otherwise: Enter sends the typed text, ⌘↩ presses Enter in the session.)
+/// SwiftTerm's view, taking the keyboard when it appears and whenever it is clicked: you
+/// type straight into the session. (While it shows, the window's shortcut focus steps
+/// aside, see `AppModel.showsLiveTerminal`.)
 final class FocusingTerminalView: LocalProcessTerminalView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        takeKeyboard()
+    }
+
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
         takeKeyboard()

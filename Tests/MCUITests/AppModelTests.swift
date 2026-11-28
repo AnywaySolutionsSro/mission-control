@@ -334,23 +334,11 @@ struct AppModelTests {
         ])
     }
 
-    @Test func sessionDraftIsSentAndCleared() {
+    @Test func interruptSelectedSendsToTheSelectedSession() {
         let model = makeModel()
-        model.submitSessionDraft()
         model.select(session: "s-9b10")
-        model.sessionDraft = "hello"
-        model.submitSessionDraft()
         model.interruptSelected()
-        #expect(sent.all == [.sendText(sessionId: "s-9b10", text: "hello"), .interrupt(sessionId: "s-9b10")])
-        #expect(model.sessionDraft.isEmpty)
-    }
-
-    @Test func pressEnterSendsAnEmptyLineToTheSelectedSession() {
-        let model = makeModel()
-        model.pressEnterInSelected()
-        model.select(session: "s-9b10")
-        model.pressEnterInSelected()
-        #expect(sent.all == [.sendText(sessionId: "s-9b10", text: "")])
+        #expect(sent.all == [.interrupt(sessionId: "s-9b10")])
     }
 
     @Test func aLiveTerminalTakesThePlainKeys() {

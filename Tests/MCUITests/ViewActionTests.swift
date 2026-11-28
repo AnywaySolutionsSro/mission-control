@@ -85,21 +85,18 @@ struct ViewActionTests {
     /// Outside a window no field is focused, so each reports "not editing".
     @Test func textFieldsReportFocus() {
         let model = makeModel()
-        let session = model.sessionRows[0]
-        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+        for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)
         }
         SearchField(model: model).reportFocus()
         ReplyField(model: model).reportFocus()
-        SessionDetail(model: model, session: session, host: nil).reportFocus()
         NewSessionSheet(model: model).reportFocus()
         #expect(!model.isEditingText)
-        for input in [TextInput.search, .reply, .sessionDraft, .newSessionPrompt] {
+        for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)
         }
         SearchField(model: model).endEditing()
         ReplyField(model: model).endEditing()
-        SessionDetail(model: model, session: session, host: nil).endEditing()
         NewSessionSheet(model: model).endEditing()
         #expect(!model.isEditingText)
     }
