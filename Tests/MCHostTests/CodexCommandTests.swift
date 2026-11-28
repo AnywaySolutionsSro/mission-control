@@ -20,7 +20,7 @@ private let hook = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
         (.bypass, "never"),
     ])
     func eachModeHasItsExactArguments(_ mode: PermissionMode, _ policy: String) throws {
-        let head = ["/c/codex", "--cd", "/p/demo", "--sandbox", "workspace-write", "--ask-for-approval", policy]
+        let head = ["/c/codex", "--cd", "/p/demo", "--sandbox", "workspace-write", "--ask-for-approval", policy, "--no-alt-screen"]
         #expect(CodexCommand.approvalPolicy(for: mode) == policy)
         #expect(try CodexCommand.arguments(
             codexPath: "/c/codex", hookBinary: hook, projectPath: "/p/demo", mode: mode, prompt: "-rf now"

@@ -76,7 +76,7 @@ extension HostEngine {
             // Claude's live shell cwd from the hook payload, never the project directory.
             let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: checkoutRoot(of: session), cwd: cwd)
-            let (allowedBy, ruleReason) = Self.classify(outcome)
+            let (allowedBy, ruleReason) = Self.bypassAllows(session) ? (Self.bypassRule, nil) : Self.classify(outcome)
             let detail = Headline.detail(toolName: tool, input: input)
             let record = DecisionRecord(
                 id: UUID(), sessionId: session.id, requestId: envelope.requestId.uuidString, toolName: tool,
@@ -99,6 +99,16 @@ extension HostEngine {
             log("host: permission request failed, no decision: \(error)")
             return nil
         }
+    }
+
+    /// The "rule" a bypass session's request is allowed by (shown in "Decided for you").
+    static let bypassRule = "bypass-mode"
+
+    /// Codex in bypass runs with approvals off, yet still asks for each MCP tool its config
+    /// does not pre-approve: the user chose not to be asked, so the host allows it. Claude's
+    /// bypass keeps asking for its protected folders on purpose; those still reach the user.
+    static func bypassAllows(_ session: SessionInfo) -> Bool {
+        session.agent == .codex && session.permissionMode == .bypass
     }
 
     /// The allowing rule, or why the user must decide.

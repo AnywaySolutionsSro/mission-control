@@ -148,14 +148,14 @@ import Testing
         let hooks = try CodexCommand.hookOverrides(hookBinary: Self.hook)
         #expect(try command(record(.codex, model: "gpt-5.5", effort: "high", extra: ["--add-dir", "/x"])) == [
             "/c/codex", "resume", Self.conversation, "--cd", "/p", "--sandbox", "workspace-write",
-            "--ask-for-approval", "on-request",
+            "--ask-for-approval", "on-request", "--no-alt-screen",
         ] + hooks + [
             "-m", "gpt-5.5", "-c", "model_reasoning_effort=\"high\"", "-c", "check_for_update_on_startup=false",
             "--add-dir", "/x",
         ])
         #expect(try command(record(.codex), mode: .bypass) == [
             "/c/codex", "resume", Self.conversation, "--cd", "/p", "--sandbox", "workspace-write",
-            "--ask-for-approval", "never",
+            "--ask-for-approval", "never", "--no-alt-screen",
         ] + hooks + ["-c", "check_for_update_on_startup=false"])
     }
 

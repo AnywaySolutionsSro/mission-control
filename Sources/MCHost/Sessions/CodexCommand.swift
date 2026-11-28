@@ -76,7 +76,9 @@ enum CodexCommand {
         codexPath: String, hookBinary: URL, projectPath: String, mode: PermissionMode, prompt: String?,
         extra: [String] = []
     ) throws -> [String] {
-        [codexPath, "--cd", projectPath, "--sandbox", sandbox, "--ask-for-approval", approvalPolicy(for: mode)]
+        // `--no-alt-screen`: Codex writes into the pane's history, which the wheel scrolls
+        // (`TmuxLockdown`); in the alternate screen there is no history at all.
+        [codexPath, "--cd", projectPath, "--sandbox", sandbox, "--ask-for-approval", approvalPolicy(for: mode), "--no-alt-screen"]
             + (try hookOverrides(hookBinary: hookBinary))
             + extra
             + (prompt.map { ["--", $0] } ?? [])

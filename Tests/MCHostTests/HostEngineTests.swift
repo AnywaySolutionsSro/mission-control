@@ -52,6 +52,27 @@ import Testing
         }
     }
 
+    /// Codex in bypass still asks about MCP tools its config does not pre-approve: allowed,
+    /// and recorded. A question, Claude's bypass, and Codex outside bypass still ask the user.
+    @Test func aCodexBypassSessionIsNotAskedAboutItsTools() async throws {
+        try await withHarness { h in
+            try h.store.upsert(SessionInfo(
+                id: "s-cx", name: "demo-cx", projectPath: h.projectPath, status: .working, lastActivity: h.clock.now,
+                task: nil, agent: .codex, permissionMode: .bypass))
+            let envelope = h.permission(session: "s-cx", tool: "mcp__zoo__get_modeling_sessions", input: .object([:]))
+            let reply = await h.engine.handleHook(envelope)
+            #expect(reply.verdict == .allow)
+            let record = try #require(try h.store.decision(requestId: envelope.requestId.uuidString))
+            #expect(record.status == .allowed && record.decidedBy == .rule(HostEngine.bypassRule))
+            #expect(try h.session("s-cx")?.status == .working)
+            for (agent, mode) in [(AgentKind.claude, PermissionMode.bypass), (.codex, .rules)] {
+                let session = SessionInfo(id: "s", name: "demo-s", projectPath: h.projectPath, status: .working,
+                                          lastActivity: h.clock.now, task: nil, agent: agent, permissionMode: mode)
+                #expect(!HostEngine.bypassAllows(session))
+            }
+        }
+    }
+
     @Test func replyCarriesTheRequestId() async throws {
         try await withHarness { h in
             try h.addSession()
