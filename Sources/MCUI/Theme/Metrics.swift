@@ -24,6 +24,10 @@ public enum Metrics {
     public static let menuBarWidth: CGFloat = 340
 
     public static let panelRadius: CGFloat = 20
+    /// The session view's big flat layers: rail, Now card, composer.
+    public static let layerRadius: CGFloat = 22
+    /// The bubble corner that points at its speaker.
+    public static let bubbleTailRadius: CGFloat = 6
     public static let cardRadius: CGFloat = 16
     public static let tileRadius: CGFloat = 12
     public static let wellRadius: CGFloat = 9
