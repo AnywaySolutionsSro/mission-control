@@ -27,13 +27,22 @@ struct SessionView: View {
             SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane, isLocal: host == nil)
                 .column()
             switch pane {
-            case .conversation: conversation
+            case .conversation: conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
             case .terminal: terminal.column()
             }
         }
     }
 
     // MARK: Conversation
+
+    /// Drops attach only while the composer is live.
+    private var acceptsDrops: Bool {
+        ConversationPhase.composerState(isEnded: isEnded, isConnected: model.canWriteToSession) == .live
+    }
+
+    private var dropActions: AttachmentActions {
+        AttachmentActions(add: model.addComposerAttachments, remove: model.removeComposerAttachment)
+    }
 
     /// Everything sits on the one reading column; only the conversation's scroll view runs
     /// the full width, so it scrolls from anywhere while its rows stay on the column.
@@ -101,7 +110,7 @@ struct SessionView: View {
             disabledReason: disabledReason,
             menus: menus,
             attachments: model.composerAttachments,
-            attachmentActions: AttachmentActions(add: model.addComposerAttachments, remove: model.removeComposerAttachment),
+            attachmentActions: dropActions,
             onSendNow: model.sendComposerNow,
             onSend: model.sendComposer
         )

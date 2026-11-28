@@ -105,7 +105,7 @@ struct AttachmentInputTests {
         #expect(!data.isEmpty)
     }
 
-    @Test func theComposerRoutesPicksDropsAndPastes() async {
+    @Test func theComposerRoutesPicksAndPastes() async {
         let bench = AttachmentBench()
         let log = ActionLog()
         let pasteboard = TestPasteboard()
@@ -124,22 +124,17 @@ struct AttachmentInputTests {
         #expect(composer.takePasteboard(pasteboard.files([url])))
         #expect(!composer.takePasteboard(pasteboard.text("words")))
         #expect(log.added.count == 2)
-        #expect(!composer.drop([]))
-        #expect(composer.drop([NSItemProvider(contentsOf: url)!]))
-        #expect(await until { log.added.count == 3 })
-        #expect(composer.drop([NSItemProvider(object: "words" as NSString)]))
         // Without actions (or while off) nothing is taken.
         let plain = Composer(text: .constant(""), isFocused: .constant(false), agent: .claude, permissionMode: .rules, onSend: {})
         #expect(plain.pasteboardHandler == nil)
         #expect(!plain.takePasteboard(pasteboard.files([url])))
-        #expect(!plain.drop([NSItemProvider(contentsOf: url)!]))
         plain.removeAttachment(UUID())
         plain.picked(.success([url]))
         let off = Composer(
             text: .constant(""), isFocused: .constant(false), agent: .claude, permissionMode: .rules,
             disabledReason: Composer.ended, attachmentActions: log.actions, onSend: {})
         #expect(!off.takePasteboard(pasteboard.files([url])))
-        #expect(log.added.count == 3)
+        #expect(log.added.count == 2)
     }
 
     @Test func attachmentsLetTheComposerSendWithoutTextUnlessOneIsRefused() {
@@ -208,6 +203,45 @@ struct AttachmentInputTests {
         #expect(BubbleAttachmentMatch.split("  /studio/a.png ", known: known).text.isEmpty)
     }
 
+    @Test func theDropAreaRoutesDropsThroughTheAddPath() async {
+        let bench = AttachmentBench()
+        let log = ActionLog()
+        let url = bench.file("a.txt", Data("x".utf8))
+        let png = AttachmentBench.image()
+        let file = NSItemProvider(contentsOf: url)!
+        let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
+        #expect(!AttachmentDropRouter.accept([], actions: log.actions, isEnabled: true))
+        #expect(AttachmentDropRouter.accept([file], actions: log.actions, isEnabled: true))
+        #expect(AttachmentDropRouter.accept([image], actions: log.actions, isEnabled: true))
+        #expect(await until { log.added.count == 2 })
+        #expect(AttachmentDropRouter.accept([NSItemProvider(object: "words" as NSString)], actions: log.actions, isEnabled: true))
+        // Disabled (no session, ended, disconnected) or without actions: refused, nothing added.
+        #expect(!AttachmentDropRouter.accept([file], actions: log.actions, isEnabled: false))
+        #expect(!AttachmentDropRouter.accept([file], actions: nil, isEnabled: true))
+        #expect(log.added.count == 2)
+        let area = AttachmentDropArea(actions: log.actions, isEnabled: true)
+        #expect(area.accept([file]))
+        #expect(await until { log.added.count == 3 })
+        #expect(!AttachmentDropArea(actions: log.actions, isEnabled: false).accept([file]))
+    }
+
+    @Test func theOverlayShowsOnlyOverAnAreaThatTakesTheDrop() {
+        #expect(AttachmentDropArea.overlayOpacity(isTargeted: true, isEnabled: true, hasActions: true) == 1)
+        #expect(AttachmentDropArea.overlayOpacity(isTargeted: false, isEnabled: true, hasActions: true) == 0)
+        #expect(AttachmentDropArea.overlayOpacity(isTargeted: true, isEnabled: false, hasActions: true) == 0)
+        #expect(AttachmentDropArea.overlayOpacity(isTargeted: true, isEnabled: true, hasActions: false) == 0)
+    }
+
+    @Test func imageChipsShowNoNameAndFilesKeepTheirs() {
+        let image = AttachmentChip(attachment: AttachmentSamples.image, onRemove: { _ in })
+        let file = AttachmentChip(attachment: AttachmentSamples.uploading, onRemove: { _ in })
+        #expect(!image.showsName)
+        #expect(file.showsName)
+        let failedImage = AttachmentChip(attachment: AttachmentSamples.failed, onRemove: { _ in })
+        #expect(!failedImage.showsName)
+        #expect(failedImage.hasProblem)
+    }
+
     @Test func chipsAndButtonsAct() {
         var removed: [UUID] = []
         AttachmentChip(attachment: AttachmentSamples.image) { removed.append($0) }.remove()
@@ -248,6 +282,23 @@ struct AttachmentSnapshotTests {
                 attachmentActions: log.actions, onSend: {})
         }
         assertAppearances(of: view, size: CGSize(width: 860, height: 300), named: "composer-attachments")
+    }
+
+    @Test func imageOnlyChips() {
+        let view = Canvas(alignment: .topLeading) {
+            AttachmentChipRow(
+                attachments: [AttachmentSamples.image, AttachmentSamples.secondUploaded, AttachmentSamples.failed, AttachmentSamples.uploading],
+                onRemove: { _ in })
+                .padding(Metrics.lg)
+        }
+        assertAppearances(of: view, size: CGSize(width: 520, height: 120), named: "image-only-chips")
+    }
+
+    @Test func theDropOverlay() {
+        let view = Canvas {
+            AttachmentDropOverlay()
+        }
+        assertAppearances(of: view, size: CGSize(width: 640, height: 360), named: "drop-overlay")
     }
 
     @Test func aSentMessageWithThumbnails() {

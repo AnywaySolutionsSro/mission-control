@@ -96,7 +96,6 @@ struct Composer: View {
                     .frame(height: 0, alignment: .bottom)
             }
         }
-        .onDrop(of: AttachmentDrop.types, isTargeted: nil, perform: drop)
         .fileImporter(
             isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true,
             onCompletion: picked)
