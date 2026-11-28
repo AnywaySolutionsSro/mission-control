@@ -60,7 +60,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `protocolVersion` is `nil` from a client that predates it.
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
-    case startSession(projectPath: String, prompt: String?)
+    /// `permissionMode` is `nil` from a client that predates it (the host reads that as
+    /// `.rules`); a host that predates it ignores it.
+    case startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)

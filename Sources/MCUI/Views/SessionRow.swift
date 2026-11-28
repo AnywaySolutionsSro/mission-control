@@ -16,6 +16,7 @@ struct SessionRow: View {
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
                     AgentBadge(agent: row.agent)
+                    PermissionBadge(mode: row.permissionMode)
                     Spacer(minLength: Metrics.sm)
                     AgeText(model: model, since: row.lastActivity)
                         .font(Typography.numeric)

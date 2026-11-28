@@ -271,8 +271,9 @@ public actor HostEngine {
             return []
         case .decide(let id, let verdict, let text):
             return decide(id: id, verdict: verdict, message: text)
-        case .startSession(let projectPath, let prompt):
-            return await startSession(projectPath: projectPath, prompt: prompt)
+        case .startSession(let projectPath, let prompt, let mode):
+            // An older client sends no mode: its sessions ask through the rules.
+            return await startSession(projectPath: projectPath, prompt: prompt, mode: mode ?? .rules)
         case .sendText(let sessionId, let text):
             guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
             guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
@@ -360,7 +361,9 @@ public actor HostEngine {
         init(_ message: String) { self.message = message }
     }
 
-    private func startSession(projectPath: String, prompt rawPrompt: String?) async -> [ServerMessage] {
+    private func startSession(
+        projectPath: String, prompt rawPrompt: String?, mode: PermissionMode
+    ) async -> [ServerMessage] {
         let prompt: String?
         switch Self.checkPrompt(rawPrompt) {
         case .success(let checked): prompt = checked
@@ -374,7 +377,7 @@ public actor HostEngine {
         let session = SessionInfo(
             id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
             task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
-            agent: .claude
+            agent: .claude, permissionMode: mode
         )
         var env = ["MC_SESSION_ID": id, "MC_HOOK_SOCKET": paths.hookSocket.path]
         env["PATH"] = await sessionPath()
@@ -388,9 +391,8 @@ public actor HostEngine {
                     name: name,
                     cwd: URL(fileURLWithPath: project.path),
                     env: env,
-                    // `--` keeps the prompt from ever being read as an option.
-                    command: [config.claudePath, "--settings", settings.path, "--permission-mode", "default"]
-                        + (prompt.map { ["--", $0] } ?? [])
+                    command: ClaudeCommand.arguments(
+                        claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
                 )
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
@@ -483,10 +485,7 @@ public actor HostEngine {
 
     private func transition(_ session: SessionInfo, to status: SessionStatus) throws {
         guard session.status != status else { return }
-        let updated = SessionInfo(
-            id: session.id, name: session.name, projectPath: session.projectPath, status: status,
-            lastActivity: clock(), task: session.task, agent: session.agent
-        )
+        let updated = session.with(status: status, lastActivity: clock())
         try store.upsert(updated)
         try emit(.sessionUpdated(updated))
     }

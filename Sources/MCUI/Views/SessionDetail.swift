@@ -34,6 +34,7 @@ struct SessionDetail: View {
                         .fixedSize()
                     StatusChip(status: session.status).fixedSize()
                     AgentBadge(agent: session.agent).fixedSize()
+                    PermissionBadge(mode: session.permissionMode)
                 }
                 Text(verbatim: session.task.isEmpty ? session.projectName : session.projectName + " · " + session.task)
                     .font(Typography.secondary)

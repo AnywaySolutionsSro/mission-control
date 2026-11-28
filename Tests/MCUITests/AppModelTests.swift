@@ -315,9 +315,9 @@ struct AppModelTests {
         model.startSession(projectPath: "/p", prompt: "  ")
         model.startSession(projectPath: "/p", prompt: nil)
         #expect(sent.all == [
-            .startSession(projectPath: "/p", prompt: "go"),
-            .startSession(projectPath: "/p", prompt: nil),
-            .startSession(projectPath: "/p", prompt: nil),
+            .startSession(projectPath: "/p", prompt: "go", permissionMode: .rules),
+            .startSession(projectPath: "/p", prompt: nil, permissionMode: .rules),
+            .startSession(projectPath: "/p", prompt: nil, permissionMode: .rules),
         ])
     }
 
@@ -458,7 +458,7 @@ struct AppModelTests {
         #expect(model.newSessionProjectPath == "/Users/me/code/atelier")
         model.newSessionPrompt = "Polish the grid"
         model.submitNewSession()
-        #expect(sent.all.last == .startSession(projectPath: "/Users/me/code/atelier", prompt: "Polish the grid"))
+        #expect(sent.all.last == .startSession(projectPath: "/Users/me/code/atelier", prompt: "Polish the grid", permissionMode: .rules))
         #expect(!model.isComposingSession)
         #expect(model.newSessionPrompt.isEmpty)
     }

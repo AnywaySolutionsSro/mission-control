@@ -60,6 +60,10 @@ public final class AppModel {
     public internal(set) var isComposingSession = false
     public var newSessionProjectPath: String?
     public var newSessionPrompt = ""
+    /// The New session panel's permission mode; choosing one makes it the remembered default.
+    public var newSessionPermissionMode: PermissionMode = .rules {
+        didSet { sessionDefaults?.save(permissionMode: newSessionPermissionMode) }
+    }
     public internal(set) var editingFields: Set<TextInput> = []
     /// Cards whose full detail the user opened (only those may need it to be approved).
     public internal(set) var openedDetails: Set<UUID> = []
@@ -114,6 +118,8 @@ public final class AppModel {
     // MARK: Plumbing
 
     public var onSend: (ClientMessage) -> Void = { _ in }
+    /// Where the New session panel's choices are remembered; nil remembers nothing.
+    @ObservationIgnored private(set) var sessionDefaults: SessionDefaults?
     @ObservationIgnored let clock: @Sendable () -> Date
     @ObservationIgnored var settleUntil: Date?
     @ObservationIgnored var sanitized: [UUID: SanitizedDecision] = [:]
@@ -126,6 +132,12 @@ public final class AppModel {
     public init(now: Date = Date(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
         self.clock = clock
+    }
+
+    /// Starts the New session panel from the remembered choices, and remembers new ones.
+    public func useSessionDefaults(_ defaults: SessionDefaults) {
+        newSessionPermissionMode = defaults.permissionMode
+        sessionDefaults = defaults
     }
 
     // MARK: Inputs

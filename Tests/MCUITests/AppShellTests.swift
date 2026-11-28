@@ -65,7 +65,8 @@ final class ShellRig {
             },
             appEvents: appEvents,
             log: log,
-            sidebarPreferences: SidebarPreferences(defaults: scratch.defaults)
+            sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),
+            sessionDefaults: SessionDefaults(defaults: scratch.defaults)
         )
     }
 }

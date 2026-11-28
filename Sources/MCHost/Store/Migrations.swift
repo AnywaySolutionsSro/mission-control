@@ -81,6 +81,10 @@ enum Migrations {
             BEGIN SELECT RAISE(ABORT, 'decisions are an audit trail'); END
             """,
         ],
+        // How each session asks for permission; sessions started before it used the rules.
+        [
+            "ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'",
+        ],
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

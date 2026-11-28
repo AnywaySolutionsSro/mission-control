@@ -1,7 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// The New session panel: pick a project, optionally give a first prompt.
+/// The New session panel: pick a project, optionally give a first prompt, and choose how
+/// the session asks for permission.
 ///
 /// Drawn as an in-window overlay rather than a system sheet so it shares the
 /// window's glass and can be snapshot-tested.
@@ -38,6 +39,8 @@ struct NewSessionSheet: View {
                         RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous)
                             .strokeBorder(Palette.stroke, lineWidth: 1)
                     )
+                SectionLabel(title: "Permissions")
+                PermissionModePicker(model: model)
                 buttons
             }
             .padding(Metrics.xl + 4)

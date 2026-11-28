@@ -81,6 +81,7 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let status: SessionStatus
     public let lastActivity: Date
     public let agent: AgentKind
+    public let permissionMode: PermissionMode
 
     init(_ session: SessionInfo) {
         id = session.id
@@ -92,6 +93,7 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         status = session.status
         lastActivity = session.lastActivity
         agent = session.agent
+        permissionMode = session.permissionMode
     }
 
     /// Only an agent at work (or waiting on you) has something to interrupt.

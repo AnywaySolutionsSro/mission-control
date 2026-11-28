@@ -145,12 +145,12 @@ extension AppModel {
 
     // MARK: Sessions
 
-    public func startSession(projectPath: String, prompt: String?) {
+    public func startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules) {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         awaitingStart = (path, clock())
-        onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text))
+        onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode))
     }
 
     public func sendText(sessionId: String, text: String) {
@@ -209,7 +209,7 @@ extension AppModel {
 
     public func submitNewSession() {
         guard let path = newSessionProjectPath else { return }
-        startSession(projectPath: path, prompt: newSessionPrompt)
+        startSession(projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode)
         newSessionPrompt = ""
         endComposing()
     }
