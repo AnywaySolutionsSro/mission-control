@@ -26,12 +26,18 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var claudePath: String
     /// Absolute path of the `tmux` executable, resolved at first run.
     public var tmuxPath: String
+    /// "Approve from phone"; nil until the user first turns it on.
+    public var phone: PhoneApprovalsConfig?
 
-    public init(projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String) {
+    public init(
+        projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String,
+        phone: PhoneApprovalsConfig? = nil
+    ) {
         self.projectRoots = projectRoots
         self.ntfy = ntfy
         self.claudePath = claudePath
         self.tmuxPath = tmuxPath
+        self.phone = phone
     }
 
     /// The first-run config: `~/code`, a fresh ntfy topic that stays disabled until the user

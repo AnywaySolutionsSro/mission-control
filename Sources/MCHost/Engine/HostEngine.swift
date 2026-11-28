@@ -34,6 +34,8 @@ public actor HostEngine {
     private let rules: RuleEngine
     let tmux: TmuxController
     private var notifier: NtfyNotifier?
+    /// "Approve from phone" while it is on (`HostEngine+Phone`).
+    var phone: PhoneApprovals?
     let paths: HostPaths
     private var config: HostConfig
     private let hookBinary: URL
@@ -182,7 +184,7 @@ public actor HostEngine {
                 return Self.reply(for: record)
             }
             try announce(record, in: session)
-            notify(Headline.notification(toolName: tool, project: root.lastPathComponent))
+            notifyPhone(of: record, tool: tool, project: root.lastPathComponent)
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
             log("host: permission request failed, no decision: \(error)")
@@ -276,7 +278,7 @@ public actor HostEngine {
         notify(URL(fileURLWithPath: session.projectPath).lastPathComponent + " needs you")
     }
 
-    private func notify(_ headline: String) {
+    func notify(_ headline: String) {
         guard let notifier else { return }
         Task { await notifier.notify(headline: headline) }
     }
@@ -326,11 +328,11 @@ public actor HostEngine {
 
     /// The first decision wins. Deciding again, or deciding a decision that expired, returns
     /// the current record to this client only and creates no event.
-    private func decide(id: UUID, verdict: Verdict, message: String?) -> [ServerMessage] {
+    func decide(id: UUID, verdict: Verdict, message: String?, by decider: DecidedBy = .user) -> [ServerMessage] {
         do {
             let wasPending = try store.pendingDecisions().contains { $0.id == id }
             let reason = message.map { TextSanitizer.plain($0, maxLength: Self.maxMessageLength) }
-            guard let record = try store.resolve(id: id, verdict: verdict, by: .user, reason: reason, at: clock()) else {
+            guard let record = try store.resolve(id: id, verdict: verdict, by: decider, reason: reason, at: clock()) else {
                 return [.error("unknown decision")]
             }
             // Any hook still attached gets the stored verdict, even when the record was

@@ -30,6 +30,8 @@ public final class HostRuntime {
     private let home: String
     private let runner: any ProcessRunning
     private let http: any HTTPPosting
+    private let replies: any NtfyStreaming
+    private let secrets: any PhoneSecretStoring
     private let loginItem: LoginItem?
     private let log: @Sendable (String) -> Void
     private let loginPath: LoginShellPath?
@@ -47,6 +49,8 @@ public final class HostRuntime {
         home: String = NSHomeDirectory(),
         runner: any ProcessRunning = SystemProcessRunner(),
         http: any HTTPPosting = URLSessionPoster(),
+        replies: any NtfyStreaming = URLSessionNtfyStream(),
+        secrets: any PhoneSecretStoring = KeychainSecretStore(),
         loginItem: LoginItem? = nil,
         loginPath: LoginShellPath? = LoginShellPath.live(),
         log: @escaping @Sendable (String) -> Void = AppLog.hostMessage
@@ -58,6 +62,8 @@ public final class HostRuntime {
         self.home = home
         self.runner = runner
         self.http = http
+        self.replies = replies
+        self.secrets = secrets
         self.loginItem = loginItem
         self.log = log
     }
@@ -86,8 +92,9 @@ public final class HostRuntime {
         do {
             try paths.prepare()
             let lock = try HostLock.acquire(at: paths.lock)
-            let engine = try makeEngine(hookBinary: installHook(hookBinary))
+            let (engine, config) = try makeEngine(hookBinary: installHook(hookBinary))
             try await engine.start()
+            await engine.setPhone(makePhone(config))
             let control = try ControlServer(engine: engine, path: paths.controlSocket.path)
             let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
@@ -123,12 +130,12 @@ public final class HostRuntime {
         }
     }
 
-    private func makeEngine(hookBinary: URL) throws -> HostEngine {
+    private func makeEngine(hookBinary: URL) throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
         let pathTask = loginPath.map { probe in Task { await probe.resolve(log: log) } }
-        return HostEngine(
+        let engine = HostEngine(
             store: try Store(path: paths.database.path),
             rules: RuleEngine(),
             tmux: TmuxController(runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer),
@@ -140,6 +147,17 @@ public final class HostRuntime {
             log: log,
             sessionPath: { await pathTask?.value }
         )
+        return (engine, config)
+    }
+
+    /// "Approve from phone" when the config turns it on and its Keychain secret is usable.
+    private func makePhone(_ config: HostConfig) -> PhoneApprovals? {
+        PhoneApprovals.make(config: config, http: http, stream: replies, secrets: secrets, log: log)
+    }
+
+    /// Sends the test push and waits for its button to come back verified.
+    public func testPhone() async -> PhoneApprovals.TestOutcome {
+        await servers?.engine.testPhone() ?? .unavailable
     }
 
     private func makeNotifier(_ config: HostConfig) -> NtfyNotifier? {
@@ -153,6 +171,7 @@ public final class HostRuntime {
         do {
             let config = try HostConfig.load(from: paths.config)
             await engine.reconfigure(config, notifier: makeNotifier(config))
+            await engine.setPhone(makePhone(config))
             return true
         } catch {
             log("host: config reload failed: \(error)")
@@ -166,6 +185,9 @@ public final class HostRuntime {
         maintenance = nil
         servers?.control.stop()
         servers?.hooks.stop()
+        if let engine = servers?.engine {
+            Task { await engine.setPhone(nil) }
+        }
         servers = nil
     }
 

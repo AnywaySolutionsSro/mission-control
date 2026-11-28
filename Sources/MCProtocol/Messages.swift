@@ -38,7 +38,8 @@ public struct HookReply: Codable, Sendable {
 /// The version of this wire protocol. A peer whose version is higher may send what this
 /// one cannot read: the client then asks the user to update instead of reconnecting.
 public enum ProtocolVersion {
-    public static let current = 1
+    /// 2: `DecidedBy.phone`.
+    public static let current = 2
 }
 
 public enum HostEvent: Codable, Sendable, Hashable {

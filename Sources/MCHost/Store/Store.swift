@@ -317,10 +317,12 @@ public final class Store: @unchecked Sendable {
     }
 
     private static let rulePrefix = "rule:"
+    private static let phoneDecider = "phone"
 
     private static func encode(_ decidedBy: DecidedBy) -> String {
         switch decidedBy {
         case .user: "user"
+        case .phone: phoneDecider
         case .rule(let name): rulePrefix + name
         }
     }
@@ -328,6 +330,9 @@ public final class Store: @unchecked Sendable {
     private static func decodeDecidedBy(_ raw: String) throws -> DecidedBy {
         if raw == "user" {
             return .user
+        }
+        if raw == phoneDecider {
+            return .phone
         }
         guard raw.hasPrefix(rulePrefix) else {
             throw StoreError.corrupt("unknown decider \(raw)")

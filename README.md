@@ -119,6 +119,31 @@ The topic is random (160 bits) and is the only secret: anyone who knows it can r
 headlines. Headlines carry only the project name and a short summary, at most 120 characters,
 and never tool input or transcript text. You can point `server` at a self-hosted ntfy (https).
 
+### Approve from the phone (optional, off by default)
+
+Settings → Notifications → "Approve from phone" on the Studio adds buttons to the push. The
+phone is asked when no Mac is connected, or after 2 minutes unanswered.
+
+- **How a tap reaches the Studio.** The button makes the phone POST a token to a second random
+  topic on the same ntfy server; the Studio reads that topic over an outbound connection. No
+  port is opened on the Studio.
+- **What a button is.** A single-use token, valid for 10 minutes, signed with HMAC-SHA256 over
+  the decision, the verdict, the expiry and a nonce. The 32-byte key is made on the Studio,
+  kept in its Keychain and never sent anywhere. The Studio refuses anything unsigned, altered,
+  expired, already used, issued before its last restart, or for a decision that is no longer
+  waiting. Both topics are treated as public; only the signature counts.
+- **What the phone may approve.** Only short `Bash` commands that the rules did not escalate,
+  that the push shows in full, that name nothing outside the project and contain nothing that
+  looks like a credential. For those the push carries the command text, which the ntfy server
+  can read. Everything else (secrets, anything outside the project, push or deploy, destructive
+  commands, every other tool) shows the project and tool only and offers Deny alone: open the
+  laptop to approve. There is no setting that widens this.
+- **What a leaked push topic means.** Whoever can read your pushes can press the buttons the
+  Studio issued, so they could approve what the phone may approve, and deny anything. They
+  cannot forge a button. Use a self-hosted ntfy if that is not acceptable.
+- **Audit.** A decision made this way is recorded as decided by "phone" and shown in Decided
+  for you.
+
 ## Security model
 
 Mission Control can approve actions in shells on your machine, so it is built as
@@ -155,8 +180,10 @@ security-critical software (spec §11a):
   literally.
 - **Fail safe.** Any error, timeout or ambiguity in the decision path means no decision. Claude
   then shows its normal prompt in the terminal. Nothing is ever allowed on error.
-- **Privacy.** ntfy gets headlines only. All data stays on the Studio.
-- **Audit.** Every decision (by rule or by you) is recorded with who, what and why.
+- **Privacy.** ntfy gets headlines only (with "Approve from phone" on, also the short commands
+  it may approve). All data stays on the Studio.
+- **Audit.** Every decision (by rule, by you, or by you from the phone) is recorded with who,
+  what and why.
 
 ### Known residual risks
 

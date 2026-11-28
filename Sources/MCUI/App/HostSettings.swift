@@ -11,12 +11,17 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyServer: String
     public var ntfyTopic: String
     public var projectRoots: [String]
+    /// "Approve from phone". Off unless the user turns it on.
+    public var phoneApprovals: Bool
 
-    public init(ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String]) {
+    public init(
+        ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String, projectRoots: [String], phoneApprovals: Bool = false
+    ) {
         self.ntfyEnabled = ntfyEnabled
         self.ntfyServer = ntfyServer
         self.ntfyTopic = ntfyTopic
         self.projectRoots = projectRoots
+        self.phoneApprovals = phoneApprovals
     }
 
     public init(_ config: HostConfig) {
@@ -24,7 +29,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyEnabled: config.ntfy.enabled,
             ntfyServer: config.ntfy.server.absoluteString,
             ntfyTopic: config.ntfy.topic,
-            projectRoots: config.projectRoots
+            projectRoots: config.projectRoots,
+            phoneApprovals: config.phone?.enabled ?? false
         )
     }
 
@@ -69,6 +75,12 @@ public struct HostSettingsDraft: Equatable, Sendable {
         var config = current
         config.ntfy = ntfy
         config.projectRoots = projectRoots
+        // The reply topic is made the first time this is turned on, and kept after that.
+        if phoneApprovals || current.phone != nil {
+            var phone = current.phone ?? .generate()
+            phone.enabled = phoneApprovals
+            config.phone = phone
+        }
         return config
     }
 
@@ -101,12 +113,39 @@ public final class HostSettings {
     @ObservationIgnored let url: URL
     @ObservationIgnored let home: String
     @ObservationIgnored private let reload: @MainActor () async -> Bool
+    @ObservationIgnored private let testPhone: @MainActor () async -> PhoneApprovals.TestOutcome
+    /// The phone test push: running, or how the last one ended.
+    public private(set) var phoneTest: PhoneTest?
+
+    public enum PhoneTest: Equatable, Sendable {
+        case waiting
+        case finished(PhoneApprovals.TestOutcome)
+    }
 
     /// `reload` asks the running host to apply the saved file; it returns whether it did.
-    public init(url: URL, home: String, reload: @escaping @MainActor () async -> Bool) {
+    /// `testPhone` sends the phone test push and waits for its button to come back.
+    public init(
+        url: URL, home: String,
+        reload: @escaping @MainActor () async -> Bool,
+        testPhone: @escaping @MainActor () async -> PhoneApprovals.TestOutcome = { .unavailable }
+    ) {
         self.url = url
         self.home = home
         self.reload = reload
+        self.testPhone = testPhone
+    }
+
+    /// The test needs the saved settings to be the ones the host runs.
+    public var canTestPhone: Bool {
+        guard let saved else { return false }
+        return !hasChanges && saved.ntfy.enabled && saved.phone?.enabled == true && phoneTest != .waiting
+    }
+
+    /// Sends a test push whose button the host verifies end to end. Decides nothing.
+    public func runPhoneTest() async {
+        guard canTestPhone else { return }
+        phoneTest = .waiting
+        phoneTest = .finished(await testPhone())
     }
 
     /// Reads the file, unless there are edits not yet saved.

@@ -1,5 +1,6 @@
 import Foundation
 import MCClient
+import MCHost
 import MCProtocol
 
 /// Where the window's connection goes: the local control socket (roles `host` and `both`)
@@ -106,6 +107,11 @@ public final class AppCoordinator {
     /// Applies the host's edited config in place; false without a running host here.
     public func reloadHostConfig() async -> Bool {
         await host?.reloadConfig() ?? false
+    }
+
+    /// The phone test push; `.unavailable` without a running host here.
+    public func testPhoneApprovals() async -> PhoneApprovals.TestOutcome {
+        await host?.testPhone() ?? .unavailable
     }
 
     /// Ends the connection and the host; `start()` then returns.
