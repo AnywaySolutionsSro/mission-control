@@ -118,7 +118,7 @@ struct LaptopKeyCard: View {
                         text: "Compare with the Studio before you confirm: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
                     )
                     HStack(spacing: Metrics.sm) {
-                        StepButton(title: "It Matches", symbol: "checkmark", action: access.confirmHostKey)
+                        StepButton(title: "It Matches", symbol: "checkmark", action: access.requestConfirmHostKey)
                         StepButton(title: "Discard", symbol: nil, action: access.discardScan)
                     }
                 } else if let pinned = access.pinned {
@@ -141,7 +141,7 @@ struct LaptopKeyCard: View {
                     title: "Use only the app’s key",
                     detail: "ssh then offers no other key and no agent, and trusts only the pinned Studio. Applies from the next connection."
                 ) {
-                    SettingsSwitch(isOn: Binding(get: { access.usesAppKey }, set: access.setUsesAppKey))
+                    SettingsSwitch(isOn: Binding(get: { access.usesAppKey }, set: access.requestUsesAppKey))
                         .disabled(!access.canUseAppKey)
                 }
             }

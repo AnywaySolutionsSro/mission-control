@@ -118,11 +118,11 @@ struct SecurityShellTests {
         let rig = try SecurityRig()
         // Set the key up first, as the assistant would, in the shell's own defaults.
         let preferences = rig.shellRig.store.accessPreferences
-        let setup = AccessSetup(environment: rig.access.environment, preferences: preferences)
+        let setup = AccessSetup(environment: rig.access.environment, preferences: preferences, authenticator: FakeAuthenticator())
         await setup.generateKey()
         await setup.scanHost(rig.access.client.host)
-        setup.confirmHostKey()
-        setup.setUsesAppKey(true)
+        await setup.confirmHostKey()
+        await setup.setUsesAppKey(true)
 
         let shell = rig.shell(role: .client)
         #expect(await eventually { !rig.shellRig.launcher.launches.withLock { $0.isEmpty } })
@@ -142,11 +142,11 @@ struct SecurityShellTests {
     @Test func quittingClosesTheAppKeysMaster() async throws {
         let rig = try SecurityRig()
         let preferences = rig.shellRig.store.accessPreferences
-        let setup = AccessSetup(environment: rig.access.environment, preferences: preferences)
+        let setup = AccessSetup(environment: rig.access.environment, preferences: preferences, authenticator: FakeAuthenticator())
         await setup.generateKey()
         await setup.scanHost(rig.access.client.host)
-        setup.confirmHostKey()
-        setup.setUsesAppKey(true)
+        await setup.confirmHostKey()
+        await setup.setUsesAppKey(true)
         let directory = "/private/tmp/mc-q-" + String(UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(atPath: directory) }
 

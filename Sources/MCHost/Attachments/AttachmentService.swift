@@ -31,6 +31,15 @@ public actor AttachmentService {
         /// An unfinished upload is dropped after this long.
         public var uploadLifetime: TimeInterval = 10 * 60
         var formats = AttachmentImage.Formats()
+        /// Decodes and re-encodes (`AttachmentImage.classify`); replaced in tests.
+        var convert: @Sendable (Data, String, AttachmentImage.Formats) -> AttachmentImage.Verdict = {
+            AttachmentImage.classify($0, name: $1, formats: $2)
+        }
+        /// Where finished uploads are read, converted and written: one queue of its own, never
+        /// this actor, so a slow image holds up no other upload.
+        var conversions = BlockingReads(
+            label: "MCHost.attachment-conversions", timeout: AttachmentService.conversionTimeout,
+            maxWaiting: AttachmentService.maxConversionsWaiting)
 
         public init(root: URL, clock: @escaping @Sendable () -> Date) {
             self.root = root
@@ -130,27 +139,37 @@ public actor AttachmentService {
         return [.attachmentProgress(uploadId: uploadId, receivedBytes: upload.received)]
     }
 
-    /// Checks the upload is complete and intact, then stores it (images re-encoded).
-    public func end(client: UUID, uploadId: UUID) -> [ServerMessage] {
+    static let conversionTimeout: Duration = .seconds(60)
+    static let maxConversionsWaiting = 4
+    static let busyConverting = "The Studio is busy with other attachments. Send again in a moment."
+
+    /// Checks the upload is complete and intact, then stores it (images re-encoded). The
+    /// reading, decoding and writing run on `conversions`, off this actor: the actor goes on
+    /// answering other uploads meanwhile.
+    public func end(client: UUID, uploadId: UUID) async -> [ServerMessage] {
         guard let upload = uploads[uploadId], upload.client == client else {
             return [Self.error(uploadId, .unknownUpload, "The upload was not found. Send again.")]
         }
         uploads[uploadId] = nil
         try? upload.handle.close()
-        // The partial file is read below, and goes whatever the outcome.
-        defer { try? FileManager.default.removeItem(at: upload.part) }
         guard upload.received == upload.declared else {
+            try? FileManager.default.removeItem(at: upload.part)
             return [Self.error(uploadId, .invalid, "The upload is incomplete.")]
         }
         let digest = upload.hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard digest == upload.sha256 else {
+            try? FileManager.default.removeItem(at: upload.part)
             return [Self.error(uploadId, .hashMismatch, "The attachment arrived damaged. Send again.")]
         }
-        do {
-            return [try store(upload, uploadId: uploadId)]
-        } catch {
-            return [Self.error(uploadId, .storageFailed, "The Studio couldn't store the attachment.")]
+        let job = StoreJob(
+            uploadId: uploadId, part: upload.part, name: upload.name, folder: folder(of: upload.sessionId),
+            formats: configuration.formats, convert: configuration.convert)
+        guard let reply = await configuration.conversions.run({ job.run() }) else {
+            // Too many waiting, or too slow: nothing is stored for this upload.
+            try? FileManager.default.removeItem(at: upload.part)
+            return [Self.error(uploadId, .busy, Self.busyConverting)]
         }
+        return [reply]
     }
 
     /// Drops an unfinished upload of `client`'s.
@@ -164,26 +183,6 @@ public actor AttachmentService {
         for (id, upload) in uploads where upload.client == client {
             discard(id)
         }
-    }
-
-    private func store(_ upload: Upload, uploadId: UUID) throws -> ServerMessage {
-        let data = try Data(contentsOf: upload.part)
-        let stored: (data: Data, ext: String?, kind: AttachmentKind)
-        switch AttachmentImage.classify(data, name: upload.name, formats: configuration.formats) {
-        case .image(let encoded, let ext):
-            stored = (encoded, ext, .image)
-        case .file:
-            // Only a name that is not an image's gets here, and `check` capped its size.
-            stored = (data, nil, .file)
-        case .refused(let code, let message):
-            return Self.error(uploadId, code, message)
-        }
-        let folder = folder(of: upload.sessionId)
-        try AttachmentFiles.privateDirectory(folder)
-        let target = folder.appendingPathComponent(AttachmentFiles.storedName(for: upload.name, ext: stored.ext))
-        try AttachmentFiles.writeNew(stored.data, to: target)
-        return .attachmentStored(AttachmentStored(
-            uploadId: uploadId, path: target.path, kind: stored.kind, sizeBytes: Int64(stored.data.count)))
     }
 
     /// The session's folder can take another file of `size` bytes.

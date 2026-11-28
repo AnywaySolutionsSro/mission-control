@@ -135,15 +135,24 @@ public final class AccessSetup {
     @ObservationIgnored private let store: AppKeyStore
     @ObservationIgnored private let pinner: HostKeyPinner
     @ObservationIgnored private let loadDevices: @MainActor () async -> [ClientDevice]
+    /// Asked before a change that weakens the connection (G5-3): re-pinning the Studio, or
+    /// going back to the user's own keys.
+    @ObservationIgnored private let authenticator: any DeviceAuthenticating
+
+    static let repinReason = "pin a different Studio host key"
+    static let personalKeysReason = "stop using the app’s own key"
+    static let notChanged = "Not changed: authentication is required."
 
     public init(
         environment: AccessEnvironment,
         preferences: AccessPreferences,
-        loadDevices: @escaping @MainActor () async -> [ClientDevice] = { [] }
+        loadDevices: @escaping @MainActor () async -> [ClientDevice] = { [] },
+        authenticator: any DeviceAuthenticating
     ) {
         self.environment = environment
         self.preferences = preferences
         self.loadDevices = loadDevices
+        self.authenticator = authenticator
         store = AppKeyStore(paths: environment.keyPaths, runner: environment.runner)
         pinner = HostKeyPinner(paths: environment.keyPaths, runner: environment.runner)
         usesAppKey = preferences.usesAppKey
@@ -172,16 +181,29 @@ public final class AccessSetup {
         await work { () async throws(AccessError) in self.scanned = try await self.pinner.scan(host) }
     }
 
-    /// The user confirmed the fingerprint: pin it.
-    public func confirmHostKey() {
-        guard let scanned else { return }
+    /// "It Matches" (the view's action): pins the scanned key (`confirmHostKey`).
+    public func requestConfirmHostKey() {
+        Task { await confirmHostKey() }
+    }
+
+    /// The user confirmed the fingerprint: pin it. Replacing a pin already there needs the
+    /// person at the Mac first: someone at an unlocked laptop could otherwise pin another host.
+    @discardableResult
+    public func confirmHostKey() async -> Bool {
+        guard let scanned else { return false }
+        if pinned != nil, !(await authenticator.authenticate(reason: Self.repinReason)) {
+            notice = .problem(Self.notChanged)
+            return false
+        }
         do {
             try pinner.pin(scanned)
             pinned = scanned
             self.scanned = nil
             notice = nil
+            return true
         } catch {
             notice = .problem(error.message)
+            return false
         }
     }
 
@@ -192,11 +214,23 @@ public final class AccessSetup {
     /// The key is made and the Studio pinned: the connection may switch to it.
     public var canUseAppKey: Bool { appKey != nil && pinned != nil }
 
-    /// Takes effect on the next (re)connection.
-    public func setUsesAppKey(_ on: Bool) {
-        guard !on || canUseAppKey else { return }
+    /// The switch's setter (the view's binding): `setUsesAppKey`.
+    public func requestUsesAppKey(_ on: Bool) {
+        Task { await setUsesAppKey(on) }
+    }
+
+    /// Takes effect on the next (re)connection. Turning it off (back to the user's own keys,
+    /// agent and `known_hosts`, without the pin or the relay) needs the person at the Mac.
+    @discardableResult
+    public func setUsesAppKey(_ on: Bool) async -> Bool {
+        guard !on || canUseAppKey else { return false }
+        if !on, usesAppKey, !(await authenticator.authenticate(reason: Self.personalKeysReason)) {
+            notice = .problem(Self.notChanged)
+            return false
+        }
         usesAppKey = on
         preferences.usesAppKey = on
+        return true
     }
 
     // MARK: The line

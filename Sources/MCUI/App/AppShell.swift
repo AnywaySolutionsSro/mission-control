@@ -475,7 +475,9 @@ public final class AppShell {
         supervisorKey = role.runsHost ? makeSupervisorKey(coordinator: coordinator) : nil
         resilience = host.map { makeResilience(options.paths, runtime: $0) }
         access = environment.access.map { access in
-            AccessSetup(environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients)
+            AccessSetup(
+                environment: access, preferences: environment.store.accessPreferences, loadDevices: coordinator.hostClients,
+                authenticator: environment.authenticator)
         }
         if role == .client {
             // The laptop: locked from launch, and approvals go through the lock.

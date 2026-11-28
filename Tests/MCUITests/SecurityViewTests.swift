@@ -26,7 +26,7 @@ struct SecurityViewTests {
         let access = shell.access!
         await access.generateKey()
         await access.scanHost(rig.access.client.host)
-        access.confirmHostKey()
+        await access.confirmHostKey()
         return shell
     }
 
@@ -90,7 +90,7 @@ struct SecurityViewTests {
     @Test func setupAssistant() async throws {
         let rig = try SecurityRig()
         let shell = await readyLaptop(rig)
-        shell.access?.setUsesAppKey(true)
+        await shell.access?.setUsesAppKey(true)
         // The page itself, at its full height (the Settings window scrolls it).
         let page = SecuritySettingsPage(shell: shell)
             .padding(Metrics.xxl)

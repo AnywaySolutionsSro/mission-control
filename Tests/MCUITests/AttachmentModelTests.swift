@@ -193,6 +193,7 @@ struct ComposerAttachmentsModelTests {
         let bench = AttachmentBench()
         let (model, sent) = model(bench)
         model.addComposerAttachments([.file(bench.file("one.png", AttachmentBench.image())), .imageData(AttachmentBench.image(.tiff))])
+        await model.attachments.intakeFinished("s-9b10")
         #expect(model.composerAttachments.count == 2)
         model.composerDraft = "  What is wrong here?  "
         model.sendComposer()
@@ -215,6 +216,7 @@ struct ComposerAttachmentsModelTests {
         let bench = AttachmentBench()
         let (model, sent) = model(bench)
         model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
         model.sendComposer()
         model.composerDraft = "typed while uploading"
         #expect(await until { !model.isUploadingAttachments })
@@ -228,6 +230,7 @@ struct ComposerAttachmentsModelTests {
         let bench = AttachmentBench()
         let (model, sent) = model(bench)
         model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
         model.composerDraft = "look"
         model.sendComposerNow()
         #expect(await until { model.composerAttachments.isEmpty })
@@ -240,6 +243,7 @@ struct ComposerAttachmentsModelTests {
         let (model, sent) = model(bench)
         bench.endReply = { .attachmentError(uploadId: $0, code: .busy, message: "Too many") }
         model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
         model.composerDraft = "keep me"
         model.sendComposer()
         #expect(await until { !model.isUploadingAttachments })
@@ -257,6 +261,7 @@ struct ComposerAttachmentsModelTests {
         let (model, sent) = model(bench)
         bench.endReply = { .attachmentError(uploadId: $0, code: .notDecodable, message: "This image could not be read.") }
         model.addComposerAttachments([.file(bench.file("a.png", AttachmentBench.image()))])
+        await model.attachments.intakeFinished("s-9b10")
         model.sendComposer()
         #expect(await until { !model.isUploadingAttachments })
         let refused = try #require(model.composerAttachments.first)
@@ -268,10 +273,11 @@ struct ComposerAttachmentsModelTests {
         #expect(model.composerAttachments.isEmpty)
     }
 
-    @Test func offlineAttachmentsFailWithoutUploading() {
+    @Test func offlineAttachmentsFailWithoutUploading() async {
         let bench = AttachmentBench()
         let (model, sent) = model(bench)
         model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
         model.apply(ConnectionState.reconnecting(attempt: 1))
         let before = sent.all.count
         model.sendComposer()
@@ -285,15 +291,18 @@ struct ComposerAttachmentsModelTests {
         let file = bench.file("a.txt", Data("x".utf8))
         model.addComposerAttachments([])
         model.addComposerAttachments(Array(repeating: .file(file), count: AttachmentLimits.maxPerMessage + 2))
+        await model.attachments.intakeFinished("s-9b10")
         #expect(model.composerAttachments.count == AttachmentLimits.maxPerMessage)
         #expect(model.toast?.message == ComposerAttachmentsModel.limitNotice)
         model.addComposerAttachments([.file(file)])
+        await model.attachments.intakeFinished("s-9b10")
         #expect(model.composerAttachments.count == AttachmentLimits.maxPerMessage)
         // Nothing selected: nothing to add to or remove from.
         model.selection.sessionId = nil
         #expect(model.composerAttachments.isEmpty)
         #expect(!model.isUploadingAttachments)
         model.addComposerAttachments([.file(file)])
+        await model.attachments.intakeFinished("s-9b10")
         model.removeComposerAttachment(UUID())
         // A message whose session went is not sent.
         model.finishAttachmentSend("s-gone", draft: "", paths: ["/p"])
@@ -312,10 +321,13 @@ struct ComposerAttachmentsModelTests {
         let model = ComposerAttachmentsModel(folder: bench.folder) { _ in }
         let file = bench.file("a.txt", Data("x".utf8))
         model.add([.file(file)], to: "s-1")
+        await model.intakeFinished("s-1")
         let id = try #require(model.attachments(for: "s-1").first?.id)
         // Removing one of two keeps the other.
         model.add([.file(file)], to: "s-5")
+        await model.intakeFinished("s-5")
         model.add([.file(file)], to: "s-5")
+        await model.intakeFinished("s-5")
         model.remove(try #require(model.attachments(for: "s-5").first?.id), from: "s-5")
         #expect(model.attachments(for: "s-5").count == 1)
         // Nothing to upload, or already uploading: nothing starts.
@@ -329,6 +341,7 @@ struct ComposerAttachmentsModelTests {
         model.prune(keeping: [])
         #expect(await until { model.uploading.isEmpty })
         model.add([.file(file)], to: "s-3")
+        await model.intakeFinished("s-3")
         let attachment = try #require(model.attachments(for: "s-3").first)
         model.progress(attachment.id, in: "s-3", 0.5)
         #expect(model.attachments(for: "s-3").first?.state == .ready)
@@ -339,6 +352,7 @@ struct ComposerAttachmentsModelTests {
         #expect(model.attachments(for: "s-3").isEmpty)
         // A copy that vanished fails its upload.
         model.add([.file(file)], to: "s-4")
+        await model.intakeFinished("s-4")
         let copy = try #require(model.attachments(for: "s-4").first)
         try FileManager.default.removeItem(at: copy.localURL)
         model.upload("s-4") { _ in Issue.record("nothing was stored") }
@@ -356,6 +370,7 @@ struct ComposerAttachmentsModelTests {
         model.show(.sessions)
         model.select(session: "s-9b10")
         model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
         let copy = try #require(model.composerAttachments.first?.localURL)
         defer { try? FileManager.default.removeItem(at: copy) }
         model.sendComposer()
