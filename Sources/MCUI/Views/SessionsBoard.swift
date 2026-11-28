@@ -1,9 +1,9 @@
 import MCProtocol
 import SwiftUI
 
-/// Sessions grouped by project. While a session is open its view fills the area and the
-/// list folds away: the sidebar's rail of session tiles is the quick switcher, and the
-/// header's list button brings the full list back beside the session.
+/// Sessions grouped by project, the list beside the open session. The list shows by
+/// default; only the header's list button hides it (then the session fills the area), and
+/// leaving the area brings it back.
 struct SessionsBoard: View {
     @Bindable var model: AppModel
     let host: HostAddress?
@@ -46,16 +46,17 @@ struct SessionsBoard: View {
         .padding(Metrics.contentInset)
     }
 
+    /// Grouped by project, each under a small header (badge and name); every session is
+    /// its own flat card.
     private var list: some View {
         let selectedId = model.selection.sessionId
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: Metrics.xs) {
+            LazyVStack(alignment: .leading, spacing: Metrics.xs + 2) {
                 ForEach(model.sessionGroups) { group in
-                    SectionLabel(title: group.name)
-                        .padding(.top, Metrics.md)
-                        .padding(.horizontal, Metrics.md)
+                    SessionGroupHeader(model: model, group: group)
+                        .padding(.top, Metrics.lg)
                     ForEach(group.sessions) { row in
-                        SessionRow(model: model, row: row, isSelected: row.id == selectedId)
+                        SessionRow(model: model, row: row, isSelected: row.id == selectedId, showsProject: false)
                     }
                 }
             }
@@ -66,5 +67,27 @@ struct SessionsBoard: View {
     static func subtitle(total: Int, waiting: Int) -> String {
         let sessions = total == 1 ? "1 session" : "\(total) sessions"
         return waiting == 0 ? sessions : sessions + " · \(waiting) waiting on you"
+    }
+}
+
+/// A project's header in the sessions list: its badge, its name and how many sessions.
+struct SessionGroupHeader: View {
+    let model: AppModel
+    let group: SessionGroup
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            ProjectBadge(logos: model.logos, projectPath: group.id, name: group.name, size: 16)
+            Text(verbatim: group.name)
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: Metrics.sm)
+            Text(verbatim: "\(group.sessions.count)")
+                .font(Typography.numeric)
+                .foregroundStyle(Palette.textTertiary)
+        }
+        .padding(.horizontal, Metrics.xs)
+        .accessibilityElement(children: .combine)
     }
 }

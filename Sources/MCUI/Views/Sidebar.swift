@@ -2,7 +2,8 @@ import MCProtocol
 import SwiftUI
 
 /// The floating sidebar, a flat layer: areas, projects and the host connection. Projects
-/// only: a project's sessions are on its page and in the Sessions area.
+/// only, except the current one, which lists its sessions (tiles in the rail); hovering
+/// any other project shows its sessions in a popover to jump to.
 ///
 /// Its content is always laid out at the full width and clipped to the current one, so
 /// nothing wraps or squeezes while it expands: the icon column stays put, the labels fade.
@@ -12,6 +13,8 @@ struct Sidebar: View {
     let layout: SidebarLayout
     /// The app's settings, for the theme switch; nil (a bare model, as in most tests) has none.
     var settings: AppSettings?
+    /// Which project's sessions popover is open.
+    @State private var peek = SidebarPeek()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -34,16 +37,7 @@ struct Sidebar: View {
             }
             projectsHeader(expanded: expanded)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Metrics.xxs) {
-                    ForEach(model.sidebarProjects) { project in
-                        ProjectRow(
-                            model: model,
-                            project: project,
-                            isSelected: model.selection.projectPath == project.id,
-                            isExpanded: expanded
-                        )
-                    }
-                }
+                projects(expanded: expanded)
             }
             .scrollIndicators(.never)
             Spacer(minLength: Metrics.md)
@@ -84,6 +78,31 @@ struct Sidebar: View {
         }
         .padding(.horizontal, Metrics.md)
         .help("AI Mission Control")
+    }
+
+    /// Projects only, one line each; the current one (its page or one of its sessions on
+    /// screen) opens to list its sessions, which slide in and out with the selection.
+    private func projects(expanded: Bool) -> some View {
+        let current = model.currentProjectPath
+        return VStack(alignment: .leading, spacing: Metrics.xxs) {
+            ForEach(model.sidebarProjects) { project in
+                let isCurrent = project.id == current
+                ProjectRow(
+                    model: model,
+                    project: project,
+                    isSelected: model.selection.projectPath == project.id,
+                    isExpanded: expanded,
+                    isCurrent: isCurrent,
+                    peek: peek,
+                    layout: layout
+                )
+                if isCurrent, !project.sessions.isEmpty {
+                    SidebarProjectSessions(model: model, rows: project.sessions, isExpanded: expanded)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .animation(Motion.sidebar(reduceMotion: reduceMotion), value: current)
     }
 
     /// "Projects", or a short rule in the rail.
@@ -208,6 +227,11 @@ struct ProjectRow: View {
     let project: SidebarProject
     let isSelected: Bool
     let isExpanded: Bool
+    /// Its page or one of its sessions is on screen: its sessions are listed beneath it.
+    var isCurrent = false
+    /// The sessions popover; nil (a bare row) has none.
+    var peek: SidebarPeek?
+    var layout: SidebarLayout?
 
     var body: some View {
         Button(action: open) {
@@ -220,6 +244,53 @@ struct ProjectRow: View {
         .help(Self.tooltip(for: project))
         .accessibilityLabel(Text(verbatim: Self.tooltip(for: project)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onHover(perform: hovered)
+        .popover(isPresented: isPeeking, arrowEdge: .trailing, content: peekList)
+    }
+
+    /// A popover only says something new: in the rail, or for a project not already open
+    /// beneath its row.
+    var canPeek: Bool {
+        !project.sessions.isEmpty && (!isExpanded || !isCurrent)
+    }
+
+    func hovered(_ inside: Bool) {
+        guard let peek, canPeek || !inside else { return }
+        peek.hoverRow(project.id, inside: inside)
+    }
+
+    var isPeeking: Binding<Bool> {
+        Binding(
+            get: { [peek, project, canPeek] in canPeek && peek?.projectPath == project.id },
+            set: { [peek, project] shown in
+                if !shown, peek?.projectPath == project.id { peek?.dismiss() }
+            }
+        )
+    }
+
+    func peekList() -> some View {
+        SessionPeekList(
+            model: model, projectPath: project.id, title: project.name, rows: project.sessions,
+            currentId: model.isShowingSession ? model.selection.sessionId : nil, onPick: pick
+        )
+        .onHover(perform: peekHovered)
+        .onDisappear(perform: peekGone)
+        .presentationBackground(Layers.sheet)
+    }
+
+    func peekHovered(_ inside: Bool) {
+        peek?.hoverPopover(inside)
+        layout?.setPeekHovered(inside)
+    }
+
+    /// Closed with the pointer on it: no exit arrives, so the sidebar must not wait for one.
+    func peekGone() {
+        layout?.setPeekHovered(false)
+    }
+
+    func pick(_ id: String) {
+        peek?.dismiss()
+        model.switchToSession(id)
     }
 
     /// The logo keeps its place in the icon column; everything beside it fades with the rail.

@@ -136,7 +136,7 @@ final class ComposerTextView: NSTextView {
 
     /// A borderless, transparent scroll view around `textView` (it scrolls past the cap).
     static func scrollView(around textView: NSTextView) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = ComposerScrollView()
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
@@ -156,6 +156,9 @@ final class ComposerTextView: NSTextView {
     /// wrapped early while the editor grew late) and returns the height it then needs.
     static func fit(_ textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
         textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
+        // SwiftUI may measure at a width it does not place the editor at (beside a list, it
+        // probes wider ones): the scroll view puts the text back to its own width on layout.
+        textView.enclosingScrollView?.needsLayout = true
         return fittingHeight(of: textView, width: width, lines: lines)
     }
 
@@ -172,6 +175,18 @@ final class ComposerTextView: NSTextView {
         let low = line * CGFloat(lines.lowerBound)
         let high = line * CGFloat(lines.upperBound)
         return min(max(used, low), high).rounded(.up)
+    }
+}
+
+/// The editors' scroll view: the text is never wider than what it shows (a measurement at
+/// another width left it wider, and typed text ran out of sight).
+final class ComposerScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        let width = contentSize.width
+        if let document = documentView, document.frame.width != width {
+            document.setFrameSize(CGSize(width: width, height: document.frame.height))
+        }
     }
 }
 

@@ -145,10 +145,9 @@ extension AppModel {
         settleUntil = nil
     }
 
-    /// Opens a session; picked from the full list, the list folds back into the rail.
+    /// Opens a session. The sessions list stays as it is: only its button hides it.
     public func select(session id: String) {
         selection.sessionId = id
-        isSessionListShown = false
     }
 
     /// Moves through cards (inbox) or sessions (sessions area), wrapping at both ends.
@@ -272,7 +271,7 @@ extension AppModel {
             toggleSupervisorPanel()
             return true
         }
-        if let handled = performSessionCommand(intent) {
+        if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
         guard !isReplying, !isEditingText else { return false }

@@ -181,7 +181,10 @@ struct AttachmentInputTests {
         view.paste(nil)
         #expect(view.string == "words")
         #expect(taken.count == 2)
-        #expect(view.validateUserInterfaceItem(paste))
+        // Text is left to NSTextView, whose answer reads the user's real clipboard (it failed
+        // whenever that held no text); only that the composer does not claim it is ours.
+        #expect(!view.takesAttachments(from: pasteboard.board))
+        _ = view.validateUserInterfaceItem(paste)
         let other = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         _ = view.validateUserInterfaceItem(other)
         let textDrag = FakeDrag(pasteboard.board)

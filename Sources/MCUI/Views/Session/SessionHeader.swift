@@ -34,13 +34,9 @@ struct SessionHeader: View {
     private var identity: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
             HStack(spacing: Metrics.sm) {
-                // A long name gives way (middle-truncated) before the chips do.
-                Text(verbatim: session.name)
-                    .font(Typography.mono.weight(.semibold))
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(session.name)
+                // A long name gives way (middle-truncated) before the chips do. With
+                // siblings, it opens the switcher to them.
+                SessionNameSwitcher(model: model, session: session, siblings: isEnded ? [] : model.siblingSessions)
                 if isEnded {
                     EndedChip()
                 } else {

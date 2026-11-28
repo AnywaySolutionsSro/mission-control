@@ -6,10 +6,10 @@ import MCProtocol
 extension AppModel {
     // MARK: Layout
 
-    /// The open session's conversation is on screen (its own pane, the list folded away),
+    /// The open session's conversation is on screen (beside the list or not),
     /// so `j`/`k` move through its turns instead of through the sessions.
     var drivesConversation: Bool {
-        isShowingSession && shownSession != nil && sessionPane == .conversation && !isSessionListShown
+        isShowingSession && shownSession != nil && sessionPane == .conversation
     }
 
     /// The Sessions area is on screen: selected, and not covered by a project page. Only
@@ -18,7 +18,7 @@ extension AppModel {
         selection.area == .sessions && !isShowingProject
     }
 
-    /// "Show all sessions": the full list comes back beside the open session.
+    /// "Show the sessions list": it comes back beside the open session.
     public func showSessionList() {
         isSessionListShown = true
     }
@@ -29,8 +29,12 @@ extension AppModel {
     }
 
     /// A different area, session or project page drops the composer's focus, the turn
-    /// cursor, an open composer menu and any pending "End this session?".
+    /// cursor, an open composer menu and any pending "End this session?". Leaving the area
+    /// (another area or a project page) brings a hidden sessions list back to its default.
     func selectionChanged(from old: InboxSelection) {
+        if old.area != selection.area || old.projectPath != selection.projectPath {
+            isSessionListShown = true
+        }
         guard old.area != selection.area || old.sessionId != selection.sessionId
             || old.projectPath != selection.projectPath else { return }
         isComposerFocused = false

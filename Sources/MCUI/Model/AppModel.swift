@@ -104,8 +104,9 @@ public final class AppModel {
             syncWatch()
         }
     }
-    /// While a session is open the sessions list folds into the rail, unless this is true.
-    public internal(set) var isSessionListShown = false
+    /// The sessions list beside the open session: shown by default, hidden only by its
+    /// button, and shown again whenever the user leaves the area (`selectionChanged`).
+    public internal(set) var isSessionListShown = true
     /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
     /// live terminal. Set by the composer itself, and by `focusComposer()`.
     public internal(set) var isComposerFocused = false

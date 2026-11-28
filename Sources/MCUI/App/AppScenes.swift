@@ -70,7 +70,7 @@ struct WindowOpenerRegistration: ViewModifier {
     }
 }
 
-/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘., ⌘E and ⌃⌘S work even while the terminal has focus.
+/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘., ⌘E, ⌘] / ⌘[, ⌃Tab and ⌃⌘S work even while the terminal has focus.
 public struct AppCommands: Commands {
     let actions: CommandActions
 
@@ -110,6 +110,13 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button("Interrupt", action: actions.interrupt)
                 .keyboardShortcut(".")
+            Divider()
+            Button("Next Session in Project", action: actions.nextSession)
+                .keyboardShortcut("]")
+            Button("Previous Session in Project", action: actions.previousSession)
+                .keyboardShortcut("[")
+            Button("Next Session Needing You", action: actions.nextNeedingYou)
+                .keyboardShortcut(.tab, modifiers: .control)
             Divider()
             Button("Restart Session (Apply Update)", action: actions.restartSession)
                 .disabled(!actions.canRestartSession)
@@ -153,6 +160,9 @@ struct CommandActions {
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
     func showDashboard() { perform(.showArea(.dashboard)) }
+    func nextSession() { perform(.nextSession) }
+    func previousSession() { perform(.previousSession) }
+    func nextNeedingYou() { perform(.nextNeedingYou) }
 
     /// The shown session runs an older build than the one installed, and is idle.
     var canRestartSession: Bool {
