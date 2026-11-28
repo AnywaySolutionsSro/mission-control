@@ -16,6 +16,11 @@ import Observation
 ///   move it to another category is ignored. Only the newest plan's id updates `now`.
 /// - At most `Limits.items` items are held: past that the oldest rows go (down to
 ///   `Limits.trimmedItems`, so trimming runs once per hundreds of appends), the plan stays.
+///   A late replacement of a row trimmed away is ignored: it never comes back at the bottom
+///   (review R2 M-2).
+/// - `lastId`, the watch cursor, is never a plan: plan ids are fixed (`plan`), so after a
+///   `/clear` the new conversation's plan would match it and skip the reset (R2 M-1).
+/// - An ended conversation shows its still-running calls as stopped (R2 M-6).
 @MainActor
 @Observable
 public final class TimelineStore {
@@ -106,6 +111,9 @@ public final class TimelineStore {
     /// Ids of plans and unknown records seen.
     @ObservationIgnored private var others: Set<String> = []
     @ObservationIgnored private var planId: String?
+    /// Ids of rows trimmed away, newest last, at most `Limits.items`.
+    @ObservationIgnored private var trimmedOrder: [String] = []
+    @ObservationIgnored private var trimmed: Set<String> = []
 
     public init(sessionId: String) {
         self.sessionId = sessionId
@@ -121,6 +129,8 @@ public final class TimelineStore {
         callCache = [:]
         others = []
         planId = nil
+        trimmedOrder = []
+        trimmed = []
         now = NowModel(plan: nil)
         lastId = nil
         windowSize = Limits.window
@@ -153,8 +163,16 @@ public final class TimelineStore {
         state = .unavailable(CardText.plain(message, maxLength: Limits.stateMessage))
     }
 
+    /// The session ended: no call of it is running any more.
     func markEnded() {
         state = .ended
+        let stopped = flatten().compactMap { piece -> Piece? in
+            guard case .tool(let call) = piece, call.call.status == .running else { return nil }
+            return .tool(Call(itemId: call.itemId, call: call.call.stopped()))
+        }
+        guard !stopped.isEmpty else { return }
+        stopped.forEach { _ = patch($0.id, with: $0) }
+        publish()
     }
 
     // MARK: Ingest
@@ -187,7 +205,7 @@ public final class TimelineStore {
 
     private func ingestRow(_ piece: Piece) -> Bool {
         let id = piece.id
-        guard !others.contains(id) else { return false }
+        guard !others.contains(id), !trimmed.contains(id) else { return false }
         guard locations[id] == nil else {
             if !patch(id, with: piece) {
                 rebuild(flatten().map { $0.id == id ? piece : $0 })
@@ -203,8 +221,10 @@ public final class TimelineStore {
     private func ingestOther(_ id: String, plan: [PlanStep]?) {
         guard locations[id] == nil else { return }
         if others.insert(id).inserted {
-            lastId = id
-            guard plan != nil else { return }
+            guard plan != nil else {
+                lastId = id
+                return
+            }
             planId = id
         }
         if let plan, planId == id {
@@ -285,7 +305,19 @@ public final class TimelineStore {
         others = planId.map { [$0] } ?? []
         let overflow = rowItems - Limits.trimmedItems
         guard overflow > 0 else { return }
-        rebuild(Array(flatten().dropFirst(overflow)))
+        let pieces = flatten()
+        remember(trimmed: pieces.prefix(overflow).map(\.id))
+        rebuild(Array(pieces.dropFirst(overflow)))
+    }
+
+    private func remember(trimmed ids: [String]) {
+        trimmedOrder += ids
+        if trimmedOrder.count > Limits.items {
+            trimmedOrder.removeFirst(trimmedOrder.count - Limits.items)
+            trimmed = Set(trimmedOrder)
+        } else {
+            trimmed.formUnion(ids)
+        }
     }
 
     // MARK: Rows
@@ -323,5 +355,16 @@ public final class TimelineStore {
         let row = ToolCallRow(call.call)
         callCache[call.itemId] = row
         return row
+    }
+}
+
+extension ToolCall {
+    static let stoppedDetail = "Stopped: the session ended before it finished"
+
+    /// The call as an ended session shows it, when it never got its result: failed.
+    func stopped() -> ToolCall {
+        ToolCall(
+            toolUseId: toolUseId, name: name, summary: summary, detail: Self.stoppedDetail, status: .failed,
+            durationMs: durationMs, filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved)
     }
 }

@@ -110,6 +110,8 @@ extension AppModel {
             } else if store.state != .ended {
                 store.markEnded()
                 endedSessions[id] = allSessionRows.first { $0.id == id }
+                // Its composer left the window without resigning: the keys come back (R2 I-7).
+                if id == selection.sessionId { isComposerFocused = false }
             }
         }
         let drafts = composerDrafts.filter { live.contains($0.key) }

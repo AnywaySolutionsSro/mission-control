@@ -36,6 +36,8 @@ public struct HostPaths: Sendable, Equatable {
     public var installedRelay: URL { binDir.appendingPathComponent("mc-relay") }
     /// Locked by the running host (`HostLock`).
     public var lock: URL { root.appendingPathComponent("host.lock") }
+    /// The host's own log files (`RotatingLogFile`), created 0700 on first write.
+    public var logsDir: URL { root.appendingPathComponent("logs") }
 
     /// `~/Library/Application Support/MissionControl`.
     public static func standard() -> HostPaths {

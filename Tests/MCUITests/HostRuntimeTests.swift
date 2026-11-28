@@ -217,6 +217,15 @@ struct HostRuntimeTests {
         AppLog.notice("app test")
     }
 
+    @Test func hostMessagesAlsoGoToTheRotatingFileRedacted() throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let log = AppLog.host(writingTo: root.paths.logsDir)
+        log("host: posting failed, token=abc123")
+        let text = try String(contentsOf: root.paths.logsDir.appendingPathComponent("host.log"), encoding: .utf8)
+        #expect(text.hasSuffix(" host: posting failed, token=[redacted]\n"))
+    }
+
     // MARK: Locating mc-hook
 
     @Test func findsTheHookNextToTheExecutable() {
