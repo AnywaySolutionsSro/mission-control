@@ -5,10 +5,18 @@ import Testing
 
 /// The one append-only migration sequence: 5 adds the status-line columns, 6 the session's
 /// agent, 7 what the hooks taught the host (transcript path, hooks seen), 8 the supervisor's
-/// ledger, 9 `session_launch` (lifecycle and crash recovery share it), 10 `clients`.
+/// ledger, 9 what its messages propose, 10 `session_launch` (lifecycle and crash recovery
+/// share it), 11 `clients`, 12 every table since 8 once more.
+///
+/// Databases exist at 8 and at 9 as numbered here (the builds before the lifecycle and
+/// recovery work joined), and builds of that work numbered launches and clients 9 and 10:
+/// each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
+    static let last: Int64 = 12
+    static let newTables = ["supervisor_message_actions", "session_launch", "clients"]
+
     @Test func theSequenceOnlyEverGrows() {
-        #expect(Migrations.all.count == 10)
+        #expect(Migrations.all.count == Int(Self.last))
         #expect(Migrations.all[4].allSatisfy { $0.hasPrefix("ALTER TABLE sessions ADD COLUMN") })
         #expect(Migrations.all[5] == ["ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'"])
         #expect(Migrations.all[6] == [
@@ -16,102 +24,153 @@ struct MigrationSequenceTests {
             "ALTER TABLE sessions ADD COLUMN hooks_seen INTEGER",
         ])
         #expect(Migrations.all[7] == SupervisorStore.migration)
-        #expect(Migrations.all[8].count == 1)
-        #expect(Migrations.all[8][0].contains("CREATE TABLE IF NOT EXISTS session_launch"))
-        #expect(Migrations.all[9].count == 1)
-        #expect(Migrations.all[9][0].contains("CREATE TABLE IF NOT EXISTS clients"))
+        #expect(Migrations.all[8] == SupervisorStore.actionMigration)
+        #expect(Migrations.all[9] == Migrations.sessionLaunch)
+        #expect(Migrations.all[10] == Migrations.clients)
+        #expect(Migrations.all[11] == SupervisorStore.actionMigration + Migrations.sessionLaunch + Migrations.clients)
+        // Everything from 8 on only creates what is missing, so it is safe on any of them.
+        for migration in Migrations.all[7...] {
+            #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
+        }
     }
 
-    /// The database of the build before this sequence was joined: version 8 with transcript
-    /// paths, hooks seen and the supervisor's ledger, and neither launches nor clients. Its
-    /// rows survive and both new tables arrive.
-    @Test func migratingAnEighthSchemaDatabaseKeepsItsRowsAndAddsLaunchesAndClients() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-v8-\(UUID().uuidString).sqlite"
+    /// A scratch database file, removed with its journal files afterwards.
+    func withDatabase(_ name: String, _ body: (String) throws -> Void) throws {
+        let path = realTemporaryDirectory() + "/mc-migrate-\(name)-\(UUID().uuidString).sqlite"
         defer {
             for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
         }
-        do {
-            let store = try Store(path: path)
-            let raw = store.rawDatabase
-            try raw.execute("DROP TABLE session_launch")
-            try raw.execute("DROP TABLE clients")
-            try raw.execute(
-                """
-                INSERT INTO sessions (id, name, project_path, status, last_activity, agent, transcript_path, hooks_seen)
-                VALUES ('cx', 'n', '/p', 'idle', 1, 'codex', '/t/rollout-1.jsonl', 1)
-                """)
-            try raw.execute(
-                """
-                INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status, charged_usd)
-                VALUES ('run-1', '/p', 'summary', 'user', 'haiku', 1, 'finished', 0.25)
-                """)
-            try raw.execute("PRAGMA user_version = 8")
+        try body(path)
+    }
+
+    /// Rows a database at version 8 or later holds: a Codex session with what its hooks
+    /// taught the host, and a supervisor run.
+    func insertVersion8Rows(_ raw: SQLiteDatabase) throws {
+        try raw.execute(
+            """
+            INSERT INTO sessions (id, name, project_path, status, last_activity, agent, transcript_path, hooks_seen)
+            VALUES ('cx', 'n', '/p', 'idle', 1, 'codex', '/t/rollout-1.jsonl', 1)
+            """)
+        try raw.execute(
+            """
+            INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status, charged_usd)
+            VALUES ('run-1', '/p', 'summary', 'user', 'haiku', 1, 'finished', 0.25)
+            """)
+    }
+
+    /// Everything is there after the upgrade: the old rows, and all three new tables at work.
+    func expectComplete(_ path: String) throws {
+        let store = try Store(path: path)
+        #expect(try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Self.last])
+        #expect(try store.sessions().map(\.id) == ["cx"])
+        #expect(try store.transcriptPath(sessionId: "cx") == "/t/rollout-1.jsonl")
+        #expect(try store.sessionsWithHooksSeen() == ["cx"])
+        #expect(try store.rawDatabase.query("SELECT charged_usd FROM supervisor_runs") { $0.real(0) } == [0.25])
+        for table in Self.newTables {
+            #expect(try store.rawDatabase.query(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [.text(table)]
+            ) { $0.int(0) } == [1])
         }
-        let reopened = try Store(path: path)
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [10])
-        // What version 8 held is all still there.
-        #expect(try reopened.sessions().map(\.id) == ["cx"])
-        #expect(try reopened.transcriptPath(sessionId: "cx") == "/t/rollout-1.jsonl")
-        #expect(try reopened.sessionsWithHooksSeen() == ["cx"])
-        #expect(try reopened.rawDatabase.query("SELECT charged_usd FROM supervisor_runs") { $0.real(0) } == [0.25])
-        // And the new tables work.
-        try reopened.saveLaunch(SessionLaunch(sessionId: "cx", conversationId: "c-1", launchedVersion: "1.0"))
-        #expect(try reopened.launchRecord(sessionId: "cx") == LaunchRecord(
+        try store.saveLaunch(SessionLaunch(sessionId: "cx", conversationId: "c-1", launchedVersion: "1.0"))
+        #expect(try store.launchRecord(sessionId: "cx") == LaunchRecord(
             sessionId: "cx", agent: .codex, conversationId: "c-1", workingDirectory: "/p"))
-        let (_, isNew) = try reopened.recordClient(
+        let (_, isNew) = try store.recordClient(
             address: "100.64.0.9", keyFingerprint: nil, at: Date(timeIntervalSince1970: 5))
         #expect(isNew)
+        try store.rawDatabase.execute("INSERT OR REPLACE INTO supervisor_message_actions (message_id, action) VALUES ('m', '{}')")
 
         // Opening it again applies nothing and loses nothing.
         let again = try Store(path: path)
-        #expect(try again.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [10])
+        #expect(try again.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Self.last])
         #expect(try again.launch(sessionId: "cx")?.launchedVersion == "1.0")
-        #expect(try again.transcriptPath(sessionId: "cx") == "/t/rollout-1.jsonl")
+        #expect(try again.clients().map(\.address) == ["100.64.0.9"])
+        #expect(try again.rawDatabase.query("SELECT action FROM supervisor_message_actions") { try $0.text(0) } == ["{}"])
     }
 
-    @Test func migratingASixthSchemaDatabaseAddsLaunchesAndClients() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-v6-\(UUID().uuidString).sqlite"
-        defer {
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
-        }
-        do {
-            // A database as schema 6 left it: sessions with an agent; no transcript columns,
-            // no supervisor ledger, no launches, no clients.
-            let raw = try Store(path: path).rawDatabase
-            try raw.execute("DROP TABLE session_launch")
-            try raw.execute("DROP TABLE clients")
-            try raw.execute("ALTER TABLE sessions DROP COLUMN transcript_path")
-            try raw.execute("ALTER TABLE sessions DROP COLUMN hooks_seen")
-            for table in ["supervisor_runs", "supervisor_summaries", "supervisor_ideas", "supervisor_messages"] {
-                try raw.execute("DROP TABLE \(table)")
+    /// The build before the supervisor's messages proposed anything: version 8, with
+    /// transcript paths, hooks seen and the ledger; none of the three new tables.
+    @Test func aVersion8DatabaseGetsEverything() throws {
+        try withDatabase("v8") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                for table in Self.newTables { try raw.execute("DROP TABLE \(table)") }
+                try insertVersion8Rows(raw)
+                try raw.execute("PRAGMA user_version = 8")
             }
-            try raw.execute(
-                """
-                INSERT INTO sessions (id, name, project_path, status, last_activity, agent, model)
-                VALUES ('old', 'n', '/p', 'idle', 1, 'codex', 'gpt-5.5')
-                """)
-            try raw.execute("PRAGMA user_version = 6")
+            try expectComplete(path)
         }
-        let reopened = try Store(path: path)
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [10])
-        let old = try #require(try reopened.sessions().first)
-        #expect(old.id == "old" && old.agent == .codex && old.model == "gpt-5.5")
+    }
 
-        // Both views of a launch work on the migrated table.
-        #expect(try reopened.launch(sessionId: "old") == nil)
-        #expect(try reopened.launchRecord(sessionId: "old") == nil)
-        try reopened.saveLaunch(SessionLaunch(sessionId: "old", conversationId: "c-1", launchedVersion: "1.0"))
-        #expect(try reopened.launchRecord(sessionId: "old") == LaunchRecord(
-            sessionId: "old", agent: .codex, conversationId: "c-1", workingDirectory: "/p"))
-        // And so does the device list.
-        let (device, isNew) = try reopened.recordClient(
-            address: "100.64.0.9", keyFingerprint: nil, at: Date(timeIntervalSince1970: 5))
-        #expect(isNew && device.connections == 1)
+    /// The development database today: version 9, where 9 is the supervisor's message
+    /// actions (with a stored action), and neither launches nor clients.
+    @Test func theCurrentDevelopmentDatabaseAtVersion9GetsLaunchesAndClients() throws {
+        try withDatabase("v9") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                try raw.execute("DROP TABLE session_launch")
+                try raw.execute("DROP TABLE clients")
+                try insertVersion8Rows(raw)
+                try raw.execute("INSERT INTO supervisor_message_actions (message_id, action) VALUES ('m', '{\"kept\":1}')")
+                try raw.execute("PRAGMA user_version = 9")
+            }
+            let upgraded = try Store(path: path)
+            #expect(try upgraded.rawDatabase.query("SELECT action FROM supervisor_message_actions") { try $0.text(0) }
+                == ["{\"kept\":1}"])
+            try expectComplete(path)
+        }
+    }
 
-        // Opening it again applies nothing and loses nothing.
-        let again = try Store(path: path)
-        #expect(try again.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [10])
-        #expect(try again.launch(sessionId: "old")?.launchedVersion == "1.0")
-        #expect(try again.clients().map(\.address) == ["100.64.0.9"])
+    /// A build of the lifecycle and recovery work on its own numbered launches 9 and clients
+    /// 10, before the message actions existed: the last step gives it the actions table.
+    @Test func aDatabaseThatNumberedLaunchesAndClientsFirstGetsTheActions() throws {
+        try withDatabase("v10") { path in
+            do {
+                let store = try Store(path: path)
+                let raw = store.rawDatabase
+                try raw.execute("DROP TABLE supervisor_message_actions")
+                try insertVersion8Rows(raw)
+                try store.saveLaunch(SessionLaunch(sessionId: "cx", conversationId: "kept", launchedVersion: "0.9"))
+                try raw.execute("PRAGMA user_version = 10")
+            }
+            #expect(try Store(path: path).launch(sessionId: "cx")?.conversationId == "kept")
+            try expectComplete(path)
+        }
+    }
+
+    @Test func migratingASixthSchemaDatabaseAddsEverythingSince() throws {
+        try withDatabase("v6") { path in
+            do {
+                // A database as schema 6 left it: sessions with an agent; no transcript columns,
+                // no supervisor tables, no launches, no clients.
+                let raw = try Store(path: path).rawDatabase
+                for table in Self.newTables + ["supervisor_runs", "supervisor_summaries", "supervisor_ideas", "supervisor_messages"] {
+                    try raw.execute("DROP TABLE \(table)")
+                }
+                try raw.execute("ALTER TABLE sessions DROP COLUMN transcript_path")
+                try raw.execute("ALTER TABLE sessions DROP COLUMN hooks_seen")
+                try raw.execute(
+                    """
+                    INSERT INTO sessions (id, name, project_path, status, last_activity, agent, model)
+                    VALUES ('old', 'n', '/p', 'idle', 1, 'codex', 'gpt-5.5')
+                    """)
+                try raw.execute("PRAGMA user_version = 6")
+            }
+            let reopened = try Store(path: path)
+            #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Self.last])
+            let old = try #require(try reopened.sessions().first)
+            #expect(old.id == "old" && old.agent == .codex && old.model == "gpt-5.5")
+            #expect(try reopened.transcriptPath(sessionId: "old") == nil)
+
+            // Both views of a launch work on the migrated table.
+            #expect(try reopened.launch(sessionId: "old") == nil)
+            #expect(try reopened.launchRecord(sessionId: "old") == nil)
+            try reopened.saveLaunch(SessionLaunch(sessionId: "old", conversationId: "c-1", launchedVersion: "1.0"))
+            #expect(try reopened.launchRecord(sessionId: "old") == LaunchRecord(
+                sessionId: "old", agent: .codex, conversationId: "c-1", workingDirectory: "/p"))
+            // And so does the device list.
+            let (device, isNew) = try reopened.recordClient(
+                address: "100.64.0.9", keyFingerprint: nil, at: Date(timeIntervalSince1970: 5))
+            #expect(isNew && device.connections == 1)
+        }
     }
 }

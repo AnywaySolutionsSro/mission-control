@@ -2,8 +2,9 @@ import Foundation
 import MCProtocol
 
 /// The tools the supervisor's model may call. Three read-only file tools run by the host in
-/// Swift inside the project root (no shell, no writes, no network), and, for ideas runs,
-/// `submit_ideas`, whose input is the structured answer.
+/// Swift inside the project root (no shell, no writes, no network); for ideas runs
+/// `submit_ideas`, whose input is the structured answer; for chat runs `propose_session`,
+/// which only proposes (`SessionProposal`).
 enum SupervisorTools {
     static let readFile = "read_file"
     static let listDirectory = "list_dir"
@@ -22,12 +23,18 @@ enum SupervisorTools {
             tool(search, "Find lines holding a literal text (case-insensitive) under a path in the project.",
                  properties: ["pattern": string, "path": string], required: ["pattern"]),
         ]
-        guard kind == .ideas else { return readTools }
-        return readTools + [.object([
-            "name": .string(submitIdeas),
-            "description": .string("Submit your ideas. Call this exactly once, as your final answer."),
-            "input_schema": ideaSchema,
-        ])]
+        switch kind {
+        case .summary:
+            return readTools
+        case .chat:
+            return readTools + [SessionProposal.definition]
+        case .ideas:
+            return readTools + [.object([
+                "name": .string(submitIdeas),
+                "description": .string("Submit your ideas. Call this exactly once, as your final answer."),
+                "input_schema": ideaSchema,
+            ])]
+        }
     }
 
     static let ideaSchema: JSONValue = try! JSONDecoder().decode(JSONValue.self, from: Data(IdeaSchema.json.utf8))

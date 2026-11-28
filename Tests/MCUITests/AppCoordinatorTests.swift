@@ -84,8 +84,15 @@ struct AppCoordinatorTests {
 
         model.approveSelected()
         model.interrupt(sessionId: Fixtures.sessions[0].id)
-        #expect(await eventually { channel.writes.count == 4 })
-        #expect(channel.writes.dropFirst() == [
+        // A slow run may fit a heartbeat ping in between; it is not what is checked here.
+        func written() -> [ClientMessage] {
+            channel.writes.filter { message in
+                if case .ping = message { return false }
+                return true
+            }
+        }
+        #expect(await eventually { written().count == 4 })
+        #expect(written().dropFirst() == [
             .listAgents,
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .interrupt(sessionId: Fixtures.sessions[0].id),

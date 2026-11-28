@@ -15,7 +15,7 @@ struct ProjectSupervisorColumn: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.lg) {
                         ideasSection
-                        ProjectThreadView(page: page)
+                        ProjectThreadView(model: model, page: page)
                     }
                     .padding(.horizontal, Metrics.xxs)
                 }
@@ -91,7 +91,8 @@ struct SupervisorNotConfigured: View {
 }
 
 /// One idea: kind and business-logic badges, title, rationale, the proposed prompt's start,
-/// and Accept / Discuss / Dismiss.
+/// and Start session / Discuss / Dismiss. Start session (`s`) opens the permission picker
+/// in place of the buttons; picking a mode starts the session.
 struct IdeaCard: View {
     let model: AppModel
     let idea: IdeaCardModel
@@ -129,15 +130,24 @@ struct IdeaCard: View {
         }
         .padding(Metrics.lg)
         .flatLayer(shape, stroke: isDiscussing ? Palette.accent.opacity(0.45) : Palette.stroke)
+        .modifier(StartKeys(model: model, target: target))
     }
 
-    private var actions: some View {
+    private var target: StartTarget { .idea(idea.id) }
+
+    @ViewBuilder private var actions: some View {
+        if model.projectPage?.startPicker == target {
+            StartSessionPicker(model: model, target: target)
+        } else {
+            buttons
+        }
+    }
+
+    private var buttons: some View {
         HStack(spacing: Metrics.sm) {
-            Button(action: accept) {
-                PillLabel(title: "Accept", symbol: "plus", key: nil)
-            }
-            .buttonStyle(PillStyle(kind: .primary))
-            .help("Open New session with this prompt; you still press Return")
+            StartSessionButton(
+                model: model, target: target,
+                help: "Pick permissions and start a session in this project with this prompt now")
             Button(action: discuss) {
                 PillLabel(title: "Discuss", symbol: "bubble.left", key: nil)
             }
@@ -158,10 +168,6 @@ struct IdeaCard: View {
         case .discussing: ("Discussing", .accent, "bubble.left")
         case .snoozed: ("Snoozed", .neutral, "moon.zzz")
         }
-    }
-
-    func accept() {
-        model.acceptIdea(idea.id)
     }
 
     func discuss() {

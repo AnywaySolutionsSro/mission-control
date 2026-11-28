@@ -1,0 +1,172 @@
+import MCProtocol
+import SwiftUI
+
+/// The inline permission picker of "Start session": one pill per mode (`1`–`3`), the
+/// remembered default filled, "Allow everything" always in the danger colour with its
+/// warning under the pills. Picking one starts the session; the pick is the consent.
+struct StartSessionPicker: View {
+    let model: AppModel
+    let target: StartTarget
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            HStack(spacing: Metrics.sm) {
+                ForEach(PermissionMode.allCases, id: \.self) { mode in
+                    StartModePill(model: model, target: target, mode: mode)
+                }
+                Spacer(minLength: 0)
+                Button(action: cancel) {
+                    KeyCap(label: "esc").fixedSize()
+                }
+                .buttonStyle(PillStyle(kind: .quiet))
+                .help("Cancel: close without starting anything (Escape)")
+            }
+            if let warning = PermissionModeStyle.of(.bypass).warning {
+                Label {
+                    Text(verbatim: "Allow everything: " + warning)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(Typography.small.weight(.semibold))
+                .foregroundStyle(Palette.danger)
+                .lineLimit(1)
+            }
+        }
+        .disabled(!model.canDecide)
+    }
+
+    func cancel() {
+        model.cancelStartPicker()
+    }
+}
+
+/// One mode of the picker: its title and key, filled when it is the remembered default.
+struct StartModePill: View {
+    let model: AppModel
+    let target: StartTarget
+    let mode: PermissionMode
+
+    var body: some View {
+        let style = PermissionModeStyle.of(mode)
+        Button(action: start) {
+            PillLabel(title: style.title, symbol: nil, key: Self.key(mode))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .buttonStyle(PillStyle(kind: Self.kind(mode, remembered: model.newSessionPermissionMode)))
+        .help(style.title + ": " + style.explanation)
+    }
+
+    /// "Allow everything" is always the danger pill; otherwise the remembered mode is filled.
+    static func kind(_ mode: PermissionMode, remembered: PermissionMode) -> PillStyle.Kind {
+        if mode == .bypass {
+            return .deny
+        }
+        return mode == remembered ? .primary : .outline
+    }
+
+    static func key(_ mode: PermissionMode) -> String {
+        String(PermissionMode.allCases.firstIndex(of: mode)! + 1)
+    }
+
+    func start() {
+        model.startFromSupervisor(target, mode: mode)
+    }
+}
+
+/// "Start session" (`s`), or "Session started" once it was.
+struct StartSessionButton: View {
+    let model: AppModel
+    let target: StartTarget
+    let help: String
+
+    var body: some View {
+        if model.projectPage?.started.contains(target) == true {
+            Chip(text: "Session started", tone: .success, symbol: "checkmark")
+        } else {
+            Button(action: open) {
+                PillLabel(title: "Start session", symbol: "play.fill", key: "s")
+            }
+            .buttonStyle(PillStyle(kind: .primary))
+            .help(help)
+        }
+    }
+
+    func open() {
+        model.openStartPicker(target)
+    }
+}
+
+/// Makes a card take the keyboard for its start keys (`s`, then `1`–`3` or Escape), and
+/// take it at once when its picker opens, so Escape closes the picker, not the page.
+struct StartKeys: ViewModifier {
+    let model: AppModel
+    let target: StartTarget
+    @FocusState private var focused: Bool
+
+    private var isOpen: Bool {
+        model.projectPage?.startPicker == target
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onKeyPress(phases: .down, action: handle)
+            .onChange(of: isOpen, focusWhenOpened)
+    }
+
+    func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
+        model.handleStartKey(KeyInput(event), target: target) ? .handled : .ignored
+    }
+
+    func focusWhenOpened() {
+        if isOpen {
+            focused = true
+        }
+    }
+}
+
+/// A session the supervisor proposed in the thread: what it would do, the idea it carries
+/// out, and Start session with the same picker as the idea cards.
+struct ProposalCard: View {
+    let model: AppModel
+    let messageId: UUID
+    let proposal: SessionProposalModel
+    /// The title of the idea it carries out, while that is on the page.
+    let ideaTitle: String?
+
+    private var target: StartTarget { .message(messageId) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm + 2) {
+            HStack(spacing: Metrics.xs + 2) {
+                Chip(text: "Proposed session", tone: .accent, symbol: "play.circle")
+                if let ideaTitle {
+                    Text(verbatim: ideaTitle)
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+            Text(verbatim: proposal.preview)
+                .font(Typography.monoSmall)
+                .foregroundStyle(Palette.textSecondary)
+                .lineLimit(4)
+                .padding(Metrics.sm + 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+                .help("The prompt the session starts with")
+            if model.projectPage?.startPicker == target {
+                StartSessionPicker(model: model, target: target)
+            } else {
+                StartSessionButton(model: model, target: target, help: "Pick permissions and start this session now")
+                    .disabled(!model.canDecide)
+            }
+        }
+        .padding(Metrics.lg)
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous), stroke: Palette.accent.opacity(0.35))
+        .modifier(StartKeys(model: model, target: target))
+    }
+}

@@ -103,40 +103,51 @@ enum Migrations {
         ],
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
-        // 9 and 10 come after the supervisor's ledger: databases at version 8 (transcript paths
-        // and the ledger) exist, so the sequence only ever grows past them.
+        // 9: what a supervisor message proposes. Databases at version 9 with exactly this
+        // exist, so it keeps its number and the tables below follow it.
+        SupervisorStore.actionMigration,
+        // 10 and 11.
         //
         // How each session was launched: its agent conversation, model, effort and the CLI
         // version it started on (lifecycle), the folder it ran in and the launch arguments
         // a resume passes again (crash recovery), so a restart or resume repeats them. The
         // agent itself is `sessions.agent`.
-        [
-            """
-            CREATE TABLE IF NOT EXISTS session_launch (
-                session_id TEXT PRIMARY KEY NOT NULL,
-                conversation_id TEXT,
-                model TEXT,
-                effort TEXT,
-                launched_version TEXT,
-                working_directory TEXT,
-                extra_arguments TEXT NOT NULL DEFAULT '[]'
-            ) STRICT
-            """,
-        ],
+        sessionLaunch,
         // Devices that connected through mc-relay: one row per address and key (G5). A
         // connection without a key fingerprint stores ''.
-        [
-            """
-            CREATE TABLE IF NOT EXISTS clients (
-                address TEXT NOT NULL,
-                key_fingerprint TEXT NOT NULL,
-                first_seen REAL NOT NULL,
-                last_seen REAL NOT NULL,
-                connections INTEGER NOT NULL,
-                PRIMARY KEY (address, key_fingerprint)
-            ) STRICT
-            """,
-        ],
+        clients,
+        // 12: every table added since version 8, once more. Builds numbered the three steps
+        // above differently for a while (launches and clients as 9 and 10, before the
+        // message actions); each statement only creates what is missing, so a database of
+        // any of them ends up with all three.
+        SupervisorStore.actionMigration + sessionLaunch + clients,
+    ]
+
+    static let sessionLaunch = [
+        """
+        CREATE TABLE IF NOT EXISTS session_launch (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            conversation_id TEXT,
+            model TEXT,
+            effort TEXT,
+            launched_version TEXT,
+            working_directory TEXT,
+            extra_arguments TEXT NOT NULL DEFAULT '[]'
+        ) STRICT
+        """,
+    ]
+
+    static let clients = [
+        """
+        CREATE TABLE IF NOT EXISTS clients (
+            address TEXT NOT NULL,
+            key_fingerprint TEXT NOT NULL,
+            first_seen REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            connections INTEGER NOT NULL,
+            PRIMARY KEY (address, key_fingerprint)
+        ) STRICT
+        """,
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

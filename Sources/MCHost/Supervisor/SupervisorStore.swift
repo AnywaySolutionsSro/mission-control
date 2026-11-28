@@ -76,6 +76,17 @@ struct SupervisorStore: Sendable {
         "CREATE INDEX IF NOT EXISTS supervisor_messages_project ON supervisor_messages (project_path, at)",
     ]
 
+    /// What a supervisor message proposes (`ThreadAction`, as JSON), beside the message.
+    /// Idempotent like `migration`.
+    static let actionMigration = [
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_message_actions (
+            message_id TEXT PRIMARY KEY NOT NULL,
+            action TEXT NOT NULL
+        ) STRICT
+        """,
+    ]
+
     static let threadLimit = 200
 
     let store: Store
@@ -262,11 +273,18 @@ struct SupervisorStore: Sendable {
 
     func insert(_ message: ThreadMessage, runId: UUID?) throws {
         try store.withDatabase { db in
-            try db.execute(
-                "INSERT INTO supervisor_messages (id, project_path, role, body, at, idea_id, run_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [.text(message.id.uuidString), .text(message.projectPath), .text(message.role.rawValue),
-                 .text(message.body), .real(message.at.timeIntervalSince1970),
-                 message.ideaId.map { .text($0.uuidString) } ?? .null, runId.map { .text($0.uuidString) } ?? .null])
+            try db.transaction {
+                try db.execute(
+                    "INSERT INTO supervisor_messages (id, project_path, role, body, at, idea_id, run_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [.text(message.id.uuidString), .text(message.projectPath), .text(message.role.rawValue),
+                     .text(message.body), .real(message.at.timeIntervalSince1970),
+                     message.ideaId.map { .text($0.uuidString) } ?? .null, runId.map { .text($0.uuidString) } ?? .null])
+                if let action = Self.encode(message.action) {
+                    try db.execute(
+                        "INSERT INTO supervisor_message_actions (message_id, action) VALUES (?, ?)",
+                        [.text(message.id.uuidString), .text(action)])
+                }
+            }
         }
     }
 
@@ -275,8 +293,9 @@ struct SupervisorStore: Sendable {
         try store.withDatabase { db in
             try db.query(
                 """
-                SELECT id, project_path, role, body, at, idea_id FROM supervisor_messages
-                WHERE project_path = ? ORDER BY at DESC, rowid DESC LIMIT ?
+                SELECT m.id, m.project_path, m.role, m.body, m.at, m.idea_id, a.action FROM supervisor_messages m
+                LEFT JOIN supervisor_message_actions a ON a.message_id = m.id
+                WHERE m.project_path = ? ORDER BY m.at DESC, m.rowid DESC LIMIT ?
                 """,
                 [.text(projectPath), .int(Int64(limit))]
             ) { row in
@@ -285,8 +304,23 @@ struct SupervisorStore: Sendable {
                 }
                 return ThreadMessage(
                     id: id, projectPath: try row.text(1), role: role, body: try row.text(3),
-                    at: Date(timeIntervalSince1970: row.real(4)), ideaId: try row.optionalText(5).flatMap(UUID.init(uuidString:)))
+                    at: Date(timeIntervalSince1970: row.real(4)), ideaId: try row.optionalText(5).flatMap(UUID.init(uuidString:)),
+                    action: Self.decode(try row.optionalText(6)))
             }.reversed()
         }
+    }
+
+    /// An action as stored; nil for none (an unknown one is never stored).
+    static func encode(_ action: ThreadAction?) -> String? {
+        guard let action, action != .unknown else { return nil }
+        return String(decoding: try! JSONEncoder().encode(action), as: UTF8.self)
+    }
+
+    /// A stored action; one that no longer reads (or is unknown) is none, the message is kept.
+    static func decode(_ text: String?) -> ThreadAction? {
+        guard let data = text?.data(using: .utf8),
+              let action = try? JSONDecoder().decode(ThreadAction.self, from: data), action != .unknown
+        else { return nil }
+        return action
     }
 }
