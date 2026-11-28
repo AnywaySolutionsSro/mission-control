@@ -21,6 +21,8 @@ extension SupervisorStore {
 
     enum ProposalKind: String {
         case message, idea
+        /// A thread proposal the user dismissed: recorded with no session.
+        case dismissed
     }
 
     /// Records that proposal `id` started `sessionId`. The first start is kept: a later one
@@ -41,11 +43,13 @@ extension SupervisorStore {
     func starts(projectPath: String) throws -> [UUID: ProposalStart] {
         try store.withDatabase { db in
             let rows = try db.query(
-                "SELECT proposal_id, session_id, started_at FROM supervisor_proposal_starts WHERE project_path = ?",
+                "SELECT proposal_id, session_id, started_at, kind FROM supervisor_proposal_starts WHERE project_path = ?",
                 [.text(projectPath)]
             ) { row in
-                (UUID(uuidString: try row.text(0)),
-                 ProposalStart(sessionId: try row.text(1), at: Date(timeIntervalSince1970: row.real(2))))
+                let at = Date(timeIntervalSince1970: row.real(2))
+                let start = try row.text(3) == ProposalKind.dismissed.rawValue
+                    ? ProposalStart.dismissal(at: at) : ProposalStart(sessionId: try row.text(1), at: at)
+                return (UUID(uuidString: try row.text(0)), start)
             }
             // Two spellings of one id keep the first row.
             return rows.reduce(into: [UUID: ProposalStart]()) { starts, row in

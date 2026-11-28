@@ -32,10 +32,6 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Projects are the host's: they show only where this Mac runs it.
-    static func available(hostsHere: Bool) -> [SettingsSection] {
-        allCases.filter { $0 != .projects || hostsHere }
-    }
 }
 
 /// The Settings window (⌘,): a flat sidebar of sections and the selected page, in the
@@ -63,8 +59,9 @@ public struct SettingsView: View {
     }
 
     @ViewBuilder private var settings: some View {
-        let sections = SettingsSection.available(hostsHere: shell.hostSettings != nil)
-        let shown = sections.contains(section) ? section : .general
+        // Every page shows on both Macs: a laptop manages the Studio's project sources too.
+        let sections = SettingsSection.allCases
+        let shown = section
         HStack(spacing: 0) {
             SettingsSidebar(sections: sections, selection: $section, shown: shown, version: shell.versionLabel)
                 .padding(Metrics.windowInset)
@@ -80,6 +77,14 @@ public struct SettingsView: View {
         .overlay { signIn }
         .frame(width: Self.size.width, height: Self.size.height)
         .background { Backdrop(isWaiting: false) }
+        .onChange(of: shell.model.projectSources.pendingOpen, initial: true, openRequested)
+    }
+
+    /// "Add project source…" elsewhere in the app opens Projects with the add flow.
+    func openRequested() {
+        if shell.model.projectSources.consumeOpenRequest() {
+            section = .projects
+        }
     }
 
     /// The sign-in Settings → Agents started.
@@ -96,7 +101,7 @@ public struct SettingsView: View {
         case .security: SecuritySettingsPage(shell: shell)
         case .terminal: TerminalSettingsPage(settings: shell.settings)
         case .notifications: NotificationSettingsPage(settings: shell.settings, host: shell.hostSettings)
-        case .projects: ProjectSettingsPage(host: shell.hostSettings, git: shell.model.git)
+        case .projects: ProjectSettingsPage(host: shell.hostSettings, model: shell.model)
         case .supervisor:
             SupervisorSettingsPage(host: shell.hostSettings, key: shell.supervisorKey, budget: shell.model.supervisorBudget)
         case .updates: UpdateSettingsPage(settings: shell.settings)

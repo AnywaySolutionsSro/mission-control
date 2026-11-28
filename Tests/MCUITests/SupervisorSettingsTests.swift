@@ -114,7 +114,7 @@ struct SupervisorSettingsTests {
         #expect(!shell.lock.isLocked)
         #expect(shell.supervisorKey == nil)
         #expect(shell.hostSettings == nil)
-        #expect(SettingsSection.available(hostsHere: false).contains(.supervisor))
+        #expect(SettingsSection.allCases.contains(.supervisor))
         let controller = NSHostingController(rootView: window(shell))
         #expect(renderPNG(controller, size: SettingsView.size) != nil)
         await shell.shutdown()

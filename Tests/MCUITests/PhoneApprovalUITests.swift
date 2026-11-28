@@ -160,7 +160,7 @@ struct PhoneApprovalSettingsTests {
         rig.settings.load()
         #expect(rig.settings.draft?.phoneApprovals == false)
         #expect(try rig.stored.phone == nil)
-        #expect(HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "t", projectRoots: []).phoneApprovals == false)
+        #expect(HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "t").phoneApprovals == false)
     }
 
     @Test func savingOtherSettingsAddsNoPhoneSection() async throws {

@@ -94,7 +94,7 @@ struct AttentionViewTests {
     }
 
     @Test func ntfySwitchesEditTheDraft() {
-        final class Box { var draft = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-x", projectRoots: []) }
+        final class Box { var draft = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-x") }
         let box = Box()
         let rows = NtfyKindRows(draft: Binding(get: { box.draft }, set: { box.draft = $0 }))
         let finished = rows.isOn(.finished)

@@ -5,13 +5,22 @@ import Foundation
 /// never startable again: its card shows the session (while it exists) or that it ended.
 /// Sent in `ThreadMessage.started` and `SupervisorIdea.started`; absent from older hosts.
 public struct ProposalStart: Codable, Sendable, Hashable {
-    /// The session it started (it may have ended since).
+    /// The session it started (it may have ended since); empty for a dismissed proposal.
     public let sessionId: String
     public let at: Date
+    /// The user dismissed the proposal instead (W4-ROOTS fix wave): it never starts. Absent
+    /// from older hosts; an older client reads a dismissed proposal as one whose session ended.
+    public let dismissed: Bool?
 
-    public init(sessionId: String, at: Date) {
+    public init(sessionId: String, at: Date, dismissed: Bool? = nil) {
         self.sessionId = sessionId
         self.at = at
+        self.dismissed = dismissed
+    }
+
+    /// The record of a dismissal at `at`.
+    public static func dismissal(at: Date) -> ProposalStart {
+        ProposalStart(sessionId: "", at: at, dismissed: true)
     }
 }
 

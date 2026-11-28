@@ -84,11 +84,21 @@ struct StartSessionButton: View {
     var body: some View {
         switch model.startState(target) {
         case .startable:
-            Button(action: open) {
-                PillLabel(title: "Start session", symbol: "play.fill", key: "s")
+            HStack(spacing: Metrics.sm) {
+                Button(action: open) {
+                    PillLabel(title: "Start session", symbol: "play.fill", key: "s")
+                }
+                .buttonStyle(PillStyle(kind: .primary))
+                .help(help)
+                if case .message = target {
+                    Button(action: dismiss) {
+                        PillLabel(title: "Dismiss", symbol: nil, key: nil)
+                    }
+                    .buttonStyle(PillStyle(kind: .quiet))
+                    .help("Never start this proposal")
+                }
             }
-            .buttonStyle(PillStyle(kind: .primary))
-            .help(help)
+            .fixedSize()
         case .starting:
             Chip(text: "Session started", tone: .success, symbol: "checkmark")
         case .running:
@@ -104,7 +114,15 @@ struct StartSessionButton: View {
         case .ended:
             Chip(text: "Session ended", tone: .neutral, symbol: "stop.circle")
                 .help("The session this started has ended. It is not started again from here.")
+        case .dismissed:
+            Chip(text: "Dismissed", tone: .neutral, symbol: "xmark.circle")
+                .help("You dismissed this proposal. It is never started from here.")
         }
+    }
+
+    func dismiss() {
+        guard case .message(let id) = target else { return }
+        model.dismissProposal(id)
     }
 
     func open() {
@@ -169,14 +187,17 @@ struct ProposalCard: View {
                         .lineLimit(1)
                 }
             }
-            Text(verbatim: proposal.preview)
-                .font(Typography.monoSmall)
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(4)
-                .padding(Metrics.sm + 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-                .help("The prompt the session starts with")
+            // A dismissed proposal collapses to its header and "Dismissed".
+            if model.startState(target) != .dismissed {
+                Text(verbatim: proposal.preview)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(4)
+                    .padding(Metrics.sm + 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+                    .help("The prompt the session starts with")
+            }
             if model.projectPage?.startPicker == target {
                 StartSessionPicker(model: model, target: target)
             } else {

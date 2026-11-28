@@ -31,6 +31,11 @@ public enum PresenceStatement: Equatable, Sendable {
     case start(projectPath: String, mode: PermissionMode)
     /// Answering a session's "trust this folder?" with yes.
     case trust(sessionId: String)
+    /// Adding a project source (W4-ROOTS): what sessions and the supervisor may reach widens.
+    /// `kind` nil is "detect it", `depth` as asked (nil is 1).
+    case addSource(path: String, kind: ProjectSourceKind?, depth: Int)
+    /// Removing a project source.
+    case removeSource(path: String)
 
     static let version = "mc-presence-1"
 
@@ -46,6 +51,9 @@ public enum PresenceStatement: Equatable, Sendable {
         case .approve(let id, let detailHash): ["approve", id.uuidString.lowercased(), detailHash]
         case .start(let projectPath, let mode): ["start", mode.rawValue, Self.hash(projectPath)]
         case .trust(let sessionId): ["trust", Self.hash(sessionId)]
+        case .addSource(let path, let kind, let depth):
+            ["source-add", kind?.rawValue ?? "auto", String(depth), Self.hash(path)]
+        case .removeSource(let path): ["source-remove", Self.hash(path)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

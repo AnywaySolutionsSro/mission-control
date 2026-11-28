@@ -52,7 +52,7 @@ extension HostEngine {
 
     var diskScope: DiskScope {
         DiskScope(
-            home: housekeeping.home, projects: [scanProjects()].compactMap { $0 }.flatMap { $0 }.map(\.path), appSupport: paths.root.path,
+            home: housekeeping.home, projects: scanProjects().map(\.path), appSupport: paths.root.path,
             scratchRoot: housekeeping.scratchRoot)
     }
 

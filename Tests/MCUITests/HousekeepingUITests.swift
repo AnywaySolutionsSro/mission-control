@@ -222,7 +222,7 @@ struct HousekeepingUITests {
     @Test func theSettingsSwitch() {
         let view = Canvas(alignment: .top) {
             HousekeepingSettingsCard(draft: .constant(HostSettingsDraft(
-                ntfyEnabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "t", projectRoots: [])))
+                ntfyEnabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "t")))
                 .frame(width: 520)
         }
         assertAppearances(of: view, size: CGSize(width: 580, height: 220), named: "housekeeping-settings")

@@ -114,7 +114,7 @@ extension HostEngine {
         guard let conversation = LaunchFlags.conversationId(request.conversationId) else {
             return [.error("invalid conversation")]
         }
-        guard let project = scanProjects()?.first(where: { $0.path == request.projectPath }) else {
+        guard let project = scanProjects().first(where: { $0.path == request.projectPath }) else {
             return [.error("unknown project")]
         }
         // Only a conversation of this project, as listed: never an arbitrary id.

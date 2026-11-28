@@ -34,11 +34,11 @@ extension HostEngine {
         case .success(let checked): prompt = checked
         case .failure(let error): return [.error(error.message)]
         }
-        guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
         // Only a scanned project, matched exactly: never an arbitrary path.
-        guard let project = projects.first(where: { $0.path == request.projectPath }) else {
+        guard let project = scanProjects().first(where: { $0.path == request.projectPath }) else {
             return [.error("unknown project")]
         }
+        guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
         if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
         let id = UUID().uuidString.lowercased()
         let name = SessionNaming.name(project: project.name, id: id)

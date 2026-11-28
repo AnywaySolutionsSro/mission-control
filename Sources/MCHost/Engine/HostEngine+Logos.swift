@@ -5,18 +5,14 @@ import MCProtocol
 /// click): from an image inside the project's repository, or from bytes the user picked.
 /// Either is validated and rasterized here (`LogoRasterizer`) before anything is stored.
 extension HostEngine {
-    /// The projects under the configured roots, each with its logo's hash; nil when the
-    /// roots cannot be scanned.
-    func scanProjects() -> [ProjectInfo]? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        do {
-            return try ProjectScanner(roots: config.projectRootURLs(home: home)).scan().map { project in
-                ProjectInfo(name: project.name, path: project.path, logoHash: logos.hash(of: project.path))
-            }
-        } catch {
-            log("host: project scan failed: \(error)")
-            return nil
-        }
+    /// The projects the configured sources yield, each with its logo's hash. A source that
+    /// cannot be scanned yields none (Settings › Projects says why).
+    func scanProjects() -> [ProjectInfo] {
+        scanSources().projects.map(withLogo)
+    }
+
+    func withLogo(_ project: ProjectInfo) -> ProjectInfo {
+        ProjectInfo(name: project.name, path: project.path, logoHash: logos.hash(of: project.path), hasGit: project.hasGit)
     }
 
     func handleLogos(_ message: ClientMessage) async -> [ServerMessage] {
@@ -38,7 +34,7 @@ extension HostEngine {
     }
 
     private func isKnownProject(_ path: String) -> Bool {
-        scanProjects()?.contains { $0.path == path } == true
+        scanProjects().contains { $0.path == path }
     }
 
     /// The finder of a project the scan lists and whose root resolves.
@@ -75,8 +71,8 @@ extension HostEngine {
             return [.error("logo: could not be stored")]
         }
         // The scan succeeded a moment ago (the project is known).
-        let listed = [scanProjects()].compactMap { $0 }.map(ServerMessage.projects)
-        listed.forEach(broadcast)
-        return listed
+        let listed = ServerMessage.projects(scanProjects())
+        broadcast(listed)
+        return [listed]
     }
 }

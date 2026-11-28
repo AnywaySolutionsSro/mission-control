@@ -15,6 +15,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidSupervisor(String)
     /// A default agent, model or effort is not one the host can use.
     case invalidDefault(String)
+    /// Too many project sources, or details for a source that is not listed.
+    case invalidSource(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -27,6 +29,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
 
     /// Directories whose git children are the startable projects. `~` means the home directory.
     public var projectRoots: [String]
+    /// The kind and depth of the roots that are not a folder of repositories one level deep
+    /// (`HostConfig+Sources`). Absent when there are none, so the file stays readable by an
+    /// app that predates project sources.
+    public var projectSourceDetails: [ProjectSource]?
     public var ntfy: NtfyConfig
     /// Absolute path of the `claude` executable, resolved at first run.
     public var claudePath: String
@@ -72,6 +78,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectRoots = try container.decode([String].self, forKey: .projectRoots)
+        projectSourceDetails = try container.decodeIfPresent([ProjectSource].self, forKey: .projectSourceDetails)
         ntfy = try container.decode(NtfyConfig.self, forKey: .ntfy)
         claudePath = try container.decode(String.self, forKey: .claudePath)
         tmuxPath = try container.decode(String.self, forKey: .tmuxPath)
@@ -121,9 +128,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
         for path in [claudePath, tmuxPath] + (codexPath.map { [$0] } ?? []) where !path.hasPrefix("/") {
             throw HostConfigError.notAbsolute(path)
         }
-        for root in projectRoots where !(root.hasPrefix("/") || root == "~" || root.hasPrefix("~/")) {
-            throw HostConfigError.notAbsolute(root)
-        }
+        try validateSources()
         if let problem = supervisor.problem {
             throw HostConfigError.invalidSupervisor(problem)
         }
@@ -137,7 +142,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
         projectRoots.map { URL(fileURLWithPath: Self.expand($0, home: home)) }
     }
 
-    private static func expand(_ path: String, home: String) -> String {
+    static func expand(_ path: String, home: String) -> String {
         if path == "~" { return home }
         if path.hasPrefix("~/") { return home + path.dropFirst() }
         return path

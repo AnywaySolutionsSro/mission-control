@@ -119,6 +119,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// itself and wants no draft. `nil` from a client that predates it.
     case acceptIdea(id: UUID, startsSession: Bool? = nil)
     case dismissIdea(id: UUID, reason: String?)
+    /// Dismisses a thread's "Proposed session" card: the host records it like a start, so
+    /// the proposal is never startable again; the message comes back with `started`
+    /// marked dismissed. A host that predates it drops it.
+    case dismissProposal(messageId: UUID, projectPath: String)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
@@ -219,6 +223,23 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// host scans again and removes only those its own rules still call safe; answered with
     /// `housekeepingResult`, then `housekeeping`.
     case cleanUpLeftovers(ids: [String])
+    // Project sources (`ProjectSources.swift`, W4-ROOTS). A host that predates them drops
+    // these. Every change is answered with `projectSources` and `projects` to every client.
+    /// The host answers with `projectSources`.
+    case listProjectSources
+    /// What adding `path` would do; answered with `projectSourcePreview`. Changes nothing.
+    /// `kind` nil lets the host detect it; `depth` nil is 1.
+    case previewProjectSource(path: String, kind: ProjectSourceKind? = nil, depth: Int? = nil)
+    /// The child directory names of `path`, for the add flow's autocomplete; answered with
+    /// `directoryListing`.
+    case browseDirectory(path: String)
+    /// Adds a source. From a laptop it needs a presence proof (`PresenceStatement.addSource`).
+    /// `confirmHome` is the user's yes to adding the home folder itself.
+    case addProjectSource(
+        path: String, kind: ProjectSourceKind? = nil, depth: Int? = nil, confirmHome: Bool? = nil,
+        proof: PresenceProof? = nil)
+    /// Removes a source; from a laptop it needs a presence proof too.
+    case removeProjectSource(path: String, proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -289,6 +310,11 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case housekeeping(HousekeepingReport)
     /// What a clean-up removed and what it left alone.
     case housekeepingResult(HousekeepingResult)
+    /// The configured project sources as last scanned (on `listProjectSources`, and to
+    /// every client after a change).
+    case projectSources([ProjectSourceStatus])
+    case projectSourcePreview(ProjectSourcePreview)
+    case directoryListing(DirectoryListing)
 }
 
 // MARK: - HostEvent coding

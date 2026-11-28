@@ -501,7 +501,7 @@ struct AttentionSettingsTests {
 
     @Test func hostDraftCarriesThePhoneKinds() throws {
         let config = HostConfig(projectRoots: ["~/code"], ntfy: NtfyConfig(topic: "mc-abc"), claudePath: "/c", tmuxPath: "/t")
-        let draft = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-x", projectRoots: [])
+        let draft = HostSettingsDraft(ntfyEnabled: true, ntfyServer: "https://ntfy.sh", ntfyTopic: "mc-x")
         #expect(draft.ntfyKinds == [.approval, .question, .errored, .loginRequired])
         var edited = HostSettingsDraft(config)
         edited.ntfyKinds.insert(.finished)

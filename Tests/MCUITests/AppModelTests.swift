@@ -465,7 +465,8 @@ struct AppModelTests {
         model.apply(.projects(Fixtures.projects))
         model.cancelNewSession()
         model.beginNewSession()
-        #expect(sent.all == [.listProjects])
+        // Asked again every time: a source added meanwhile adds projects (W4-ROOTS).
+        #expect(sent.all == [.listProjects, .listProjects])
         #expect(model.newSessionProjectPath == "/Users/me/code/atelier")
         model.newSessionPrompt = "Polish the grid"
         model.submitNewSession()

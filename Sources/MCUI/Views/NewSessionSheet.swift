@@ -76,10 +76,16 @@ struct NewSessionSheet: View {
 
     @ViewBuilder private var projectList: some View {
         if model.projects.isEmpty {
-            Text("Loading projects from the host…")
-                .font(Typography.secondary)
-                .foregroundStyle(Palette.textTertiary)
-                .frame(height: 36)
+            HStack(spacing: Metrics.md) {
+                Text(model.hasProjectList ? "No projects yet: add a folder of projects, or one project." : "Loading projects from the host…")
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textTertiary)
+                Spacer(minLength: Metrics.sm)
+                if model.hasProjectList {
+                    AddProjectSourceButton(model: model, style: .text)
+                }
+            }
+            .frame(height: 36)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -91,6 +97,10 @@ struct NewSessionSheet: View {
                                 isSelected: project.id == model.newSessionProjectPath
                             )
                         }
+                        // The list's footer, inside it: it never squeezes the list.
+                        AddProjectSourceButton(model: model, style: .text)
+                            .padding(.leading, Metrics.md)
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     }
                 }
                 .frame(maxHeight: 180)
@@ -292,6 +302,9 @@ struct ProjectChoice: View {
                 Text(verbatim: project.name)
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
+                if !project.hasGit {
+                    NoGitTag()
+                }
                 Spacer()
                 Text(verbatim: project.path)
                     .font(Typography.monoSmall)

@@ -18,7 +18,11 @@ struct ProjectPage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.lg) {
                         ProjectLogoCard(model: model, page: page)
-                        ProjectGitCard(model: model.git, projectPath: page.projectPath)
+                        if model.isGitProject(page.projectPath) {
+                            ProjectGitCard(model: model.git, projectPath: page.projectPath)
+                        } else {
+                            NoGitCard()
+                        }
                         ProjectSessionsSection(model: model, isLocal: isLocal)
                         ProjectSummaryCard(model: model, page: page)
                     }

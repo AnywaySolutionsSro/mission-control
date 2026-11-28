@@ -7,6 +7,8 @@ public enum TextInput: Hashable, Sendable {
     case search, reply, newSessionPrompt, threadMessage
     /// A question card's "Other…" field.
     case questionOther
+    /// Settings › Projects: the path of a source to add.
+    case projectSourcePath
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -53,6 +55,8 @@ public final class AppModel {
     /// The link's last measured round-trip time, nil while unknown or offline.
     public internal(set) var latency: Duration?
     public internal(set) var projects: [ProjectInfo] = []
+    /// The host has listed its projects at least once (an empty list is then really empty).
+    public internal(set) var hasProjectList = false
     /// The Claude subscription's 5-hour and 7-day limits, once the host has heard them.
     public internal(set) var usage: SubscriptionUsage?
     /// Every change may open or leave a project page, change the watched timeline and
@@ -82,6 +86,8 @@ public final class AppModel {
     public let supervisorPanel = SupervisorPanelStore()
     /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
     public let housekeeping = HousekeepingStore()
+    /// The Studio's project sources and Settings' add flow (`AppModel+ProjectSources`).
+    public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
     public let logos = ProjectLogos()
     public private(set) var toast: Toast?
@@ -304,6 +310,7 @@ public final class AppModel {
         git.send = { [unowned self] message in self.sendScoped(message) }
         ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
+        projectSources.send = { [weak self] in self?.onSend($0) }
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -329,6 +336,7 @@ public final class AppModel {
             apply(event)
         case .projects(let list):
             projects = list.sorted { $0.name < $1.name }
+            hasProjectList = true
             logos.update(list)
             rebuildProjects()
             if isComposingSession, !projects.contains(where: { $0.path == newSessionProjectPath }) {
@@ -337,6 +345,7 @@ public final class AppModel {
         case .error(let text):
             agents.requestFailed()
             supervisorPanel.noteError()
+            guard !projectSources.noteError(text) else { return }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
@@ -385,6 +394,8 @@ public final class AppModel {
             logos.apply(logo)
         case .projectLogoCandidates(let path, let items):
             logos.apply(candidates: items, of: path)
+        case .projectSources, .projectSourcePreview, .directoryListing:
+            _ = projectSources.apply(message)
         }
     }
 

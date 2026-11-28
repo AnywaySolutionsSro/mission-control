@@ -109,7 +109,8 @@ extension AppModel {
         let choice = newSessionLaunchChoice
         let model = agents.modelLabel(choice.model, agent: newSessionAgent) ?? "Default model"
         let effort = choice.effort.map { $0.capitalized + " effort" } ?? "default effort"
-        return model + " · " + effort + (git.separateWorktree ? " · own worktree" : "")
+        let worktree = git.separateWorktree && newSessionProjectPath.map(isGitProject) != false
+        return model + " · " + effort + (worktree ? " · own worktree" : "")
     }
 
     /// The efforts the Options offer for the model they would start.

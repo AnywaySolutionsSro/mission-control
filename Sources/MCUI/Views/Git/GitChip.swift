@@ -61,7 +61,7 @@ struct SessionGitChip: View {
     var body: some View {
         // A stack, so the refresh runs while there is no chip to show yet.
         HStack(spacing: 0) {
-            if let info = model.git.info[.session(id: sessionId)] {
+            if model.isGitProject(projectPath), let info = model.git.info[.session(id: sessionId)] {
                 GitChip(model: model.git, info: info, projectPath: projectPath).fixedSize()
             }
         }

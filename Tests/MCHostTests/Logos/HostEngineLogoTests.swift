@@ -107,9 +107,8 @@ import Testing
         let h = try EngineHarness(log: { line in logs.withLock { $0.append(line) } })
         defer { h.cleanup() }
         try FileManager.default.removeItem(at: URL(fileURLWithPath: h.projectPath).deletingLastPathComponent())
-        #expect(await h.engine.knownProjects() == nil)
+        #expect(await h.engine.knownProjects() == [])
         #expect(await h.engine.handle(.fetchProjectLogo(projectPath: h.projectPath)) == [.error("unknown project")])
-        #expect(logs.withLock { $0.contains { $0.hasPrefix("host: project scan failed") } })
     }
 
     // MARK: What the supervisor's tools read

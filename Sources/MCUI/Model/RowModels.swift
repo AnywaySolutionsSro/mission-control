@@ -214,6 +214,8 @@ public struct ProjectChoiceModel: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let path: String
+    /// False for a project folder without git (shown with a "no git" tag).
+    public var hasGit = true
 }
 
 public struct Toast: Identifiable, Equatable, Sendable {

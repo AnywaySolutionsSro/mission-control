@@ -15,7 +15,7 @@ extension HostEngine {
             await refreshInventory(lifecycle)
             return [.agentInventory(lifecycleRuntime.inventory)]
         case .listConversations(let projectPath):
-            guard let project = scanProjects()?.first(where: { $0.path == projectPath }) else {
+            guard let project = scanProjects().first(where: { $0.path == projectPath }) else {
                 return [.error("unknown project")]
             }
             return [.conversations(projectPath: project.path, items: lifecycle.conversations.list(projectPath: project.path))]
