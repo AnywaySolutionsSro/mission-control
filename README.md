@@ -128,9 +128,9 @@ What the line does: `restrict` turns off port, agent and X11 forwarding, PTYs an
 `~/.ssh/rc`; `command=` runs `mc-relay` whatever the client asks for; `pty` gives back the
 terminal the live view needs (untick *Live terminal view* to leave it out); `from=` limits
 the key to Tailscale's address ranges (add your home network, e.g. `192.168.1.0/24`, to
-connect on Wi-Fi without Tailscale). `mc-relay` bridges the control socket, or attaches
-to one named session of the app's own tmux server; it refuses everything else and never
-starts a shell. The laptop's ssh then runs with `-i <app key> -o IdentitiesOnly=yes -o
+connect on Wi-Fi without Tailscale). `mc-relay` bridges the control socket, attaches
+to one named session of the app's own tmux server, or forwards one connection to a live
+session's dev-server port (below); it refuses everything else and never starts a shell. The laptop's ssh then runs with `-i <app key> -o IdentitiesOnly=yes -o
 IdentityAgent=none`, trusts only the pinned host key (`StrictHostKeyChecking=yes` against
 the app's own `known_hosts`), and refuses to connect at all if the key or the pin is gone.
 
@@ -143,11 +143,17 @@ the app's own `known_hosts`), and refuses to connect at all if the key or the pi
   (address, key fingerprint, when). The first time a device connects you are told on the
   Studio, on every connected client and by ntfy (the push names no address). Settings › Security on the Studio lists
   them, with the `authorized_keys` line to delete to revoke one.
-- **Port forwarding** is off for the app's key. OpenSSH's `permitopen` takes one port or
-  `*`, never a range, so "unprivileged ports only" cannot be expressed. Ticking *Port
-  forwarding* adds `port-forwarding,permitopen="127.0.0.1:*",permitopen="[::1]:*"`: every
-  loopback port on the Studio, databases and admin pages included, becomes reachable with
-  that key. Prefer a second key with exact `permitopen="127.0.0.1:<port>"` entries.
+- **Port forwarding** stays off in sshd for the app's key: OpenSSH's `permitopen` takes one
+  port or `*`, never a range, and `127.0.0.1:*` would open every loopback service on the
+  Studio. Opening a session's dev server instead goes *through* `mc-relay`: the laptop
+  listens on 127.0.0.1 and runs `ssh … -- <studio> forward <port>` per connection; the
+  relay asks the host whether `<port>` (1024 or above) is a port a live session's processes
+  listen on right now, and only then connects to the Studio's loopback and carries the
+  bytes (at most 32 forwards at once, 15 idle minutes each). Any other port is refused.
+  Without the app's key, Open uses `ssh -N -L 127.0.0.1:…` with your own ssh setup.
+  Ticking *Port forwarding* still adds `port-forwarding,permitopen="127.0.0.1:*",permitopen="[::1]:*"`
+  for other tools, with the exposure above; prefer a second key with exact
+  `permitopen="127.0.0.1:<port>"` entries.
 - **Tailscale ACLs.** Also restrict the tailnet so only the laptop reaches the Studio's
   port 22, and leave key expiry on, so a stolen laptop can be cut off from the admin console.
 - **Why a key file and not the Secure Enclave.** The connection is a background

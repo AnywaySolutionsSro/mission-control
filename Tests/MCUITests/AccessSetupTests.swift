@@ -258,6 +258,25 @@ struct AppIdentityTests {
         #expect(provider.terminalAccess == .app(identity))
     }
 
+    @Test func aRequiredButMissingAppKeyForwardsNoPort() async throws {
+        let rig = try AccessRig()
+        let provider = AppIdentityProvider(preferences: rig.preferences, paths: rig.keyPaths)
+        rig.preferences.usesAppKey = true
+        let forwarder = try #require(PortsModel.forwarder(role: .client, client: rig.client, identity: provider))
+        let port = SessionPort(sessionId: "s-1", port: 4321, processName: "node", address: .loopbackV4)
+        await #expect(throws: PortForwardError.identityUnavailable) { try await forwarder.open(port) }
+        #expect(forwarder.forwards.isEmpty)
+        // Set up: the port is forwarded through the relay (a loopback listener; no ssh runs
+        // until something connects to it).
+        let setup = rig.setup()
+        await setup.generateKey()
+        await setup.scanHost(rig.client.host)
+        setup.confirmHostKey()
+        let local = try await forwarder.open(port)
+        #expect(forwarder.forwards == [ForwardKey(port): local])
+        forwarder.stopAll()
+    }
+
     @Test func theConnectionRunsSSHWithTheIdentityOrNotAtAll() async throws {
         let rig = try AccessRig()
         let launcher = RecordingLauncher()

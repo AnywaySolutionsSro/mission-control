@@ -36,6 +36,8 @@ public enum RelayRequest: Equatable, Sendable {
     case control
     /// Attach to the app's tmux session with exactly this name.
     case attach(session: String)
+    /// Carry one TCP connection to this Studio port, once the host allows it (P2).
+    case forward(port: Int)
     case refused
 
     public static let tmuxServer = "mission-control"
@@ -49,13 +51,20 @@ public enum RelayRequest: Equatable, Sendable {
         "tmux -L \(tmuxServer) attach -t '=",
     ]
     static let attachSuffix = "'"
+    /// What the laptop's `RelayPortForwarder` sends, before the port number.
+    static let forwardPrefix = "forward "
+    static let maxPortDigits = 5
     private static let nameScalars = Set("abcdefghijklmnopqrstuvwxyz0123456789-".unicodeScalars)
 
     /// No command, or the app's `nc -U <socket>`, is the control channel. The app's exact
     /// attach command with a session name of `[a-z0-9-]{1,64}` is the terminal. Everything
     /// else (another program, extra words, shell syntax, another tmux command) is refused.
+    /// `forward <port>` with a plain decimal port in `SessionPort.range` is a forward.
     public static func classify(originalCommand: String?) -> RelayRequest {
         guard let command = originalCommand, !command.isEmpty else { return .control }
+        if command.hasPrefix(forwardPrefix) {
+            return forwardPort(command.dropFirst(forwardPrefix.count)).map { .forward(port: $0) } ?? .refused
+        }
         if command.hasPrefix(controlPrefix), isPlainSocketArgument(command.dropFirst(controlPrefix.count)) {
             return .control
         }
@@ -73,6 +82,17 @@ public enum RelayRequest: Equatable, Sendable {
             path = path.dropFirst().dropLast()
         }
         return ShellQuote.isSafeRemoteArgument(String(path))
+    }
+
+    /// 1–5 ASCII digits without a leading zero, in `SessionPort.range`; nothing else (no
+    /// sign, space, second word or other numerals).
+    static func forwardPort(_ text: Substring) -> Int? {
+        let digits = text.unicodeScalars
+        guard (1...maxPortDigits).contains(digits.count), digits.first != "0",
+              digits.allSatisfy({ ("0"..."9").contains($0) }),
+              let port = Int(text), SessionPort.isValid(port: port)
+        else { return nil }
+        return port
     }
 
     static func isValidSessionName(_ name: String) -> Bool {

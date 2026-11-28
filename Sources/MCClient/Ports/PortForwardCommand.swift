@@ -18,6 +18,8 @@ public enum PortForwardError: Error, Equatable, Sendable {
     case exited(String?)
     /// The forward did not accept connections within `PortForwarder.readyTimeout`.
     case notReady
+    /// The app's own key is required ("Use only the app's key") but is not set up.
+    case identityUnavailable
 }
 
 /// The argv of a separate ssh that only forwards one Studio port to this Mac:
@@ -25,25 +27,31 @@ public enum PortForwardError: Error, Equatable, Sendable {
 public enum PortForwardCommand {
     public static let executable = SSHCommand.executable
 
+    /// What keeps this ssh off the shared master, whatever `~/.ssh/config` says.
+    static let ownConnection = ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+
     /// The local end is always bound to 127.0.0.1, never to every address, and the Studio
     /// end is always its loopback. No command runs on the Studio (`-N`), a forward that cannot
-    /// bind ends ssh (`ExitOnForwardFailure`), nothing else is forwarded, and an ssh control
-    /// master is never used (stopping this process must end the forward). The connection
-    /// options are the control channel's.
+    /// bind ends ssh (`ExitOnForwardFailure`) and nothing else is forwarded.
+    ///
+    /// The connection options are the control channel's (`SSHOptions`, with the app's
+    /// identity options first when `options` carries one), but never its shared master: a
+    /// forward asked through a master belongs to the master, so it would outlive this
+    /// process (Stop would leave the local port bound) and die unseen whenever the master is
+    /// reset after a dead link. Its own connection ends exactly when this process does.
     public static func arguments(
-        host: HostAddress, localPort: Int, remotePort: Int, remoteAddress: ListenAddress
+        host: HostAddress, localPort: Int, remotePort: Int, remoteAddress: ListenAddress,
+        options: SSHOptions = .standalone
     ) throws(PortForwardError) -> [String] {
         for port in [localPort, remotePort] where !SessionPort.isValid(port: port) {
             throw .invalidPort(port)
         }
         let spec = "127.0.0.1:\(localPort):\(remoteAddress.forwardTarget):\(remotePort)"
-        return [
-            "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ConnectTimeout=10",
-            "-o", "GatewayPorts=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+        // First value wins in ssh, so `ownConnection` goes in front of the common options.
+        let connection = SSHOptions(controlDirectory: nil, identity: options.identity)
+        return ["-N"] + ownConnection + connection.arguments(host: host, remoteCommand: nil, extra: [
+            "-o", "ExitOnForwardFailure=yes", "-o", "GatewayPorts=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
             "-L", spec,
-            "--", host.value,
-        ]
+        ])
     }
 }

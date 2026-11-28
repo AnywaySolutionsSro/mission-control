@@ -88,6 +88,9 @@ struct PortsModelTests {
         let model = makeModel()
         model.apply(.ports(sessionId: "s-7f3a", ports: [PortFixtures.astro]))
         #expect(model.ports.ports.isEmpty)
+        // Only `mc-relay` asks for forward authorizations; an app ignores the answer.
+        model.apply(.forwardAuthorized(port: 4321, address: .any))
+        #expect(model.ports.ports.isEmpty && model.toast == nil)
         model.ports.watch(["s-7f3a"])
         let foreign = SessionPort(sessionId: "s-other", port: 3000, processName: "x", address: .any)
         let privileged = SessionPort(sessionId: "s-7f3a", port: 80, processName: "x", address: .any)
@@ -211,10 +214,11 @@ struct PortsModelTests {
 
     @Test func aClientForwardsAndTheStudioDoesNot() throws {
         let config = try #require(ClientConfig(host: "me@studio.local", socketPath: "/Users/me/control.sock"))
-        #expect(PortsModel.forwarder(role: .client, client: config) != nil)
-        #expect(PortsModel.forwarder(role: .client, client: nil) == nil)
-        #expect(PortsModel.forwarder(role: .both, client: config) == nil)
-        #expect(PortsModel.forwarder(role: .host, client: nil) == nil)
+        // The way each Open travels is picked then (`AutoPortForwarder`).
+        #expect(PortsModel.forwarder(role: .client, client: config, identity: nil) is AutoPortForwarder)
+        #expect(PortsModel.forwarder(role: .client, client: nil, identity: nil) == nil)
+        #expect(PortsModel.forwarder(role: .both, client: config, identity: nil) == nil)
+        #expect(PortsModel.forwarder(role: .host, client: nil, identity: nil) == nil)
     }
 
     @Test func errorsReadPlainly() {
@@ -227,6 +231,7 @@ struct PortsModelTests {
         #expect(PortsModel.describe(.exited("bind failed")) == "The forward ended: bind failed")
         #expect(PortsModel.describe(.exited(nil)) == "The forward ended.")
         #expect(PortsModel.describe(.notReady) == "The forward didn’t start in time.")
+        #expect(PortsModel.describe(.identityUnavailable) == "The app’s SSH key isn’t set up — finish Settings › Security first.")
         #expect(PortsModel.url(port: 4321) == URL(string: "http://localhost:4321"))
     }
 

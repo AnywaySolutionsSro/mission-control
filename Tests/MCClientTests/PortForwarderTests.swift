@@ -107,13 +107,34 @@ struct PortForwardCommandTests {
     @Test func theArgvBindsLoopbackOnlyAndFailsOnForwardFailure() throws {
         let argv = try PortForwardCommand.arguments(host: studio, localPort: 4321, remotePort: 4321, remoteAddress: .loopbackV4)
         #expect(argv == [
-            "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ConnectTimeout=10",
-            "-o", "GatewayPorts=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+            "-N", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+            "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "ConnectTimeout=10",
+            "-o", "ExitOnForwardFailure=yes", "-o", "GatewayPorts=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
             "-L", "127.0.0.1:4321:127.0.0.1:4321",
             "--", "me@studio.local",
         ])
+        // The connection options are the control channel's, one list for every ssh.
+        #expect(argv.contains(SSHOptions.standalone.common))
+    }
+
+    /// The forward keeps its own connection even when the app shares a master: a forward
+    /// asked through a master would outlive this process. The app's identity still leads.
+    @Test func sharedOptionsGiveTheIdentityButNeverTheMaster() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let identity = try #require(SSHIdentity(keyPath: "/k/id", knownHostsPath: "/k/known_hosts"))
+        let plain = try PortForwardCommand.arguments(host: studio, localPort: 4321, remotePort: 4321, remoteAddress: .loopbackV4)
+        let shared = try PortForwardCommand.arguments(
+            host: studio, localPort: 4321, remotePort: 4321, remoteAddress: .loopbackV4,
+            options: SSHOptions(controlDirectory: directory))
+        #expect(shared == plain)
+        let keyed = try PortForwardCommand.arguments(
+            host: studio, localPort: 4321, remotePort: 4321, remoteAddress: .loopbackV4,
+            options: SSHOptions(controlDirectory: directory, identity: identity))
+        #expect(keyed == ["-N", "-o", "ControlMaster=no", "-o", "ControlPath=none"] + identity.options + plain.dropFirst(5))
+        #expect(!keyed.contains { $0.hasPrefix("ControlPath=/") || $0 == "ControlMaster=auto" })
         #expect(PortForwardCommand.executable.path == "/usr/bin/ssh")
     }
 

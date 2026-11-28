@@ -224,6 +224,9 @@ public final class AppModel {
             dashboardData.health = health
         case .supervisorBudget(let budget):
             dashboardData.budget = budget
+        case .forwardAuthorized:
+            // Only ever sent to `mc-relay`, which asked for it.
+            return
         case .projectState, .ideaUpdated, .threadMessage, .projectSummary, .newSessionDraft:
             // Drawn by the project page (supervisor plan); ignored until then.
             return

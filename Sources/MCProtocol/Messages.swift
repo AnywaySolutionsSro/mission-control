@@ -155,6 +155,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case prepareArtifactDownload(sessionId: String, artifactId: String)
     case readDownloadChunk(downloadId: UUID, offset: Int64, length: Int)
     case releaseArtifactDownload(downloadId: UUID)
+    /// Sent by `mc-relay` in forward mode before it connects to a Studio port: may this
+    /// connection reach `port`? The host answers `forwardAuthorized`. An allowed forward
+    /// holds one of the host's `PortWatcher.maxForwards` leases until this connection ends.
+    case authorizeForward(port: Int)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -203,6 +207,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case artifactChunk(id: String, offset: Int64, data: Data, eof: Bool)
     case artifactPrepared(PreparedDownload)
     case artifactError(id: String, code: ArtifactErrorCode, message: String)
+    /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
+    /// `address.forwardTarget`), or nil when the port may not be reached.
+    case forwardAuthorized(port: Int, address: ListenAddress?)
 }
 
 // MARK: - HostEvent coding

@@ -20,8 +20,8 @@ extension NSWorkspace: URLOpening {}
 /// then off until the role changes.
 ///
 /// Opening: where the host runs on this Mac, `http://localhost:<port>` opens directly.
-/// As a client, the port is first forwarded (`PortForwarder`), then the forward's local
-/// port opens. Forwards stop on Stop, when the port or session goes away, and on quit.
+/// As a client, the port is first forwarded (`AutoPortForwarder`: through the Studio's
+/// relay with the app's key, else `ssh -L`), then the forward's local port opens. Forwards stop on Stop, when the port or session goes away, and on quit.
 @MainActor
 @Observable
 public final class PortsModel {
@@ -43,7 +43,7 @@ public final class PortsModel {
 
     /// Where watch messages go (the app model's `onSend`).
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
-    @ObservationIgnored private(set) var forwarder: PortForwarder?
+    @ObservationIgnored private(set) var forwarder: (any PortForwarding)?
     @ObservationIgnored private let opener: any URLOpening
     @ObservationIgnored private var viewWatches: [String: Int] = [:]
     @ObservationIgnored private(set) var sentWatches: Set<String> = []
@@ -57,7 +57,7 @@ public final class PortsModel {
 
     /// Starts over for a role: `forwarder` for a client, nil where the host runs here.
     /// Every forward of the previous role is stopped.
-    public func use(_ forwarder: PortForwarder?) {
+    public func use(_ forwarder: (any PortForwarding)?) {
         self.forwarder?.stopAll()
         self.forwarder = forwarder
         forwarder?.setOnChange { [weak self] in
@@ -71,10 +71,12 @@ public final class PortsModel {
         sentWatches = []
     }
 
-    /// A client forwards through ssh to its Studio; where the host runs, nothing is forwarded.
-    static func forwarder(role: AppRole, client: ClientConfig?) -> PortForwarder? {
+    /// A client forwards through ssh to its Studio, the way the app's identity (asked at
+    /// each Open; none without the access setup) allows; where the host runs, nothing is
+    /// forwarded.
+    static func forwarder(role: AppRole, client: ClientConfig?, identity: AppIdentityProvider?) -> (any PortForwarding)? {
         guard role == .client, let client else { return nil }
-        return PortForwarder(host: client.host)
+        return AutoPortForwarder(host: client.host, identity: { try identity?.identity() })
     }
 
     /// Stops every forward at once (quitting).
@@ -209,6 +211,7 @@ public final class PortsModel {
         case .launchFailed(let reason): "Couldn’t start ssh: \(reason)"
         case .exited(let reason): reason.map { "The forward ended: \($0)" } ?? "The forward ended."
         case .notReady: "The forward didn’t start in time."
+        case .identityUnavailable: "The app’s SSH key isn’t set up — finish Settings › Security first."
         }
     }
 }

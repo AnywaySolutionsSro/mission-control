@@ -93,7 +93,8 @@ final class FakeHost: Sendable {
     }
 
     func stop() {
-        close(listener)
+        // Never closed: a serving thread may still be about to accept on this descriptor, and
+        // a number reused by another test's socket would hand it that test's connection.
         unlink(path)
     }
 }
