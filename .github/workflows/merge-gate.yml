@@ -4,8 +4,13 @@
 # while the label is present. Make the `merge-gate` job a required status check on main
 # (docs/RELEASING.md).
 #
+# Only what the change can affect runs (scripts/change-scope.sh): a docs-only or CI-only
+# PR gets no macOS build. Code and app changes get the full check. Unknown paths count as
+# app changes, so nothing new slips past the full check.
+#
 # A skipped job counts as passing for a required check, so the required job is never
-# skipped: `merge-gate` always runs and fails unless the full `gate` job ran and passed.
+# skipped: `merge-gate` always runs, fails without the label, and fails unless the scope
+# was decided and, for code and app changes, the full `gate` job passed.
 #
 # Security: `pull_request` (never pull_request_target), read-only token, no secrets,
 # GitHub-hosted runners, no caches (the gate always builds from scratch).
@@ -29,9 +34,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: change scope
+    if: contains(github.event.pull_request.labels.*.name, 'merge-gate')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide what this PR can affect
+        id: scope
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          scope="$(scripts/change-scope.sh "origin/$BASE_REF")"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Change scope: **$scope**" >> "$GITHUB_STEP_SUMMARY"
+
   gate:
     name: full check (check.sh, build-app.sh, e2e.sh)
-    if: contains(github.event.pull_request.labels.*.name, 'merge-gate')
+    needs: scope
+    if: needs.scope.outputs.scope == 'code' || needs.scope.outputs.scope == 'app'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -75,23 +105,41 @@ jobs:
 
   merge-gate:
     name: merge-gate
-    needs: gate
+    needs: [scope, gate]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require a passing full check
+      - name: Require the checks this change needs
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          SCOPE: ${{ needs.scope.outputs.scope }}
           GATE_RESULT: ${{ needs.gate.result }}
         run: |
-          case "$GATE_RESULT" in
-          success) echo "merge-gate: full check passed" ;;
+          case "$SCOPE_RESULT" in
+          success) ;;
           skipped)
-            echo "::error::Add the 'merge-gate' label to run the full check (check.sh, build-app.sh, e2e.sh)."
+            echo "::error::Add the 'merge-gate' label to run the merge gate."
             exit 1
             ;;
           *)
-            echo "::error::The full check finished with '$GATE_RESULT'."
+            echo "::error::Deciding the change scope finished with '$SCOPE_RESULT'."
+            exit 1
+            ;;
+          esac
+          case "$SCOPE" in
+          none | docs | ci)
+            echo "merge-gate: a $SCOPE change, nothing to build (lint runs in CI)"
+            ;;
+          code | app)
+            if [[ "$GATE_RESULT" != success ]]; then
+              echo "::error::The full check finished with '$GATE_RESULT'."
+              exit 1
+            fi
+            echo "merge-gate: $SCOPE change, full check passed"
+            ;;
+          *)
+            echo "::error::Unknown change scope '$SCOPE'."
             exit 1
             ;;
           esac

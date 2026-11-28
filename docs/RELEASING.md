@@ -53,6 +53,19 @@ How they run:
 - **Release code is reviewed code.** The secrets are only used by `release.yml` as it exists on `main`, started by `workflow_dispatch` on `main`. The `release` environment accepts only `main`, and the version workflow runs on `push` to `main`. A tag, branch or pull request therefore can't bring its own copy of a release workflow. The release tooling (`scripts/release.sh`, `scripts/sign-app.sh`) also always comes from `main`'s commit, never from the tag.
 - **No project code next to the secrets.** All Swift, the tests and the package dependencies run in the `build` job, which has no secrets. The `sign` job gets the built bundle as an artifact and runs only two pure-shell scripts that call Apple tools: `sign-app.sh` and `release.sh`.
 
+### What runs for which change
+
+`scripts/change-scope.sh` sorts every changed path into a level, and a change takes the highest level of any path it touches. A path it doesn't recognise counts as `app`, so new kinds of files always get the full treatment until the script is taught about them.
+
+| Level | Paths | CI `lint` | CI `build-and-test` | `merge-gate` full check | Release on merge |
+|---|---|---|---|---|---|
+| `docs` | `docs/`, `LICENSE`, `*.md` at the root | yes | skipped | skipped | no |
+| `ci` | `.github/` (except the three below) | yes | skipped | skipped | no |
+| `code` | `Tests/`, the test and helper scripts, `.github/workflows/merge-gate.yml` | yes | yes | yes | no |
+| `app` | `Sources/`, `Package.*`, `Resources/`, `scripts/build-app.sh`, `sign-app.sh`, `release.sh`, `.github/workflows/release.yml`, `.github/actions/`, and anything unknown | yes | yes | yes | yes, by branch prefix |
+
+The `merge-gate` check still needs the label for every PR, and still fails without it. For `docs` and `ci` changes it passes without a macOS build. `lint` decides the scope itself, so a failure to decide fails `lint` instead of skipping the build.
+
 ## One-time setup
 
 You need admin rights on the repository, the GitHub CLI (`gh auth login`), and an Apple Developer Program membership.
@@ -310,6 +323,7 @@ Rules for the branch name:
 - `<name>` must start with a letter or digit and contain only letters, digits, `.`, `_`, `-` and `/`. Any other name counts as "anything else".
 - The base is the highest existing `vMAJOR.MINOR.PATCH` tag. With no tag yet, the first release is `v1.00.00`, whichever release prefix the branch has.
 - Only PRs from branches of this repository release; fork PRs and direct pushes don't. Merge fork work through a maintainer branch, or tag by hand.
+- Only changes to the app release: if nothing since the latest release is an `app` change (see [What runs for which change](#what-runs-for-which-change)), the merge makes no tag. Those changes ship with the next release that changes the app.
 
 The workflow then:
 
