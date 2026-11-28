@@ -74,22 +74,12 @@ struct AgentBadgeTests {
         }
     }
 
-    /// Dots follow the status chip: amber waits, blue works, red failed, green done.
-    @Test func sidebarDotsFollowTheStatusFamily() {
-        #expect(SidebarSessionRow.dotColor(for: .waitingOnMe) == Palette.signal)
-        #expect(SidebarSessionRow.dotColor(for: .errored) == Palette.danger)
-        #expect(SidebarSessionRow.dotColor(for: .working) == Palette.accent)
-        #expect(SidebarSessionRow.dotColor(for: .done) == Palette.success)
-        for status in [SessionStatus.idle, .unknown] {
-            #expect(SidebarSessionRow.dotColor(for: status) == Palette.textTertiary.opacity(0.5))
-        }
-    }
-
-    @Test func aSidebarSessionOpensItInTheSessionsArea() {
+    /// The sidebar lists projects only: a project row opens its page, where its sessions are.
+    @Test func aSidebarProjectOpensItsPage() {
         let model = Models.typical()
-        let row = model.sessionRows[2]
-        SidebarSessionRow(model: model, row: row, isSelected: false, isExpanded: false).open()
-        #expect(model.selection.area == .sessions)
-        #expect(model.selection.sessionId == row.id)
+        let project = model.sidebarProjects[0]
+        ProjectRow(model: model, project: project, isSelected: false, isExpanded: false).open()
+        #expect(model.selection.projectPath == project.id)
+        #expect(model.projectPageSessions == project.sessions)
     }
 }

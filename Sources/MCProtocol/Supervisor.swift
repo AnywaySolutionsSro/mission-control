@@ -114,19 +114,28 @@ public struct ThreadMessage: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// What a supervisor message proposes. Encoded as `{"<case>":{...}}`; a case from a newer
-/// host decodes as `.unknown` (and is never sent).
+/// host decodes as `.unknown` (and is never sent). Every case is only a proposal: the user's
+/// click on its card is what acts, through the same request any other click would send.
 public enum ThreadAction: Codable, Sendable, Hashable {
     /// Start a session in the message's project with `prompt` (≤ 4 KiB), carrying out
     /// `ideaId` when set. The user picks the permission mode; that pick is the consent.
     case startSession(ideaId: UUID?, prompt: String)
+    /// Images of `projectPath`'s repository that could be its logo. The user picks one (or
+    /// none); the pick sends `setProjectLogo` with the candidate's path.
+    case chooseProjectLogo(projectPath: String, candidates: [ProjectLogoCandidate])
+    /// Send `text` to a session, as if typed in its composer, once the user confirms.
+    case replyToSession(sessionId: String, text: String)
+    /// Remove these leftovers from the Studio's disk once the user confirms. The host
+    /// checks each again then; what is listed here is only what it found safe earlier.
+    case cleanUp(items: [HousekeepingItem])
     case unknown
 
     private enum Case: String, CodingKey {
-        case startSession
+        case startSession, chooseProjectLogo, replyToSession, cleanUp
     }
 
     private enum Fields: String, CodingKey {
-        case ideaId, prompt
+        case ideaId, prompt, projectPath, candidates, sessionId, text, items
     }
 
     public init(from decoder: any Decoder) throws {
@@ -136,9 +145,22 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             return
         }
         let fields = try decoder.container(keyedBy: Case.self).nestedContainer(keyedBy: Fields.self, forKey: kind)
-        self = .startSession(
-            ideaId: try fields.decodeIfPresent(UUID.self, forKey: .ideaId),
-            prompt: try fields.decode(String.self, forKey: .prompt))
+        switch kind {
+        case .startSession:
+            self = .startSession(
+                ideaId: try fields.decodeIfPresent(UUID.self, forKey: .ideaId),
+                prompt: try fields.decode(String.self, forKey: .prompt))
+        case .chooseProjectLogo:
+            self = .chooseProjectLogo(
+                projectPath: try fields.decode(String.self, forKey: .projectPath),
+                candidates: try fields.decode([ProjectLogoCandidate].self, forKey: .candidates))
+        case .replyToSession:
+            self = .replyToSession(
+                sessionId: try fields.decode(String.self, forKey: .sessionId),
+                text: try fields.decode(String.self, forKey: .text))
+        case .cleanUp:
+            self = .cleanUp(items: try fields.decode([HousekeepingItem].self, forKey: .items))
+        }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -148,6 +170,17 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .startSession)
             try fields.encodeIfPresent(ideaId, forKey: .ideaId)
             try fields.encode(prompt, forKey: .prompt)
+        case .chooseProjectLogo(let projectPath, let candidates):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .chooseProjectLogo)
+            try fields.encode(projectPath, forKey: .projectPath)
+            try fields.encode(candidates, forKey: .candidates)
+        case .replyToSession(let sessionId, let text):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .replyToSession)
+            try fields.encode(sessionId, forKey: .sessionId)
+            try fields.encode(text, forKey: .text)
+        case .cleanUp(let items):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .cleanUp)
+            try fields.encode(items, forKey: .items)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))

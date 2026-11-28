@@ -109,9 +109,12 @@ struct HomeSessionsCard: View {
             }
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: Metrics.xxs) {
-                    Text(verbatim: group.name)
-                        .font(Typography.bodyEmphasis)
-                        .foregroundStyle(Palette.textPrimary)
+                    HStack(spacing: Metrics.sm) {
+                        ProjectBadge(logos: model.logos, projectPath: group.id, name: group.name, size: 18)
+                        Text(verbatim: group.name)
+                            .font(Typography.bodyEmphasis)
+                            .foregroundStyle(Palette.textPrimary)
+                    }
                     ForEach(group.sessions) { line in
                         HomeSessionLineView(model: model, line: line)
                     }
@@ -128,7 +131,7 @@ struct HomeSessionLineView: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
-                StatusChip(status: line.row.status)
+                StatusChip(row: line.row)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: line.row.shortName)
                         .font(Typography.monoSmall.weight(.semibold))
@@ -155,12 +158,11 @@ struct HomeSessionLineView: View {
     }
 }
 
-/// The projects: a logo (or monogram), the name, sessions, Git and ports. A click on the
-/// name opens the project page.
+/// The projects: their badge (logo or initials), the name, sessions, Git and ports. A click on
+/// the name opens the project page.
 struct HomeProjectsCard: View {
     let model: AppModel
     let rows: [HomeProjectRow]
-    let logo: (String) -> Image?
 
     var body: some View {
         DashboardCard(title: "Projects", note: nil) {
@@ -170,20 +172,27 @@ struct HomeProjectsCard: View {
                     .foregroundStyle(Palette.textTertiary)
             }
             ForEach(rows) { row in
-                HomeProjectRowView(model: model, row: row, logo: logo(row.id))
+                HomeProjectRowView(model: model, row: row)
             }
         }
     }
 }
 
 struct HomeProjectRowView: View {
+    static let badgeSize: CGFloat = 26
+
     let model: AppModel
     let row: HomeProjectRow
-    let logo: Image?
 
     var body: some View {
         HStack(spacing: Metrics.sm + 2) {
-            HomeProjectLogo(name: row.name, logo: logo, isWaiting: row.isWaiting)
+            ProjectBadge(logos: model.logos, projectPath: row.id, name: row.name, size: Self.badgeSize)
+                .overlay(alignment: .topTrailing) {
+                    if row.isWaiting {
+                        Circle().fill(Palette.signal).frame(width: Metrics.dotSize + 1, height: Metrics.dotSize + 1)
+                            .offset(x: 2, y: -2)
+                    }
+                }
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: row.name)
@@ -211,36 +220,6 @@ struct HomeProjectRowView: View {
 
     func open() {
         model.openProject(row.id)
-    }
-}
-
-/// The project's logo when one is set (the slot project logos fill), else its initial.
-struct HomeProjectLogo: View {
-    static let size: CGFloat = 26
-
-    let name: String
-    let logo: Image?
-    let isWaiting: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        Group {
-            if let logo {
-                logo.resizable().scaledToFill()
-            } else {
-                Text(verbatim: Self.monogram(name))
-                    .font(Typography.bodyEmphasis)
-                    .foregroundStyle(Palette.accent)
-            }
-        }
-        .frame(width: Self.size, height: Self.size)
-        .background(Palette.accentSoft, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(isWaiting ? Palette.signal : Palette.stroke, lineWidth: 1))
-    }
-
-    static func monogram(_ name: String) -> String {
-        name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "•"
     }
 }
 

@@ -26,6 +26,7 @@ struct DashboardView: View {
                     DashboardCard(title: "Sessions", note: DashboardModel.costNote) {
                         SessionLoadList(rows: dashboard.sessions)
                     }
+                    HousekeepingCard(model: model)
                 }
             }
             .scrollIndicators(.never)

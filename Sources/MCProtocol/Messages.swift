@@ -196,6 +196,22 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// folder?" card: the host presses the dialog's own "yes" (or "no, exit") only now, and
     /// only if that dialog is still what the session shows.
     case answerTrustPrompt(sessionId: String, trust: Bool)
+    /// Project logos (`ProjectLogos.swift`). The host answers with `projectLogo`.
+    case fetchProjectLogo(projectPath: String)
+    /// Searches the project's repository for images that could be its logo; answered with
+    /// `projectLogoCandidates`. Sets nothing.
+    case findProjectLogos(projectPath: String)
+    /// Sets the project's logo from a repository image (`candidatePath`, relative to the
+    /// project) or from `image` (PNG or JPEG bytes the user picked); neither clears it. The
+    /// host validates and rasterizes either, then sends every client the projects again.
+    case setProjectLogo(projectPath: String, candidatePath: String? = nil, image: Data? = nil)
+    /// Housekeeping (`Housekeeping.swift`): the host scans its disk for AI leftovers now
+    /// and answers with `housekeeping`.
+    case scanLeftovers
+    /// Removes the leftovers with these `HousekeepingItem.id`s: the user's confirmation. The
+    /// host scans again and removes only those its own rules still call safe; answered with
+    /// `housekeepingResult`, then `housekeeping`.
+    case cleanUpLeftovers(ids: [String])
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -258,6 +274,14 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case attachmentProgress(uploadId: UUID, receivedBytes: Int64)
     case attachmentStored(AttachmentStored)
     case attachmentError(uploadId: UUID, code: AttachmentErrorCode, message: String)
+    /// The answer to `fetchProjectLogo`.
+    case projectLogo(ProjectLogo)
+    /// The answer to `findProjectLogos`, best match first.
+    case projectLogoCandidates(projectPath: String, items: [ProjectLogoCandidate])
+    /// The host's latest scan for AI leftovers (after a scan, to every client).
+    case housekeeping(HousekeepingReport)
+    /// What a clean-up removed and what it left alone.
+    case housekeepingResult(HousekeepingResult)
 }
 
 // MARK: - HostEvent coding

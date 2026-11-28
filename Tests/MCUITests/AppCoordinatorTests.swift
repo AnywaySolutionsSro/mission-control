@@ -91,9 +91,10 @@ struct AppCoordinatorTests {
                 return true
             }
         }
-        #expect(await eventually { written().count == 4 })
+        #expect(await eventually { written().count == 5 })
         #expect(written().dropFirst() == [
             .listAgents,
+            .listProjects,
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .interrupt(sessionId: Fixtures.sessions[0].id),
         ])

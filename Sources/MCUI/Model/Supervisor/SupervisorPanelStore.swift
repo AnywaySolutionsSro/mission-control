@@ -54,8 +54,11 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let at: Date
     /// What the user was looking at when they sent it.
     public let contextLabel: String?
+    /// Leftovers the supervisor proposes to remove, for the user to confirm.
+    public let cleanup: CleanupProposalModel?
 
     init(_ message: ThreadMessage) {
+        cleanup = message.role == .supervisor ? message.action.flatMap(CleanupProposalModel.init) : nil
         id = message.id
         role = message.role
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)

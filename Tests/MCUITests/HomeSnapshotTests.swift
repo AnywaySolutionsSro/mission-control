@@ -58,16 +58,6 @@ struct HomeSnapshotTests {
         assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "home-not-configured")
     }
 
-    /// The slots other packages fill: a project's logo and a housekeeping card render.
-    @Test func logoAndHousekeepingSlotsRender() {
-        let model = Self.populated()
-        let view = HomeView(
-            model: model, hostLabel: "studio.local", logo: { $0.hasSuffix("atelier") ? Image(systemName: "star") : nil },
-            housekeeping: AnyView(DashboardCard(title: "Housekeeping", note: nil) { Text(verbatim: "1.2 GB") }))
-        let controller = NSHostingController(rootView: view.frame(width: 1_200, height: 800))
-        #expect(renderPNG(controller, size: CGSize(width: 1_200, height: 800)) != nil)
-    }
-
     /// Replying to a card on Home, and a search that matches no session.
     @Test func replyingAndNoMatchesRender() {
         let replying = Self.populated()

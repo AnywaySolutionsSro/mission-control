@@ -39,46 +39,6 @@ struct SessionPolishTests {
         model.handle(KeyInput(key: "e", modifiers: .command))
     }
 
-    // MARK: Session tiles
-
-    @Test func initialsTakeTheFirstLetterOfTwoWords() {
-        #expect(SessionRailTile.initials(of: "atelier-7f3a") == "A7")
-        #expect(SessionRailTile.initials(of: "mission control 21c9") == "MC")
-        #expect(SessionRailTile.initials(of: "atelier") == "AT")
-        #expect(SessionRailTile.initials(of: "x") == "X")
-        #expect(SessionRailTile.initials(of: "--") == "?")
-        #expect(SessionRailTile.initials(of: "") == "?")
-    }
-
-    @Test func tilesTintByAgentAndSelection() {
-        #expect(SessionRailTile.ink(agent: .claude, isSelected: false) == Palette.violet)
-        #expect(SessionRailTile.ink(agent: .codex, isSelected: false) == Palette.teal)
-        #expect(SessionRailTile.ink(agent: .codex, isSelected: true) == Palette.accent)
-        #expect(SessionRailTile.hoverInk(isSelected: true) == Palette.accent)
-        #expect(SessionRailTile.hoverInk(isSelected: false) == Palette.textPrimary)
-        #expect(SessionRailTile.rest(isSelected: false) == Palette.neutralSoft)
-        #expect(SessionRailTile.rest(isSelected: true) == .clear)
-        #expect(SessionRailTile.hairline(isSelected: false) == Palette.stroke)
-        #expect(SessionRailTile.hairline(isSelected: true) == .clear)
-    }
-
-    @Test func theTooltipNamesTheSession() {
-        #expect(SessionRailTile.tooltip(for: Self.sessions[1]) == "mission-control-21c9 · Codex · waiting on you")
-    }
-
-    /// The sidebar's rail, hovered on one tile, with a session open: the one rail.
-    @Test func railWithTiles() {
-        let model = Models.typical()
-        model.show(.sessions)
-        model.select(session: "s-7f3a")
-        let rail = Sidebar(model: model, hostLabel: "studio.local", layout: SidebarLayout())
-            .padding(Metrics.windowInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.canvas)
-            .environment(\.sidebarHoverPreview, [.session("s-21c9")])
-        assertAppearances(of: rail, size: CGSize(width: 96, height: 760), named: "rail-tiles")
-    }
-
     // MARK: List toggle
 
     @Test func theHeaderTogglesTheList() {

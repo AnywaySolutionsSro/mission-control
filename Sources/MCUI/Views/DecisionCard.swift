@@ -52,6 +52,9 @@ struct DecisionCard: View {
     private var meta: some View {
         HStack(spacing: Metrics.sm) {
             WaitingChip(model: model, since: card.createdAt)
+            ProjectBadge(
+                logos: model.logos, projectPath: model.projectPath(ofSession: card.sessionId), name: card.projectName,
+                size: 16)
             Text(verbatim: card.projectName)
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)

@@ -95,10 +95,7 @@ struct HomeModelTests {
         #expect(HomeLayout.dockWidth >= 340)
     }
 
-    @Test func monogramsAndLabels() {
-        #expect(HomeProjectLogo.monogram("atelier") == "A")
-        #expect(HomeProjectLogo.monogram("-9lives") == "9")
-        #expect(HomeProjectLogo.monogram("---") == "•")
+    @Test func labelsAndTones() {
         #expect(HomeNeedsYou.othersTitle(2) == "2 more in the Inbox")
         #expect(HomeStatTile.color(.calm) == Palette.textPrimary)
         #expect(HomeStatTile.color(.signal) == Palette.warning)
@@ -234,7 +231,7 @@ struct HomeAreaTests {
         HomeSessionLineView(model: model, line: line).open()
         #expect(model.selection.area == .sessions && model.selection.sessionId == line.id)
         let row = try #require(model.home.projects.first)
-        HomeProjectRowView(model: model, row: row, logo: nil).open()
+        HomeProjectRowView(model: model, row: row).open()
         #expect(model.selection.projectPath == row.id)
     }
 }

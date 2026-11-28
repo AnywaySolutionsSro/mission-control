@@ -49,21 +49,25 @@ extension HostEngine {
             }
             // A relaunch (model change, Restart) ended the session with `SessionEnd` first:
             // a prompt-waiting start makes it live again, whatever it showed (R2 I-6).
-            if let source = report.source, Self.promptWaitingSources.contains(source),
-               session.status != .waitingOnMe {
-                try transition(session, to: .idle)
+            if let source = report.source, Self.promptWaitingSources.contains(source) {
+                // A new agent process: nothing the last one ran in the background still runs.
+                await restartBackground(of: session.id)
+                if let current = try self.session(session.id), current.status != .waitingOnMe {
+                    try transition(current, to: .idle)
+                }
             }
         } catch {
             log("host: updating a session failed: \(error)")
         }
     }
 
-    func sessionEnded(_ envelope: HookEnvelope) {
+    func sessionEnded(_ envelope: HookEnvelope) async {
         let report = LifecycleReport(payload: envelope.payload)
         if let reason = report.reason, Self.continuingEndReasons.contains(reason) { return }
         // The agent exits for a relaunch (`HostEngine+Relaunch`): the session goes on.
         guard !lifecycleRuntime.busy.contains(envelope.sessionId) else { return }
         guard let session = setStatus(of: envelope.sessionId, to: .done) else { return }
         endedSessions.insert(session.id)
+        await forgetBackground(of: session.id)
     }
 }

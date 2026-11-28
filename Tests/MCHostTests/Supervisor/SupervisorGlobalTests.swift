@@ -78,9 +78,10 @@ extension ServerMessage {
             #expect(thread.allSatisfy { $0.isGlobal })
             #expect(thread[0].contextLabel == nil && thread[1].body == "All **quiet**.")
             let request = try #require(h.http.requests.first).json
-            #expect(request["tools"] == nil && request["tool_choice"] == nil)
+            // No project: the app's read tools only, and none that proposes.
+            #expect(request.toolNames == JSONValue.panelToolNames)
             #expect(request["model"]?.stringValue == "claude-sonnet-5-5")
-            #expect(request["system"]?.stringValue?.contains("you have no tools") == true)
+            #expect(request["system"]?.stringValue?.contains("you cannot read files") == true)
             #expect(try #require(h.http.requests.first).text.contains("attached nothing"))
             #expect(try h.globalRows().map(\.path) == [ThreadMessage.globalThread])
             #expect(try h.globalRows().map(\.kind) == ["chat"])
@@ -137,7 +138,7 @@ extension ServerMessage {
             let stray = SupervisorContext(area: .project, projectPath: "/nope", sessionId: "ghost", item: "nope", excerpt: "x")
             #expect(await h.sendGlobal("Hi", stray) == [])
             await h.service.waitForRuns()
-            #expect(h.http.requests.first?.json["tools"] == nil)
+            #expect(h.http.requests.first?.json.toolNames == JSONValue.panelToolNames)
             let raw = Data(#"{"area":"hologram","item":"x","excerpt":"y"}"#.utf8)
             let unknown = try JSONDecoder().decode(SupervisorContext.self, from: raw)
             #expect(await h.sendGlobal("Hi again", unknown) == [])
@@ -157,7 +158,7 @@ extension ServerMessage {
         let context = SupervisorContext(area: .project, projectPath: gone.path, item: "gone", excerpt: "Summary")
         #expect(await h.sendGlobal("Ideas?", context) == [])
         await h.service.waitForRuns()
-        #expect(h.http.requests.first?.json["tools"] == nil)
+        #expect(h.http.requests.first?.json.toolNames == JSONValue.panelToolNames)
         #expect(h.http.requests.first?.text.contains("Ideas?") == true)
     }
 
@@ -174,7 +175,7 @@ extension ServerMessage {
         #expect(await service.handle(.sendSupervisorMessage(text: "Hi", context: context), client: nil) == [])
         await service.waitForRuns()
         let request = try #require(h.http.requests.first)
-        #expect(request.json["tools"] == nil)
+        #expect(request.json.toolNames == JSONValue.panelToolNames)
         #expect(request.text.contains("(none)"))
     }
 
@@ -292,13 +293,20 @@ extension ServerMessage {
         }
     }
 
-    @Test func helpers() {
+    @Test func helpers() async throws {
         #expect(SupervisorAnswer.ideas(.null).text == "")
         #expect(SupervisorAnswer.text("hi").text == "hi")
+        // Without a project the file tools are not offered, so a call to one is unknown;
+        // the tool itself refuses too, should it ever be reached.
         var remaining = 100
-        let result = SupervisorTools.execute(SupervisorTools.readFile, input: .null, files: nil, remaining: &remaining)
-        #expect(result.isError && result.text.contains("no project is attached"))
+        let result = await SupervisorTools.execute(SupervisorTools.readFile, input: .null, files: nil, remaining: &remaining)
+        #expect(result.isError && result.text == "unknown tool or missing arguments")
         #expect(remaining == 100)
+        guard case .read(let read) = try #require(SupervisorTools.registry.tool(named: SupervisorTools.readFile)).handler else {
+            Issue.record("read_file is a read tool")
+            return
+        }
+        #expect(await read(.null, ToolContext()) == .failure(ToolRefusal("refused: no project is attached, so nothing can be read")))
         #expect(SupervisorContextCheck.validate(nil, projects: [], sessions: [], decisions: [])
             == SupervisorContextCheck.Checked(context: nil, project: nil))
     }

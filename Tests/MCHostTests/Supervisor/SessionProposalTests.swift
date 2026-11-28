@@ -187,7 +187,7 @@ import Testing
         #expect(result == .success(.text(
             "Started? No: proposed.", action: .startSession(ideaId: Self.idea.id, prompt: "Add a cache"))))
         let results = try #require(http.requests.last).text
-        #expect(results.contains("refused: one session proposal per reply"))
+        #expect(results.contains("refused: one proposal per reply"))
         #expect(results.contains("proposed: the user sees a card"))
         #expect(results.contains("A demo project."))
     }

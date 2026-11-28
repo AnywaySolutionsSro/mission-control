@@ -72,7 +72,7 @@ struct SupervisorPanel: View {
                 SupervisorPanelNotConfigured()
             } else {
                 SupervisorContextChip(model: model, panel: panel)
-                SupervisorPanelThread(panel: panel)
+                SupervisorPanelThread(model: model, panel: panel)
                 SupervisorQuickActions(model: model)
                 SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
             }
@@ -137,6 +137,9 @@ struct SupervisorContextChip: View {
         HStack(spacing: Metrics.xs + 2) {
             Image(systemName: Self.symbol(panel.contextMode))
                 .font(.system(size: 9, weight: .bold))
+            if let project = model.panelContextProject {
+                ProjectBadge(logos: model.logos, projectPath: project.path, name: project.name, size: 14)
+            }
             Text(verbatim: Self.text(panel.contextMode, label: model.panelContextLabel))
                 .font(Typography.small.weight(.semibold))
                 .lineLimit(1)
@@ -206,6 +209,7 @@ struct SupervisorContextChip: View {
 /// The global thread, bubbles as in the session view; the user's show what they were
 /// looking at when they sent them.
 struct SupervisorPanelThread: View {
+    let model: AppModel
     let panel: SupervisorPanelStore
 
     var body: some View {
@@ -219,6 +223,9 @@ struct SupervisorPanelThread: View {
                 }
                 ForEach(panel.thread) { message in
                     SupervisorBubble(message: message)
+                    if let proposal = message.cleanup {
+                        CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
+                    }
                 }
                 if panel.isAwaitingReply {
                     HStack(spacing: Metrics.sm) {
