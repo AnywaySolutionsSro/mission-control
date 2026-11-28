@@ -107,6 +107,7 @@ enum AttachmentIntake {
         _ data: Data, in folder: URL, limit: Int64 = AttachmentLimits.maxImageBytes
     ) -> ComposerAttachment {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              pixelCount(source) <= maxPastedPixels,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let png = encodePNG(image)
         else { return refused(pastedName, url: folder, size: Int64(data.count), reason: Refusal.image) }
@@ -142,6 +143,19 @@ enum AttachmentIntake {
         ComposerAttachment(
             id: UUID(), name: name, kind: kind(of: name), localURL: url, sizeBytes: size, thumbnail: nil,
             state: .refused(reason))
+    }
+
+    /// Pasted images with more pixels are refused before decoding (any app can fill the
+    /// pasteboard).
+    static let maxPastedPixels: Double = 64_000_000
+
+    /// Width × height from the image's header; infinite when it has none.
+    static func pixelCount(_ source: CGImageSource) -> Double {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard let width = properties?[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties?[kCGImagePropertyPixelHeight] as? Double
+        else { return .infinity }
+        return width * height
     }
 
     static func kind(of name: String) -> AttachmentKind {

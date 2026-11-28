@@ -22,6 +22,11 @@ public actor AttachmentService {
         public var sweepInterval: TimeInterval = 60 * 60
         /// Uploads in progress at once, across connections.
         public var maxUploads = 16
+        /// Uploads one connection may have in progress at once.
+        public var maxUploadsPerClient = 4
+        /// What one session's folder may hold (files, bytes) before uploads are refused.
+        public var maxFilesPerSession = 200
+        public var maxBytesPerSession: Int64 = 1024 * 1024 * 1024
         /// An unfinished upload is dropped after this long.
         public var uploadLifetime: TimeInterval = 10 * 60
         var formats = AttachmentImage.Formats()
@@ -75,8 +80,13 @@ public actor AttachmentService {
             return [Self.error(uploadId, .invalid, "This upload has already started.")]
         }
         dropStaleUploads()
-        guard uploads.count < configuration.maxUploads else {
+        guard uploads.count < configuration.maxUploads,
+              uploads.values.filter({ $0.client == client }).count < configuration.maxUploadsPerClient
+        else {
             return [Self.error(uploadId, .busy, "Too many uploads at once. Try again in a moment.")]
+        }
+        guard hasRoom(in: sessionId, for: sizeBytes) else {
+            return [Self.error(uploadId, .tooLarge, "This session holds too many attachments. Start a new session.")]
         }
         do {
             try AttachmentFiles.privateDirectory(root)
@@ -173,6 +183,16 @@ public actor AttachmentService {
         try AttachmentFiles.writeNew(stored.data, to: target)
         return .attachmentStored(AttachmentStored(
             uploadId: uploadId, path: target.path, kind: stored.kind, sizeBytes: Int64(stored.data.count)))
+    }
+
+    /// The session's folder can take another file of `size` bytes.
+    private func hasRoom(in sessionId: String, for size: Int64) -> Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder(of: sessionId), includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let used = files.reduce(Int64(0)) { total, file in
+            total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return files.count < configuration.maxFilesPerSession && used + size <= configuration.maxBytesPerSession
     }
 
     private func discard(_ uploadId: UUID) {

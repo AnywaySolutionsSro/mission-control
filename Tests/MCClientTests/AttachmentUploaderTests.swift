@@ -167,6 +167,16 @@ final class FakeUploadHost: Sendable {
         await #expect(throws: CancellationError.self) { try await early.value }
     }
 
+    @Test func aHostPathThatIsNotOneSafeLineIsRefused() throws {
+        func stored(_ path: String) -> AttachmentStored {
+            AttachmentStored(uploadId: UUID(), path: path, kind: .image, sizeBytes: 1)
+        }
+        #expect(try AttachmentUploader.checked(stored("/a b/c.png")).path == "/a b/c.png")
+        for bad in ["relative.png", "/a\nrm -rf ~", "/a\u{2028}b", "/a\u{1B}b"] {
+            #expect(throws: AttachmentUploadError.protocolViolation) { try AttachmentUploader.checked(stored(bad)) }
+        }
+    }
+
     @Test func unrelatedRepliesAreIgnored() async {
         let uploader = AttachmentUploader { _ in }
         await uploader.receive(.pong(nonce: 1))

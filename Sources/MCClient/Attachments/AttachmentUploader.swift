@@ -82,10 +82,11 @@ public actor AttachmentUploader {
                 try Self.expect(reply, received: Int64(end))
                 progress(Double(end) / Double(max(total, 1)))
             }
-            return try Self.stored(await request(.endAttachment(uploadId: id), id: id, timeout: timing.storeTimeout))
-        } catch is CancellationError {
+            return try Self.checked(Self.stored(await request(.endAttachment(uploadId: id), id: id, timeout: timing.storeTimeout)))
+        } catch {
+            // Whatever went wrong, the host can drop its partial file now.
             try? await send(.cancelAttachment(uploadId: id))
-            throw CancellationError()
+            throw error
         }
     }
 
@@ -95,6 +96,15 @@ public actor AttachmentUploader {
         case .failure(let code, let text): throw AttachmentUploadError.host(code, text)
         default: throw AttachmentUploadError.protocolViolation
         }
+    }
+
+    /// The path is typed into the session on its own line: it must be absolute, one line,
+    /// without control characters.
+    static func checked(_ stored: AttachmentStored) throws -> AttachmentStored {
+        let isSafe = stored.path.hasPrefix("/")
+            && !stored.path.unicodeScalars.contains { $0.properties.generalCategory == .control || $0 == "\u{2028}" || $0 == "\u{2029}" }
+        guard isSafe else { throw AttachmentUploadError.protocolViolation }
+        return stored
     }
 
     private static func stored(_ reply: Reply) throws -> AttachmentStored {

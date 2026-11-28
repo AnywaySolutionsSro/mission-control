@@ -27,7 +27,7 @@ enum AttachmentImage {
     /// Larger images are shrunk to this many pixels on their longer side.
     static let maxEdge = 4096
     /// Images with more pixels than this are refused before decoding (decompression bombs).
-    static let maxPixels: Double = 120_000_000
+    static let maxPixels: Double = 64_000_000
     static let jpegQuality = 0.9
 
     /// The formats images are written in: JPEG for photos, PNG for the rest.
@@ -36,6 +36,8 @@ enum AttachmentImage {
         var other = UTType.png
         /// Images with more pixels are refused before decoding (decompression bombs).
         var maxPixels: Double = AttachmentImage.maxPixels
+        /// A re-encoded image larger than this is refused (noise can grow when re-encoded).
+        var maxOutputBytes = Int(AttachmentLimits.maxImageBytes)
     }
 
     /// Decides what `data`, uploaded as `name`, is and re-encodes it when it is an image.
@@ -68,6 +70,9 @@ enum AttachmentImage {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
               let encoded = encode(image, as: output, properties: properties)
         else { return .refused(.notDecodable, "This image could not be read.") }
+        guard encoded.count <= formats.maxOutputBytes else {
+            return .refused(.tooLarge, "This image is too large once converted.")
+        }
         return .image(encoded, ext: isPhoto ? "jpg" : "png")
     }
 

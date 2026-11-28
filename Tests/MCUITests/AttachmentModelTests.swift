@@ -132,6 +132,7 @@ struct AttachmentIntakeTests {
         let source = try #require(CGImageSourceCreateWithData(copy as CFData, nil))
         #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
         #expect(AttachmentIntake.make(.imageData(Data("no".utf8)), in: bench.folder).state == .refused(AttachmentIntake.Refusal.image))
+        #expect(AttachmentIntake.pixelCount(CGImageSourceCreateWithData(AttachmentBench.image() as CFData, nil)!) == 64 * 40)
         let tooBig = AttachmentIntake.fromImageData(AttachmentBench.image(), in: bench.folder, limit: 10)
         #expect(tooBig.state == .refused("Too big (images up to 30 MB)"))
     }

@@ -74,12 +74,13 @@ struct AttachmentRig {
     let service: AttachmentService
     let client = UUID()
 
-    init(maxUploads: Int = 16, formats: AttachmentImage.Formats = .init()) {
+    init(maxUploads: Int = 16, maxFilesPerSession: Int = 200, formats: AttachmentImage.Formats = .init()) {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-att-" + UUID().uuidString.prefix(8))
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         let clock = clock
         var configuration = AttachmentService.Configuration(root: base.appendingPathComponent("attachments"), clock: { clock.now })
         configuration.maxUploads = maxUploads
+        configuration.maxFilesPerSession = maxFilesPerSession
         configuration.formats = formats
         service = AttachmentService(configuration)
     }
@@ -229,6 +230,36 @@ func mode(of path: String) -> mode_t {
         try await withRig(formats: .init(maxPixels: 100)) { rig in
             #expect(await rig.error(rig.upload(ImageFixtures.encoded(.png), name: "a.png")) == .tooLarge)
         }
+    }
+
+    @Test func aReencodedImageLargerThanTheCapIsRefused() async throws {
+        try await withRig(formats: .init(maxOutputBytes: 10)) { rig in
+            #expect(await rig.error(rig.upload(ImageFixtures.encoded(.png), name: "a.png")) == .tooLarge)
+        }
+    }
+
+    @Test func perConnectionAndPerSessionCaps() async throws {
+        try await withRig { rig in
+            let data = Data("x".utf8)
+            for _ in 0..<4 {
+                _ = await rig.service.begin(client: rig.client, uploadId: UUID(), sessionId: "s-1", name: "a.txt", sizeBytes: 1, sha256: data.sha256Hex)
+            }
+            #expect(await rig.error(rig.service.begin(client: rig.client, uploadId: UUID(), sessionId: "s-1", name: "a.txt", sizeBytes: 1, sha256: data.sha256Hex)) == .busy)
+            // Another connection still gets a slot.
+            #expect(await rig.error(rig.service.begin(client: UUID(), uploadId: UUID(), sessionId: "s-1", name: "a.txt", sizeBytes: 1, sha256: data.sha256Hex)) == nil)
+            await rig.service.disconnected(rig.client)
+        }
+        var capped = AttachmentRig()
+        defer { capped.cleanup() }
+        capped = AttachmentRig(maxFilesPerSession: 2)
+        let data = Data("x".utf8)
+        _ = await capped.upload(data, name: "a.txt")
+        // A folder inside the session folder counts as a file of no size.
+        try FileManager.default.createDirectory(at: capped.root.appendingPathComponent("s-1/sub"), withIntermediateDirectories: true)
+        #expect(await capped.error(capped.upload(data, name: "b.txt")) == .tooLarge)
+        // Another session has its own room.
+        #expect(await capped.error(capped.upload(data, name: "b.txt", session: "s-2")) == nil)
+        capped.cleanup()
     }
 
     @Test func anImageThatCannotBeReencodedIsRefused() async throws {
