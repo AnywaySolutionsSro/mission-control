@@ -131,7 +131,7 @@ public_of() { "$openssl_bin" pkey -in "$1" -pubout -outform DER | tail -c 32 | b
 public="$(public_of "$keys/k.pem")"
 other_public="$(public_of "$keys/other.pem")"
 content='<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0"><channel><title>Mission Control</title></channel></rss>
+<rss version="2.0"><channel><title>Octopod</title></channel></rss>
 '
 # Writes <file> as <content> plus a signature block made with <key> over <signed> bytes.
 signed_appcast() {
@@ -150,7 +150,7 @@ check "verify-appcast rejects another key" "ERROR" "$(va "$keys/good.xml" "$othe
 check "verify-appcast rejects a malformed key" "ERROR" "$(va "$keys/good.xml" "not-a-key")"
 printf '%s' "$content" >"$keys/unsigned.xml"
 check "verify-appcast rejects an unsigned appcast" "ERROR" "$(va "$keys/unsigned.xml")"
-signed_appcast "$keys/tampered.xml" "$keys/k.pem" "${content/Mission Control/Evil Control}" "$content"
+signed_appcast "$keys/tampered.xml" "$keys/k.pem" "${content/Octopod/Evil Pod}" "$content"
 check "verify-appcast rejects a changed appcast" "ERROR" "$(va "$keys/tampered.xml")"
 signed_appcast "$keys/length.xml" "$keys/k.pem" "$content" "$content" 10
 check "verify-appcast rejects a wrong length" "ERROR" "$(va "$keys/length.xml")"
@@ -180,9 +180,9 @@ esac
 exit 0
 GH
 chmod +x "$tree/bin/gh"
-(cd "$tree/build/release" && printf 'zip' >MissionControl-1.00.00.zip \
+(cd "$tree/build/release" && printf 'zip' >Octopod-1.00.00.zip \
     && printf '<sparkle:shortVersionString>1.00.00</sparkle:shortVersionString>\n' >appcast.xml \
-    && shasum -a 256 MissionControl-1.00.00.zip appcast.xml >SHA256SUMS)
+    && shasum -a 256 Octopod-1.00.00.zip appcast.xml >SHA256SUMS)
 publish() {
     : >"$tree/gh.log"
     env PATH="$tree/bin:$PATH" FAKE_GH_LOG="$tree/gh.log" FAKE_TAG_SHA="$2" MC_RELEASE_REPO=o/r \
@@ -198,7 +198,28 @@ check "publish refuses a tag that moved" "ERROR 0" \
     "$(publish true "fedcba9876543210fedcba9876543210fedcba98" "$built_sha") $(undrafted)"
 check "publish needs the built commit" "ERROR 0" "$(publish true "$built_sha" "") $(undrafted)"
 check "publish refuses a malformed built commit" "ERROR 0" "$(publish true "$built_sha" "HEAD") $(undrafted)"
+publish true "$built_sha" "$built_sha" >/dev/null
+check "publish names the release Octopod" "1" "$(grep -c -- '--title Octopod 1.00.00' "$tree/gh.log" || true)"
+check "publish uploads Octopod-<version>.zip" "1" "$(grep -c 'build/release/Octopod-1.00.00.zip' "$tree/gh.log" || true)"
 rm -rf "$tree"
+
+# The repository after the rename to Octopod: the release default, the feed every
+# installed app reads, and the workflows' own-repository guards all name it.
+readonly REPOSITORY="AnywaySolutionsSro/octopod"
+readonly FEED="https://github.com/$REPOSITORY/releases/latest/download/appcast.xml"
+check "release.sh publishes to $REPOSITORY by default" "$REPOSITORY" \
+    "$(sed -nE 's/^readonly REPO="\$\{MC_RELEASE_REPO:-([^}]*)\}"$/\1/p' "$RELEASE")"
+check "Info.plist reads the feed from $REPOSITORY" "$FEED" \
+    "$(sed -nE '/<key>SUFeedURL<\/key>/{n;s/.*<string>(.*)<\/string>.*/\1/p;}' Resources/Info.plist)"
+check "the updater's fallback feed is $REPOSITORY's" "1" \
+    "$(grep -cF "\"$FEED\"" Sources/MCUpdate/UpdateConfiguration.swift || true)"
+for workflow in release version-and-release; do
+    check "$workflow.yml runs only in $REPOSITORY" "1" \
+        "$(grep -cF "github.repository == '$REPOSITORY'" ".github/workflows/$workflow.yml" || true)"
+done
+old_repository="AnywaySolutionsSro/mission""-control"
+check "nothing names the repository's old name" "" \
+    "$(grep -rlF "$old_repository" .github scripts Resources Sources || true)"
 
 if ((failures > 0)); then
     echo "release-selftest: $failures FAILED" >&2

@@ -39,7 +39,7 @@ public struct ClientConfig: Codable, Equatable, Sendable {
               let at = address.value.firstIndex(of: "@")
         else { return nil }
         let user = address.value[..<at]
-        return "/Users/\(user)/Library/Application Support/MissionControl/control.sock"
+        return "/Users/\(user)/Library/Application Support/Octopod/control.sock"
     }
 
     private enum CodingKeys: String, CodingKey {

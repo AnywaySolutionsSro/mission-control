@@ -5,7 +5,7 @@ import MCProtocol
 /// `rate_limits`), reduced to what the host stores, and the short line printed back.
 enum StatusLine {
     /// Printed when the input reports nothing usable.
-    static let fallback = "AI Mission Control"
+    static let fallback = "Octopod"
     static let separator = " · "
 
     static func report(from input: JSONValue) -> StatusReport {

@@ -25,7 +25,7 @@ public struct AppEnvironment {
     /// Makes the self-updater, given the pending-decisions notice for its prompt; nil when
     /// updates are off (tests, development builds).
     public var makeUpdater: @MainActor (@escaping @MainActor () -> String?) -> (any Updater)?
-    /// "AI Mission Control 1.00.00", shown in the role picker.
+    /// "Octopod 1.00.00", shown in the role picker.
     public var versionLabel: String
     /// Where "Keep sidebar open" is saved.
     public var sidebarPreferences: SidebarPreferences
@@ -123,11 +123,14 @@ public struct AppEnvironment {
     /// only inside an app bundle (the notification center aborts an unbundled executable,
     /// so `notifications` is called only then).
     public static func live(
-        notifications: @escaping @MainActor () -> any UserNotificationCentering
+        notifications: @escaping @MainActor () -> any UserNotificationCentering,
+        options: Result<LaunchOptions, LaunchOptionsError> = Result { () throws(LaunchOptionsError) in
+            try LaunchOptions.current()
+        }
     ) -> AppEnvironment {
         AppEnvironment(
             store: RoleStore(defaults: .standard),
-            options: Result { () throws(LaunchOptionsError) in try LaunchOptions.current() },
+            options: options,
             executable: Bundle.main.executableURL,
             launcher: SSHChannel.defaultLauncher,
             notificationCenter: notificationCenter(

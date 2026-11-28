@@ -106,7 +106,7 @@ final class ThrowawayKeychain {
         #expect(added[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         #expect(added[kSecAttrSynchronizable as String] as? Bool == false)
         #expect(added[kSecValueData as String] as? Data == Data(sampleKey.utf8))
-        #expect(added[kSecAttrLabel as String] as? String == "AI Mission Control supervisor API key")
+        #expect(added[kSecAttrLabel as String] as? String == "Octopod supervisor API key")
     }
 
     @Test func storingAgainUpdatesTheItemInPlaceWithTheSameProtection() throws {
@@ -212,7 +212,7 @@ final class ThrowawayKeychain {
         var result: CFTypeRef?
         #expect(SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess)
         let attributes = try #require(result as? [String: Any])
-        #expect(attributes[kSecAttrLabel as String] as? String == "AI Mission Control supervisor API key")
+        #expect(attributes[kSecAttrLabel as String] as? String == "Octopod supervisor API key")
         #expect(attributes[kSecAttrSynchronizable as String] as? Bool != true)
     }
 }

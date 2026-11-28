@@ -4,8 +4,8 @@ import Testing
 @testable import MCAccess
 
 struct AuthorizedKeyLineTests {
-    static let relay = "/Users/me/Library/Application Support/MissionControl/bin/mc-relay"
-    static let socket = "/Users/me/Library/Application Support/MissionControl/control.sock"
+    static let relay = "/Users/me/Library/Application Support/Octopod/bin/mc-relay"
+    static let socket = "/Users/me/Library/Application Support/Octopod/control.sock"
 
     func line(
         sources: [String] = AuthorizedKeyLine.tailscaleSources,

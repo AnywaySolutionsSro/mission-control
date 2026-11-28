@@ -53,7 +53,7 @@ extension HostEngine {
 
     /// The phone push. It names no address: ntfy is a third party, and the Studio's
     /// Settings › Security has the details.
-    public static let newClientHeadline = "A new device connected to AI Mission Control"
+    public static let newClientHeadline = "A new device connected to Octopod"
     /// The push when new devices keep connecting (`NewDeviceLimiter`).
-    public static let manyNewClientsHeadline = "Many new devices tried to connect to AI Mission Control"
+    public static let manyNewClientsHeadline = "Many new devices tried to connect to Octopod"
 }

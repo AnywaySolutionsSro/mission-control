@@ -43,10 +43,11 @@ public struct HostPaths: Sendable, Equatable {
     /// The host's own log files (`RotatingLogFile`), created 0700 on first write.
     public var logsDir: URL { root.appendingPathComponent("logs") }
 
-    /// `~/Library/Application Support/MissionControl`.
+    /// `~/Library/Application Support/Octopod`. Never moves anything: the app's entry point
+    /// moves the pre-rename `MissionControl` folder first (`DataFolderMigration`).
     public static func standard() -> HostPaths {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return HostPaths(root: support.appendingPathComponent("MissionControl"))
+        return HostPaths(root: DataFolderMigration.currentFolder(in: support))
     }
 
     /// Creates the root and settings directories 0700, or checks that existing ones are real

@@ -36,7 +36,7 @@ enum ProjectFixtures {
         generatedAt: Fixtures.ago(3_600),
         headSha: "f9fe7214c0ffee",
         body: """
-        **Mission Control** is a native macOS app that supervises Claude Code and Codex sessions.
+        **Octopod** is a native macOS app that supervises Claude Code and Codex sessions.
 
         Recent work:
           - Flat layers replaced Liquid Glass across the window (b07ee40).

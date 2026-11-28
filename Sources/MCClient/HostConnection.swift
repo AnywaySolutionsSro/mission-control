@@ -36,7 +36,7 @@ public actor HostConnection {
     /// How many state changes `states` keeps for a slow reader (only the newest matter).
     public static let stateBufferSize = 16
     /// Shown, as `.failed`, when the host speaks a newer protocol than this client.
-    public static let updateMessage = "Update AI Mission Control on this Mac"
+    public static let updateMessage = "Update Octopod on this Mac"
 
     private let messageSink: AsyncStream<ServerMessage>.Continuation
     private let stateSink: AsyncStream<ConnectionState>.Continuation

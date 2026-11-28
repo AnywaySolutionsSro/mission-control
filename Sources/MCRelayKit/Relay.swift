@@ -51,7 +51,7 @@ public enum Relay {
         }
         switch RelayRequest.classify(originalCommand: environment["SSH_ORIGINAL_COMMAND"]) {
         case .refused:
-            return refuse("mc-relay: this key only opens AI Mission Control", system)
+            return refuse("mc-relay: this key only opens Octopod", system)
         case .attach(let session):
             guard let tmux = tmuxCandidates.first(where: system.isExecutable) else {
                 return fail("mc-relay: tmux is not installed on the host", system)
@@ -75,7 +75,7 @@ public enum Relay {
 
     private static func bridge(_ config: RelayConfig, connection: String?, system: System) -> Int32 {
         guard let socket = RelayBridge.connect(path: config.socketPath) else {
-            return fail("mc-relay: AI Mission Control is not running on the host", system)
+            return fail("mc-relay: Octopod is not running on the host", system)
         }
         defer { close(socket) }
         guard let hello = hello(config: config, connection: connection), RelayBridge.writeAll(socket, hello),
@@ -88,7 +88,7 @@ public enum Relay {
     /// control connection is held open (the host's lease) until the forward ends.
     private static func forward(_ port: Int, config: RelayConfig, connection: String?, system: System) -> Int32 {
         guard let control = RelayBridge.connect(path: config.socketPath) else {
-            return fail("mc-relay: AI Mission Control is not running on the host", system)
+            return fail("mc-relay: Octopod is not running on the host", system)
         }
         defer { close(control) }
         guard let hello = hello(config: config, connection: connection),
@@ -106,7 +106,7 @@ public enum Relay {
             idleTimeoutMs: system.forwardLimits.idleTimeoutMs)
         switch ending {
         case .closed, .idle: return 0
-        case .hostGone: return fail("mc-relay: AI Mission Control stopped", system)
+        case .hostGone: return fail("mc-relay: Octopod stopped", system)
         case .failed: return failedStatus
         }
     }

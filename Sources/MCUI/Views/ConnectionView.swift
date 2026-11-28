@@ -151,13 +151,13 @@ public struct RoleSetupView: View {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 HStack(spacing: Metrics.sm) {
                     BrandMark().frame(width: 16, height: 16)
-                    Text("AI Mission Control").font(Typography.title)
+                    Text("Octopod").font(Typography.title)
                 }
                 .foregroundStyle(Palette.textPrimary)
                 Text("How does this Mac take part?")
                     .font(Typography.display)
                     .foregroundStyle(Palette.textPrimary)
-                Text("You can change this later from the AI Mission Control menu.")
+                Text("You can change this later from the Octopod menu.")
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -273,7 +273,7 @@ struct StudioFields: View {
             SectionLabel(title: "Control socket on the Studio")
                 .padding(.top, Metrics.xs)
             SetupField(
-                placeholder: "/Users/you/Library/Application Support/MissionControl/control.sock",
+                placeholder: "/Users/you/Library/Application Support/Octopod/control.sock",
                 text: $form.socketPath,
                 mono: true
             )

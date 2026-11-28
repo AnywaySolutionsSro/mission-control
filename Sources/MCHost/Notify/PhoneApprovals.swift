@@ -70,7 +70,7 @@ public actor PhoneApprovals {
     static let maxOutstanding = 512
     /// The test waits this many seconds for the tap.
     static let testPolls = 120
-    static let title = "AI Mission Control"
+    static let title = "Octopod"
     static let testText = "Test push. Tap Verify: nothing is approved or denied."
     static let maxTextLength = 200
     /// Refused replies are logged up to this many times, so a flood on the reply topic

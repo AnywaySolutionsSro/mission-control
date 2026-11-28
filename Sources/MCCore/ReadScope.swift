@@ -24,6 +24,7 @@ public struct ReadScope {
     /// Under the home directory; matched case-insensitively.
     private static let secrets: [[String]] = [
         [".ssh"], [".aws"], [".gnupg"], ["Library", "Keychains"], ["Library", "Application Support", "MissionControl"],
+        ["Library", "Application Support", "Octopod"],
     ]
 
     private let root: [String]?

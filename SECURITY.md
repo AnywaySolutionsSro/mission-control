@@ -1,6 +1,6 @@
 # Security policy
 
-Mission Control approves shell actions of AI coding agents on your machine, so we treat
+Octopod approves shell actions of AI coding agents on your machine, so we treat
 every security report as high priority.
 
 ## Reporting a vulnerability
@@ -8,14 +8,14 @@ every security report as high priority.
 **Do not open a public issue, discussion or pull request for a vulnerability.**
 
 Report it privately through GitHub:
-<https://github.com/AnywaySolutionsSro/mission-control/security/advisories/new>
+<https://github.com/AnywaySolutionsSro/octopod/security/advisories/new>
 (**Security** tab → **Report a vulnerability**).
 
 Please include:
 
 - what an attacker can do and under which conditions (for example "a crafted hook payload
   gets a command approved without the user", "a malicious appcast installs an update");
-- the version (**Mission Control → About Mission Control**, or the release tag) and macOS version;
+- the version (**Octopod → About Octopod**, or the release tag) and macOS version;
 - steps or a proof of concept, kept as small and harmless as possible.
 
 You will get an acknowledgement within 3 working days and an assessment within 10. We
@@ -30,7 +30,7 @@ In scope, for example:
 - approving, auto-allowing or forging a decision without the user;
 - escaping the always-escalate rules;
 - reaching the control socket other than through the user's own SSH access;
-- getting anything but Mission Control's control channel, a session attach or a forward of
+- getting anything but Octopod's control channel, a session attach or a forward of
   a live session's own dev-server port out of the app's restricted SSH key (`mc-relay`),
   or past its `authorized_keys` options;
 - approving on a locked laptop, or a dangerous request without the re-authentication the
@@ -47,7 +47,7 @@ upstream).
 
 ## What the controls do and do not promise
 
-The boundary Mission Control defends is **your macOS user account** on each Mac. Anything
+The boundary Octopod defends is **your macOS user account** on each Mac. Anything
 that already runs as you on the Studio or the laptop is inside that boundary, and several
 controls are deliberately client-side. Knowing which is which matters when you decide how
 far to trust a session.
@@ -88,7 +88,7 @@ far to trust a session.
   syntax) whose hook ran inside the session's own folder, each button is bound to the exact
   command it was shown for, and everything else is deny-only. Use a private or self-hosted ntfy server.
 - **An agent's "trust this folder?" is never answered for you.** Trusting lets that
-  folder's own hooks and MCP servers run outside Mission Control's approvals; it shows as
+  folder's own hooks and MCP servers run outside Octopod's approvals; it shows as
   a card and is answered only by your click (Claude Code) or in the terminal (Codex).
 - **Git run by the app** (the Git panel, push, draft pull request, the review) never runs
   a repository's hooks, ssh command, signature program or `ext::` remote, never publishes

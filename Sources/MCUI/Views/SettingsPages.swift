@@ -10,7 +10,7 @@ struct GeneralSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
-            SettingsHeader(title: "General", subtitle: "How AI Mission Control looks, and what this Mac does.")
+            SettingsHeader(title: "General", subtitle: "How Octopod looks, and what this Mac does.")
             SettingsCard(title: "Appearance") {
                 SettingsRow(title: "Theme", detail: "Follow macOS, or keep every window dark or light.") {
                     AppearancePicker(selection: $settings.appearance)
@@ -296,7 +296,7 @@ struct UpdateSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
-            SettingsHeader(title: "Updates", subtitle: "Signed releases, from AI Mission Control’s own feed.")
+            SettingsHeader(title: "Updates", subtitle: "Signed releases, from Octopod’s own feed.")
             SettingsCard(title: "Software update") {
                 SettingsRow(
                     title: "Check for updates automatically",

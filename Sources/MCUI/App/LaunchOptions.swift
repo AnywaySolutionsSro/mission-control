@@ -86,4 +86,14 @@ public struct LaunchOptions: Equatable, Sendable {
     public var paths: HostPaths {
         hostRoot.map(HostPaths.init(root:)) ?? .standard()
     }
+
+    /// With no folder given: the standard one in `support`, after moving the folder from
+    /// before the rename (`DataFolderMigration`), or the old folder if that move failed.
+    /// Called once, by the app's entry point, before anything opens the folder.
+    public func withStandardFolder(support: URL, log: (String) -> Void) -> LaunchOptions {
+        guard hostRoot == nil else { return self }
+        let result = DataFolderMigration.run(support: support)
+        if let message = result.outcome.message { log(message) }
+        return LaunchOptions(hostOnly: hostOnly, hostRoot: result.root, tmuxServer: tmuxServer, ignoredVariables: ignoredVariables)
+    }
 }

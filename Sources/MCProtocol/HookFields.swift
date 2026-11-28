@@ -1,6 +1,6 @@
 import Foundation
 
-/// Validation for the few fields Mission Control reads from Claude Code's hook and status
+/// Validation for the few fields Octopod reads from Claude Code's hook and status
 /// line input. Both `mc-hook` (before relaying) and the host (on receipt) apply the same
 /// rules, so a field is either valid or absent: never trusted as it came.
 public enum HookFields {

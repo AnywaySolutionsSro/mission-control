@@ -10,18 +10,18 @@
 # MC_E2E_REAL=1 adds one run of the real `claude` (a harmless `git push --dry-run` in a
 # scratch repository with no remote), asserts a pending decision appears and denies it.
 #
-# Needs build/AI Mission Control.app (scripts/build-app.sh), tmux, jq, nc and python3.
-# Never touches ~/Library/Application Support/MissionControl or your own tmux servers.
+# Needs build/Octopod.app (scripts/build-app.sh), tmux, jq, nc and python3.
+# Never touches ~/Library/Application Support/Octopod (or MissionControl) or your own tmux servers.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_BIN="build/AI Mission Control.app/Contents/MacOS/MissionControl"
+readonly APP_BIN="build/Octopod.app/Contents/MacOS/Octopod"
 readonly WAIT_SECONDS="${MC_E2E_WAIT:-20}"
 readonly REAL_WAIT_SECONDS=180
 readonly MAX_SOCKET_PATH=103
 readonly SERVER="mc-e2e-$$"
-# The app's own tmux server: only ever probed read-only (has-session), never changed.
+# The app's own tmux server (its name kept across the rename to Octopod): only ever probed read-only (has-session), never changed.
 readonly APP_SERVER="mission-control"
 # The fake agent waits for this file in its project before asking, so the session can
 # be checked while it is still alive.
@@ -308,7 +308,7 @@ case_relay() {
     jq -e '.event._1.snapshot' <<<"$out" > /dev/null || fail "no snapshot through mc-relay: $out"
     SSH_ORIGINAL_COMMAND='id; cat /etc/passwd' "$relay" --socket "$socket" < /dev/null > "$work/relay.out" 2>&1 || status=$?
     [[ $status -eq 77 ]] || fail "mc-relay answered a shell command with status $status, not 77"
-    grep -q 'this key only opens AI Mission Control' "$work/relay.out" || fail "mc-relay did not say why it refused"
+    grep -q 'this key only opens Octopod' "$work/relay.out" || fail "mc-relay did not say why it refused"
     log "mc-relay bridges the control socket and refuses a shell command"
 }
 

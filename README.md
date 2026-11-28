@@ -1,20 +1,30 @@
-# Mission Control
+# Octopod
 
-Mission Control runs Claude Code sessions in tmux on a Mac Studio and lets you answer
+> **Renamed.** Octopod was called *AI Mission Control* (repository
+> `AnywaySolutionsSro/mission-control`) until 2026-11-28. Nothing needs redoing after the
+> update: on its first start the app moves `~/Library/Application Support/MissionControl`
+> to `…/Octopod` and leaves a link at the old path, so running sessions, the laptop's
+> pairing and the Studio's `authorized_keys` line keep working. Settings, keychain items,
+> notification permission and the login item are kept (the bundle identifier stays
+> `app.missioncontrol.MissionControl`). A copy updated in place may still be named
+> *AI Mission Control.app* in `/Applications`; you can rename it to *Octopod.app*. Older
+> plans and specs under `docs/` keep the old name.
+
+Octopod runs Claude Code sessions in tmux on a Mac Studio and lets you answer
 their permission prompts from a native macOS app, on the Studio itself or from a laptop
 over ssh. Safe, routine requests (reading files inside the project, editing inside the
 project, running tests) are allowed by deterministic rules. Everything else waits for you,
 with the reason the rules asked. Risky commands such as `git push`, `rm -rf` and `sudo`
 always need an explicit decision from you.
 
-Mission Control is open source under the [MIT licence](LICENSE). Releases are signed with
+Octopod is open source under the [MIT licence](LICENSE). Releases are signed with
 a Developer ID, notarised by Apple, and update themselves.
 
 ## Requirements
 
 - macOS 26 on Apple silicon.
 - On the Studio: [Claude Code](https://code.claude.com) (`claude`) and tmux
-  (`brew install tmux`). Mission Control looks for `claude` in `~/.local/bin`,
+  (`brew install tmux`). Octopod looks for `claude` in `~/.local/bin`,
   `/opt/homebrew/bin` and `/usr/local/bin`, and for tmux in Homebrew's prefixes and `/usr/bin`.
 - On the laptop: only ssh access to the Studio with keys. The Studio user's login shell
   must be POSIX-compatible (zsh, the macOS default, or bash; not fish), because the laptop
@@ -23,9 +33,9 @@ a Developer ID, notarised by Apple, and update themselves.
 
 ## Install
 
-Download `MissionControl-MAJOR.MINOR.PATCH.zip` from the latest
-[GitHub Release](https://github.com/AnywaySolutionsSro/mission-control/releases/latest),
-unzip it and move **Mission Control** to `/Applications` on each Mac. Optionally check the
+Download `Octopod-MAJOR.MINOR.PATCH.zip` from the latest
+[GitHub Release](https://github.com/AnywaySolutionsSro/octopod/releases/latest),
+unzip it and move **Octopod** to `/Applications` on each Mac. Optionally check the
 download against `SHA256SUMS` from the same release:
 
 ```sh
@@ -39,7 +49,7 @@ copy and download it again.
 ### Updates
 
 You install once; every later version arrives through the app's built-in updater
-(Sparkle 2). It checks once a day, and **Mission Control → Check for Updates…** checks right
+(Sparkle 2). It checks once a day, and **Octopod → Check for Updates…** checks right
 away. An update installs only if its appcast and its archive both carry a valid EdDSA
 signature from the project's release key; installing it restarts the app. On the Studio,
 pending decisions survive the restart. See [docs/RELEASING.md](docs/RELEASING.md) for how
@@ -47,8 +57,8 @@ releases are built, signed and published.
 
 ## Roles
 
-On first launch Mission Control asks how this Mac takes part. You can change it later with
-**Mission Control → Change Role…**.
+On first launch Octopod asks how this Mac takes part. You can change it later with
+**Octopod → Change Role…**.
 
 - **This Mac runs the sessions** (`both`): the Studio. It runs the host engine (sessions,
   rules, decisions) and the full window.
@@ -57,14 +67,14 @@ On first launch Mission Control asks how this Mac takes part. You can change it 
 
 ## Set up the Studio (role: both)
 
-1. Open Mission Control and choose **This Mac runs the sessions**.
+1. Open Octopod and choose **This Mac runs the sessions**.
 2. Allow notifications when macOS asks.
 3. The host registers itself as a login item, so it keeps running after a restart.
 
 Only one instance can host from the same folder at a time. A second copy started on the
-same Mac reports that Mission Control is already hosting, and changes nothing.
+same Mac reports that Octopod is already hosting, and changes nothing.
 
-The host keeps its state in `~/Library/Application Support/MissionControl/`. The folder is
+The host keeps its state in `~/Library/Application Support/Octopod/`. The folder is
 mode 0700 and holds `config.json`, the SQLite database, per-session hook settings, and the
 two sockets (`control.sock` and `hook.sock`, both 0600). On first run, `config.json` is
 created with:
@@ -88,16 +98,16 @@ the Studio is reachable from anywhere but your own network.
 
 To use the laptop away from home, put both Macs on the same [Tailscale](https://tailscale.com)
 tailnet and use the Studio's MagicDNS name (for example `you@studio.tailnet-name.ts.net`) as
-the host. Do not forward port 22 on your router. Mission Control never listens on TCP; ssh
+the host. Do not forward port 22 on your router. Octopod never listens on TCP; ssh
 is the only way in.
 
 ## Set up the laptop (role: client)
 
 1. Check that `ssh you@studio true` works without any prompt. Accept the host key once in
    Terminal first.
-2. Open Mission Control and choose **Connect to my Studio**.
+2. Open Octopod and choose **Connect to my Studio**.
 3. Enter the Studio as `you@studio` and the host's control socket:
-   `/Users/<you-on-the-studio>/Library/Application Support/MissionControl/control.sock`.
+   `/Users/<you-on-the-studio>/Library/Application Support/Octopod/control.sock`.
    The path is filled in from the user name you type.
 
 The laptop runs `ssh -T -o BatchMode=yes … -- you@studio "nc -U '<socket>'"`. The live
@@ -106,7 +116,7 @@ terminal view attaches to the session's tmux pane over the same kind of ssh conn
 ### Lock down the laptop's access (do this before using it away from home)
 
 Out of the box the laptop uses your own SSH key, and that key is a full shell on the
-Studio. **Settings › Security** replaces it with a key that can only open Mission Control:
+Studio. **Settings › Security** replaces it with a key that can only open Octopod:
 
 1. **On the laptop**, in Settings › Security: *Create Key* (an Ed25519 key in
    `~/Library/Application Support/AI Mission Control/ssh/`, used by nothing else), then
@@ -163,14 +173,14 @@ the app's own `known_hosts`), and refuses to connect at all if the key or the pi
   holding it next to the key. The key file is 0600 in a 0700 folder under FileVault, and
   what limits a copy of it is the line above: no shell, no forwarding, your networks only.
 
-If the Studio runs a newer Mission Control whose protocol the laptop doesn't speak yet,
-the laptop stops and says "Update Mission Control on this Mac" instead of retrying.
+If the Studio runs a newer Octopod whose protocol the laptop doesn't speak yet,
+the laptop stops and says "Update Octopod on this Mac" instead of retrying.
 
 ## Phone push with ntfy (optional)
 
 The host can send a short headline to [ntfy](https://ntfy.sh) when a decision is waiting.
 
-1. In `~/Library/Application Support/MissionControl/config.json` on the Studio, set
+1. In `~/Library/Application Support/Octopod/config.json` on the Studio, set
    `"enabled": true` under `ntfy`, then restart the app.
 2. Install the ntfy app on your phone and subscribe to the `topic` shown in `config.json`
    (on server `https://ntfy.sh`, unless you changed `server`).
@@ -209,7 +219,7 @@ phone is asked when no Mac is connected, or after 2 minutes unanswered.
 
 ## Security model
 
-Mission Control can approve actions in shells on your machine, so it is built as
+Octopod can approve actions in shells on your machine, so it is built as
 security-critical software (spec §11a):
 
 - **No network exposure.** Unix sockets only (0600, in a 0700 folder). The peer's uid is
@@ -224,7 +234,7 @@ security-critical software (spec §11a):
 - **Reads are scoped.** Reading tools and read-only commands (`cat`, `head`, `tail`, `wc`,
   `grep`, `rg`, `find`, `ls`) are allowed without asking only inside the project, or under
   read-only toolchain folders (`/usr`, `/opt/homebrew`, Xcode, `~/.cargo/registry`, …).
-  Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/Library/Keychains` and Mission Control's own
+  Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/Library/Keychains` and Octopod's own
   folder always ask. Paths are resolved (symlinks followed) and checked by file identity.
   Options that follow symlinks while recursing ask, and `grep` takes only a closed set of
   options. `git diff`, `git show` and `git log` are allowed only at the repository root,
@@ -255,7 +265,7 @@ security-critical software (spec §11a):
   `swift test`, `npm test`, `go test`, `cargo build` and `make test` without asking, and
   these run whatever the project defines. A malicious or prompt-injected change to a test,
   build script or `package.json` therefore runs with your user's rights without a prompt.
-  Only use Mission Control on repositories you trust. The recommended next step is
+  Only use Octopod on repositories you trust. The recommended next step is
   sandboxed workers: run sessions in a restricted macOS sandbox or a separate user or VM.
 - **Edits and reads inside the project are allowed.** Writes outside the project root and
   to control files are escalated, and reads are limited to the project and toolchain
@@ -270,12 +280,12 @@ security-critical software (spec §11a):
     repository's `commondir` file can point git at another directory's config.
 - **First run in a new project.** Claude Code asks whether you trust the folder before
   anything else (default answer: *No, exit*). Trusting lets the folder's own hooks and MCP
-  servers run outside Mission Control's approvals, so the host never answers for you: the
+  servers run outside Octopod's approvals, so the host never answers for you: the
   question appears as a *Trust this folder?* card in Needs you, and *Trust Folder* (or the
   session's live terminal) answers it. Codex's trust and hook-review questions also appear
   as cards and are answered in the terminal only.
 - Anyone with your ssh key or a shell as your user on the Studio can approve requests. The
-  app's own key narrows this to "can drive Mission Control from your networks", which is
+  app's own key narrows this to "can drive Octopod from your networks", which is
   still a lot: whoever holds it can start sessions and approve their requests, so revoke a
   lost laptop's line at once. The app lock is a barrier in the app, not encryption: it stops
   someone at your unlocked laptop, not someone who can read your files.
@@ -297,12 +307,12 @@ scripts/install.sh --local             # the gate, then build, sign ad hoc and c
 scripts/install.sh --to you@laptop     # the same app pushed to a laptop over ssh (rsync)
 scripts/check.sh        # the merge gate: build, 100% coverage, no debug output in Sources/
 MC_SKIP_CHECK=1 scripts/build-app.sh   # fast local bundle without the gate (loud warning)
-scripts/build-app.sh    # the gate, then build/AI Mission Control.app
+scripts/build-app.sh    # the gate, then build/Octopod.app
 scripts/e2e.sh          # end-to-end test of the built bundle
 MC_E2E_REAL=1 scripts/e2e.sh           # also one run of the real claude
 ```
 
-`scripts/e2e.sh` starts the bundle's binary headless (`MissionControl --host-only`) with a
+`scripts/e2e.sh` starts the bundle's binary headless (`Octopod --host-only`) with a
 temporary `MC_HOST_ROOT` and a private tmux server (`MC_TMUX_SERVER`, honoured only with
 `--host-only`). A fake `claude` asks permission through the real `mc-hook`, and the script
 drives the control socket with `nc -U` JSON lines: `hello` → snapshot, `startSession`,

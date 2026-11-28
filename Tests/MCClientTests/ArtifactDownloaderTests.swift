@@ -429,7 +429,7 @@ struct ScriptedExtractor: ArchiveExtracting {
         #expect(!ArtifactDownloader.isSafeArchive([], bundle: "App.app"))
         #expect(ArtifactProgress(received: 5, total: 0).fraction == 1)
         #expect(ArtifactProgress(received: 5, total: 10).fraction == 0.5)
-        #expect(ArtifactDownloader.defaultRoot.path.hasSuffix("/Downloads/AI Mission Control"))
+        #expect(ArtifactDownloader.defaultRoot.path.hasSuffix("/Downloads/Octopod"))
         #expect(DittoExtractor.extractArguments(zip: "/z.zip", directory: "/d") == ["-x", "-k", "/z.zip", "/d"])
     }
 

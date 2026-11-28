@@ -35,7 +35,7 @@ permissions: {}
 jobs:
   version:
     name: tag the merge and start the release
-    if: github.repository == 'AnywaySolutionsSro/mission-control'
+    if: github.repository == 'AnywaySolutionsSro/octopod'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -115,7 +115,7 @@ jobs:
             echo "Attempt $attempt: latest ${latest:-none}, next $tag"
             tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
               -f tag="$tag" -f object="$GITHUB_SHA" -f type=commit \
-              -f message="Mission Control ${tag#v} (PR #$PR_NUMBER)" --jq .sha)"
+              -f message="Octopod ${tag#v} (PR #$PR_NUMBER)" --jq .sha)"
             if gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$tag_sha" >/dev/null; then
               echo "Tagged $GITHUB_SHA as $tag"
               echo "tag=$tag" >> "$GITHUB_OUTPUT"

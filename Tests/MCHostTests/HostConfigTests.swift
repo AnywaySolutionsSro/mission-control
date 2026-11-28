@@ -27,9 +27,9 @@ private func mode(_ path: String) throws -> Int {
         #expect(paths.config.path == "/tmp/mc-root/config.json")
     }
 
-    @Test func standardIsApplicationSupportMissionControl() {
+    @Test func standardIsApplicationSupportOctopod() {
         let root = HostPaths.standard().root.path
-        #expect(root.hasSuffix("/Library/Application Support/MissionControl"))
+        #expect(root.hasSuffix("/Library/Application Support/Octopod"))
     }
 
     @Test func prepareCreatesPrivateDirectories() throws {

@@ -253,7 +253,7 @@ public struct GitActionResult: Codable, Sendable, Hashable {
     }
 }
 
-/// The only web addresses Mission Control opens or forwards from git and GitHub output.
+/// The only web addresses Octopod opens or forwards from git and GitHub output.
 public enum GitHubURL {
     public static let maxLength = 512
     static let prefix = "https://github.com/"

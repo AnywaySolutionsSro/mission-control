@@ -15,9 +15,9 @@ public struct OfflineCache: Sendable {
         self.directory = directory
     }
 
-    /// `~/Library/Caches/AI Mission Control/`.
+    /// `~/Library/Caches/Octopod/`.
     public static func standard(home: String = NSHomeDirectory()) -> OfflineCache {
-        OfflineCache(directory: URL(fileURLWithPath: home).appendingPathComponent("Library/Caches/AI Mission Control"))
+        OfflineCache(directory: URL(fileURLWithPath: home).appendingPathComponent("Library/Caches/Octopod"))
     }
 
     /// Writes `state`, shrunk to fit (see `encode`). A state that cannot fit removes the

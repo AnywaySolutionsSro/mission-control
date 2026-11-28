@@ -55,6 +55,19 @@ public final class StudioResilience {
         keepAwake = config.keepAwake
         autoResume = config.autoResume
         relaunchAfterCrash = config.relaunchAfterCrash
+        refreshAgent()
+    }
+
+    /// An installed agent names the program it starts. After the app was renamed (the
+    /// executable is now `Octopod`) or moved, that program is gone: the plist is written
+    /// again for this executable (nothing changes when it already names it).
+    private func refreshAgent() {
+        guard relaunchAfterCrash, let agent, agent.isInstalled, let executable else { return }
+        do {
+            try agent.install(executable: executable)
+        } catch {
+            problem = "Couldn’t update the relaunch agent in ~/Library/LaunchAgents."
+        }
     }
 
     /// The relaunch agent needs the installed app (an `.app` bundle with an identifier).
@@ -124,11 +137,11 @@ public final class StudioResilience {
         if relaunchAfterCrash, agent?.isInstalled == true {
             return ReadinessItem(
                 id: "loginItem", title: title, state: .ok,
-                detail: "The relaunch agent starts AI Mission Control at login and again after a crash.")
+                detail: "The relaunch agent starts Octopod at login and again after a crash.")
         }
         switch loginService?.status {
         case .enabled?:
-            return ReadinessItem(id: "loginItem", title: title, state: .ok, detail: "AI Mission Control is a login item.")
+            return ReadinessItem(id: "loginItem", title: title, state: .ok, detail: "Octopod is a login item.")
         case .requiresApproval?:
             return ReadinessItem(
                 id: "loginItem", title: title, state: .warning,

@@ -35,7 +35,7 @@ public protocol KeychainBackend: Sendable {
 public struct KeychainAPIKeyStore: APIKeyStoring, APIKeyProvider {
     public static let service = "app.missioncontrol.supervisor"
     public static let account = "anthropic-api-key"
-    static let label = "AI Mission Control supervisor API key"
+    static let label = "Octopod supervisor API key"
 
     let backend: any KeychainBackend
 

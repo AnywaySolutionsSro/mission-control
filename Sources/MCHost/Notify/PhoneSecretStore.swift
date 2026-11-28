@@ -73,7 +73,7 @@ public struct KeychainSecretStore: PhoneSecretStoring {
         attributes[kSecValueData] = secret
         attributes[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         attributes[kSecAttrSynchronizable] = false
-        attributes[kSecAttrLabel] = "AI Mission Control phone approvals"
+        attributes[kSecAttrLabel] = "Octopod phone approvals"
         let status = api.add(attributes as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }

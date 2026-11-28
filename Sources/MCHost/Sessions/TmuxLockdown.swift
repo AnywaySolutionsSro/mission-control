@@ -25,7 +25,7 @@ public enum TmuxLockdown {
 
     public static let config: String = {
         var lines = [
-            "# AI Mission Control: written by the app on every start; edits are overwritten.",
+            "# Octopod: written by the app on every start; edits are overwritten.",
             "# No prefix key and no key bindings: an attached client can only type into its pane.",
             "set-option -g prefix None",
             "set-option -g prefix2 None",

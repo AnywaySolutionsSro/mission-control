@@ -85,7 +85,7 @@ public struct ReconnectTriggerSources: Sendable {
                 isSatisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name)))
         }
         continuation.onTermination = { _ in monitor.cancel() }
-        monitor.start(queue: DispatchQueue(label: "mission-control.path-monitor"))
+        monitor.start(queue: DispatchQueue(label: "octopod.path-monitor"))
         return stream
     }
 }

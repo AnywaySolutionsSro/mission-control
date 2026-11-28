@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "MissionControl",
+    name: "Octopod",
     platforms: [.macOS("26.0")],
     products: [
-        .executable(name: "MissionControl", targets: ["MissionControl"]),
+        .executable(name: "Octopod", targets: ["Octopod"]),
         .executable(name: "mc-hook", targets: ["mc-hook"]),
         .executable(name: "mc-relay", targets: ["mc-relay"]),
     ],
@@ -37,7 +37,7 @@ let package = Package(
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]
         ),
-        .executableTarget(name: "MissionControl", dependencies: ["MCUI", "MCHost"]),
+        .executableTarget(name: "Octopod", dependencies: ["MCUI", "MCHost"]),
         .executableTarget(name: "mc-hook", dependencies: ["MCHookKit"]),
         .executableTarget(name: "mc-relay", dependencies: ["MCRelayKit"]),
         .testTarget(name: "MCAccessTests", dependencies: ["MCAccess", "MCHost"]),

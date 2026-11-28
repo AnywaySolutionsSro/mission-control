@@ -83,11 +83,11 @@ public actor ArtifactDownloader {
         let timer: Task<Void, Never>
     }
 
-    /// `~/Downloads/AI Mission Control`.
+    /// `~/Downloads/Octopod`.
     public static var defaultRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Downloads", isDirectory: true)
-            .appendingPathComponent("AI Mission Control", isDirectory: true)
+            .appendingPathComponent("Octopod", isDirectory: true)
     }
 
     static let partSuffix = ".mcdownload"

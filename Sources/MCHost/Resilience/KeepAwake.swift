@@ -47,7 +47,7 @@ public struct IOKitPowerAssertions: PowerAssertions {
 /// Holds one power assertion while it is enabled and any session works or waits on the
 /// user; releases it otherwise.
 public actor KeepAwake {
-    public static let reason = "AI Mission Control: agent sessions are running"
+    public static let reason = "Octopod: agent sessions are running"
 
     private let assertions: any PowerAssertions
     private let log: @Sendable (String) -> Void

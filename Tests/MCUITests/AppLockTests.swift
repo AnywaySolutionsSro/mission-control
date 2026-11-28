@@ -136,7 +136,7 @@ struct AppLockTests {
         await lock.unlock()
         #expect(!lock.isLocked)
         #expect(!lock.unlockFailed)
-        #expect(authenticator.reasons == ["unlock AI Mission Control", "unlock AI Mission Control"])
+        #expect(authenticator.reasons == ["unlock Octopod", "unlock Octopod"])
 
         // Unlocking what is not locked asks nothing.
         await lock.unlock()

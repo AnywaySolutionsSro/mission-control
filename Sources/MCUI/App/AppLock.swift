@@ -111,7 +111,7 @@ public protocol ApprovalGate: AnyObject {
 @MainActor
 @Observable
 public final class AppLock: ApprovalGate {
-    static let unlockReason = "unlock AI Mission Control"
+    static let unlockReason = "unlock Octopod"
     static let approveReason = "approve this request"
     static let settingsReason = "change the app lock"
 

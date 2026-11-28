@@ -31,7 +31,7 @@ struct ProjectPageStoreTests {
         #expect(store.thread.map(\.id) == F.thread.map(\.id))
         let summary = try #require(store.summary)
         #expect(summary.sha == "f9fe721")
-        #expect(summary.body.hasPrefix("**Mission Control**"))
+        #expect(summary.body.hasPrefix("**Octopod**"))
         #expect(summary.body.contains("\n  - Flat layers"))
         // Links stay literal text.
         #expect(summary.body.contains("[the spec](https://example.com)"))

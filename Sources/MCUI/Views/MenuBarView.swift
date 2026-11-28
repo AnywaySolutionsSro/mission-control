@@ -48,7 +48,7 @@ public struct MenuBarView: View {
             Divider()
             Button(action: onOpen) {
                 HStack {
-                    Text("Open AI Mission Control")
+                    Text("Open Octopod")
                     Spacer()
                     KeyCap(label: "⌘O")
                 }
@@ -113,7 +113,7 @@ struct MenuBarRow: View {
             // A question is answered in the window, never from here.
             Button(action: open) { Text("Answer") }
                 .buttonStyle(PillStyle(kind: .primary))
-                .help("Answer Claude's question in AI Mission Control")
+                .help("Answer Claude's question in Octopod")
         } else {
             decisionButtons
         }
@@ -133,7 +133,7 @@ struct MenuBarRow: View {
             } else {
                 Button(action: open) { Text("Open") }
                     .buttonStyle(PillStyle(kind: .primary))
-                    .help("Review the full command in AI Mission Control")
+                    .help("Review the full command in Octopod")
             }
         }
     }

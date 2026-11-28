@@ -20,7 +20,7 @@ public enum HeadlessHost {
             guard parsed.hostOnly else { return false }
             launch = parsed
         case .failure(let error):
-            report("mission-control: \(error.message)")
+            report("octopod: \(error.message)")
             exit(2)
             return true
         }
@@ -43,7 +43,7 @@ public enum HeadlessHost {
         do {
             try await runtime.start()
         } catch {
-            report("mission-control: host failed to start: \(error.message)")
+            report("octopod: host failed to start: \(error.message)")
             return 1
         }
         await terminated()
@@ -81,7 +81,7 @@ public enum TerminationSignals {
 
     /// Keeps the sources alive and resumes the continuation once. Used only on `queue`.
     final class SourceBox: @unchecked Sendable {
-        let queue = DispatchQueue(label: "mission-control.signals")
+        let queue = DispatchQueue(label: "octopod.signals")
         var sources: [any DispatchSourceSignal] = []
         private var fired = false
 

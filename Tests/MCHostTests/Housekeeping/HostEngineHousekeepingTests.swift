@@ -51,7 +51,7 @@ import Testing
         #expect(report.items.map(\.path) == [s.build, s.scratchpad])
         #expect(report.items.allSatisfy(\.isSafe) && report.isComplete && report.lastCleanup == nil)
         #expect(report.reclaimableBytes >= 50_000 && report.volumeTotalBytes != nil)
-        #expect(report.totals.map(\.label) == ["Claude transcripts", "Codex sessions", "Mission Control’s own data"])
+        #expect(report.totals.map(\.label) == ["Claude transcripts", "Codex sessions", "Octopod’s own data"])
         #expect(await eventually { stream.messages.contains(.housekeeping(report)) })
 
         // Ids are looked up in a fresh scan: a path a client makes up names nothing.

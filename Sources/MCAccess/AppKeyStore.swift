@@ -11,7 +11,9 @@ public struct AppKeyPaths: Equatable, Sendable {
         self.appDirectory = appDirectory
     }
 
-    /// `~/Library/Application Support/AI Mission Control`.
+    /// `~/Library/Application Support/AI Mission Control`. The folder keeps the app's
+    /// pre-rename name on purpose: it holds the pairing key, pinned host key and approval
+    /// key blob, and `Octopod` next to it is the host's own folder (`HostPaths`).
     public static func standard() -> AppKeyPaths {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return AppKeyPaths(appDirectory: support.appendingPathComponent("AI Mission Control"))

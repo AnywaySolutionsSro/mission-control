@@ -69,7 +69,7 @@ struct Sidebar: View {
                 .frame(width: 16, height: 16)
                 .foregroundStyle(Palette.accent)
                 .frame(width: Metrics.sidebarIconWidth)
-            Text("AI Mission Control")
+            Text("Octopod")
                 .font(Typography.title)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
@@ -77,7 +77,7 @@ struct Sidebar: View {
                 .opacity(expanded ? 1 : 0)
         }
         .padding(.horizontal, Metrics.md)
-        .help("AI Mission Control")
+        .help("Octopod")
     }
 
     /// Projects only, one line each; the current one (its page or one of its sessions on
