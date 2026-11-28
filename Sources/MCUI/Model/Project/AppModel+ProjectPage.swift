@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import SwiftUI
 
 /// The project page: navigation, the supervisor's messages, and what the page can ask for.
 ///
@@ -104,9 +105,50 @@ extension AppModel {
         onSend(.requestIdeas(projectPath: page.projectPath))
     }
 
-    public func acceptIdea(_ id: UUID) {
-        guard connection == .connected, projectPage?.idea(id) != nil else { return }
-        onSend(.acceptIdea(id: id))
+    // MARK: Starting a session from the supervisor
+
+    /// "Start session" on an idea card or a thread proposal: opens its permission picker.
+    public func openStartPicker(_ target: StartTarget) {
+        guard canDecide, let page = projectPage, page.startRequest(target) != nil else { return }
+        page.openStartPicker(target)
+    }
+
+    public func cancelStartPicker() {
+        projectPage?.closeStartPicker()
+    }
+
+    /// The user's permission pick, which is the consent: starts the session in the page's
+    /// project with the idea's (or proposal's) prompt and the default agent, remembers the
+    /// mode, and marks the idea accepted without asking for a New session draft. The new
+    /// session opens by itself when it appears (`openIfJustStarted`).
+    public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode) {
+        guard canDecide, let page = projectPage, let request = page.startRequest(target) else { return }
+        newSessionPermissionMode = mode
+        startSession(projectPath: page.projectPath, prompt: request.prompt, permissionMode: mode)
+        if let id = request.ideaId, page.idea(id) != nil {
+            onSend(.acceptIdea(id: id, startsSession: true))
+        }
+        page.markStarted(target)
+    }
+
+    /// Keys on a focused idea card or proposal: `s` opens the picker, then `1`–`3` pick a
+    /// mode and Escape closes it. Anything else is not the card's.
+    public func handleStartKey(_ input: KeyInput, target: StartTarget) -> Bool {
+        guard input.modifiers.isEmpty, let page = projectPage else { return false }
+        guard page.startPicker == target else {
+            guard input.key == "s" else { return false }
+            openStartPicker(target)
+            return page.startPicker == target
+        }
+        if input.key == KeyEquivalent.escape.character {
+            cancelStartPicker()
+            return true
+        }
+        guard let digit = input.key.wholeNumberValue, PermissionMode.allCases.indices.contains(digit - 1) else {
+            return false
+        }
+        startFromSupervisor(target, mode: PermissionMode.allCases[digit - 1])
+        return true
     }
 
     public func dismissIdea(_ id: UUID) {

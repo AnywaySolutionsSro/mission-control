@@ -34,7 +34,12 @@ enum SupervisorPrompts {
                 "rationale (Markdown, at most 4 KiB), proposedPrompt (the first prompt of a new session that would " +
                 "carry the idea out, or null) and businessLogic (true when a business decision is involved)."
         case .chat:
-            "Reply to the user's latest message in the project thread, in concise Markdown."
+            "Reply to the user's latest message in the project thread, in concise Markdown. When the user asks " +
+                "you to start a session (for example \"start a session with the second idea\" or \"start idea X\"), " +
+                "you still do not start it: call \(SessionProposal.tool) once, with the idea's id from the open " +
+                "ideas list and/or a prompt, and say in one line what the session would do. The user sees a card, " +
+                "picks how much the session may do, and starts it. Never call \(SessionProposal.tool) unless the " +
+                "user asked to start a session, and never claim a session has started."
         }
     }
 
@@ -77,7 +82,7 @@ enum SupervisorPrompts {
 
     static func chat(
         project: ProjectInfo, _ context: ProjectContext, summary: ProjectSummary?, thread: [ThreadMessage],
-        idea: SupervisorIdea?, latest: String, fence: UntrustedFence
+        idea: SupervisorIdea?, latest: String, fence: UntrustedFence, ideas: [SupervisorIdea] = []
     ) -> String {
         let turns = thread.suffix(threadTurns).map { message in
             "\(message.role.rawValue): \(SupervisorText.bounded(message.body, maxBytes: maxThreadMessageBytes))"
@@ -86,10 +91,20 @@ enum SupervisorPrompts {
             self.context(project: project, context, summary: summary, fence: fence),
             fence.wrap("thread so far", turns.isEmpty ? "(empty)" : turns.joined(separator: "\n\n")),
         ]
+        parts.append(fence.wrap("open ideas (id: title)", openIdeas(ideas)))
         if let idea {
             parts.append(fence.wrap("the idea under discussion", "\(idea.title)\n\n\(idea.rationale)"))
         }
         parts.append(fence.wrap("the user's latest message", latest))
         return "Reply to the user's latest message.\n\n" + parts.joined(separator: "\n\n")
+    }
+
+    /// The open ideas, newest first, numbered as the page shows them, with the ids
+    /// `propose_session` takes.
+    static func openIdeas(_ ideas: [SupervisorIdea]) -> String {
+        let lines = ideas.prefix(SupervisorService.maxStateIdeas).enumerated().map { index, idea in
+            "\(index + 1). \(idea.id.uuidString): \(SupervisorText.line(idea.title, maxBytes: 480))"
+        }
+        return lines.isEmpty ? "(none)" : lines.joined(separator: "\n")
     }
 }

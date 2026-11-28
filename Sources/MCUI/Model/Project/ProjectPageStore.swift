@@ -33,6 +33,10 @@ public final class ProjectPageStore {
     public internal(set) var discussingIdeaId: UUID?
     /// Bumped to move the keyboard into the thread composer.
     public internal(set) var composerFocusToken = 0
+    /// The card whose permission picker is open, if any (one at a time).
+    public private(set) var startPicker: StartTarget?
+    /// What was started from this page while it was open.
+    public private(set) var started: Set<StartTarget> = []
 
     init(projectPath: String, name: String, budget: SupervisorBudget?) {
         self.projectPath = projectPath
@@ -58,6 +62,18 @@ public final class ProjectPageStore {
 
     func idea(_ id: UUID?) -> IdeaCardModel? {
         ideas.first { $0.id == id }
+    }
+
+    /// The prompt a target starts with and the idea it carries out; nil when it is gone or
+    /// was already started from this page (a second start takes a new page visit).
+    func startRequest(_ target: StartTarget) -> (prompt: String, ideaId: UUID?)? {
+        guard !started.contains(target) else { return nil }
+        switch target {
+        case .idea(let id):
+            return idea(id).map { ($0.startPrompt, $0.id) }
+        case .message(let id):
+            return thread.first { $0.id == id }?.proposal.map { ($0.prompt, $0.ideaId) }
+        }
     }
 
     // MARK: Reducers
@@ -97,6 +113,19 @@ public final class ProjectPageStore {
         if discussingIdeaId == id {
             discussingIdeaId = nil
         }
+    }
+
+    func openStartPicker(_ target: StartTarget) {
+        startPicker = target
+    }
+
+    func closeStartPicker() {
+        startPicker = nil
+    }
+
+    func markStarted(_ target: StartTarget) {
+        started.insert(target)
+        startPicker = nil
     }
 
     func discuss(_ id: UUID) {

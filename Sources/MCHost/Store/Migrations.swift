@@ -103,6 +103,7 @@ enum Migrations {
         ],
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
+        SupervisorStore.actionMigration,
     ]
 
     static func apply(to database: SQLiteDatabase) throws {

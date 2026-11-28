@@ -26,6 +26,8 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let promptPreview: String?
     public let businessLogic: Bool
     public let createdAt: Date
+    /// What "Start session" starts with: the proposed prompt, else the title and rationale.
+    public let startPrompt: String
 
     init(_ idea: SupervisorIdea) {
         id = idea.id
@@ -38,6 +40,9 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
             .flatMap { $0.isEmpty ? nil : $0 }
         businessLogic = idea.businessLogic
         createdAt = idea.createdAt
+        let proposed = idea.proposedPrompt.map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.prompt) }
+        startPrompt = proposed.flatMap { $0.isEmpty ? nil : $0 }
+            ?? SupervisorText.multiline(idea.title + "\n\n" + idea.rationale, maxLength: SupervisorText.Limits.prompt)
     }
 
     /// Newest first; equal times keep a stable order.
@@ -53,6 +58,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let body: String
     public let at: Date
     public let ideaId: UUID?
+    /// A session the supervisor proposes from this message; only its own messages carry one.
+    public let proposal: SessionProposalModel?
 
     init(_ message: ThreadMessage) {
         id = message.id
@@ -60,7 +67,33 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
         at = message.at
         ideaId = message.ideaId
+        proposal = message.role == .supervisor ? message.action.flatMap(SessionProposalModel.init) : nil
     }
+}
+
+/// A session the supervisor proposes in the thread, sanitized once. Only a proposal: the
+/// user picks the permission mode, and that starts it.
+public struct SessionProposalModel: Equatable, Sendable {
+    public let ideaId: UUID?
+    public let prompt: String
+    /// The start of the prompt, for the card.
+    public let preview: String
+
+    /// Nil for an action that is not a session, or one with nothing to start.
+    init?(_ action: ThreadAction) {
+        guard case .startSession(let ideaId, let raw) = action else { return nil }
+        let prompt = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !prompt.isEmpty else { return nil }
+        self.ideaId = ideaId
+        self.prompt = prompt
+        preview = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.promptPreview)
+    }
+}
+
+/// What a "Start session" picker starts: an idea card, or a thread message's proposal.
+public enum StartTarget: Hashable, Sendable {
+    case idea(UUID)
+    case message(UUID)
 }
 
 /// The supervisor state pill in the page header.

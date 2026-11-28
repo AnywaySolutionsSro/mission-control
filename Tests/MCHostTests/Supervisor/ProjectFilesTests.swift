@@ -170,7 +170,7 @@ private func withProject(_ body: (TempProject, ProjectFiles) throws -> Void) thr
     @Test func definitionsPerKind() {
         let names = { (kind: SupervisorRunKind) in SupervisorTools.definitions(for: kind).compactMap { $0["name"]?.stringValue } }
         #expect(names(.summary) == ["read_file", "list_dir", "search"])
-        #expect(names(.chat) == ["read_file", "list_dir", "search"])
+        #expect(names(.chat) == ["read_file", "list_dir", "search", "propose_session"])
         #expect(names(.ideas) == ["read_file", "list_dir", "search", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]
         #expect(read["input_schema"]?["required"] == .array([.string("path")]))
