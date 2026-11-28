@@ -74,9 +74,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
     /// `.rules`); a host that predates it ignores it. `model` and `effort` are `nil` for the
     /// host's defaults (Settings); the host refuses values outside the agent's list.
+    /// `isolation` nil means `.sameCheckout`.
     case startSession(
         projectPath: String, prompt: String?, permissionMode: PermissionMode? = nil,
-        model: String? = nil, effort: String? = nil)
+        model: String? = nil, effort: String? = nil, isolation: SessionIsolation? = nil)
     case sendText(sessionId: String, text: String)
     case interrupt(sessionId: String)
     case retire(sessionId: String)
@@ -123,6 +124,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// this connection. The host honours it only as a connection's first line, so a client
     /// behind the relay can never claim another identity.
     case relayHello(address: String, keyFingerprint: String?)
+    /// Git panel: the host answers with `gitInfo`.
+    case gitStatus(target: GitTarget)
+    /// Step one of a writing git action: the host answers with `gitActionPreview`.
+    case previewGitAction(target: GitTarget, action: GitAction)
+    /// Step two: runs exactly what the preview showed, once, before the token expires.
+    case confirmGitAction(token: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -154,6 +161,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case agentUpdate(agent: AgentKind, phase: AgentUpdatePhase, message: String?)
     /// The answer to `ClientMessage.ping`.
     case pong(nonce: Int64)
+    case gitInfo(GitInfo)
+    case gitActionPreview(GitActionPreview)
+    case gitActionResult(GitActionResult)
 }
 
 // MARK: - HostEvent coding

@@ -177,12 +177,17 @@ extension AppModel {
 
     // MARK: Sessions
 
-    public func startSession(projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules) {
+    public func startSession(
+        projectPath: String, prompt: String?, permissionMode: PermissionMode = .rules,
+        isolation: SessionIsolation = .sameCheckout
+    ) {
         let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         awaitingStart = (path, clock())
-        onSend(.startSession(projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode))
+        onSend(.startSession(
+            projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
+            isolation: isolation == .worktree ? .worktree : nil))
     }
 
     public func sendText(sessionId: String, text: String) {

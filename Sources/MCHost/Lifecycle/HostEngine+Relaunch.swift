@@ -197,8 +197,9 @@ extension HostEngine {
             exited = (try? await tmux.paneIsDead(name: session.name)) == true
         }
         if !exited { log("host: session \(session.id) did not exit in time; replacing it") }
+        // In the folder it ran in: its worktree, when it has one.
         try await tmux.respawn(
-            name: session.name, cwd: URL(fileURLWithPath: session.projectPath),
+            name: session.name, cwd: checkoutRoot(of: session),
             env: await sessionEnvironment(session.id), command: command)
         try? await tmux.setRemainOnExit(name: session.name, false)
         noteActivity(of: session.id)

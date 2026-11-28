@@ -69,6 +69,7 @@ struct NtfyCard: View {
 /// The folders whose git repositories can start sessions.
 struct ProjectSettingsPage: View {
     let host: HostSettings?
+    let git: GitPanelModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
@@ -78,6 +79,7 @@ struct ProjectSettingsPage: View {
                     ProjectRootsCard(host: host, roots: draft.wrappedValue.projectRoots)
                 }
             }
+            WorktreeDefaultCard(git: git)
         }
     }
 }

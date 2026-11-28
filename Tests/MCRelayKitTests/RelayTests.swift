@@ -64,6 +64,15 @@ final class FakeHost: Sendable {
     }
 
     var text: String { received.withLock { $0 } }
+
+    /// The text once `lines` lines have arrived: the serving thread reads on its own time,
+    /// so the relay can return before its hello was taken off the socket. Bounded at 5 s.
+    func text(afterLines lines: Int) -> String {
+        for _ in 0..<1_000 where text.filter({ $0 == "\n" }).count < lines {
+            usleep(5_000)
+        }
+        return text
+    }
     var didAccept: Bool { accepted.withLock { $0 } }
 
     /// Serves one connection on a background thread: reads `lines` lines, writes `reply`, closes.
@@ -213,7 +222,7 @@ struct RelayTests {
         let rig = RelayRig()
         rig.input.close(rig.input.write)
         #expect(rig.run(["--socket", host.path], command: nil, connection: nil) == 0)
-        let hello = try LineCodec.decode(ClientMessage.self, from: Data(host.text.utf8))
+        let hello = try LineCodec.decode(ClientMessage.self, from: Data(host.text(afterLines: 1).utf8))
         #expect(hello == .relayHello(address: "unknown", keyFingerprint: nil))
     }
 

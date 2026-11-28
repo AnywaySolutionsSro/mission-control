@@ -1,0 +1,103 @@
+/// Every git and gh argument vector the host uses, in one place. Values in them are
+/// checked before they get here: branches by `BranchName.isSafe`, paths are absolute
+/// paths the host chose, commits are full hashes.
+enum GitCommands {
+    static let logLimit = 10
+    static let fieldSeparator: Character = "\u{1F}"
+    static let recordSeparator: Character = "\u{1E}"
+
+    static let status = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]
+    static let log = ["log", "-n", String(logLimit), "--no-color", "--format=%h%x1f%s%x1f%an%x1f%ct%x1e"]
+    static let head = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]
+
+    static func worktreeAdd(branch: String, path: String, base: String) -> [String] {
+        ["worktree", "add", "-b", branch, path, base]
+    }
+
+    /// Without `--force`: git refuses while the worktree has changes.
+    static func worktreeRemove(path: String) -> [String] {
+        ["worktree", "remove", path]
+    }
+
+    /// `-d`, never `-D`: git refuses while the branch has unmerged commits.
+    static func deleteMergedBranch(_ branch: String) -> [String] {
+        ["branch", "-d", branch]
+    }
+
+    /// Commits on `branch` that HEAD (of the checkout it runs in) does not have.
+    static func unmergedCount(branch: String) -> [String] {
+        ["rev-list", "--count", "HEAD..refs/heads/" + branch]
+    }
+
+    /// Never `--force`, `+<branch>` or a refspec: `BranchName.isSafe` refuses both forms.
+    static func push(branch: String) -> [String] {
+        ["push", "-u", "origin", branch]
+    }
+
+    static let ghAuthStatus = ["auth", "status", "--hostname", "github.com"]
+    static let ghPullRequestFields = "number,title,state,url,isDraft,reviewDecision,mergeable,statusCheckRollup"
+
+    static func ghPullRequest(branch: String) -> [String] {
+        ["pr", "view", branch, "--json", ghPullRequestFields]
+    }
+
+    static let ghCreateDraft = ["pr", "create", "--fill", "--draft"]
+}
+
+/// Branch names the host makes, and the only ones it will push.
+enum BranchName {
+    static let prefix = "mc/"
+    static let maxSlugLength = 32
+    static let idLength = 8
+    static let maxLength = 200
+    static let fallbackSlug = "session"
+    private static let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-".unicodeScalars)
+
+    /// `mc/<first 8 id characters>-<slug of the title>`, all `[a-z0-9-]` after the prefix.
+    static func make(sessionId: String, title: String) -> String {
+        let id = String(sessionId.lowercased().unicodeScalars.filter(isSlugScalar).map(Character.init).prefix(idLength))
+        var slug = String(slugify(title).prefix(maxSlugLength))
+        while slug.hasSuffix("-") { slug.removeLast() }
+        if slug.isEmpty { slug = fallbackSlug }
+        return prefix + (id.isEmpty ? slug : id + "-" + slug)
+    }
+
+    /// A conservative subset of git's ref-name rules that also keeps every option and
+    /// force form out: `[A-Za-z0-9._/-]` only, no leading `-` `.` `/`, no trailing `/` `.`
+    /// or `.lock`, no `..` `//` `/.`, not `HEAD`. (`+` and `:` are not allowed at all.)
+    static func isSafe(_ name: String) -> Bool {
+        guard (1...maxLength).contains(name.utf8.count),
+              name.unicodeScalars.allSatisfy(allowed.contains),
+              let first = name.first, !"-./".contains(first),
+              let last = name.last, !"/.".contains(last),
+              !name.contains(".."), !name.contains("//"), !name.contains("/."),
+              !name.hasSuffix(".lock"), !name.contains(".lock/"),
+              name != "HEAD"
+        else { return false }
+        return true
+    }
+
+    private static func isSlugScalar(_ scalar: Unicode.Scalar) -> Bool {
+        ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar)
+    }
+
+    private static func slugify(_ text: String) -> String {
+        var result = ""
+        for scalar in text.lowercased().unicodeScalars {
+            if isSlugScalar(scalar) {
+                result.unicodeScalars.append(scalar)
+            } else if !result.isEmpty, !result.hasSuffix("-") {
+                result.append("-")
+            }
+        }
+        return result
+    }
+}
+
+/// A full commit hash as `rev-parse` prints it.
+enum CommitHash {
+    static func isValid(_ text: String) -> Bool {
+        (text.utf8.count == 40 || text.utf8.count == 64)
+            && text.unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+}

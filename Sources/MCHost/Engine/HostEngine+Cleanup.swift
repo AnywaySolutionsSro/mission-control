@@ -40,6 +40,8 @@ extension HostEngine {
     func end(_ session: SessionInfo) async throws {
         try expirePending(of: session, reason: Self.expiredReason)
         try await remove(session)
+        // Its worktree is settled now: removed when nothing in it is unsaved, kept otherwise.
+        await git.sessionEnded(session.id)
         log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
     }
 
@@ -62,6 +64,7 @@ extension HostEngine {
     /// Failures are logged and retried on the next tick.
     public func maintain(every interval: Duration = HostEngine.reconcileInterval) async {
         var lastPrune = clock()
+        var lastSweep = clock()
         while (try? await Task.sleep(for: interval)) != nil {
             do {
                 try await reconcileSessions()
@@ -70,6 +73,10 @@ extension HostEngine {
             }
             await checkStalledSessions()
             lifecycleTick()
+            if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {
+                await sweepWorktrees()
+                lastSweep = clock()
+            }
             if clock().timeIntervalSince(lastPrune) >= Self.pruneInterval {
                 pruneDecisions()
                 lastPrune = clock()

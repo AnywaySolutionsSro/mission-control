@@ -13,6 +13,7 @@ extension AppModel {
         }
         resetNewSessionSteps()
         preselectProject()
+        git.newSessionIsolation = git.defaultIsolation
         isComposingSession = true
     }
 
@@ -34,7 +35,9 @@ extension AppModel {
         }
         lastProjectPath = path
         sessionDefaults?.save(lastProjectPath: path)
-        startSession(projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode)
+        startSession(
+            projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode,
+            isolation: git.newSessionIsolation)
         newSessionPrompt = ""
         endComposing()
     }

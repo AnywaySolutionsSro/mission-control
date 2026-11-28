@@ -44,6 +44,7 @@ public struct RootView: View {
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
+        .modifier(GitSheets(model: model.git))
         // While a live terminal shows, the root takes no focus: it would take the keyboard
         // back from the terminal, and keys typed into the session would never arrive.
         .focusable(!model.showsLiveTerminal)
