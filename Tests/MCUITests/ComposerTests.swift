@@ -186,7 +186,7 @@ struct ComposerWindowTests {
         #expect(!textView.isEditable)
     }
 
-    @Test func theEditorGrowsFromOneToEightLines() {
+    @Test func theEditorGrowsFromOneToTenLines() {
         let textView = ComposerTextView.make(font: ComposerEditor.font, width: 400, height: 20)
         let line = textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
         let height = { (text: String) in
@@ -196,7 +196,7 @@ struct ComposerWindowTests {
         #expect(height("") == line.rounded(.up))
         #expect(height("one") == line.rounded(.up))
         #expect(abs(height("1\n2\n3") - 3 * line) < 1)
-        #expect(abs(height(Array(repeating: "x", count: 20).joined(separator: "\n")) - 8 * line) < 1)
+        #expect(abs(height(Array(repeating: "x", count: 20).joined(separator: "\n")) - 10 * line) < 1)
         #expect(ComposerTextView.fittingHeight(of: textView, width: 0, lines: 1...8) >= line)
     }
 }

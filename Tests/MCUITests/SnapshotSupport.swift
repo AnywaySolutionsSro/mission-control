@@ -98,6 +98,11 @@ func assertAppearances(
     line: UInt = #line,
     column: UInt = #column
 ) {
+    // A real window on screen (the composer's hit tests open one, and suspend while it is
+    // up) changes how AppKit aligns text in offscreen views: a text field's placeholder
+    // moves by a pixel. It is put away for the render and brought back as it was.
+    let restoreWindows = RealWindows.putAway()
+    defer { restoreWindows() }
     let compare = SnapshotPolicy.shouldCompare()
     for appearance in appearances {
         let root = view
@@ -133,6 +138,21 @@ func assertAppearances(
                 line: line,
                 column: column
             )
+        }
+    }
+}
+
+/// The app's visible windows, hidden while a snapshot renders.
+@MainActor
+enum RealWindows {
+    /// Orders every visible window out and returns what puts them back, key window last.
+    static func putAway() -> @MainActor () -> Void {
+        let visible = NSApplication.shared.windows.filter(\.isVisible)
+        let key = visible.first(where: \.isKeyWindow)
+        visible.forEach { $0.orderOut(nil) }
+        return {
+            for window in visible where window !== key { window.orderFront(nil) }
+            key?.makeKeyAndOrderFront(nil)
         }
     }
 }
