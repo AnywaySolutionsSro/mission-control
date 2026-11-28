@@ -6,8 +6,11 @@
 # GitHub-hosted runners only, third-party actions pinned by commit SHA.
 name: CI
 
+# Not on main: a merge lands exactly what the PR's checks tested, because the main
+# ruleset requires the branch to be up to date and nobody can bypass the checks.
 on:
   push:
+    branches-ignore: [main]
   pull_request:
 
 defaults:

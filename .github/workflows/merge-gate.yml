@@ -56,10 +56,9 @@ jobs:
       - name: scripts/build-app.sh (ad hoc)
         env:
           MC_SIGN_IDENTITY: "-"
-        run: |
-          # build-app.sh runs check.sh again; skipping it is never allowed here.
-          unset MC_SKIP_CHECK
-          scripts/build-app.sh
+          # check.sh ran in the step above, on this same checkout.
+          MC_SKIP_CHECK: "1"
+        run: scripts/build-app.sh
 
       - name: scripts/e2e.sh
         run: scripts/e2e.sh

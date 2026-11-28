@@ -178,7 +178,18 @@ launch_check() {
     local base="${TMPDIR:-/tmp}" status=0
     local server="mc-build-$$"
     check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")"
-    mkdir -m 700 "$check_dir/root"
+    mkdir -m 700 "$check_dir/root" "$check_dir/projects"
+    # The check starts no session, so it needs no `claude` (a build machine may not have
+    # one): the host gets its own config with a placeholder, and the real tmux.
+    local tmux_bin
+    tmux_bin="$(command -v tmux)" || { echo "build-app: tmux is required for the launch check" >&2; return 1; }
+    jq -n --arg tmux "$tmux_bin" --arg projects "$check_dir/projects" '{
+        projectRoots: [$projects],
+        ntfy: {server: "https://ntfy.sh", topic: "mc-build-unused-topic", enabled: false},
+        claudePath: "/usr/bin/false",
+        tmuxPath: $tmux
+    }' > "$check_dir/root/config.json"
+    chmod 600 "$check_dir/root/config.json"
     MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" \
         "$main_binary" --host-only 2>"$check_dir/err" &
     check_pid=$!

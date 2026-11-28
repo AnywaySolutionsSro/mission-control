@@ -18,8 +18,10 @@
 #            commit, requires it to be on main AND to contain the previous release (no
 #            rollback to an older commit), and writes tag, commit, previous release and
 #            commits since to the job summary BEFORE anyone approves the environment.
-#   build    (no secrets, read-only) checks out the tag's commit, runs the full check and
-#            builds the ad hoc bundle. All project and dependency code runs here.
+#   build    (no secrets, read-only) checks out the tag's commit and builds the ad hoc
+#            bundle. The tests are not run again: main only receives commits whose PR
+#            passed merge-gate on an up-to-date branch, and nobody can bypass that check.
+#            All project and dependency code runs here.
 #   sign     (`release` environment, secrets, read-only) runs NO project code: no swift, no
 #            check.sh, no build-app.sh. Only main's scripts/release.sh and scripts/sign-app.sh
 #            (pure shell plus Apple tools) on the downloaded bundle, whose SHA-256 is checked
@@ -149,17 +151,18 @@ jobs:
       - name: Select Xcode
         uses: ./.github/actions/xcode
 
-      - name: scripts/check.sh (100% coverage gate)
-        run: scripts/check.sh
+      - name: Install tmux (for the launch check)
+        run: |
+          command -v tmux >/dev/null || brew install tmux
+          tmux -V
 
       - name: scripts/build-app.sh (ad hoc; signed with the Developer ID later)
         env:
           MC_SIGN_IDENTITY: "-"
           MC_SPARKLE_PUBLIC_KEY: ${{ vars.MC_SPARKLE_PUBLIC_KEY }}
-        run: |
-          set -euo pipefail
-          unset MC_SKIP_CHECK
-          scripts/build-app.sh
+          # merge-gate already ran check.sh on exactly this code (see the header).
+          MC_SKIP_CHECK: "1"
+        run: scripts/build-app.sh
 
       # ditto keeps the framework symlinks that an artifact upload would flatten.
       - name: Archive the bundle

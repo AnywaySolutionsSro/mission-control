@@ -98,12 +98,11 @@ gh label create merge-gate --repo AnywaySolutionsSro/mission-control \
   --color B60205 --description "Ready to merge: run the full check (coverage, bundle, e2e)"
 ```
 
-Create a ruleset under **Settings → Rules → Rulesets → New branch ruleset**:
+Create two branch rulesets under **Settings → Rules → Rulesets → New branch ruleset**, both targeting the default branch with **Enforcement:** Active.
 
-- **Name:** `main`
-- **Enforcement:** Active
-- **Bypass list:** empty
-- **Target:** the default branch
+**`main`** (history and review):
+
+- **Bypass list:** Repository admin, "For pull requests only", so a sole maintainer can merge their own PR without a second reviewer. Leave it empty when there is more than one maintainer.
 - **Rules:**
   - Restrict deletions.
   - Block force pushes.
@@ -112,9 +111,15 @@ Create a ruleset under **Settings → Rules → Rulesets → New branch ruleset*
     - **Dismiss stale pull request approvals when new commits are pushed:** on;
     - **Require review from Code Owners:** on;
     - **Require approval of the most recent reviewable push:** on.
-  - Require status checks to pass, with "Require branches to be up to date before merging" ticked.
-    - Add the checks `merge-gate`, `build-and-test` and `lint`.
-    - A check appears in the picker only after it has run once, so open a PR first if one is missing.
+
+**`main checks`** (nobody bypasses these):
+
+- **Bypass list:** empty.
+- **Rules:** Require status checks to pass, with "Require branches to be up to date before merging" ticked.
+  - Add the checks `merge-gate`, `build-and-test` and `lint`.
+  - A check appears in the picker only after it has run once, so open a PR first if one is missing.
+
+Because the checks can't be bypassed and the branch must be up to date, a merge lands exactly the code the checks tested. Nothing runs the tests again on `main`: CI skips `main`, and the release build only builds.
 
 How a PR gets merged:
 
@@ -344,10 +349,9 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
 
    Until you approve, no secret is used.
 3. **`build`** (no secrets) checks out the tag's commit, then:
-   1. runs `scripts/check.sh`;
-   2. runs `scripts/build-app.sh` with an ad hoc signature;
-   3. uploads the bundle, zipped with `ditto`, as a one-day artifact;
-   4. records the zip's SHA-256.
+   1. runs `scripts/build-app.sh` with an ad hoc signature, without running the tests again: `main` only receives commits whose PR passed `merge-gate` on an up-to-date branch, and nobody can bypass that check;
+   2. uploads the bundle, zipped with `ditto`, as a one-day artifact;
+   3. records the zip's SHA-256.
 4. **`sign`** (secrets, no project code). The release tooling (`scripts/release.sh`, `scripts/sign-app.sh`) comes from `main`'s dispatched commit; only `Resources/` (the entitlements) comes from the tag's commit. Then:
    1. Downloads the bundle by artifact ID, with GitHub's digest check, and requires the zip's SHA-256 to match the one the `build` job recorded.
    2. `scripts/release.sh pin-sparkle` handles the app's `Sparkle.framework`:
