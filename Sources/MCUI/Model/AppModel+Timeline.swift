@@ -27,11 +27,25 @@ extension AppModel {
 
     /// The selected session's composer text (empty without a selection).
     public var composerDraft: String {
-        get { selection.sessionId.flatMap { composerDrafts[$0] } ?? "" }
+        get { selection.sessionId.map(composerDraft(for:)) ?? "" }
         set {
             guard let id = selection.sessionId else { return }
-            composerDrafts[id] = newValue.isEmpty ? nil : newValue
+            setComposerDraft(newValue, for: id)
         }
+    }
+
+    /// `sessionId`'s composer text. The session view binds its editor to its own session
+    /// through these, never through the selection: an editor reporting its text after the
+    /// selection moved on (an input method committing as the view goes away) must not
+    /// write into the next session's draft (W4-FIX bug 2).
+    public func composerDraft(for sessionId: String) -> String {
+        composerDrafts[sessionId] ?? ""
+    }
+
+    /// Keeps `text` as `sessionId`'s draft (empty clears it); a session that is gone takes none.
+    public func setComposerDraft(_ text: String, for sessionId: String) {
+        guard text.isEmpty || sessions.contains(where: { $0.id == sessionId }) else { return }
+        composerDrafts[sessionId] = text.isEmpty ? nil : text
     }
 
     // MARK: Watching

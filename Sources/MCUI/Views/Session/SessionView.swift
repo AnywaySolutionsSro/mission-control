@@ -38,7 +38,8 @@ struct SessionView: View {
     /// Everything sits on the one reading column; only the conversation's scroll view runs
     /// the full width, so it scrolls from anywhere while its rows stay on the column.
     private var conversation: some View {
-        let store = model.selectedTimeline
+        // This session's own timeline, never whatever happens to be selected.
+        let store = model.timelines[session.id]
         return VStack(spacing: Self.spacing) {
             if !isEnded, model.lifecycle(for: session).needsLogin {
                 NeedsLoginBanner(agent: session.agent, onSignIn: signIn)
@@ -90,21 +91,38 @@ struct SessionView: View {
 
     private func composer(disabledReason: String?) -> Composer {
         Composer(
-            text: $model.composerDraft,
+            text: draft,
             isFocused: $model.isComposerFocused,
             agent: session.agent,
             permissionMode: session.permissionMode,
             // Hidden until the agent's status line has reported them.
             modelName: session.modelName,
             contextUsed: session.contextUsed,
-            isSending: model.isUploadingAttachments,
+            isSending: model.attachments.uploading.contains(session.id),
             disabledReason: disabledReason,
             menus: menus,
-            attachments: model.composerAttachments,
-            attachmentActions: AttachmentActions(add: model.addComposerAttachments, remove: model.removeComposerAttachment),
+            attachments: model.attachments.attachments(for: session.id),
+            attachmentActions: AttachmentActions(add: addAttachments, remove: removeAttachment),
             onSendNow: model.sendComposerNow,
             onSend: model.sendComposer
         )
+    }
+
+    /// This session's draft, bound to the session rather than to the selection: a late
+    /// report from this editor never writes into another session's draft.
+    var draft: Binding<String> {
+        let (model, id) = (model, session.id)
+        return Binding(get: { model.composerDraft(for: id) }, set: { model.setComposerDraft($0, for: id) })
+    }
+
+    /// A paste, drop or pick on this composer attaches to this session, even when it loads
+    /// after the selection moved on.
+    func addAttachments(_ candidates: [AttachmentCandidate]) {
+        model.addComposerAttachments(candidates, to: session.id)
+    }
+
+    func removeAttachment(_ id: UUID) {
+        model.removeComposerAttachment(id, from: session.id)
     }
 
     /// The chips' menus, once the host reports what the session can change.
@@ -232,8 +250,8 @@ struct ConversationBody: View {
             follow: TailFollowInput(
                 isFollowing: store.follower.isFollowing,
                 unseenCount: store.follower.unseenCount,
-                onUserScroll: model.conversationScrolled(nearBottom:),
-                onJumpToLatest: model.conversationJumpedToLatest
+                onUserScroll: scrolled,
+                onJumpToLatest: jumpedToLatest
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
@@ -243,6 +261,15 @@ struct ConversationBody: View {
             attachments: model.sentAttachments,
             onShowEarlier: store.showEarlier
         )
+    }
+
+    /// The list reports for its own session (it may still report as it goes away).
+    func scrolled(nearBottom: Bool) {
+        model.conversationScrolled(nearBottom: nearBottom, in: session.id)
+    }
+
+    func jumpedToLatest() {
+        model.conversationJumpedToLatest(in: session.id)
     }
 
     /// The queued bubbles' "Send now", while it can act (`AppModel.canSendNow`).

@@ -18,15 +18,27 @@ extension AppModel {
     }
 
     public func addComposerAttachments(_ candidates: [AttachmentCandidate]) {
-        guard let id = selection.sessionId, !candidates.isEmpty else { return }
-        if let notice = attachments.add(candidates, to: id) {
+        guard let id = selection.sessionId else { return }
+        addComposerAttachments(candidates, to: id)
+    }
+
+    /// Attaches to `sessionId`'s composer: the composer that took the paste or drop names
+    /// its session, since a drop loads in the background and the selection may move on
+    /// meanwhile (W4-FIX bug 2).
+    public func addComposerAttachments(_ candidates: [AttachmentCandidate], to sessionId: String) {
+        guard !candidates.isEmpty else { return }
+        if let notice = attachments.add(candidates, to: sessionId) {
             showToast(.info, notice)
         }
     }
 
     public func removeComposerAttachment(_ attachmentId: UUID) {
         guard let id = selection.sessionId else { return }
-        attachments.remove(attachmentId, from: id)
+        removeComposerAttachment(attachmentId, from: id)
+    }
+
+    public func removeComposerAttachment(_ attachmentId: UUID, from sessionId: String) {
+        attachments.remove(attachmentId, from: sessionId)
     }
 
     /// Uploads, then sends the draft (as it was when Send was pressed) with the paths.
@@ -51,7 +63,8 @@ extension AppModel {
         if composerDrafts[sessionId] == draft {
             composerDrafts[sessionId] = nil
         }
-        conversationJumpedToLatest()
+        // The upload may finish after the user opened another session: only this one jumps.
+        conversationJumpedToLatest(in: sessionId)
     }
 
     /// The sent attachments the conversation can show as thumbnails, by host path.
