@@ -110,8 +110,12 @@ public final class AppModel {
     /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
     /// live terminal. Set by the composer itself, and by `focusComposer()`.
     public internal(set) var isComposerFocused = false
-    /// The conversation's turn cursor (`j`/`k`): a user or assistant row of the shown session.
+    /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
+    /// of the shown session.
     public internal(set) var turnCursorId: String?
+    /// Settings: tool strips show as one quiet line each, or every call (the shell keeps it
+    /// in step with `AppSettings.toolSteps`).
+    public var toolSteps: ToolStepsChoice = .collapsed
     /// The composer's text per session; it survives switching sessions.
     public var composerDrafts: [String: String] = [:]
     /// Messages sent to a session that its conversation does not show yet (`AppModel+Queued`).

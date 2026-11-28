@@ -310,7 +310,7 @@ extension AppModel {
     private func performOnSelection(_ intent: KeyIntent) -> Bool {
         if selection.area == .sessions {
             switch intent {
-            case .openLiveView: return selection.sessionId != nil
+            case .openLiveView: return toggleStripAtCursor() || selection.sessionId != nil
             case .reply where decidableCard == nil: return focusComposer()
             default: return performOnSession(intent)
             }

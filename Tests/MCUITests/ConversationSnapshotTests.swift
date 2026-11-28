@@ -27,7 +27,7 @@ struct ConversationSnapshotTests {
     @Test func toolStripWithEveryStatus() {
         let row = TimelineFixtures.rows(TimelineFixtures.toolHeavy)[2]
         assertAppearances(
-            of: Canvas { TimelineRowView(row: row) },
+            of: Canvas { TimelineRowView(row: row, expansion: .expanded) },
             size: CGSize(width: 640, height: 160),
             named: "tool-strip"
         )
@@ -57,7 +57,7 @@ struct ConversationSnapshotTests {
     /// Capsules draw the store's sanitized `ToolCallRow`; bubble text is sanitized by the store.
     @Test func hostileToolCall() {
         let rows = TimelineFixtures.rows(Array(TimelineFixtures.hostile[2...2]))
-        assertAppearances(of: Canvas { TimelineRowView(row: rows[0]) }, size: CGSize(width: 480, height: 100), named: "hostile-tool")
+        assertAppearances(of: Canvas { TimelineRowView(row: rows[0], expansion: .expanded) }, size: CGSize(width: 480, height: 100), named: "hostile-tool")
     }
 
     @Test func fullList() {
