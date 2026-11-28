@@ -210,7 +210,7 @@ extension SupervisorService {
     }
 
     /// Records what an error says about the key, the rate limit or billing; returns its text.
-    private func note(_ error: SupervisorAgentError) async -> String {
+    func note(_ error: SupervisorAgentError) async -> String {
         switch error {
         case .missingAPIKey:
             return "no API key stored"

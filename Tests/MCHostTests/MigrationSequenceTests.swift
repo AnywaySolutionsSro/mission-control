@@ -5,15 +5,16 @@ import Testing
 
 /// The one append-only migration sequence: 5 adds the status-line columns, 6 the session's
 /// agent, 7 what the hooks taught the host (transcript path, hooks seen), 8 the supervisor's
-/// ledger, 9 what its messages propose, 10 `session_launch` (lifecycle and crash recovery
-/// share it), 11 `clients`, 12 every table since 8 once more.
+/// ledger, 9 what its messages propose, 10 the context of the supervisor panel's messages,
+/// 11 `session_launch` (lifecycle and crash recovery share it), 12 `clients`, 13 every
+/// table since 8 once more.
 ///
-/// Databases exist at 8 and at 9 as numbered here (the builds before the lifecycle and
-/// recovery work joined), and builds of that work numbered launches and clients 9 and 10:
-/// each of them must open with everything and lose nothing.
+/// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
+/// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
+/// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 12
-    static let newTables = ["supervisor_message_actions", "session_launch", "clients"]
+    static let last: Int64 = 13
+    static let newTables = ["supervisor_message_actions", "supervisor_message_contexts", "session_launch", "clients"]
 
     @Test func theSequenceOnlyEverGrows() {
         #expect(Migrations.all.count == Int(Self.last))
@@ -25,9 +26,11 @@ struct MigrationSequenceTests {
         ])
         #expect(Migrations.all[7] == SupervisorStore.migration)
         #expect(Migrations.all[8] == SupervisorStore.actionMigration)
-        #expect(Migrations.all[9] == Migrations.sessionLaunch)
-        #expect(Migrations.all[10] == Migrations.clients)
-        #expect(Migrations.all[11] == SupervisorStore.actionMigration + Migrations.sessionLaunch + Migrations.clients)
+        #expect(Migrations.all[9] == SupervisorStore.globalThreadMigration)
+        #expect(Migrations.all[10] == Migrations.sessionLaunch)
+        #expect(Migrations.all[11] == Migrations.clients)
+        #expect(Migrations.all[12] == SupervisorStore.actionMigration + SupervisorStore.globalThreadMigration
+            + Migrations.sessionLaunch + Migrations.clients)
         // Everything from 8 on only creates what is missing, so it is safe on any of them.
         for migration in Migrations.all[7...] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
@@ -101,14 +104,13 @@ struct MigrationSequenceTests {
         }
     }
 
-    /// The development database today: version 9, where 9 is the supervisor's message
-    /// actions (with a stored action), and neither launches nor clients.
-    @Test func theCurrentDevelopmentDatabaseAtVersion9GetsLaunchesAndClients() throws {
+    /// The development database of the build with message actions: version 9 (with a stored
+    /// action), no panel contexts, launches or clients.
+    @Test func aVersion9DatabaseGetsContextsLaunchesAndClients() throws {
         try withDatabase("v9") { path in
             do {
                 let raw = try Store(path: path).rawDatabase
-                try raw.execute("DROP TABLE session_launch")
-                try raw.execute("DROP TABLE clients")
+                for table in ["supervisor_message_contexts", "session_launch", "clients"] { try raw.execute("DROP TABLE \(table)") }
                 try insertVersion8Rows(raw)
                 try raw.execute("INSERT INTO supervisor_message_actions (message_id, action) VALUES ('m', '{\"kept\":1}')")
                 try raw.execute("PRAGMA user_version = 9")
@@ -120,17 +122,39 @@ struct MigrationSequenceTests {
         }
     }
 
-    /// A build of the lifecycle and recovery work on its own numbered launches 9 and clients
-    /// 10, before the message actions existed: the last step gives it the actions table.
-    @Test func aDatabaseThatNumberedLaunchesAndClientsFirstGetsTheActions() throws {
-        try withDatabase("v10") { path in
+    /// The development database today: version 10, where 9 is the message actions and 10
+    /// the supervisor panel's contexts (one stored), and neither launches nor clients.
+    @Test func theCurrentDevelopmentDatabaseAtVersion10GetsLaunchesAndClients() throws {
+        try withDatabase("v10-dev") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                try raw.execute("DROP TABLE session_launch")
+                try raw.execute("DROP TABLE clients")
+                try insertVersion8Rows(raw)
+                try raw.execute(
+                    "INSERT INTO supervisor_message_contexts (message_id, context, context_label) VALUES ('g', '{}', 'Inbox')")
+                try raw.execute("PRAGMA user_version = 10")
+            }
+            let upgraded = try Store(path: path)
+            #expect(try upgraded.rawDatabase.query("SELECT context_label FROM supervisor_message_contexts") { try $0.text(0) }
+                == ["Inbox"])
+            try expectComplete(path)
+        }
+    }
+
+    /// Builds of the lifecycle and recovery work numbered launches and clients first: 9 and
+    /// 10 before the message actions existed, 10 and 11 (with a catch-up as 12) before the
+    /// panel contexts. The last step gives each of them the tables it lacks.
+    @Test(arguments: [(10, ["supervisor_message_actions", "supervisor_message_contexts"]), (12, ["supervisor_message_contexts"])])
+    func aDatabaseThatNumberedLaunchesAndClientsFirstGetsTheRest(version: Int, missing: [String]) throws {
+        try withDatabase("other-\(version)") { path in
             do {
                 let store = try Store(path: path)
                 let raw = store.rawDatabase
-                try raw.execute("DROP TABLE supervisor_message_actions")
+                for table in missing { try raw.execute("DROP TABLE \(table)") }
                 try insertVersion8Rows(raw)
                 try store.saveLaunch(SessionLaunch(sessionId: "cx", conversationId: "kept", launchedVersion: "0.9"))
-                try raw.execute("PRAGMA user_version = 10")
+                try raw.execute("PRAGMA user_version = \(version)")
             }
             #expect(try Store(path: path).launch(sessionId: "cx")?.conversationId == "kept")
             try expectComplete(path)

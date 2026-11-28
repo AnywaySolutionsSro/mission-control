@@ -117,6 +117,9 @@ public actor SupervisorService {
             return dismiss(id, reason: reason)
         case .sendThreadMessage(let path, let text, let ideaId):
             return await send(text, path: path, ideaId: ideaId, client: client)
+        case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
+            // The panel's global thread (`SupervisorService+Global`).
+            return await handleGlobal(message, client: client)
         default:
             return [.error("not a supervisor message")]
         }

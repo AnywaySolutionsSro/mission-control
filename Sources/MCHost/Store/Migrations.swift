@@ -104,9 +104,12 @@ enum Migrations {
         // The supervisor: its ledger of runs, summaries, ideas and thread messages.
         SupervisorStore.migration,
         // 9: what a supervisor message proposes. Databases at version 9 with exactly this
-        // exist, so it keeps its number and the tables below follow it.
+        // exist, so it keeps its number.
         SupervisorStore.actionMigration,
-        // 10 and 11.
+        // 10: the supervisor panel's global thread, the context each message was sent with.
+        // Databases at version 10 with exactly this exist too.
+        SupervisorStore.globalThreadMigration,
+        // 11 and 12.
         //
         // How each session was launched: its agent conversation, model, effort and the CLI
         // version it started on (lifecycle), the folder it ran in and the launch arguments
@@ -116,11 +119,11 @@ enum Migrations {
         // Devices that connected through mc-relay: one row per address and key (G5). A
         // connection without a key fingerprint stores ''.
         clients,
-        // 12: every table added since version 8, once more. Builds numbered the three steps
-        // above differently for a while (launches and clients as 9 and 10, before the
-        // message actions); each statement only creates what is missing, so a database of
-        // any of them ends up with all three.
-        SupervisorStore.actionMigration + sessionLaunch + clients,
+        // 13: every table added since version 8, once more. Builds numbered the steps above
+        // differently for a while (launches and clients as 9 and 10, or 10 and 11, before
+        // the supervisor's later tables); each statement only creates what is missing, so a
+        // database of any of them ends up with all four.
+        catchUp,
     ]
 
     static let sessionLaunch = [
@@ -136,6 +139,8 @@ enum Migrations {
         ) STRICT
         """,
     ]
+
+    static let catchUp = SupervisorStore.actionMigration + SupervisorStore.globalThreadMigration + sessionLaunch + clients
 
     static let clients = [
         """

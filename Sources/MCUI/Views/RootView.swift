@@ -48,6 +48,8 @@ public struct RootView: View {
         }
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
+        // The supervisor panel, in every area (⌘J): over the content, never re-laying it out.
+        .overlay(alignment: .trailing) { SupervisorPanelOverlay(model: model) }
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
         .modifier(GitSheets(model: model.git))

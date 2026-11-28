@@ -423,7 +423,7 @@ public actor HostEngine {
             guard let projects = scanProjects() else { return [.error("cannot scan projects")] }
             return [.projects(projects)]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea,
-             .sendThreadMessage:
+             .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
         case .watchTimeline(let sessionId, let after):

@@ -75,6 +75,8 @@ public final class AppModel {
     public let attention = AttentionQueue()
     /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).
     public internal(set) var dashboardData = DashboardData()
+    /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
+    public let supervisorPanel = SupervisorPanelStore()
     public private(set) var toast: Toast?
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
@@ -220,11 +222,12 @@ public final class AppModel {
     }
 
     /// A text input has the keyboard: the session composer, or a field that reports its
-    /// editing (search, a reply, the New session prompt, a message to the supervisor). The
-    /// one check behind both the window's focus and its shortcut keys; the sign-in sheet's
-    /// code field is covered by the sheet taking every key (`handleLoginKey`).
+    /// editing (search, a reply, the New session prompt, a message to the supervisor on a
+    /// project page), or the supervisor panel's input. The one check behind both the
+    /// window's focus and its shortcut keys; the sign-in sheet's code field is covered by
+    /// the sheet taking every key (`handleLoginKey`).
     public var isTextInputFocused: Bool {
-        isComposerFocused || isEditingText
+        isComposerFocused || isEditingText || supervisorPanel.isFocused
     }
 
     /// Whether the window's own focus (and so its shortcut keys) should hold the keyboard:
@@ -284,6 +287,7 @@ public final class AppModel {
         agentDefaults = Dictionary(uniqueKeysWithValues: [AgentKind.claude, .codex].map { agent in
             (agent, ModelChange(model: defaults.model(for: agent), effort: defaults.effort(for: agent)))
         })
+        useSupervisorPanelMemory(SupervisorPanelMemory(defaults: defaults.defaults))
     }
 
     // MARK: Inputs
@@ -301,6 +305,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
+            supervisorPanel.noteError()
             guard !applyTimelineError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
@@ -311,6 +316,9 @@ public final class AppModel {
             projectPage?.apply(idea)
         case .threadMessage(let message):
             projectPage?.apply(message)
+            supervisorPanel.apply(message)
+        case .supervisorThread(let messages):
+            applySupervisorThread(messages)
         case .projectSummary(let summary):
             projectPage?.apply(summary)
         case .supervisorBudget(let budget):
@@ -409,6 +417,7 @@ public final class AppModel {
             flushQueueIfLive()
             if !wasConnected {
                 resubscribeProjectPage()
+                resubscribeSupervisorPanel()
             }
         } else {
             linkLost()

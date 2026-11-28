@@ -1,0 +1,63 @@
+import SwiftUI
+
+/// The panel's composer: a multi-line editor (Return sends, Shift-Return a new line, Escape
+/// closes the panel and hands the keyboard back) and Send. While it has the keyboard the
+/// window's root steps aside (`AppModel.rootTakesKeyboard`); a click anywhere on the card
+/// asks for the keyboard, since SwiftUI does not always hand clicks to the AppKit text view.
+struct SupervisorPanelComposer: View {
+    @Bindable var model: AppModel
+    @Bindable var panel: SupervisorPanelStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            ZStack(alignment: .topLeading) {
+                if panel.draft.isEmpty {
+                    Text(verbatim: Self.placeholder(model))
+                        .font(Typography.body)
+                        .foregroundStyle(Palette.textTertiary)
+                        .allowsHitTesting(false)
+                }
+                ComposerEditor(
+                    text: $panel.draft, isFocused: $panel.isFocused, isEnabled: model.connection == .connected,
+                    onSubmit: send, onCommand: command)
+            }
+            HStack {
+                Spacer(minLength: 0)
+                Button(action: send) {
+                    PillLabel(title: "Send", symbol: nil, key: "↩")
+                }
+                .buttonStyle(PillStyle(kind: .primary))
+                .disabled(!model.canSendSupervisorMessage)
+            }
+        }
+        .padding(.horizontal, Metrics.md)
+        .padding(.vertical, Metrics.md)
+        .contentShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .simultaneousGesture(TapGesture().onEnded(focusEditor))
+        .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous), stroke: Palette.strokeStrong)
+    }
+
+    static func placeholder(_ model: AppModel) -> String {
+        if model.supervisorPanelBudget?.allowsWork == false {
+            return "The supervisor is stopped for this month."
+        }
+        return model.panelTarget == nil ? "Ask the supervisor…" : "Ask about what you're looking at…"
+    }
+
+    func focusEditor() {
+        guard model.connection == .connected else { return }
+        panel.isFocused = true
+    }
+
+    func send() {
+        model.sendSupervisorMessage()
+    }
+
+    /// Escape closes the panel; the editor then hands the keyboard back itself.
+    func command(_ command: EditorCommand) -> Bool {
+        if command == .cancel {
+            model.closeSupervisorPanel()
+        }
+        return false
+    }
+}

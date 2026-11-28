@@ -263,6 +263,10 @@ extension AppModel {
             return cancel()
         }
         guard !isComposingSession else { return false }
+        if intent == .toggleSupervisor {
+            toggleSupervisorPanel()
+            return true
+        }
         if let handled = performSessionCommand(intent) {
             return handled
         }

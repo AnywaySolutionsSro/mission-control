@@ -11,12 +11,12 @@ struct SupervisorSpendGate: Sendable {
 }
 
 /// One piece of supervisor work: the prompts (untrusted content already fenced) and the
-/// project the read tools are confined to.
+/// project the read tools are confined to (none: the run has no tools at all).
 struct SupervisorTask: Sendable {
     let kind: SupervisorRunKind
     let system: String
     let user: String
-    let files: ProjectFiles
+    let files: ProjectFiles?
     let fence: UntrustedFence
     /// The project, and its open ideas a chat run may propose a session for.
     var projectPath = ""
@@ -161,14 +161,18 @@ struct SupervisorAgent: Sendable {
         case (true, .ideas): .object(["type": .string("tool"), "name": .string(SupervisorTools.submitIdeas)])
         case (true, _): .object(["type": .string("none")])
         }
-        let body: JSONValue = .object([
+        var fields: [String: JSONValue] = [
             "model": .string(task.kind.model),
             "max_tokens": .number(Double(task.kind.maxTokens)),
             "system": .string(task.system),
             "messages": .array(messages),
-            "tools": .array(SupervisorTools.definitions(for: task.kind)),
-            "tool_choice": choice,
-        ])
+        ]
+        // Without a project there is nothing to read: no tools are offered at all.
+        if task.files != nil {
+            fields["tools"] = .array(SupervisorTools.definitions(for: task.kind))
+            fields["tool_choice"] = choice
+        }
+        let body: JSONValue = .object(fields)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return try! encoder.encode(body)

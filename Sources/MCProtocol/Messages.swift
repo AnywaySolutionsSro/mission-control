@@ -164,6 +164,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// connection reach `port`? The host answers `forwardAuthorized`. An allowed forward
     /// holds one of the host's `PortWatcher.maxForwards` leases until this connection ends.
     case authorizeForward(port: Int)
+    /// The supervisor panel (every area): subscribes this client to the thread that belongs
+    /// to no project; the host answers with `supervisorThread` and the budget.
+    case openSupervisor
+    case closeSupervisor
+    /// A message to that thread with what the user is looking at, if they kept it attached.
+    case sendSupervisorMessage(text: String, context: SupervisorContext?)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -215,6 +221,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The answer to `authorizeForward`: where a live session listens on `port` (connect to
     /// `address.forwardTarget`), or nil when the port may not be reached.
     case forwardAuthorized(port: Int, address: ListenAddress?)
+    /// The global thread, oldest first, replacing what the client holds (on `openSupervisor`).
+    /// Its new messages come as `threadMessage` with `ThreadMessage.globalThread` as project.
+    case supervisorThread([ThreadMessage])
 }
 
 // MARK: - HostEvent coding
