@@ -23,7 +23,8 @@ extension AppModel {
     }
 
     public func denySelected(message: String?) {
-        guard let card = decidableCard else { return }
+        // A question is skipped (Escape or Skip), never denied by a stray `d`.
+        guard let card = decidableCard, card.question == nil else { return }
         decide(id: card.id, verdict: .deny, message: message)
     }
 
@@ -99,7 +100,7 @@ extension AppModel {
     // MARK: Reply
 
     public func beginReply() {
-        guard let card = decidableCard else { return }
+        guard let card = decidableCard, card.question == nil else { return }
         selection.decisionId = card.id
         isReplying = true
     }
@@ -255,6 +256,7 @@ extension AppModel {
         guard !((showsLiveTerminal || isTextInputFocused) && input.modifiers.isEmpty) || leavesTextInput else {
             return false
         }
+        if handleQuestionKey(input) { return true }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)
     }
@@ -339,6 +341,8 @@ extension AppModel {
             conversationJumpedToLatest()
         } else if !query.isEmpty {
             query = ""
+        } else if !wasEditing, skipFocusedQuestion() {
+            // Escape on a question card skips it: Claude carries on without an answer.
         } else if !wasEditing {
             guard isShowingProject else { return false }
             closeProjectPage()

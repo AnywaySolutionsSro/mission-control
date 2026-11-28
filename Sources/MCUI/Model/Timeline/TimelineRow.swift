@@ -39,6 +39,9 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
     public let linesRemoved: Int?
     /// The SF Symbol for this tool.
     public let symbol: String
+    /// An `AskUserQuestion` call: what Claude asked and what the user answered, drawn as
+    /// the exchange instead of a capsule.
+    public let question: QuestionCardModel?
 
     public init(_ call: ToolCall) {
         id = call.toolUseId
@@ -51,6 +54,7 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
         linesAdded = call.linesAdded.map { max(0, $0) }
         linesRemoved = call.linesRemoved.map { max(0, $0) }
         symbol = Self.symbol(for: call.name)
+        question = call.question.map(QuestionCardModel.init)
     }
 
     static let fallbackSymbol = "wrench.and.screwdriver"

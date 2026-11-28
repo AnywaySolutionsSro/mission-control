@@ -25,6 +25,8 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     public let projectName: String
     public let sessionName: String
     public let createdAt: Date
+    /// Claude's `AskUserQuestion`: drawn as a question card, answered, never approved.
+    public var question: QuestionCardModel?
     let searchKey: String
 
     /// One-click approval outside the inbox is only offered when the whole command
@@ -43,9 +45,11 @@ struct SanitizedDecision: Equatable {
     let detail: RevealedText
     let inlineDetail: RevealedText
     let fullDetail: RevealedText
+    let question: QuestionCardModel?
 
     init(_ record: DecisionRecord) {
         self.record = record
+        question = record.question.map(QuestionCardModel.init)
         let tool = CardText.plain(record.toolName, maxLength: AppModel.Limits.tool)
         headline = CardText.plain(record.headline, maxLength: AppModel.Limits.headline)
         let why = record.ruleReason.map { "Why: " + CardText.plain($0, maxLength: AppModel.Limits.summary) }
@@ -62,9 +66,10 @@ struct SanitizedDecision: Equatable {
         detail.truncated || detail.hadHiddenCharacters
     }
 
-    /// Never approvable here: the host cut the detail, or even the full view is cut.
+    /// Never approvable here: the host cut the detail, or even the full view is cut. A
+    /// question is answered, never approved.
     var unapprovable: Bool {
-        record.detailTruncated || fullDetail.truncated
+        record.detailTruncated || fullDetail.truncated || record.toolName == QuestionLimits.toolName
     }
 }
 

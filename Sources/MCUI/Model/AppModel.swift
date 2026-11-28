@@ -5,6 +5,8 @@ import Observation
 /// A text field that, while focused, takes the keyboard away from the decision keys.
 public enum TextInput: Hashable, Sendable {
     case search, reply, newSessionPrompt, threadMessage
+    /// A question card's "Other…" field.
+    case questionOther
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -152,6 +154,8 @@ public final class AppModel {
     public internal(set) var editingFields: Set<TextInput> = []
     /// Cards whose full detail the user opened (only those may need it to be approved).
     public internal(set) var openedDetails: Set<UUID> = []
+    /// What the user picked and typed so far on each pending question card.
+    public internal(set) var questionDrafts: [UUID: QuestionDraft] = [:]
 
     // MARK: Derived
 

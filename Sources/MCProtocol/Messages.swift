@@ -35,11 +35,15 @@ public struct HookReply: Codable, Sendable {
     public let message: String?
     /// The `HookEnvelope.requestId` this reply answers. `mc-hook` ignores a verdict without it.
     public let requestId: UUID?
+    /// With `.allow` only: the tool's whole input as it should run, i.e. an answered
+    /// `AskUserQuestion` (Claude's input plus `answers`). `nil` otherwise.
+    public let updatedInput: JSONValue?
 
-    public init(verdict: Verdict?, message: String?, requestId: UUID? = nil) {
+    public init(verdict: Verdict?, message: String?, requestId: UUID? = nil, updatedInput: JSONValue? = nil) {
         self.verdict = verdict
         self.message = message
         self.requestId = requestId
+        self.updatedInput = updatedInput
     }
 }
 
@@ -74,6 +78,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `protocolVersion` is `nil` from a client that predates it.
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     case decide(id: UUID, verdict: Verdict, message: String?)
+    /// Answers a pending question (`DecisionRecord.question`): one answer per question, or
+    /// `nil` to skip it (Claude carries on without an answer). A host that predates it
+    /// answers with an error.
+    case answerQuestion(id: UUID, answers: [QuestionAnswer]?)
     /// `permissionMode` is `nil` from a client that predates it (the host reads that as
     /// `.rules`); a host that predates it ignores it. `agent` is `nil` from a client that
     /// predates it (the host starts Claude Code); a host refuses `.unknown`. `model` and

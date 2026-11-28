@@ -83,12 +83,19 @@ struct MenuBarRow: View {
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                Text(verbatim: card.inlineDetail.text)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if card.inlineDetail.hadHiddenCharacters {
-                    Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                if let question = card.question {
+                    Text(verbatim: question.title)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineLimit(2)
+                } else {
+                    Text(verbatim: card.inlineDetail.text)
+                        .font(Typography.monoSmall)
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if card.inlineDetail.hadHiddenCharacters {
+                        Chip(text: "hidden characters", tone: .danger, symbol: "eye.trianglebadge.exclamationmark")
+                    }
                 }
                 AgeText(model: model, since: card.createdAt, prefix: card.projectName + " · ")
                     .font(Typography.small)
@@ -101,7 +108,18 @@ struct MenuBarRow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var buttons: some View {
+    @ViewBuilder private var buttons: some View {
+        if card.question != nil {
+            // A question is answered in the window, never from here.
+            Button(action: open) { Text("Answer") }
+                .buttonStyle(PillStyle(kind: .primary))
+                .help("Answer Claude's question in AI Mission Control")
+        } else {
+            decisionButtons
+        }
+    }
+
+    private var decisionButtons: some View {
         HStack(spacing: Metrics.xs + 2) {
             Button(action: deny) { Image(systemName: "xmark") }
                 .buttonStyle(PillStyle(kind: .deny))

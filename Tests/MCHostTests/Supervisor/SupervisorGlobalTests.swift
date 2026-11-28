@@ -320,7 +320,8 @@ extension ServerMessage {
             }
             try raw.execute(
                 "INSERT INTO supervisor_messages VALUES ('\(UUID().uuidString)', '/p', 'user', 'old', 1, NULL, NULL)")
-            try raw.execute("PRAGMA user_version = \(Migrations.all.count - 1)")
+            // Before the catch-up (13), which creates the contexts table again.
+            try raw.execute("PRAGMA user_version = 12")
         }
         let reopened = try Store(path: path)
         #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Int64(Migrations.all.count)])

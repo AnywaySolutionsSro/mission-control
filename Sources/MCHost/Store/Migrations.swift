@@ -124,6 +124,9 @@ enum Migrations {
         // the supervisor's later tables); each statement only creates what is missing, so a
         // database of any of them ends up with all four.
         catchUp,
+        // 14: the questions Claude asks (`AskUserQuestion`) and their answers, beside their
+        // decisions (`Store+Questions`).
+        Store.questionsMigration,
     ]
 
     static let sessionLaunch = [

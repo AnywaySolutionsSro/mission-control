@@ -20,11 +20,17 @@ public struct HookOutput: Equatable, Sendable {
 
     /// The verified `PermissionRequest` decision JSON (docs/notes/hook-behaviour.md).
     /// The deny message is untrusted host text, so it is reduced to plain single-line text.
-    static func permissionDecision(_ verdict: Verdict, message: String?) -> HookOutput {
+    /// An allow carries `updatedInput` only when it is an object (an answered
+    /// `AskUserQuestion`: Claude's input plus `answers`, verified on Claude Code 2.1.332).
+    static func permissionDecision(_ verdict: Verdict, message: String?, updatedInput: JSONValue? = nil) -> HookOutput {
         let decision: JSONValue
         switch verdict {
         case .allow:
-            decision = .object(["behavior": .string("allow")])
+            if let updatedInput, case .object = updatedInput {
+                decision = .object(["behavior": .string("allow"), "updatedInput": updatedInput])
+            } else {
+                decision = .object(["behavior": .string("allow")])
+            }
         case .deny:
             let text = TextSanitizer.plain(message ?? "", maxLength: maxMessageLength)
             decision = .object([

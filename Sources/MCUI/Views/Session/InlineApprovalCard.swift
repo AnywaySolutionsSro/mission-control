@@ -17,7 +17,13 @@ struct InlineApprovals: View {
     var body: some View {
         let cards = cards
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            if let front = cards.first {
+            if let front = cards.first, let question = front.question {
+                QuestionCardView(
+                    model: model, card: front, question: question, position: cards.count > 1 ? (1, cards.count) : nil)
+                ForEach(cards.dropFirst()) { card in
+                    QueuedApprovalRow(model: model, card: card)
+                }
+            } else if let front = cards.first {
                 InlineApprovalCard(
                     model: model,
                     card: front,

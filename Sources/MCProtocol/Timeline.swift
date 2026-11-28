@@ -95,6 +95,9 @@ public struct ToolCall: Codable, Sendable, Hashable {
     public let filePath: String?
     public let linesAdded: Int?
     public let linesRemoved: Int?
+    /// An `AskUserQuestion` call: what Claude asked, and the answers once its result came
+    /// (none when the user skipped). `nil` for every other tool and from an older host.
+    public let question: QuestionPrompt?
 
     public init(
         toolUseId: String,
@@ -105,7 +108,8 @@ public struct ToolCall: Codable, Sendable, Hashable {
         durationMs: Int? = nil,
         filePath: String? = nil,
         linesAdded: Int? = nil,
-        linesRemoved: Int? = nil
+        linesRemoved: Int? = nil,
+        question: QuestionPrompt? = nil
     ) {
         self.toolUseId = toolUseId
         self.name = name
@@ -116,6 +120,27 @@ public struct ToolCall: Codable, Sendable, Hashable {
         self.filePath = filePath
         self.linesAdded = linesAdded
         self.linesRemoved = linesRemoved
+        self.question = question
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case toolUseId, name, summary, detail, status, durationMs, filePath, linesAdded, linesRemoved, question
+    }
+
+    /// The fields an older host also sent decode as before; a `question` that does not
+    /// decode reads as none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        toolUseId = try container.decode(String.self, forKey: .toolUseId)
+        name = try container.decode(String.self, forKey: .name)
+        summary = try container.decode(String.self, forKey: .summary)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        status = try container.decode(Status.self, forKey: .status)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+        filePath = try container.decodeIfPresent(String.self, forKey: .filePath)
+        linesAdded = try container.decodeIfPresent(Int.self, forKey: .linesAdded)
+        linesRemoved = try container.decodeIfPresent(Int.self, forKey: .linesRemoved)
+        question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
     }
 }
 

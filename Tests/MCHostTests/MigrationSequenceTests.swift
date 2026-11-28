@@ -7,14 +7,16 @@ import Testing
 /// agent, 7 what the hooks taught the host (transcript path, hooks seen), 8 the supervisor's
 /// ledger, 9 what its messages propose, 10 the context of the supervisor panel's messages,
 /// 11 `session_launch` (lifecycle and crash recovery share it), 12 `clients`, 13 every
-/// table since 8 once more.
+/// table since 8 once more, 14 `decision_questions` (Claude's questions and answers).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 13
-    static let newTables = ["supervisor_message_actions", "supervisor_message_contexts", "session_launch", "clients"]
+    static let last: Int64 = 14
+    static let newTables = [
+        "supervisor_message_actions", "supervisor_message_contexts", "session_launch", "clients", "decision_questions",
+    ]
 
     @Test func theSequenceOnlyEverGrows() {
         #expect(Migrations.all.count == Int(Self.last))
@@ -31,6 +33,7 @@ struct MigrationSequenceTests {
         #expect(Migrations.all[11] == Migrations.clients)
         #expect(Migrations.all[12] == SupervisorStore.actionMigration + SupervisorStore.globalThreadMigration
             + Migrations.sessionLaunch + Migrations.clients)
+        #expect(Migrations.all[13] == Store.questionsMigration)
         // Everything from 8 on only creates what is missing, so it is safe on any of them.
         for migration in Migrations.all[7...] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
@@ -158,6 +161,32 @@ struct MigrationSequenceTests {
             }
             #expect(try Store(path: path).launch(sessionId: "cx")?.conversationId == "kept")
             try expectComplete(path)
+        }
+    }
+
+    /// The database before questions: version 13 with a pending decision. It gains the
+    /// table, and the decision reads as before (no question).
+    @Test func aVersion13DatabaseGetsTheQuestionsTable() throws {
+        try withDatabase("v13") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                try raw.execute("DROP TABLE decision_questions")
+                try raw.execute(
+                    """
+                    INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail, status, created_at)
+                    VALUES ('6B1E7C64-1C0A-4C55-9E0B-3A0E3D9C7F10', 's', 'r', 'Bash', 'h', 'ls', 'pending', 1)
+                    """)
+                try raw.execute("PRAGMA user_version = 13")
+            }
+            let store = try Store(path: path)
+            #expect(try store.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Self.last])
+            let old = try #require(try store.pendingDecisions().first)
+            #expect(old.toolName == "Bash" && old.question == nil)
+            let prompt = QuestionPrompt(items: [QuestionItem(question: "Q?", header: "", options: [], multiSelect: false)])
+            try store.insert(DecisionRecord(
+                id: UUID(), sessionId: "s", requestId: "r2", toolName: "AskUserQuestion", headline: "h", detail: "d",
+                status: .pending, decidedBy: nil, reason: nil, createdAt: Date(), decidedAt: nil, question: prompt))
+            #expect(try store.pendingDecisions().last?.question == prompt)
         }
     }
 
