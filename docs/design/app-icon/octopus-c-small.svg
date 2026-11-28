@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Variation C simplified for 16-64 px: the half-disc head, a bright visor slit, four thick traces. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="64" stroke-linecap="square" stroke-linejoin="miter">
+    <polyline points="440,560 440,800"/>
+    <polyline points="584,560 584,800"/>
+    <polyline points="330,540 230,640 230,780"/>
+    <polyline points="694,540 794,640 794,780"/>
+  </g>
+  <path d="M252,560 A260,260 0 0 1 772,560 Z" fill="#3C434E"/>
+  <rect x="320" y="400" width="384" height="96" rx="48" fill="#6AA6FF"/>
+</svg>

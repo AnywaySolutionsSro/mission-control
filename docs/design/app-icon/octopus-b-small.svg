@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Variation B simplified for 16-64 px: the tilted head, its visor and three thick traces. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121519"/>
+  <g fill="none" stroke="#6AA6FF" stroke-width="64" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="330,560 330,800"/>
+    <polyline points="470,600 470,660 600,790 720,790"/>
+    <polyline points="580,520 800,520 800,320"/>
+  </g>
+  <g transform="rotate(-18 430 390)">
+    <ellipse cx="430" cy="390" rx="230" ry="240" fill="#3C434E"/>
+    <rect x="220" y="330" width="340" height="140" rx="70" fill="#07090C"/>
+    <circle cx="320" cy="400" r="54" fill="#6AA6FF"/>
+    <circle cx="470" cy="400" r="44" fill="#6AA6FF"/>
+  </g>
+</svg>

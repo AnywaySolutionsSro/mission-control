@@ -114,8 +114,8 @@ struct SettingsSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
             HStack(spacing: Metrics.sm) {
-                Image(systemName: "scope")
-                    .font(.system(size: 15, weight: .semibold))
+                BrandMark()
+                    .frame(width: 16, height: 16)
                     .foregroundStyle(Palette.accent)
                 Text("Settings")
                     .font(Typography.title)

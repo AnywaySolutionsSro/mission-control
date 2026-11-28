@@ -65,8 +65,8 @@ struct Sidebar: View {
 
     private func brand(expanded: Bool) -> some View {
         HStack(spacing: Metrics.sm) {
-            Image(systemName: "scope")
-                .font(.system(size: 15, weight: .semibold))
+            BrandMark()
+                .frame(width: 16, height: 16)
                 .foregroundStyle(Palette.accent)
                 .frame(width: Metrics.sidebarIconWidth)
             Text("AI Mission Control")

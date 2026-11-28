@@ -150,7 +150,7 @@ public struct RoleSetupView: View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 HStack(spacing: Metrics.sm) {
-                    Image(systemName: "scope").font(.system(size: 15, weight: .semibold))
+                    BrandMark().frame(width: 16, height: 16)
                     Text("AI Mission Control").font(Typography.title)
                 }
                 .foregroundStyle(Palette.textPrimary)
