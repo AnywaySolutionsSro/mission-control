@@ -54,14 +54,20 @@ enum ToolTone: Hashable {
 /// A run of consecutive tool calls: capsules that wrap onto more lines as needed.
 struct ToolStrip: View {
     let calls: [ToolCallRow]
+    /// Ring the failed capsules, so the one that failed stands out once the strip opens.
+    let highlightsFailures: Bool
 
     var body: some View {
         FlowLayout(spacing: Metrics.sm) {
-            ForEach(calls, content: ToolCapsule.init(call:))
+            ForEach(calls, content: capsule)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: ToolText.stripLabel(calls)))
+    }
+
+    func capsule(_ call: ToolCallRow) -> ToolCapsule {
+        ToolCapsule(call: call, isHighlighted: highlightsFailures && call.status == .failed)
     }
 }
 
@@ -73,6 +79,8 @@ struct ToolCapsule: View {
     static let height: CGFloat = 28
 
     let call: ToolCallRow
+    /// A full-strength ring in the capsule's own tone (a failure in a strip just opened).
+    var isHighlighted = false
     @State private var isShowingDetail = false
 
     var body: some View {
@@ -98,6 +106,11 @@ struct ToolCapsule: View {
             .frame(height: Self.height)
         }
         .buttonStyle(ToolCapsuleStyle(tone: tone))
+        .overlay {
+            if isHighlighted {
+                Capsule().strokeBorder(tone.ink, lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
         .help(ToolText.help(call))
         .popover(isPresented: $isShowingDetail, arrowEdge: .bottom, content: detail)
     }

@@ -50,6 +50,9 @@ public final class TimelineStore {
     public private(set) var windowSize = Limits.window
     /// Whether the conversation list sticks to the newest row, and what arrived unseen.
     public internal(set) var follower = TailFollower()
+    /// The tool strips the user opened (true) or folded (false), by strip id. Kept for the
+    /// life of the store (this session, while the app runs), across resets.
+    public private(set) var stripOverrides: [String: Bool] = [:]
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
@@ -157,6 +160,16 @@ public final class TimelineStore {
         guard hiddenCount > 0 else { return }
         windowSize += Limits.window
         publish()
+    }
+
+    /// Which strips are open, given the setting's default.
+    public func expansion(expandsByDefault: Bool) -> StripExpansion {
+        StripExpansion(expandsByDefault: expandsByDefault, overrides: stripOverrides)
+    }
+
+    /// Opens or folds one strip.
+    public func toggleStrip(_ stripId: String, expandsByDefault: Bool) {
+        stripOverrides = expansion(expandsByDefault: expandsByDefault).toggling(stripId).overrides
     }
 
     func markUnavailable(_ message: String) {

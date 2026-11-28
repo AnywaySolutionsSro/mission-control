@@ -41,6 +41,7 @@ public struct AppPreferences: @unchecked Sendable {
     static let notificationsKey = "MissionControl.showsNotifications"
     static let fontFamilyKey = "MissionControl.terminalFontFamily"
     static let fontSizeKey = "MissionControl.terminalFontSize"
+    static let toolStepsKey = "MissionControl.toolSteps"
 
     // UserDefaults is documented thread-safe.
     let defaults: UserDefaults
@@ -58,6 +59,12 @@ public struct AppPreferences: @unchecked Sendable {
     public var showsNotifications: Bool {
         get { defaults.object(forKey: Self.notificationsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.notificationsKey) }
+    }
+
+    /// How the conversation shows runs of tool calls; collapsed unless changed.
+    public var toolSteps: ToolStepsChoice {
+        get { defaults.string(forKey: Self.toolStepsKey).flatMap(ToolStepsChoice.init(rawValue:)) ?? .collapsed }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.toolStepsKey) }
     }
 
     public var terminalFont: TerminalFont {

@@ -87,12 +87,13 @@ extension AppModel {
 
     // MARK: Turn cursor
 
-    /// The ids of the shown conversation's turns (user and assistant rows), oldest first.
+    /// The cursor's stops in the shown conversation, oldest first: user and assistant rows,
+    /// and tool strips (open or folded). A question's exchange is no stop: it never folds.
     var turnIds: [String] {
         (selectedTimeline?.visibleRows ?? []).compactMap { row in
             switch row {
             case .user(let id, _, _), .assistant(let id, _, _): id
-            case .tools: nil
+            case .tools(let id, let calls): calls.contains { $0.question != nil } ? nil : id
             }
         }
     }
@@ -132,6 +133,28 @@ extension AppModel {
         }
         turnCursorId = next
         store.follower.scrolled(isNearBottom: false, userInteracting: true)
+    }
+
+    // MARK: Tool strips
+
+    /// Which of `store`'s tool strips are open, under the current setting.
+    public func stripExpansion(for store: TimelineStore) -> StripExpansion {
+        store.expansion(expandsByDefault: toolSteps.expandsByDefault)
+    }
+
+    /// Opens or folds one of `sessionId`'s tool strips (a click on its line).
+    public func toggleToolStrip(_ stripId: String, in sessionId: String) {
+        timelines[sessionId]?.toggleStrip(stripId, expandsByDefault: toolSteps.expandsByDefault)
+    }
+
+    /// `o`/Return with the turn cursor on a tool strip: opens or folds it. False when the
+    /// cursor is on no strip of the conversation shown.
+    func toggleStripAtCursor() -> Bool {
+        guard drivesConversation, let id = activeTurnCursor, let store = selectedTimeline,
+              store.visibleRows.contains(where: { if case .tools(id, _) = $0 { true } else { false } })
+        else { return false }
+        store.toggleStrip(id, expandsByDefault: toolSteps.expandsByDefault)
+        return true
     }
 
     // MARK: Follow-tail

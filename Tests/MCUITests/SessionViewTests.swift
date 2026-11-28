@@ -85,9 +85,9 @@ struct SessionViewTests {
         #expect(none.turnIds.isEmpty)
     }
 
-    @Test func toolStripsAreNotTurns() {
+    @Test func toolStripsAreStopsToo() {
         let model = makeModel(items: TimelineFixtures.toolHeavy)
-        #expect(model.turnIds == ["u-1", "a-1", "a-2"])
+        #expect(model.turnIds == ["u-1", "a-1", "t-1", "a-2"])
     }
 
     @Test func noSessionCommandsWhileStartingASession() {

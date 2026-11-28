@@ -172,7 +172,7 @@ struct SettingsViewTests {
         #expect(section == .terminal)
 
         var appearance = AppearanceChoice.system
-        AppearanceOption(choice: .dark, selection: Binding(get: { appearance }, set: { appearance = $0 })).select()
+        ChoiceOption(title: "Dark", symbol: "moon.fill", choice: AppearanceChoice.dark, selection: Binding(get: { appearance }, set: { appearance = $0 })).select()
         #expect(appearance == .dark)
 
         FontFamilyRow(settings: shell.settings, family: "Menlo", isSelected: false).select()

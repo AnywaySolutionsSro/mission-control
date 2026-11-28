@@ -268,8 +268,14 @@ struct ConversationBody: View {
             onSendNow: sendNow,
             onOpenTerminal: model.openTerminalPane,
             attachments: model.sentAttachments,
+            expansion: model.stripExpansion(for: store),
+            onToggleStrip: toggleStrip,
             onShowEarlier: store.showEarlier
         )
+    }
+
+    func toggleStrip(_ stripId: String) {
+        model.toggleToolStrip(stripId, in: session.id)
     }
 
     /// The list reports for its own session (it may still report as it goes away).

@@ -313,6 +313,8 @@ public final class AppShell {
             applyAppearance: environment.applyAppearance,
             fontFamilies: environment.fontFamilies
         )
+        model.toolSteps = settings.toolSteps
+        settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
         model.attention.use(store: store.preferences.attentionMarks)
         model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
         // Posted on the main thread just before the app exits; the block runs synchronously.

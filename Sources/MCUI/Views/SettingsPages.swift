@@ -15,6 +15,12 @@ struct GeneralSettingsPage: View {
                 SettingsRow(title: "Theme", detail: "Follow macOS, or keep every window dark or light.") {
                     AppearancePicker(selection: $settings.appearance)
                 }
+                SettingsRow(
+                    title: "Tool steps",
+                    detail: "Fold each run of commands and file reads into one line you can open."
+                ) {
+                    ToolStepsPicker(selection: $settings.toolSteps)
+                }
             }
             SettingsCard(title: "Role") {
                 RoleSummary(shell: shell)
@@ -32,9 +38,31 @@ struct AppearancePicker: View {
     @Binding var selection: AppearanceChoice
 
     var body: some View {
+        ChoicePicker(selection: $selection, title: \.title, symbol: \.symbol)
+    }
+}
+
+/// Collapsed and Expanded tool steps as one segmented pill.
+struct ToolStepsPicker: View {
+    @Binding var selection: ToolStepsChoice
+
+    var body: some View {
+        ChoicePicker(selection: $selection, title: \.title, symbol: \.symbol)
+    }
+}
+
+/// A few choices as one segmented pill: each its symbol and title.
+struct ChoicePicker<Choice: CaseIterable & Identifiable & Hashable>: View where Choice.AllCases: RandomAccessCollection {
+    @Binding var selection: Choice
+    let title: KeyPath<Choice, String>
+    let symbol: KeyPath<Choice, String>
+
+    var body: some View {
         HStack(spacing: Metrics.xxs) {
-            ForEach(AppearanceChoice.allCases) { choice in
-                AppearanceOption(choice: choice, selection: $selection)
+            ForEach(Choice.allCases) { choice in
+                ChoiceOption(
+                    title: choice[keyPath: title], symbol: choice[keyPath: symbol],
+                    choice: choice, selection: $selection)
             }
         }
         .padding(3)
@@ -43,18 +71,21 @@ struct AppearancePicker: View {
     }
 }
 
-struct AppearanceOption: View {
-    let choice: AppearanceChoice
-    @Binding var selection: AppearanceChoice
+/// One choice of a `ChoicePicker`.
+struct ChoiceOption<Choice: Hashable>: View {
+    let title: String
+    let symbol: String
+    let choice: Choice
+    @Binding var selection: Choice
 
     private var isSelected: Bool { selection == choice }
 
     var body: some View {
         Button(action: select) {
             HStack(spacing: Metrics.xs + 2) {
-                Image(systemName: choice.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
-                Text(verbatim: choice.title)
+                Text(verbatim: title)
             }
             .font(isSelected ? Typography.bodyEmphasis : Typography.body)
             .foregroundStyle(isSelected ? Palette.accent : Palette.textSecondary)

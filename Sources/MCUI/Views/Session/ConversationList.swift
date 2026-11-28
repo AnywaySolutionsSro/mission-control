@@ -26,6 +26,9 @@ struct ConversationList: View {
     var onOpenTerminal: () -> Void = {}
     /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
     var attachments: [String: ComposerAttachment] = [:]
+    /// Which tool strips are open; a strip's line asks `onToggleStrip` to open or fold it.
+    var expansion = StripExpansion.collapsed
+    var onToggleStrip: ((String) -> Void)?
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -68,7 +71,8 @@ struct ConversationList: View {
     }
 
     func row(_ row: TimelineRow) -> TimelineRowView {
-        TimelineRowView(row: row, agentName: agentName, attachments: attachments)
+        TimelineRowView(
+            row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip)
     }
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
@@ -151,6 +155,8 @@ struct TimelineRowView: View {
     let row: TimelineRow
     var agentName = "Claude"
     var attachments: [String: ComposerAttachment] = [:]
+    var expansion = StripExpansion.collapsed
+    var onToggleStrip: ((String) -> Void)?
 
     var body: some View {
         switch row {
@@ -161,12 +167,19 @@ struct TimelineRowView: View {
                 AssistantBubble(text: text, at: at, agentName: agentName)
                 MentionedArtifactChips(text: text)
             }
-        case .tools(_, let calls):
+        case .tools(let id, let calls):
             if let call = calls.first, let question = call.question {
                 QuestionExchangeView(call: call, question: question)
             } else {
-                ToolStrip(calls: calls)
+                ToolStepsView(
+                    calls: calls, isExpanded: expansion.isExpanded(id),
+                    highlightsFailures: !expansion.expandsByDefault, onToggle: toggle)
             }
         }
+    }
+
+    /// The strip's line was clicked.
+    func toggle() {
+        onToggleStrip?(row.id)
     }
 }

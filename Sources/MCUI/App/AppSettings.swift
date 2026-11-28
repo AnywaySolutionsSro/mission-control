@@ -23,6 +23,17 @@ public final class AppSettings {
     /// Which kinds of attention notify, and when a session counts as stuck.
     public let attention: AttentionSettings
 
+    /// Tool strips folded to one line, or every call shown.
+    public var toolSteps: ToolStepsChoice {
+        didSet {
+            preferences.toolSteps = toolSteps
+            onToolStepsChange(toolSteps)
+        }
+    }
+
+    /// Hands a new tool-steps choice to whatever draws conversations (the shell: its model).
+    @ObservationIgnored public var onToolStepsChange: @MainActor (ToolStepsChoice) -> Void = { _ in }
+
     public var terminalFont: TerminalFont {
         didSet { preferences.terminalFont = terminalFont }
     }
@@ -62,6 +73,7 @@ public final class AppSettings {
         showsNotifications = preferences.showsNotifications
         attention = AttentionSettings(preferences: preferences)
         terminalFont = preferences.terminalFont
+        toolSteps = preferences.toolSteps
         checksForUpdatesAutomatically = updater?.automaticallyChecksForUpdates ?? false
         applyAppearance(appearance)
     }
