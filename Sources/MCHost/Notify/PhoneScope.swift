@@ -6,7 +6,7 @@ import MCProtocol
 /// Both ntfy topics are bearer channels: whoever runs the server or learns a topic sees
 /// the Approve button's token and can post it back. So Approve is offered only for a
 /// closed list of test runners (`runners`), and everything else gets Deny alone:
-/// - the rules engine did not escalate it;
+/// - the rules engine did not escalate it, and its hook ran inside the session's checkout;
 /// - it is a `Bash` command the push shows in full: short, one line, no hidden characters;
 /// - it is exactly one runner, optionally followed by plain words (test names or relative
 ///   paths): no option, no shell syntax of any kind, nothing absolute, no `..`;
@@ -45,9 +45,11 @@ public enum PhoneScope {
     }
 
     /// The headline with the command when Approve is offered; otherwise only the project
-    /// and tool, as headline-only pushes always were.
-    public static func offer(for record: DecisionRecord, project: String) -> Offer {
-        guard mayApprove(record) else {
+    /// and tool, as headline-only pushes always were. `hookInProject`: the request's hook
+    /// ran inside the session's own checkout (`HostEngine.hookRanInside`); a command that
+    /// runs anywhere else is never approved by phone, whatever it says.
+    public static func offer(for record: DecisionRecord, project: String, hookInProject: Bool) -> Offer {
+        guard hookInProject, mayApprove(record) else {
             let base = Headline.notification(toolName: record.toolName, project: project)
             return Offer(text: base + laptopHint, mayApprove: false)
         }

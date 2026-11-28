@@ -39,6 +39,8 @@ public actor HostEngine {
     private var notifier: NtfyNotifier?
     /// "Approve from phone" while it is on (`HostEngine+Phone`).
     var phone: PhoneApprovals?
+    /// Pending decisions whose hook ran inside the session's checkout (`notePhoneScope`).
+    var hooksInProject: Set<UUID> = []
     let paths: HostPaths
     private(set) var config: HostConfig
     let hookBinary: URL
@@ -90,6 +92,8 @@ public actor HostEngine {
     var lifecycleRuntime = LifecycleRuntime()
     /// Coalesces the phone pushes that are not approvals.
     var pushGate = PushGate()
+    /// How many devices never seen before may be recorded (`HostEngine+Clients`).
+    var newDevices = NewDeviceLimiter()
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts = ArtifactService()
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
@@ -280,6 +284,7 @@ public actor HostEngine {
                 return Self.reply(for: record)
             }
             try announce(record, in: session)
+            notePhoneScope(of: record.id, cwd: cwd, root: checkoutRoot(of: session))
             notifyPhone(of: record, tool: tool, project: root.lastPathComponent)
             return await wait(for: record.id, requestId: envelope.requestId)
         } catch {
@@ -348,6 +353,7 @@ public actor HostEngine {
                   let record = try store.pendingDecisions().first(where: { $0.id == decision })
             else { return }
             try store.expire(id: decision, at: clock(), reason: Self.expiredReason)
+            hooksInProject.remove(decision)
             if let expired = try store.decision(requestId: record.requestId) {
                 try emit(.decisionResolved(expired))
                 try settle(sessionId: record.sessionId)
@@ -485,6 +491,7 @@ public actor HostEngine {
             // Any hook still attached gets the stored verdict, even when the record was
             // resolved behind the engine's back (another process wrote the store).
             let input = waiters.input(for: id)
+            hooksInProject.remove(id)
             for waiter in waiters.removeAll(for: id) {
                 waiter.resume(returning: Self.reply(for: record, input: input))
             }

@@ -51,16 +51,6 @@ public struct ArtifactScope: Sendable {
     /// Entries walked inside one bundle before it is refused as too large.
     public static let defaultMaxBundleEntries = 100_000
 
-    private static let sensitiveNames: Set<String> = [
-        ".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".git", ".ssh", ".aws", ".gnupg", ".docker",
-        ".kube", ".azure", ".config", "credentials", "keychains", "secrets",
-    ]
-    private static let sensitivePrefixes = [".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.", "secrets."]
-    private static let sensitiveSuffixes = [
-        ".pem", ".key", ".p12", ".pfx", ".p8", ".keystore", ".jks", ".keychain", ".keychain-db", ".ppk", ".gpg",
-        ".secret", ".secrets",
-    ]
-
     private let projectRoot: String
     private let home: String
     private let maxBytes: Int64
@@ -76,12 +66,9 @@ public struct ArtifactScope: Sendable {
         self.maxBundleEntries = maxBundleEntries
     }
 
-    /// Whether one path component names a secret (case-insensitively).
+    /// Whether one path component names a secret (`SensitiveNames`).
     public static func isSensitive(component: String) -> Bool {
-        let name = CommandNormalizer.fold(component)
-        return sensitiveNames.contains(name)
-            || sensitivePrefixes.contains(where: name.hasPrefix)
-            || sensitiveSuffixes.contains(where: name.hasSuffix)
+        SensitiveNames.isSensitive(component: component)
     }
 
     /// What `relativePath` (relative to the project) names, if it may be served.

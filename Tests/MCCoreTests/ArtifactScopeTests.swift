@@ -22,7 +22,7 @@ import Testing
             try write("project/src/main.swift", "hello world")
             try write("project/build/App.app/Contents/MacOS/App", "binary")
             try write("project/build/App.app/Contents/Info.plist", "plist")
-            try write("outside/secret.txt", "secret")
+            try write("outside/private.txt", "secret")
             try write("home/.ssh/proj/a.txt", "a")
         }
 
@@ -68,7 +68,7 @@ import Testing
         let box = try Box()
         defer { box.remove() }
         let long = String(repeating: "a", count: ArtifactLimits.maxPathBytes + 1)
-        for path in ["", "/etc/passwd", "~/x", "../outside/secret.txt", "src/../../outside/secret.txt", "./src/main.swift",
+        for path in ["", "/etc/passwd", "~/x", "../outside/private.txt", "src/../../outside/private.txt", "./src/main.swift",
                      "src/\u{1}x", "src/\u{7F}", long, "//"] {
             #expect(box.scope().check(path) == .failure(.invalidPath), "\(path)")
         }
@@ -89,14 +89,14 @@ import Testing
     @Test func symlinkEscapesAreRefused() throws {
         let box = try Box()
         defer { box.remove() }
-        try box.link("escape.txt", to: box.outside.appendingPathComponent("secret.txt").path)
+        try box.link("escape.txt", to: box.outside.appendingPathComponent("private.txt").path)
         try box.link("escapedir", to: box.outside.path)
         try box.link("toenv", to: box.project.appendingPathComponent("src").path)
         try FileManager.default.createDirectory(at: box.project.appendingPathComponent(".aws"), withIntermediateDirectories: true)
         try box.write("project/.aws/creds.txt", "k")
         try box.link("awsdir", to: box.project.appendingPathComponent(".aws").path)
         #expect(box.scope().check("escape.txt") == .failure(.outside))
-        #expect(box.scope().check("escapedir/secret.txt") == .failure(.outside))
+        #expect(box.scope().check("escapedir/private.txt") == .failure(.outside))
         // A link inside the project to a secret is judged by where it lands.
         #expect(box.scope().check("awsdir/creds.txt") == .failure(.sensitive))
         #expect(box.scope().check("toenv/main.swift").map(\.path) == box.scope().check("src/main.swift").map(\.path))
@@ -180,7 +180,7 @@ import Testing
         try Data("other".utf8).write(to: file)
         #expect(throws: ArtifactScope.ReadError.changed) { try ArtifactScope.read(path, identity: identity, offset: 0, length: 1) }
         try FileManager.default.removeItem(at: file)
-        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: box.outside.appendingPathComponent("secret.txt").path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: box.outside.appendingPathComponent("private.txt").path)
         #expect(throws: ArtifactScope.ReadError.changed) { try ArtifactScope.read(path, identity: identity, offset: 0, length: 1) }
         let dir = box.project.appendingPathComponent("plain").path
         var info = stat()

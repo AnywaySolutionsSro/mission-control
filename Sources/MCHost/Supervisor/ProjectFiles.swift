@@ -1,4 +1,5 @@
 import Foundation
+import MCCore
 
 /// The supervisor's read-only view of one project: reading, listing and searching files,
 /// confined to the project root. Every path is resolved with `realpath` (so a symlink can
@@ -211,23 +212,9 @@ struct ProjectFiles: Sendable {
 
     // MARK: - Secrets
 
-    static let sensitiveNames: Set<String> = [
-        ".git", ".ssh", ".aws", ".gnupg", ".docker", ".kube", ".netrc", ".npmrc", ".pypirc", ".htpasswd",
-        ".pgpass", ".mcp.json", ".claude", ".yarnrc.yml", "auth.json", ".dockercfg", ".vault-token", ".s3cfg", ".boto",
-        "googleservice-info.plist", "google-services.json",
-    ]
-    /// `id_`: every ssh key name (`id_rsa`, `id_ed25519_sk`, `id_ecdsa.pub`, ...).
-    static let sensitivePrefixes = [".env", "secret", "credential", "id_", "service-account", ".git-credentials"]
-    /// `.env`: `prod.env`, `trello.env` and the like, which the `.env` prefix does not match.
-    static let sensitiveSuffixes = [
-        ".env", ".pem", ".key", ".p12", ".pfx", ".p8", ".ppk", ".keystore", ".jks", ".kdbx", ".gpg", ".asc",
-        ".mobileprovision", ".tfstate", ".tfstate.backup", ".tfvars", ".xcconfig", ".sqlite", ".db",
-    ]
-
-    /// Case-insensitive: names of secrets, keys, credentials, environment files and git data.
+    /// Case-insensitive: names of secrets, keys, credentials, environment files and git data
+    /// (`SensitiveNames`, shared with artifacts, the review and attachments).
     static func isSensitive(_ name: String) -> Bool {
-        let folded = name.lowercased()
-        return sensitiveNames.contains(folded) || sensitivePrefixes.contains(where: folded.hasPrefix)
-            || sensitiveSuffixes.contains(where: folded.hasSuffix)
+        SensitiveNames.isSensitive(component: name)
     }
 }

@@ -398,7 +398,7 @@ private func record(
         let record = record(detail: command)
         #expect(PhoneScope.isTestRun(command))
         #expect(PhoneScope.mayApprove(record))
-        #expect(PhoneScope.offer(for: record, project: "demo") == PhoneScope.Offer(text: "demo · Bash: \(command)", mayApprove: true))
+        #expect(PhoneScope.offer(for: record, project: "demo", hookInProject: true) == PhoneScope.Offer(text: "demo · Bash: \(command)", mayApprove: true))
     }
 
     /// R1 G8-1: every command the review showed passing the old text heuristics, and the
@@ -422,7 +422,7 @@ private func record(
         #expect(!PhoneScope.isTestRun(command))
         let record = record(detail: command)
         #expect(!PhoneScope.mayApprove(record))
-        #expect(PhoneScope.offer(for: record, project: "demo").text == "demo · Bash needs you — open on laptop to approve")
+        #expect(PhoneScope.offer(for: record, project: "demo", hookInProject: true).text == "demo · Bash needs you — open on laptop to approve")
     }
 
     @Test(arguments: [
@@ -431,7 +431,7 @@ private func record(
     func whateverTheRulesEscalatedIsDenyOnlyAndShowsNoCommand(_ reason: String) {
         let record = record(detail: "npm test", ruleReason: reason)
         #expect(!PhoneScope.mayApprove(record))
-        let offer = PhoneScope.offer(for: record, project: "demo")
+        let offer = PhoneScope.offer(for: record, project: "demo", hookInProject: true)
         #expect(offer == PhoneScope.Offer(text: "demo · Bash needs you — open on laptop to approve", mayApprove: false))
         #expect(!offer.text.contains("npm"))
     }
@@ -444,7 +444,7 @@ private func record(
     func onlyBashIsEverApprovable(_ tool: String) {
         let record = record(tool: tool, detail: "x")
         #expect(!PhoneScope.mayApprove(record))
-        #expect(PhoneScope.offer(for: record, project: "demo").text == "demo · \(tool) needs you — open on laptop to approve")
+        #expect(PhoneScope.offer(for: record, project: "demo", hookInProject: true).text == "demo · \(tool) needs you — open on laptop to approve")
     }
 
     @Test func decidedExpiredAndTruncatedRecordsAreNotApprovable() {
@@ -485,7 +485,7 @@ private func record(
         #expect(!PhoneScope.mayApprove(record(detail: "pytest 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b")))
         let record = record(detail: command)
         #expect(!PhoneScope.mayApprove(record))
-        #expect(PhoneScope.offer(for: record, project: "demo").text == "demo · Bash needs you — open on laptop to approve")
+        #expect(PhoneScope.offer(for: record, project: "demo", hookInProject: true).text == "demo · Bash needs you — open on laptop to approve")
     }
 
     @Test func ordinaryWordsAndLongPlainNamesAreNotSecrets() {

@@ -3,8 +3,21 @@ import MCProtocol
 
 /// The devices that have connected through `mc-relay` (G5), one row per address and key.
 extension Store {
+    /// The most devices kept; the least recently seen go first.
+    public static let maxClients = 500
+
+    /// Whether this address and key pair has connected before.
+    public func isKnownClient(address: String, keyFingerprint: String?) throws -> Bool {
+        try queue.sync {
+            try !database.query(
+                "SELECT 1 FROM clients WHERE address = ? AND key_fingerprint = ?",
+                [.text(address), .text(keyFingerprint ?? "")]
+            ) { $0.int(0) }.isEmpty
+        }
+    }
+
     /// Records one connection at `now`. `isNew` is true the first time this address and
-    /// key pair is seen.
+    /// key pair is seen. The table keeps the `maxClients` most recently seen devices.
     public func recordClient(address: String, keyFingerprint: String?, at now: Date) throws -> (device: ClientDevice, isNew: Bool) {
         try queue.sync {
             let key = keyFingerprint ?? ""
@@ -26,6 +39,11 @@ extension Store {
                     Self.clientColumns + " WHERE address = ? AND key_fingerprint = ?", [.text(address), .text(key)],
                     row: Self.client
                 )[0]
+                try database.execute(
+                    "DELETE FROM clients WHERE rowid NOT IN"
+                        + " (SELECT rowid FROM clients ORDER BY last_seen DESC, rowid DESC LIMIT ?)",
+                    [.int(Int64(Self.maxClients))]
+                )
                 return (device, known.isEmpty)
             }
         }

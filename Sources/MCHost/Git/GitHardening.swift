@@ -30,6 +30,15 @@ enum GitHardening {
     /// No prompt (the host has no terminal), no lock taken by a read, and no object fetched
     /// behind a read's back in a partial clone (which would run the remote's transport).
     static let environment = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"]
+
+    /// What starts git with `environment` set (an argument array, never a shell).
+    static let env = URL(fileURLWithPath: "/usr/bin/env")
+
+    /// The arguments of `env` that run `git` with the whole hardening, then `args`:
+    /// `<environment> <git> <options> <args>`.
+    static func arguments(git: URL, _ args: [String]) -> [String] {
+        environment + [git.path] + options + args
+    }
 }
 
 /// Where a push goes, as `git remote get-url --push origin` resolved it (with every

@@ -113,6 +113,10 @@ struct AttachmentIntakeTests {
         #expect(reason(bench.file("empty.txt", Data())) == .refused(AttachmentIntake.Refusal.empty))
         #expect(reason(bench.file("old.bmp", Data("b".utf8))) == .refused(AttachmentIntake.Refusal.unsupported))
         #expect(reason(bench.file("fake.png", Data("nope".utf8))) == .refused(AttachmentIntake.Refusal.image))
+        // W4-SEC2: a file named like a secret is never copied or sent.
+        for secret in [".env", "prod.env", "id_rsa", "credentials.json"] {
+            #expect(reason(bench.file(secret, Data("TOKEN=1".utf8))) == .refused(AttachmentIntake.Refusal.sensitive))
+        }
         let big = bench.file("big.txt", Data())
         let handle = try FileHandle(forWritingTo: big)
         try handle.truncate(atOffset: UInt64(AttachmentLimits.maxFileBytes + 1))

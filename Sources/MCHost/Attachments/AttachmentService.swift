@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MCCore
 import MCProtocol
 
 /// Receives composer attachments and stores them where the session's agent can read them.
@@ -266,11 +267,17 @@ public actor AttachmentService {
             let isImage = AttachmentLimits.isImageName(name)
             return Refusal(code: .tooLarge, message: isImage ? "Images can be at most 30 MB." : "Files can be at most 10 MB.")
         }
+        guard !SensitiveNames.isSensitive(component: (name as NSString).lastPathComponent) else {
+            return Refusal(code: .unsupported, message: sensitiveMessage)
+        }
         guard !AttachmentLimits.isUnsupportedName(name) else {
             return Refusal(code: .unsupported, message: "This image format isn't supported. Use PNG, JPEG, HEIC, GIF, WebP or TIFF.")
         }
         return nil
     }
+
+    /// A name from `SensitiveNames`: the file is not handed to the agent.
+    static let sensitiveMessage = "This file may hold secrets, so it isn't sent."
 
     static func isHexDigest(_ text: String) -> Bool {
         text.utf8.count == 64 && text.utf8.allSatisfy {

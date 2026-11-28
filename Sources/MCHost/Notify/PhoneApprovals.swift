@@ -193,8 +193,8 @@ public actor PhoneApprovals {
     // MARK: - Pushes
 
     /// The push for a pending decision: Approve and Deny, or Deny alone (`PhoneScope`).
-    func push(_ record: DecisionRecord, project: String) async {
-        let offer = PhoneScope.offer(for: record, project: project)
+    func push(_ record: DecisionRecord, project: String, hookInProject: Bool) async {
+        let offer = PhoneScope.offer(for: record, project: project, hookInProject: hookInProject)
         let approve: [(String, PhoneVerdict)] = offer.mayApprove ? [("Approve", .allow)] : []
         await post(offer.text, decision: record.id, command: record.detail, buttons: approve + [("Deny", .deny)])
     }
