@@ -21,6 +21,15 @@ struct SessionDetail: View {
                 .overlay(panel.strokeBorder(Palette.stroke, lineWidth: 1))
                 .id(session.id)
         }
+        .onChange(of: session.id, initial: true, refreshChangeCount)
+    }
+
+    func refreshChangeCount() {
+        model.refreshChangeCount(sessionId: session.id)
+    }
+
+    func openReview() {
+        model.openReview(sessionId: session.id)
     }
 
     private var header: some View {
@@ -57,16 +66,24 @@ struct SessionDetail: View {
                 }
                 .buttonStyle(PillStyle(kind: .deny))
             } else {
+                Button(action: openReview) {
+                    PillLabel(title: model.reviewButtonTitle(sessionId: session.id), symbol: "doc.text.magnifyingglass", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+                .help("The session's changes: full diff and files")
                 Button(action: model.interruptSelected) {
                     PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
                 .disabled(!session.canInterrupt)
                 .help("Stop the agent's current task (Escape); the session stays")
                 Button(action: model.requestEndSelected) {
                     PillLabel(title: "End session", symbol: "xmark.circle", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
                 .help("Stop the agent and close the session")
             }
         }

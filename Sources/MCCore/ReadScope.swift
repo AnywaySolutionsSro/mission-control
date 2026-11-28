@@ -5,8 +5,8 @@ import MCProtocol
 /// identity, like edits) or under a read-only toolchain root. Reads of secrets always
 /// escalate. Anything that cannot be pinned down (an unresolvable or relative path without a
 /// cwd, `~`, a glob or `..` in a pattern) is outside.
-struct ReadScope {
-    enum Place: Equatable {
+public struct ReadScope {
+    public enum Place: Equatable, Sendable {
         case allowed
         case outside
         case sensitive
@@ -31,7 +31,7 @@ struct ReadScope {
     private let cwd: [String]?
     private let home: [String]
 
-    init(projectRoot: URL, cwd: URL?, home: String) {
+    public init(projectRoot: URL, cwd: URL?, home: String) {
         let root = projectRoot.isFileURL ? PathResolver.resolve(projectRoot.path(percentEncoded: false)) : nil
         self.root = root
         rootID = root.flatMap { FileID(ArraySlice($0)) }
@@ -235,7 +235,7 @@ extension ReadScope {
     }
 
     /// Inside the project only (no toolchain roots), by path and identity.
-    private func place(projectPath path: String) -> Place {
+    func place(projectPath path: String) -> Place {
         if isSecret(lexical: path) { return .sensitive }
         guard let resolved = resolve(path) else { return .outside }
         return isInProject(resolved) ? .allowed : .outside

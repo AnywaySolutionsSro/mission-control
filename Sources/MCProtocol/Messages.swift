@@ -80,6 +80,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case acceptIdea(id: UUID)
     case dismissIdea(id: UUID, reason: String?)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Review (`Review.swift`): the session's changed files against `base` (`changes`).
+    case listChanges(sessionId: String, base: ReviewBase)
+    /// One changed file's hunks (`fileDiff`).
+    case fileDiff(sessionId: String, path: String, base: ReviewBase)
+    /// A text file under the session's directory, from line `startLine` (1-based) (`fileChunk`).
+    case readFile(sessionId: String, path: String, startLine: Int)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -98,6 +104,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
     case newSessionDraft(projectPath: String, prompt: String)
+    /// Review answers (`Review.swift`), to the requesting client only.
+    case changes(ChangeList)
+    case fileDiff(FileDiff)
+    case fileChunk(FileChunk)
 }
 
 // MARK: - HostEvent coding

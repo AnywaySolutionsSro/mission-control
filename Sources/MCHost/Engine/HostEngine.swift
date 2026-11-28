@@ -50,6 +50,8 @@ public actor HostEngine {
     private var lastSnapshotAt: Date?
 
     let dialogs: DialogWatcher
+    /// Computes a session's changes for the review (`HostEngine+Review`).
+    let review = ChangeReview()
     let dialogTiming: DialogTiming
     /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
     /// Kept in memory: after a restart the next stall check finds them again.
@@ -321,6 +323,8 @@ public actor HostEngine {
         case .watchTimeline, .unwatchTimeline:
             // The conversation timeline is not served yet (session-view plan).
             return [.error("timeline not available")]
+        case .listChanges, .fileDiff, .readFile:
+            return await handleReview(message)
         }
     }
 
@@ -440,6 +444,7 @@ public actor HostEngine {
                         claudePath: config.claudePath, settings: settings, mode: mode, prompt: prompt)
                 )
                 watchLaunch(of: session)
+                await recordReviewStart(of: session)
             } catch {
                 // tmux may have created the session before failing: never leave claude running.
                 try? await tmux.kill(name: name)
@@ -472,6 +477,7 @@ public actor HostEngine {
         do {
             try store.removeSession(id: session.id)
             paths.removeSettings(sessionId: session.id)
+            reviewStarts.remove(session.id)
             try emit(.sessionRemoved(id: session.id))
         } catch {
             throw StoreFailure()

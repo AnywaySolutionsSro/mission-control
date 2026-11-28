@@ -28,6 +28,7 @@ public struct RootView: View {
                 .frame(width: sidebar.reservedWidth + 2 * Metrics.windowInset)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { reviewPane }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     ConnectionBanner(state: model.connection, hostLabel: hostLabel)
                 }
@@ -59,6 +60,14 @@ public struct RootView: View {
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)
         case .decided: DecidedFeed(model: model)
+        }
+    }
+
+    /// The Review pane over the content while a session's review is open (`ReviewView`).
+    @ViewBuilder private var reviewPane: some View {
+        if let review = model.review {
+            ReviewView(model: model, review: review)
+                .padding(Metrics.windowInset)
         }
     }
 
