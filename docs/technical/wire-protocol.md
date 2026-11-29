@@ -248,6 +248,8 @@ An older or newer peer:
 
 `ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
+`ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
+
 ## Structured sessions (version 3)
 
 > This area is being rebuilt. See [session-engine-structured.md](session-engine-structured.md). This section describes the wire types that exist in the code today. The host does not drive sessions through them yet.

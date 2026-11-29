@@ -25,6 +25,13 @@ public struct SupervisorAppAccess: Sendable {
     public var artifactText: @Sendable (_ sessionId: String, _ relativePath: String, _ maxBytes: Int) async -> String?
     /// The worktree a session works in; nil for a session without one of its own.
     public var sessionDirectory: @Sendable (_ sessionId: String) async -> String? = { _ in nil }
+    /// Whether the Studio is at a quiet moment (spec §16.1): no session working, a low load and
+    /// a calm machine. Without an engine it is never quiet.
+    public var quiet: @Sendable () async -> Bool = { false }
+    /// The size and free space of the home folder's volume; nil when they cannot be read.
+    public var volume: @Sendable () async -> (total: Int64, free: Int64)? = { nil }
+    /// Housekeeping's last scan, as it is (never a new one); nil before the first.
+    public var housekeepingReport: @Sendable () async -> HousekeepingReport? = { nil }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },
@@ -107,7 +114,8 @@ enum ProjectLookup: Sendable {
     }
 }
 
-/// The supervisor's own records, read through the service's ledger. Reads only.
+/// The supervisor's own records, read through the service's ledger, and its suggestions
+/// feed. Reads only.
 struct SupervisorSelfReads: Sendable {
     /// A project's ideas, each with its dismissal reason when it was dismissed.
     var ideas: @Sendable (_ projectPath: String) async -> [(idea: SupervisorIdea, dismissReason: String?)]
@@ -115,15 +123,19 @@ struct SupervisorSelfReads: Sendable {
     var summary: @Sendable (_ projectPath: String) async -> ProjectSummary?
     /// The supervisor's spending this period.
     var budget: @Sendable () async -> SupervisorBudget?
+    /// The suggestions feed of a project, or (nil) everything, with the count left out.
+    var suggestions: @Sendable (_ projectPath: String?) async -> (items: [Suggestion], more: Int)
 
     init(
         ideas: @escaping @Sendable (_ projectPath: String) async -> [(idea: SupervisorIdea, dismissReason: String?)] = { _ in [] },
         summary: @escaping @Sendable (_ projectPath: String) async -> ProjectSummary? = { _ in nil },
-        budget: @escaping @Sendable () async -> SupervisorBudget? = { nil }
+        budget: @escaping @Sendable () async -> SupervisorBudget? = { nil },
+        suggestions: @escaping @Sendable (_ projectPath: String?) async -> (items: [Suggestion], more: Int) = { _ in ([], 0) }
     ) {
         self.ideas = ideas
         self.summary = summary
         self.budget = budget
+        self.suggestions = suggestions
     }
 }
 

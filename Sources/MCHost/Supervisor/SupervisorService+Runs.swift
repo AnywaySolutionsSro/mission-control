@@ -208,7 +208,8 @@ extension SupervisorService {
         task.reads = SupervisorSelfReads(
             ideas: { path in await self.recordedIdeas(projectPath: path) },
             summary: { path in await self.recordedSummary(projectPath: path) },
-            budget: { await self.budget() })
+            budget: { await self.budget() },
+            suggestions: { await self.suggestions(projectPath: $0) })
         task.home = NSHomeDirectory()
         return task
     }

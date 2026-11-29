@@ -353,9 +353,10 @@ extension JSONValue {
     /// A session's changes, diff and artifacts (the pull request needs a project).
     static let sessionWorkReads = ["session_changes", "session_diff", "read_artifact"]
     static let crossProjectReads = ["search_projects", "read_project_file"]
-    /// The supervisor's reads of its own records; `list_ideas` only when the run has a project.
-    static let selfReads = ["read_decision", "read_summary", "supervisor_budget"]
-    static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget"]
+    /// The supervisor's reads of its own records, then its suggestions feed (the last group);
+    /// `list_ideas` only when the run has a project.
+    static let selfReads = ["read_decision", "read_summary", "supervisor_budget", "list_suggestions"]
+    static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget", "list_suggestions"]
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
     /// its own records.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfReads

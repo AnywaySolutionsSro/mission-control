@@ -47,7 +47,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 
 Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
 
-`projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`) and 192 KiB of thread (`maxStateThreadBytes`). A thread message is at most 16 KiB.
+`projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`), 192 KiB of thread (`maxStateThreadBytes`) and 50 suggestions ([The feed](#the-feed)). A thread message is at most 16 KiB.
 
 ## Run kinds
 
@@ -599,7 +599,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the checks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The messages that open the whole feed or act on an item (G6), the UI (G7) and the environment and agent-CLI checks (G8) come in later tasks.
 
 ### Model
 
@@ -695,7 +695,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
 
 ### Checks: macOS, disk and clean-up
 
-Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop (G5) runs the command, measures the disk or takes the housekeeping report, and hands the result in. Tests use fixtures and never run `softwareupdate`.
+Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop runs them through adapters (see [Initiative loop](#initiative-loop)) that run the command, measure the disk or take the housekeeping report, and hand the result in. Tests use fixtures and never run `softwareupdate`.
 
 - **macOS updates** (`MacOSUpdateCheck`). The command is `/usr/sbin/softwareupdate --list` (`executable`, `arguments`), with a 180 s timeout, every 24 h (`interval`). It only lists: Octopod never installs, downloads or runs anything with `sudo` (ruling R36). `parse(_:)` reads the `* Label:` line and the `Title: …, Version: …` line under it.
   - Each update becomes one fact of kind `macOSUpdate`. Its subject is the label, its facts the version, and its action `openSoftwareUpdate`. The title is "<title> <version> is available"; the version is left out when the title already holds it.
@@ -709,3 +709,47 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
   - The result is one `info` fact with subject `leftovers` and action `reviewCleanup`, for example "2 GB of leftovers are worth a look".
   - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
   - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.
+
+### Initiative loop
+
+`SupervisorService` runs the checks on a loop of its own (ruling R42; `Sources/MCHost/Supervisor/SupervisorService+Initiative.swift`). They need no API key and spend nothing: no check reaches the Anthropic API, and the budget does not apply to them.
+
+- **Setup.** `InitiativeSetup` holds the checks, the runner, the `ToolLocator` and the loop's `sleep`. The public `init` uses `InitiativeSetup.standard(app:)`: `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative` and `CleanupReviewInitiative` (`standardChecks`). The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
+- **The loop.** It starts in `init` (`InitiativeLoop`, a task held outside the actor) and calls `initiativeTick()` after each `sleep`: 5 minutes in the app (`InitiativeSetup.tickInterval`). The task holds the service weakly; `deinit` cancels it. Tests call `initiativeTick()` directly.
+- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then pushes the feeds that changed. G4's scheduled ideas run is not wired in yet.
+- **Which check.** `InitiativeRunner` (`Sources/MCHost/Initiative/InitiativeRunner.swift`) takes the longest-waiting due check (`CheckSchedule.due(at:)`), one per call. While the Studio is not quiet only `disk` runs (`busyChecks`), plus a check due for 12 hours or more (`longestWait`), as housekeeping does after 12 hours of waiting. A clock that is not finite runs nothing.
+- **Quiet.** `HostEngine.supervisorIsQuiet()` (`Sources/MCHost/Engine/HostEngine+SupervisorTools.swift`) is housekeeping's quiet moment (spec §16.1): no session `working`, a 1-minute load per core under `HousekeepingSchedule.quietLoadPerCore` (0.7) and a nominal or fair thermal state, from `housekeeping.probe`. Sessions that cannot be read, a load that is not a number, or no engine all read as busy.
+- **Results.**
+  - `facts`: each of the check's kinds is replaced with its facts of that kind (`SuggestionStore.replace`). Entries dropped by validation are logged as a count: `initiative: brew dropped 3 entries that failed validation`.
+  - `notInstalled`: the check's kinds are replaced with nothing.
+  - `failed`: the store is not touched, so the last items stay. One line is logged with the host's own reason, for example `initiative: brew failed: brew timed out`. The schedule then holds the check off for at least 6 hours.
+  - `runDue` returns true when the whole feed (every project) differs from before.
+- **Persistence.** The schedule's `lastRuns` are saved in `supervisor_initiative_runs` (`InitiativeRuns`), a table created in place on every access, not a numbered migration. At start they are read back (at most 64 rows); a row whose time is not finite is dropped. An unreadable or unwritable table is logged and the checks run anyway.
+- **Adapters.**
+  - `MacOSUpdateInitiative` (`macOS`) runs `/usr/sbin/softwareupdate --list` on its own runner, built with `MacOSUpdateCheck.timeout` (180 s) and 1 MiB of output. It is `notInstalled` when that path is not executable. A non-zero exit, a timeout or too much output fails the run; the count of dropped updates is `skipped`.
+  - `DiskPressureInitiative` (`disk`, hourly) reads `SupervisorAppAccess.volume` and uses `HousekeepingSchedule.lowDiskThreshold(totalBytes:)`. Free space the system does not give fails the run.
+  - `CleanupReviewInitiative` (`cleanup`, hourly, `every`) reads housekeeping's last scan (`SupervisorAppAccess.housekeepingReport`, `HostEngine.lastReport()`); with no scan it is `notInstalled`.
+- **Runners.** The package checks run through `FixedPathRunner`, which runs `/usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <tool> <args>`, so npm and pnpm, which are Node scripts, find `node`. Only `PATH` is set. An executable that is not an absolute path or holds `=` is refused unrun. The base runner is a `SystemProcessRunner` with `CheckLimits` (60 s, 1 MiB).
+- **App access.** `SupervisorAppAccess` gains three reads: `quiet` (default: never quiet), `volume` (`HostEngine.supervisorVolume()`, nil before housekeeping knows the home folder) and `housekeepingReport` (default: none). `SupervisorAppAccess.reading` wires them to the engine.
+
+### The feed
+
+`SupervisorService.suggestions(projectPath:)` is the feed: a project's items when a path is given, everything otherwise.
+
+- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or the 50 newest of every project. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (by UUID) or all of them.
+- Every title and detail is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters) and cut to 200 and 1000 bytes. The order is urgent, then soon, then the oldest, ties by id; at most 50 (`SuggestionStore.maxShown`), with the count of the rest.
+- An unreadable store, mutes included, gives an empty feed and logs `supervisor: cannot read the suggestions: …`.
+- `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
+- After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent (`InitiativeState.sentFeeds`, set whenever a subscribed project's state is built). Another project's subscribers get nothing.
+
+### Suggestion tools
+
+`Tools/SuggestionTools.swift`, group `suggestions`. One read tool for chat runs.
+
+| Tool | Input | Answers | Limits |
+|---|---|---|---|
+| `list_suggestions` | `scope?` (`all`, `project`) | One line per item: `urgency · kind · title`, then `… and N more` | 6 KiB (`maxBytes`); title 200 bytes |
+
+- The panel's default scope is `all`; `project` is refused there. A project thread's only scope is `project`; `all` is refused (S5). An item of another project is filtered out again before it is shown.
+- It never shows an item's command or action. The card carries that, built from validated facts.
+- It reads the feed through `SupervisorSelfReads.suggestions`, which `withHostReads` wires to `SupervisorService.suggestions(projectPath:)`.

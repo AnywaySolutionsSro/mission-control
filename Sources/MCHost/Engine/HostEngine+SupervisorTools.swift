@@ -34,6 +34,20 @@ extension HostEngine {
         git.worktreePath(of: sessionId)
     }
 
+    /// Whether the Studio is at a quiet moment (spec §16.1), as housekeeping decides it: no
+    /// session working, a 1-minute load per core under `HousekeepingSchedule.quietLoadPerCore`
+    /// and a calm thermal state. Sessions that cannot be read count as working.
+    public func supervisorIsQuiet() -> Bool {
+        guard let sessions = try? store.sessions(), !sessions.contains(where: { $0.status == .working }) else { return false }
+        return housekeeping.probe.loadPerCore() < HousekeepingSchedule.quietLoadPerCore && housekeeping.probe.thermalIsCalm()
+    }
+
+    /// The home folder's volume; nil before housekeeping knows the home folder, or when the
+    /// system does not say.
+    public func supervisorVolume() -> (total: Int64, free: Int64)? {
+        housekeeping.home.isEmpty ? nil : housekeeping.volume(housekeeping.home)
+    }
+
     /// The session's messages as the supervisor's own wiring reads them; none without one.
     public func supervisorReads(sessionId: String) async -> [String] {
         await supervisor?.app.sessionTimeline(sessionId) ?? []
@@ -54,6 +68,9 @@ extension SupervisorAppAccess {
             fileDiff: { await engine()?.supervisorFileDiff(sessionId: $0, path: $1, base: $2) },
             artifactText: { await engine()?.supervisorArtifactText(sessionId: $0, relativePath: $1, maxBytes: $2) })
         access.sessionDirectory = { await engine()?.supervisorSessionDirectory(sessionId: $0) }
+        access.quiet = { await engine()?.supervisorIsQuiet() ?? false }
+        access.volume = { await engine()?.supervisorVolume() }
+        access.housekeepingReport = { await engine()?.lastReport() }
         return access
     }
 }
