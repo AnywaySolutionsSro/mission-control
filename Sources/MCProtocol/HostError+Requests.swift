@@ -89,6 +89,8 @@ public enum RequestName {
     public static let interrupt = "interrupt"
     public static let openInTerminal = "openInTerminal"
     public static let returnFromTerminal = "returnFromTerminal"
+    public static let retryLingeringCheck = "retryLingeringCheck"
+    public static let skipLingeringCheck = "skipLingeringCheck"
     public static let setSessionModel = "setSessionModel"
     public static let restartSession = "restartSession"
     public static let listConversations = "listConversations"

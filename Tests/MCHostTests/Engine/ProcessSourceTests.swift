@@ -19,8 +19,8 @@ import Testing
         defer { h.cleanup() }
         let id = try await h.start()
         #expect(await h.engine.rootPIDs(of: id) == [ScriptedTransport.defaultIdentity.pid])
-        // No tmux is asked for a driven session.
-        #expect(!h.runner.calls.contains { $0.first == "list-panes" })
+        // No tmux is asked for a driven session's panes (the start's listing of every pane is I7's).
+        #expect(!h.runner.calls.contains { $0.first == "list-panes" && !$0.contains("-a") })
     }
 
     @Test func aTerminalSessionsRootsAreItsPanes() async throws {

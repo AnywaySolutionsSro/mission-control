@@ -349,6 +349,20 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case returnFromTerminal(sessionId: String, proof: PresenceProof? = nil)
     /// Takes back a message the agent has not taken yet (`InputState.queued`).
     case cancelInput(sessionId: String, clientId: UUID)
+    /// Ends the lingering sessions with these `LingeringSession.id`s: the user's click on End
+    /// or End all. The host looks each up again and ends only what is still the same
+    /// process; answered with `lingeringSessions` to every client, or an error that says why
+    /// one was not ended. Sent only to a host that listed them. From a laptop it needs a
+    /// presence proof for exactly these ids (`PresenceStatement.endLingering`): it ends
+    /// running processes.
+    case endLingeringSessions(ids: [String], proof: PresenceProof? = nil)
+    /// The banner's Retry while the host cannot check for terminal sessions from before the
+    /// update: it lists again now; answered with `lingeringCheckFailed` and the list.
+    case retryLingeringCheck
+    /// The banner's "Continue without checking": the host resumes conversations without
+    /// knowing whether an old terminal runs them. From a laptop it needs a presence proof
+    /// (`PresenceStatement.skipLingeringCheck`).
+    case skipLingeringCheck(proof: PresenceProof? = nil)
     // The supervisor's suggestions feed (spec §17.3, §17.4). Nothing here acts by itself:
     // each is the user's click.
     /// Subscribes this client to the whole feed (Home); answered with `suggestions`, and
@@ -474,6 +488,14 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
+    /// The agents that still run on the Studio and that Octopod does not drive
+    /// (`LingeringSession`): to a client after its snapshot when there are any, and to every
+    /// client when the list changes. An empty list means there are none.
+    case lingeringSessions([LingeringSession])
+    /// True while the host's listing of terminal sessions from before the update has failed
+    /// again and again and no conversation is resumed: the banner offers Retry and "Continue
+    /// without checking". Sent after the snapshot while true, and to every client on a change.
+    case lingeringCheckFailed(Bool)
     // The Supervisor as a development assistant (`HostFeature.supervisorAssistant`). An older
     // client skips these lines.
     /// The board, open goals first, to a client that opened it. Goals that do not fit the

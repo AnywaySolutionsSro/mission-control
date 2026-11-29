@@ -49,6 +49,12 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 - A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
 
+## "This conversation is still open in the terminal session …"
+
+A terminal from before the update still runs that conversation, and Octopod won't start a second agent on it. Press **End** on that row of the banner at the top of the window, then resume again. See [Terminal sessions from before the update](health-and-housekeeping.md#terminal-sessions-from-before-the-update).
+
+If **End** says "the terminal session changed, so nothing was ended", the terminal was replaced since Octopod listed it; the banner now shows it as it is. Press **End** again.
+
 ## The terminal view doesn't open
 
 **Can’t open this session** says why:

@@ -66,6 +66,12 @@ public enum PresenceStatement: Equatable, Sendable {
     case runUpdate(suggestionId: String, facts: String)
     /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
     case openSoftwareUpdate
+    /// Ending the agents with these `LingeringSession.id`s, in this order
+    /// (`ClientMessage.endLingeringSessions`): running processes on the Studio.
+    case endLingering(ids: [String])
+    /// Resuming conversations without checking for terminal sessions from before the update
+    /// (`ClientMessage.skipLingeringCheck`): one of them may run a conversation a second time.
+    case skipLingeringCheck
     /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`,
     /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
     /// a proof for one message, one content, or for an apply, never fits another.
@@ -139,6 +145,9 @@ public enum PresenceStatement: Equatable, Sendable {
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]
+        // Each id hashed on its own, so no list of ids signs like another.
+        case .endLingering(let ids): ["lingering-end", Self.hash(ids.map(Self.hash).joined(separator: ","))]
+        case .skipLingeringCheck: ["lingering-skip"]
         case .configChange(let messageId, let undo, let filesHash):
             ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
         }
