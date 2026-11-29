@@ -23,8 +23,12 @@ struct DriveState {
     var ending: Set<String> = []
     /// Counts launches: each registered driver has its own number (`SessionRegistry`).
     var launches = 0
-    /// When each session's agent crashed lately (`HostEngine.crashWindow`).
-    var crashes: [String: [Date]] = [:]
+    /// When each session's agent crashed lately (`CrashLoop`).
+    var crashes: [String: CrashLoop] = [:]
+    /// Sessions whose broker cannot keep their record, and why (`HostEngine+Failures`).
+    var paused: [String: SessionPause] = [:]
+    /// The host's own event log could not be written; clients were told once.
+    var storeFailing = false
     /// The mode each live agent reported at its handshake. The session keeps the mode the
     /// user chose; an agent may run a narrower one (Codex in a folder it does not trust).
     var agentModes: [String: PermissionMode] = [:]
@@ -100,9 +104,6 @@ extension HostEngine {
     static let unrecordedCode = "process not recorded"
     static let crashLoopCode = "crash loop"
     static let noReadyStep = "no ready"
-    /// Three crashes within this long stop automatic resuming (spec §6.6).
-    static let crashWindow: TimeInterval = 60
-    static let crashLimit = 3
 
     /// The session's live agent. One that is not running is spawned first: on a new
     /// conversation, or on the session's own when it has one (spec R6). Callers that arrive
@@ -483,21 +484,6 @@ extension HostEngine {
         Task { _ = await dropped?.0.stop() }
     }
 
-    // MARK: Crash loops
-
-    /// The session's agent crashed `crashLimit` times within `crashWindow`: nothing starts
-    /// it again by itself. The user's own Resume clears the count (`resumeInterrupted`).
-    func isCrashLooping(_ sessionId: String) -> Bool {
-        let now = clock()
-        return (drive.crashes[sessionId] ?? []).count { now.timeIntervalSince($0) < Self.crashWindow } >= Self.crashLimit
-    }
-
-    /// Counts a crash of the session's agent, forgetting the ones outside the window.
-    func noteCrash(of sessionId: String) {
-        let now = clock()
-        drive.crashes[sessionId] = (drive.crashes[sessionId] ?? []).filter { now.timeIntervalSince($0) < Self.crashWindow } + [now]
-    }
-
     /// A removed session's drive state.
     func forgetDrive(of sessionId: String) {
         drive.timelines[sessionId] = nil
@@ -506,6 +492,7 @@ extension HostEngine {
         drive.draining[sessionId] = nil
         drive.ending.remove(sessionId)
         drive.crashes[sessionId] = nil
+        drive.paused[sessionId] = nil
         drive.agentModes[sessionId] = nil
         drive.seeded.remove(sessionId)
         drive.looked.remove(sessionId)

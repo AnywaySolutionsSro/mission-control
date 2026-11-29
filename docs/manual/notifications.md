@@ -8,7 +8,7 @@ Octopod tells you when a session waits on you in three ways: macOS notifications
 |---|---|
 | **Approval needed** | A decision is waiting for Approve or Deny. |
 | **Waiting on you** | A session waits for your answer to a question. |
-| **Session errored** | A turn failed or the session crashed. |
+| **Session errored** | A turn failed, the session's agent crashed, or the Studio paused sessions because its disk is full (one push for the whole Studio). |
 | **Login required** | The agent has to log in again. |
 | **Usage limit reached** | A usage or rate limit stopped the session. |
 | **Needs the terminal** | A session is on a screen only the terminal can answer. |

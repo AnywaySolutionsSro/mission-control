@@ -69,6 +69,8 @@ public actor ClaudeSession: AgentSession {
     /// The transport again, when its process runs under a broker and outlives this host.
     let durable: (any DurableTransport)?
     let clock: @Sendable () -> Date
+    /// What request deadlines are measured on: it stands still while the Mac sleeps.
+    let awake: SleepSafeClock
     let requestTimeout: Duration
     /// The longest one line may take to be written, in real time.
     let writeTimeout: Duration
@@ -175,17 +177,20 @@ public actor ClaudeSession: AgentSession {
     var isStopping: Bool { stopping != nil }
     private var counts: [String: Int] = [:]
 
-    /// `clock` is what request deadlines are measured on: it must move (a real clock, or one
-    /// that does not count system sleep). `log` gets ids, counts and codes.
+    /// `clock` dates what the session reports, and must move. Request deadlines are measured
+    /// on `awake` (`SleepSafeClock`), which by default follows `clock`: the app passes
+    /// `SleepSafeClock.system`, which does not count system sleep. `log` gets ids, counts
+    /// and codes.
     public init(
         spec: AgentLaunchSpec, transport: any AgentTransport, clock: @escaping @Sendable () -> Date,
-        requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10), stopWait: Duration = .seconds(5),
-        log: @escaping @Sendable (String) -> Void
+        awake: SleepSafeClock? = nil, requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
+        stopWait: Duration = .seconds(5), log: @escaping @Sendable (String) -> Void
     ) {
         self.spec = spec
         self.transport = transport
         durable = transport as? any DurableTransport
         self.clock = clock
+        self.awake = awake ?? .following(clock)
         self.requestTimeout = requestTimeout
         self.writeTimeout = writeTimeout
         self.stopWait = stopWait
@@ -209,7 +214,7 @@ public actor ClaudeSession: AgentSession {
     /// caller passed. Throws `launchFailed` when a value of `spec` is unsafe.
     public static func make(
         spec: AgentLaunchSpec, makeTransport: @Sendable (TransportSpec) -> any AgentTransport,
-        clock: @escaping @Sendable () -> Date, requestTimeout: Duration = .seconds(30),
+        clock: @escaping @Sendable () -> Date, awake: SleepSafeClock? = nil, requestTimeout: Duration = .seconds(30),
         log: @escaping @Sendable (String) -> Void
     ) throws(AgentFailure) -> ClaudeSession {
         let launch = try ClaudeLaunch.transportSpec(spec)
@@ -217,7 +222,8 @@ public actor ClaudeSession: AgentSession {
             executable: launch.executable, arguments: launch.arguments,
             environment: AgentEnvironment.scrubbed(launch.environment, path: nil), workingDirectory: launch.workingDirectory)
         return ClaudeSession(
-            spec: spec, transport: makeTransport(scrubbed), clock: clock, requestTimeout: requestTimeout, log: log)
+            spec: spec, transport: makeTransport(scrubbed), clock: clock, awake: awake, requestTimeout: requestTimeout,
+            log: log)
     }
 
     // MARK: Lines

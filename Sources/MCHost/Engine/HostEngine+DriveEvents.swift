@@ -103,6 +103,7 @@ extension HostEngine {
         if delta.needsLogin == true, !replaying { await signInRequired(of: session.agent) }
         switch event {
         case .ready where !replaying: await signedIn(updated)
+        case .notice(.paused(let reason)): await pauseReported(reason, session: updated)
         case .approval(let request) where drive.gate.suppressesSideEffects(sessionId):
             replayedRequest(request, of: sessionId)
         case .approval(let request): await approvalArrived(request, session: updated)
@@ -278,9 +279,11 @@ extension HostEngine {
     // MARK: Sign-in
 
     /// The agent's sign-in ended: every session of that agent says so until one of them
-    /// completes a handshake or a turn again.
+    /// completes a handshake or a turn again, or the inventory finds the agent signed in
+    /// again (`refreshInventory`), which it then knows to have been signed out.
     private func signInRequired(of agent: AgentKind) async {
         flagSignIn(of: agent)
+        await lifecycle?.inventory.setLoggedIn(agent, false)
         await announceLifecycle(of: storedSessions(of: agent).map(\.id))
     }
 

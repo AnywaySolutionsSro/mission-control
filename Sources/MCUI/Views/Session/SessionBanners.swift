@@ -18,6 +18,10 @@ enum SessionBanner: Equatable, Identifiable {
     case unsupportedVersion(String)
     /// The subscription's limit stopped the turn; when it resets, if known.
     case usageLimit(resetsAt: Date?)
+    /// The Studio paused the session: it cannot keep the session's record (a full disk).
+    case paused(SessionPause)
+    /// The session's agent crashed; Resume continues its conversation.
+    case crashed
 
     static let maxServers = 8
 
@@ -32,17 +36,25 @@ enum SessionBanner: Equatable, Identifiable {
         case .interrupted: "interrupted"
         case .unsupportedVersion: "unsupported-version"
         case .usageLimit: "usage-limit"
+        case .paused: "paused"
+        case .crashed: "crashed"
         }
     }
 
     /// The banners for `session`, in the order they show. `agent` is the host's inventory
     /// row for the session's agent (an installed agent it cannot use has an unsupported
-    /// version); `now` dates the subscription's windows.
+    /// version); `now` dates the subscription's windows. A pause comes first: nothing else
+    /// moves until it ends. The usage limit shows for a Claude session that no turn runs
+    /// in (a turn the limit stopped leaves it idle); an errored session the limit does not
+    /// explain crashed.
     @MainActor static func banners(
         for session: SessionInfo, lifecycle: SessionLifecycleState?, catalog: SessionCatalog?,
         usage: SubscriptionUsage?, agent: AgentStatus? = nil, now: Date = Date()
     ) -> [SessionBanner] {
         var banners: [SessionBanner] = []
+        if let paused = lifecycle?.paused {
+            banners.append(.paused(paused))
+        }
         if lifecycle?.needsLogin == true {
             banners.append(.loginRequired(session.agent))
         }
@@ -52,8 +64,11 @@ enum SessionBanner: Equatable, Identifiable {
         if session.status == .interrupted {
             banners.append(.interrupted)
         }
-        if session.agent == .claude, session.status == .errored, let usage, AppModel.isAtLimit(usage, now: now) {
+        let atLimit = session.agent == .claude && AppModel.isAtLimit(usage, now: now)
+        if atLimit, let usage, session.status == .idle || session.status == .errored {
             banners.append(.usageLimit(resetsAt: resetTime(usage, now: now)))
+        } else if session.status == .errored {
+            banners.append(.crashed)
         }
         if session.restriction == .untrustedFolder {
             banners.append(.untrustedFolder)
@@ -93,6 +108,9 @@ enum SessionBanner: Equatable, Identifiable {
         case .unsupportedVersion(let version):
             version.isEmpty ? "This \(agentName) version isn't supported" : "\(agentName) \(version) isn't supported"
         case .usageLimit: "Usage limit reached"
+        case .paused(.diskFull): "The Studio's disk is full"
+        case .paused: "The Studio paused this session"
+        case .crashed: agentName + " stopped unexpectedly"
         }
     }
 
@@ -108,6 +126,9 @@ enum SessionBanner: Equatable, Identifiable {
         case .usageLimit(let resetsAt):
             resetsAt.map { "It resets in " + Age.format(from: now, to: $0) + ". Nothing retries by itself." }
                 ?? "Nothing retries by itself."
+        case .paused(.diskFull): "Nothing is lost. Free some space on the Studio and the session continues by itself."
+        case .paused: "It can't save the session's record. Nothing is lost; it continues once it can save again."
+        case .crashed: "The conversation is kept. Resume continues it."
         }
     }
 
@@ -119,12 +140,14 @@ enum SessionBanner: Equatable, Identifiable {
         case .interrupted: "pause.circle"
         case .unsupportedVersion: "exclamationmark.triangle"
         case .usageLimit: "hourglass"
+        case .paused: "externaldrive.badge.exclamationmark"
+        case .crashed: "exclamationmark.octagon"
         }
     }
 
     var isUrgent: Bool {
         switch self {
-        case .loginRequired, .usageLimit, .unsupportedVersion: true
+        case .loginRequired, .usageLimit, .unsupportedVersion, .paused, .crashed: true
         case .untrustedFolder, .mcpNeedsAuth, .interrupted: false
         }
     }
@@ -135,6 +158,7 @@ struct SessionBannerActions {
     let openInTerminal: () -> Void
     let signIn: () -> Void
     let openMcp: () -> Void
+    var resume: () -> Void = {}
 
     /// The button's title, key hint and action; nil for a banner without one.
     func button(for banner: SessionBanner) -> (title: String, key: String?, perform: () -> Void)? {
@@ -142,7 +166,8 @@ struct SessionBannerActions {
         case .untrustedFolder, .unsupportedVersion: ("Open in terminal", "⌘T", openInTerminal)
         case .loginRequired: ("Sign in", nil, signIn)
         case .mcpNeedsAuth: ("MCP servers", nil, openMcp)
-        case .interrupted, .usageLimit: nil
+        case .crashed: ("Resume", nil, resume)
+        case .interrupted, .usageLimit, .paused: nil
         }
     }
 }
