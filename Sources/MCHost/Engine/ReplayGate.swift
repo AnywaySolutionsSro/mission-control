@@ -63,3 +63,31 @@ extension ClaudeSession: EventCounting {
 extension CodexSession: EventCounting {
     var emittedEvents: Int { emitted }
 }
+
+/// A driver that pins its handshake in the journal: records up to `handshakeEnd` are the
+/// handshake, kept for good; what follows is the conversation the replay shows.
+protocol HandshakePinning: AgentSession {
+    var handshakeEnd: Int64 { get async }
+}
+
+extension ClaudeSession: HandshakePinning {
+    var handshakeEnd: Int64 { pinSeq }
+}
+
+extension CodexSession: HandshakePinning {
+    var handshakeEnd: Int64 { pinSeq }
+}
+
+extension HostEngine {
+    /// When the conversation a restore's replay shows begins: the time of the first record
+    /// after the pinned handshake. Earlier records were cut (at a place of rest) or are of
+    /// an earlier process; the replay holds nothing before it. Nil when the replay holds
+    /// nothing past the handshake, or the driver or transport cannot say.
+    func replayStart(of driver: any AgentSession, transport: (any AgentTransport)?) async -> Date? {
+        guard let pinning = driver as? any HandshakePinning, let replaying = transport as? any ReplayingTransport,
+              let replay = await replaying.replay()
+        else { return nil }
+        let end = await pinning.handshakeEnd
+        return replay.records.first { $0.seq > end }?.at
+    }
+}

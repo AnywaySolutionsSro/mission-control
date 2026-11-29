@@ -499,6 +499,15 @@ struct DurabilityEngineTests {
         #expect(await second.engine.handle(.retire(sessionId: third)) != [])
         #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
         #expect(rig.brokers.removed.isEmpty)
+        // Once its broker is found gone, ending it works with no Resume first; one whose
+        // broker died is collected on the way.
+        rig.brokers.entries = [.dead(sessionId: id, meta: nil, replay: nil, agentAlive: nil)]
+        rig.agents.prepare = { $0.endsAfterReplay = true }
+        #expect(await second.engine.handle(.retire(sessionId: id)) == [])
+        rig.brokers.entries = []
+        #expect(await second.engine.handle(.retire(sessionId: other)) == [])
+        #expect(rig.status(id) == nil)
+        #expect(rig.status(other) == nil)
     }
 
     @Test func aDeadBrokersAgentThatOutlivesItsKillKeepsItsSessionAndFolder() async throws {

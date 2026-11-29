@@ -111,7 +111,7 @@ extension HostEngine {
             let timer = Task {
                 try? await Task.sleep(for: limit)
                 guard !Task.isCancelled else { return }
-                await self.stopWaitingForSettle(of: session.id)
+                self.stopWaitingForSettle(of: session.id)
             }
             await withCheckedContinuation { settled in
                 if drive.gate.suppressesSideEffects(session.id) {

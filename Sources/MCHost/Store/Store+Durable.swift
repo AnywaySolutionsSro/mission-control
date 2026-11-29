@@ -65,6 +65,20 @@ extension Store {
         """,
     ]
 
+    /// The columns version 20 gained after its first form (the agent process that asked).
+    static let agentColumns = ["agent_pid", "agent_pgid", "agent_started_ms"]
+
+    /// A development database that ran the first form of version 20 has `decision_requests`
+    /// without the agent columns: they are added, empty, so its links match nothing.
+    static func addAgentColumns(to database: SQLiteDatabase) throws {
+        let columns = Set(try database.query("SELECT name FROM pragma_table_info('decision_requests')") { try $0.text(0) })
+        guard !columns.isEmpty else { return }
+        for column in agentColumns where !columns.contains(column) {
+            // The name is one of the fixed ones above, never input.
+            try database.execute("ALTER TABLE decision_requests ADD COLUMN \(column) INTEGER")
+        }
+    }
+
     // MARK: Agent requests
 
     /// Remembers that `decision` of `sessionId` was asked for the agent's request `link`

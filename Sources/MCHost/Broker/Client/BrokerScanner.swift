@@ -116,11 +116,15 @@ public struct BrokerScanner: Sendable {
     }
 
     /// One session's entry, judged like a scan judges it, and nothing else in `agents` is
-    /// looked at: no other session's broker is probed. Nil when the session has no folder
-    /// (or the brokers' folder is not a private directory of this user).
+    /// looked at: no other session's broker is probed. Nil when the session has no folder,
+    /// or there is no `agents` folder at all. When `agents` is there and is not a private
+    /// directory of this user (another mode, owner, or a link), nothing in it can be judged:
+    /// `unreachable`, so nothing is started, stopped or deleted on a guess.
     public func scan(sessionId: String) async -> BrokerScan? {
-        guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let folder = try? paths.folder(sessionId) else { return nil }
+        guard let folder = try? paths.folder(sessionId) else { return nil }
         var info = stat()
+        guard lstat(paths.agents.path, &info) == 0 else { return nil }
+        guard SystemJournalFiles.isPrivateDirectory(paths.agents.path) else { return .unreachable(sessionId: sessionId, meta: nil) }
         guard lstat(folder.path, &info) == 0 else { return nil }
         return await judge(sessionId)
     }

@@ -235,10 +235,9 @@ struct ReattachApprovalTests {
     @Test func aRequestOfAnotherProcessNeverMeetsAnEarlierProcesssDecision() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }
-        let posted = rig.poster.posted.count
         // The first process asked id r1 / digest-of-r1 and was allowed; then the agent was
         // resumed as a new process while the host was down, and asks r1 / digest-of-r1 again.
-        let (_, pending, id) = try await restart(rig) { first, pending in
+        let ((_, pending, id), posted) = try await restartCounting(rig) { first, pending in
             _ = await first.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil))
             rig.brokers.process = ProcessIdentity(pid: 4_300_009, pgid: 4_300_009, startedAt: Date(timeIntervalSince1970: 1_800_000_100))
         }
@@ -248,8 +247,9 @@ struct ReattachApprovalTests {
         let fresh = try #require(rig.pendingDecisions().first)
         #expect(fresh.id != pending.id)
         #expect(rig.status(id) == .waitingOnMe)
-        // The first host pushed its card; the restore pushes nothing.
-        #expect(rig.poster.posted.count <= posted + 1)
+        // The restore pushes nothing, not even for the fresh card.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(rig.poster.posted.count == posted)
     }
 
     @Test func aRequestThatComesWhileTheRestoreSettlesIsAskedAsALiveOne() async throws {

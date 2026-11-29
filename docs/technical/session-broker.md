@@ -830,7 +830,8 @@ given to another program does not match.
 (`Sources/MCHost/Drive/AgentRuntime+Broker.swift`). `BrokerRuntime.live` makes a
 `BrokerTransport` per session (`launch` with `BrokerArguments` and the agent's ephemeral
 prefixes, or `attach`), scans all of `agents` (`scan`) or one session's folder only
-(`scanSession`, `BrokerScanner.scan(sessionId:)`: no other broker is probed), sends `SIGTERM`
+(`scanSession`, `BrokerScanner.scan(sessionId:)`: no other broker is probed; an `agents` folder
+that is not private, or is a link, answers `unreachable`, never "nothing there"), sends `SIGTERM`
 only to a broker that still is the process its `meta.json` names, and deletes a session's
 folder only when both it and `agents` are private folders of this user, not links. What reads
 and signals the system (`isRunning`, `signal`) is passed in: only the composition root
@@ -868,6 +869,12 @@ reaped. Nothing that runs under a broker is killed because the install failed.
   decision the session had expires (`closedOnRestoreReason`). The gate stays shut while this
   runs; a request that comes meanwhile is asked as a live one when it is done.
 - Replayed sign-in states (`authRequired`, a replayed `ready`) change no lifecycle flag.
+- **History and replay.** An attached session's earlier conversation is read from the
+  agent's own files (`AgentSession.history`) before the replay is fed, but only what is older
+  than the replay's first record past the pinned handshake (`replayStart`,
+  `HandshakePinning.handshakeEnd`, `ReplayGate.swift`). The replay shows the rest under ids of
+  its own, so nothing shows twice. A cut journal begins at a place of rest, after which the
+  history ends.
 - The start-up waits for each re-attached session's restore to be settled, at most
   `DriveState.settleLimit` (30 s); a slower one goes on settling after the start.
 
@@ -887,7 +894,8 @@ reaped. Nothing that runs under a broker is killed because the install failed.
   session waits for that.
 - **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`
   (`confirmStopped`); the folder is deleted only after that. A cold session's broker is
-  attached and stopped (`stopColdAgent`, `stopBroker` in `HostEngine+BrokerEnds.swift`).
+  attached and stopped (`stopColdAgent`, `stopBroker` in `HostEngine+BrokerEnds.swift`); one
+  that is unreachable is looked at again first, so ending it needs no Resume.
   Unproven: the session stays, unreachable, with its row and checkout.
 - **A reaped agent** (`reapAgent`) counts as gone only once no process has its identity, polled
   until `drainLimit`; until then the session stays unreachable and its folder stays. A dead

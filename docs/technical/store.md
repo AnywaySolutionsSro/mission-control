@@ -181,7 +181,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
 | 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
 | 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
-| 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`) |
+| 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`). A database that ran its first form, without the agent columns, gets them at every open (`Store.addAgentColumns`, guarded by `pragma_table_info`); its old links name no process and match nothing |
 
 ### What version 18 does
 

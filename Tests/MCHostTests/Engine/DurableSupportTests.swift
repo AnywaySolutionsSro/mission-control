@@ -106,9 +106,12 @@ import Testing
             signal: { signals.add($0, $1); return 0 })
         #expect(!runtime.removeFolder("../escape"))
         #expect(!runtime.removeFolder(id))
-        // No private `agents` folder yet: nothing is looked at.
+        // No `agents` folder yet: nothing is there.
         #expect(await runtime.scanSession(id) == nil)
-        try FileManager.default.createDirectory(at: paths.agents, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        // One that is not private (or a link) cannot be judged: unreachable, never "nothing".
+        try FileManager.default.createDirectory(at: paths.agents, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+        #expect(await runtime.scanSession(id) == .unreachable(sessionId: id, meta: nil))
+        chmod(paths.agents.path, 0o700)
         let folder = try paths.folder(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
         #expect(!runtime.removeFolder(id))

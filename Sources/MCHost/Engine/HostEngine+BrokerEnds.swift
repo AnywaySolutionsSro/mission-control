@@ -91,7 +91,17 @@ extension HostEngine {
     /// still run (an earlier run detached it). True when nothing runs for the session any
     /// more; false while it is unreachable or its broker could not be stopped with proof.
     func stopColdAgent(of sessionId: String) async -> Bool {
-        guard !drive.unreachable.contains(sessionId) else { return false }
+        if drive.unreachable.contains(sessionId) {
+            // Looked at again first, so an ending needs no Resume: a broker that is found
+            // gone is collected, one that runs is stopped below.
+            switch await recheckBroker(of: sessionId) {
+            case .unreachable: return false
+            case .collect:
+                if let session = try? session(sessionId) { await collect(session) }
+                return true
+            case .attach, .clear: break
+            }
+        }
         guard let broker = runtime.broker else { return true }
         switch await broker.scanSession(sessionId) {
         case nil:

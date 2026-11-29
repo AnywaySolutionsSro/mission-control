@@ -190,6 +190,7 @@ enum Migrations {
             }
         }
         try checkSchema(of: database)
+        try Store.addAgentColumns(to: database)
     }
 
     /// The version number alone is not proof. Two builds once gave version 18 to different

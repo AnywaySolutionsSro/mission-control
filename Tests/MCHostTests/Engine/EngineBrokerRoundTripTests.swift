@@ -23,6 +23,7 @@ struct EngineBrokerRoundTripTests {
             *'"type":"user"'*)
               printf '%s\n' 'NAMED'
               printf '%s\n' 'INIT'
+              printf '%s\n' 'SAID'
               printf '%s\n' 'ASKED' ;;
             *'"type":"control_response"'*)
               printf '%s\n' "$l" >> 'ANSWERS'
@@ -53,6 +54,7 @@ struct EngineBrokerRoundTripTests {
                 .replacingOccurrences(of: "REPLY", with: SessionHarness.reply)
                 .replacingOccurrences(of: "NAMED", with: RestoreHarness.lifecycle("started", id: EngineBrokerRoundTripTests.message))
                 .replacingOccurrences(of: "INIT", with: RestoreHarness.initLine(session: EngineBrokerRoundTripTests.id))
+                .replacingOccurrences(of: "SAID", with: EngineBrokerRoundTripTests.said)
                 .replacingOccurrences(
                     of: "ASKED", with: RestoreHarness.request("f1", more: #","tool_name":"Bash","input":{"command":"git push origin main"}"#))
                 .replacingOccurrences(of: "RESULT", with: EngineBrokerRoundTripTests.result)
@@ -89,6 +91,28 @@ struct EngineBrokerRoundTripTests {
     }
 
     private static let message = UUID(uuidString: "00000000-0000-4000-8000-0000000000a1")!
+    /// What the agent says in the turn: in its stream (and so in the journal) and in its transcript.
+    private static let said =
+        #"{"type":"assistant","message":{"id":"msg_01","type":"message","role":"assistant","content":[{"type":"text","text":"on it"}]},"parent_tool_use_id":null,"uuid":"00000000-0000-4000-8000-0000000000b1"}"#
+
+    /// The CLI's transcript of the conversation: an earlier turn (before this process), then
+    /// the same turn the journal holds, as `claude` writes them, under the agents' home.
+    private static func transcript(home: String, cwd: String, now: Date) throws {
+        let file = try #require(ClaudeTranscriptPath.resolve(cwd: cwd, sessionId: id, home: home))
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let stamp = { (date: Date) in ISO8601DateFormatter.string(from: date, timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds]) }
+        func record(_ type: String, _ uuid: String, _ at: Date, _ message: String) -> String {
+            #"{"parentUuid":null,"isSidechain":false,"userType":"external","cwd":"\#(cwd)","sessionId":"\#(id)","version":"2.1.332","type":"\#(type)","uuid":"\#(uuid)","timestamp":"\#(stamp(at))","message":\#(message)}"#
+        }
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        let lines = [
+            record("user", "old-u", old, #"{"role":"user","content":"an earlier question"}"#),
+            record("assistant", "old-a", old + 1, #"{"id":"msg_00","role":"assistant","type":"message","content":[{"type":"text","text":"an earlier answer"}]}"#),
+            record("user", message.uuidString.lowercased(), now, #"{"role":"user","content":"go"}"#),
+            record("assistant", "00000000-0000-4000-8000-0000000000b1", now, #"{"id":"msg_01","role":"assistant","type":"message","content":[{"type":"text","text":"on it"}]}"#),
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file)
+    }
 
     @Test func aSessionAndItsOpenApprovalSurviveTheHostOverARealBroker() async throws {
         let r = try Rig()
@@ -107,12 +131,16 @@ struct EngineBrokerRoundTripTests {
         await first.engine.detachSessions()
         #expect(r.trip.brokers.statuses.isEmpty)
 
+        // Meanwhile the CLI's transcript holds an earlier turn and this one.
+        try Self.transcript(home: r.rig.base.appendingPathComponent("home").path, cwd: r.rig.project, now: Date())
+
         // The app is back: the same card, the conversation once, and no second handshake.
         let second = try await r.rig.host(runtime: r.runtime)
         #expect(r.rig.pendingDecisions().map(\.id) == [pending.id])
         #expect(r.rig.status(id) == .waitingOnMe)
+        // The earlier turn comes from the transcript, this one from the journal: each once, in order.
         let after = await r.rig.timelineIds(id, on: second)
-        #expect(after == before)
+        #expect(after == ["old-u", "old-a"] + before, "\(after)")
         #expect(Set(after).count == after.count)
         #expect(r.lines(r.seen).count == 1)
         #expect(r.lines(r.answers).isEmpty)

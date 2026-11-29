@@ -171,7 +171,8 @@ extension HostEngine {
         do throws(AgentFailure) {
             let greeting = try await greeting(of: driver, for: session.id, exited: &exited)
             try await recordProcess(of: session.id, transport: box.transport)
-            await seedHistory(of: session, from: driver, conversation: conversation)
+            let replayFrom = use == .attach ? await replayStart(of: driver, transport: box.transport) : nil
+            await seedHistory(of: session, from: driver, conversation: conversation, before: replayFrom)
             let replayed = use == .attach ? await (driver as? any EventCounting)?.emittedEvents ?? 0 : 0
             // The waits above let other work in: the session may have been ended, or the host quit.
             guard isKnown(session.id) else { throw .refused(Self.sessionEndedCode) }
@@ -358,13 +359,16 @@ extension HostEngine {
     /// The conversation so far, for one this run did not drive (spec §4.5): it replaces what
     /// the timeline holds before any live event is handled. A driver that has no history
     /// leaves the timeline as it is.
+    ///
+    /// `before`: a restore's replay shows the conversation from then on (`replayStart`), with
+    /// ids of its own: only history from before it is seeded, so nothing shows twice.
     private func seedHistory(
-        of session: SessionInfo, from driver: any AgentSession, conversation: AgentLaunchSpec.Conversation
+        of session: SessionInfo, from driver: any AgentSession, conversation: AgentLaunchSpec.Conversation, before: Date?
     ) async {
         guard !conversation.isNew, !drive.seeded.contains(session.id), let timeline else { return }
         do throws(AgentFailure) {
             let history = try await driver.history()
-            await timeline.seed(sessionId: session.id, history: history)
+            await timeline.seed(sessionId: session.id, history: before.map { cut in history.filter { $0.at < cut } } ?? history)
         } catch {
             log("host: no history for session \(session.id) (\(error.logWord))")
         }
