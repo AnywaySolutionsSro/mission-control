@@ -59,7 +59,7 @@ Its buttons:
 |---|---|---|
 | **Approve** | `a` | Lets the request run. |
 | **Deny** | `d` | Refuses it. |
-| **Reply** | `r` | Refuses it with a message telling the agent what to do instead. Type in **Tell Claude what to do instead**, then Return to send or Escape to cancel. |
+| **Reply** | `r` | Refuses it with a message telling the agent what to do instead. Type in the field, which names the session's agent (**Tell Claude what to do instead**, **Tell Codex what to do instead**), then Return to send or Escape to cancel. |
 | **Open live view** | `o` or Return | Opens the session. |
 
 The keys act on the selected card in the Inbox or on Home, and on the front card of the open session.

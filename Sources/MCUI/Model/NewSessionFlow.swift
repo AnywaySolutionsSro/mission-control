@@ -144,16 +144,17 @@ public enum NewSessionKeyMap {
 /// Checks a first prompt the way the host does (`HostEngine.checkPrompt`), so a prompt it
 /// would refuse is explained in the panel instead of failing after the panel closed.
 public enum NewSessionPrompt {
-    public static func problem(_ prompt: String) -> String? {
+    public static func problem(_ prompt: String, agent: AgentKind) -> String? {
+        let name = AgentBadge.subject(for: agent)
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return nil
         }
         if trimmed.utf8.first == UInt8(ascii: "-") {
-            return "A prompt can’t start with “-”: Claude would read it as an option."
+            return "A prompt can’t start with “-”: \(name) would read it as an option."
         }
         if !trimmed.contains(where: \.isWhitespace) {
-            return "Write at least two words: Claude reads a single word as a command."
+            return "Write at least two words: \(name) reads a single word as a command."
         }
         return nil
     }

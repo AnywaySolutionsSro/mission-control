@@ -222,10 +222,16 @@ struct NewSessionFlowTests {
     }
 
     @Test func thePromptCheckMatchesTheHost() {
-        #expect(NewSessionPrompt.problem("") == nil)
-        #expect(NewSessionPrompt.problem("Fix the build") == nil)
-        #expect(NewSessionPrompt.problem("fix\tit") == nil)
-        #expect(NewSessionPrompt.problem("—dash is fine") == nil)
+        #expect(NewSessionPrompt.problem("", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("Fix the build", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("fix\tit", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("—dash is fine", agent: .claude) == nil)
+    }
+
+    @Test func thePromptCheckNamesTheChosenAgent() {
+        #expect(NewSessionPrompt.problem("purge", agent: .codex) == "Write at least two words: Codex reads a single word as a command.")
+        #expect(NewSessionPrompt.problem("-p go", agent: .codex) == "A prompt can’t start with “-”: Codex would read it as an option.")
+        #expect(NewSessionPrompt.problem("purge", agent: .unknown) == "Write at least two words: The agent reads a single word as a command.")
     }
 
     @Test func withoutProjectsTheStepWaitsAndTheFirstListedIsHighlighted() {

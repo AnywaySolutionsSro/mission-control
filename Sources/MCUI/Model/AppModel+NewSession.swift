@@ -45,7 +45,7 @@ extension AppModel {
             newSessionNameError = refusal.message
             return
         }
-        if let problem = NewSessionPrompt.problem(newSessionPrompt) {
+        if let problem = NewSessionPrompt.problem(newSessionPrompt, agent: newSessionAgent) {
             goToNewSessionStep(.prompt)
             newSessionError = problem
             return

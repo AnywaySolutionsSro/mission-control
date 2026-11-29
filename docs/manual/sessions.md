@@ -22,7 +22,7 @@ Press **Start session** (⌘Return), or **Cancel** (Escape). Clicking outside th
 
 **Options** (click to open) shows the model, the effort and **Separate worktree** (see [Separate worktrees](git-and-review.md#separate-worktrees)). Each starts on **Default**.
 
-A first prompt must not start with "-" and must have at least two words: Claude would read the first as an option and a single word as a command.
+A first prompt must not start with "-" and must have at least two words: the chosen agent would read the first as an option and a single word as a command. The message under the prompt names that agent, for example "Write at least two words: Codex reads a single word as a command."
 
 Octopod remembers the last project and the permission mode. The agent, model, effort and worktree start from your defaults in Settings each time (see [Agents and sign-in](agents-and-sign-in.md#defaults-for-new-sessions)).
 

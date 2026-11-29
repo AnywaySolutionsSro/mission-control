@@ -79,7 +79,7 @@ struct ViewActionTests {
     @Test func focusHelpersAreSafeOutsideAWindow() {
         let model = makeModel()
         SearchField(model: model).focus()
-        ReplyField(model: model).focus()
+        ReplyField(model: model, agent: .claude).focus()
         RootView(model: model, terminalHost: nil).focusKeyboard()
         RootView(model: model, terminalHost: nil).composerChanged()
         model.beginNewSession()
@@ -93,16 +93,25 @@ struct ViewActionTests {
             model.setEditing(input, true)
         }
         SearchField(model: model).reportFocus()
-        ReplyField(model: model).reportFocus()
+        ReplyField(model: model, agent: .claude).reportFocus()
         model.promptFocusChanged(false)
         #expect(!model.isEditingText)
         for input in [TextInput.search, .reply, .newSessionPrompt] {
             model.setEditing(input, true)
         }
         SearchField(model: model).endEditing()
-        ReplyField(model: model).endEditing()
+        ReplyField(model: model, agent: .claude).endEditing()
         NewSessionSheet(model: model).endEditing()
         #expect(!model.isEditingText)
+    }
+
+    @Test func theReplyPlaceholderNamesTheSessionsAgent() {
+        #expect(ReplyField.placeholder(for: .claude) == "Tell Claude what to do instead")
+        #expect(ReplyField.placeholder(for: .codex) == "Tell Codex what to do instead")
+        #expect(ReplyField.placeholder(for: .unknown) == "Tell the agent what to do instead")
+        let model = makeModel()
+        #expect(model.agent(ofSession: "s-none") == .unknown)
+        #expect(model.agent(ofSession: Fixtures.sessions[0].id) == Fixtures.sessions[0].agent)
     }
 
     @Test func terminalErrorMessages() {
