@@ -13,6 +13,8 @@ public actor GitService {
     public static let readTimeout: Duration = .seconds(15)
     public static let writeTimeout: Duration = .seconds(120)
     public static let outputLimit = 1 << 20
+    /// For the listing of a whole index (`GitRunner.hidesNothing`): a million long paths.
+    public static let listingLimit = 256 << 20
     /// Kept worktrees listed on a project's panel.
     static let maxKept = 20
 
@@ -36,8 +38,9 @@ public actor GitService {
     ) {
         let read = reader ?? SystemProcessRunner(timeout: Self.readTimeout, outputLimit: Self.outputLimit)
         let write = writer ?? SystemProcessRunner(timeout: Self.writeTimeout, outputLimit: Self.outputLimit)
-        self.reader = GitRunner(runner: read, tools: tools)
-        self.writer = GitRunner(runner: write, tools: tools)
+        let listing = reader ?? SystemProcessRunner(timeout: Self.readTimeout, outputLimit: Self.listingLimit)
+        self.reader = GitRunner(runner: read, tools: tools, listing: listing)
+        self.writer = GitRunner(runner: write, tools: tools, listing: listing)
         registry = WorktreeRegistry(hostRoot: hostRoot)
         self.clock = clock
         self.log = log

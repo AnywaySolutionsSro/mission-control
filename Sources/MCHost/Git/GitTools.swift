@@ -49,12 +49,26 @@ struct GitRunner: Sendable {
 
     let runner: any ProcessRunning
     let tools: GitTools
+    /// Runs the one listing that grows with the repository (`hidesNothing`); nil: `runner`.
+    var listing: (any ProcessRunning)?
 
     private var hardened: HardenedGit { HardenedGit(runner: runner, git: tools.git) }
 
     /// See `HardenedGit.run`.
     func git(_ args: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {
         try await hardened.run(args, in: directory, touching: touching)
+    }
+
+    /// Whether the index of the checkout at `directory` hides no change: no entry is marked
+    /// assume-unchanged or skip-worktree. git does not look at such a file, so `git status`
+    /// and `git worktree remove` take a checkout with edits in one for clean. False when
+    /// the index cannot be listed.
+    func hidesNothing(in directory: String) async -> Bool {
+        let lister = HardenedGit(runner: listing ?? runner, git: tools.git)
+        guard let listed = try? await lister.run(GitCommands.indexFlags, in: directory), listed.status == 0 else { return false }
+        return !listed.stdout.split(separator: 0).contains { entry in
+            entry.first.map { $0 == UInt8(ascii: "S") || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
+        }
     }
 
     /// See `HardenedGit.tool`.

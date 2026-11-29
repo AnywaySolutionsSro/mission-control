@@ -100,7 +100,7 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 
 | Class | An item is in it only when all of this holds | Removed how (`CleanupClass.removal`) |
 |---|---|---|
-| `appWorktree` | a worktree in `WorktreeRegistry` whose session ended, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; `git status --porcelain` empty; its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
+| `appWorktree` | a worktree in `WorktreeRegistry` whose session ended, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; `git status --porcelain` empty and no index entry marked assume-unchanged or skip-worktree (`GitRunner.hidesNothing`); its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
 | `appBuildFolder` | one of `LeftoverScanner.buildFolders` at the top of an app worktree; git ignores it; no session works in that checkout; quiet for a day | `permanent` |
 | `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for 7 days | `trash` |
 | `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for a week; no live session in its project | `trash` |
@@ -166,7 +166,7 @@ A path counts by where it really is. Symlinks are resolved first. `DiskMeter` me
 
 `HostEngine.cleanUp` scans again and removes only the named items that are safe right now. `LeftoverCleaner`:
 
-- removes a worktree through git: `git worktree remove`, which refuses a dirty one, then `git branch -d`, which refuses an unmerged one. It never uses the forcing forms;
+- removes a worktree through git, after checking again that its index hides no file from git: `git worktree remove`, which refuses a dirty one, then `git branch -d`, which refuses an unmerged one. It never uses the forcing forms;
 - moves a folder to the Trash.
 
 `HousekeepingResult` lists what was `cleaned`, what `failed`, and `freedBytes`.

@@ -58,6 +58,8 @@ A repository's config and attributes can name programs that git starts on ordina
 | `rev-parse <name>` telling whether a file exists | A `rev-parse` of a name without `--verify` is refused |
 | `--output=<file>`, `--ext-diff`, `--textconv`, `--exec`, `--upload-pack`, `--receive-pack` and their abbreviations | Refused (`GitHardening.refusedOptions`). A push carries the one `--receive-pack` the host chose |
 | Submodules: `diff.submodule=diff` or `log`, and the `git status` git runs inside each submodule, both under the submodule's own config | `--submodule=short --ignore-submodules=all` on every `diff`, `log` and `show`, `--ignore-submodules=all` on `status`, and `-c diff.submodule=short -c submodule.recurse=false -c status.submoduleSummary=false` |
+| `status.showUntrackedFiles=no`, which makes a worktree with new files look clean to `git status` and to `git worktree remove` | `-c status.showUntrackedFiles=all` |
+| Files marked assume-unchanged or skip-worktree, whose edits no status shows and `git worktree remove` deletes | Before any worktree is removed, `GitRunner.hidesNothing` lists the index (`git ls-files -v -z`) and refuses when an entry carries a lower-case tag or `S` |
 | `remote.<name>.receivepack`, and the hooks of a push destination on this Mac | `--receive-pack` is always given. For a local destination it is a git with `core.hooksPath=/dev/null` |
 | `ext::` remotes | `-c protocol.ext.allow=never`; `PushDestination` refuses them too |
 | Git variables in the host's own environment (`GIT_DIR`, `GIT_EXTERNAL_DIFF`, …) | Removed with `env -u` (`GitHardening.unset`) |
@@ -149,7 +151,7 @@ A session started with `SessionIsolation.worktree` works in its own git worktree
 
 - If it holds no uncommitted files and its branch has no commits the project's HEAD lacks, it is removed.
 - Otherwise it is kept. It shows as a `KeptWorktree` on the project's Git panel until the user removes it with `removeWorktree`.
-- Removal never uses `--force`. `git worktree remove` refuses if anything changed. `git branch -d` refuses unless the branch is merged.
+- Removal never uses `--force`. `GitService.removeIfClean` first refuses a worktree whose index hides files from git (`GitRunner.hidesNothing`), on every path: a session ending, the sweep and **Remove worktree…**. `git worktree remove` refuses if anything changed. `git branch -d` refuses unless the branch is merged.
 - If the pending work cannot be read, nothing is removed.
 
 `HostEngine.sweepWorktrees` runs at start and every 10 minutes (`HostEngine.worktreeSweepInterval`). It settles worktrees whose sessions are gone. It is skipped when the store cannot say which sessions live. A live session's worktree is never touched.

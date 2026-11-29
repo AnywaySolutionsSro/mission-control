@@ -9,6 +9,9 @@ enum GitCommands {
     static let status = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]
     static let log = ["log", "-n", String(logLimit), "--no-color", "--format=%h%x1f%s%x1f%an%x1f%ct%x1e"]
     static let head = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]
+    /// Every index entry with its tag, NUL-separated: lower-case for assume-unchanged, `S`
+    /// for skip-worktree.
+    static let indexFlags = ["ls-files", "-v", "-z"]
 
     static func worktreeAdd(branch: String, path: String, base: String) -> [String] {
         ["worktree", "add", "-b", branch, path, base]

@@ -87,6 +87,9 @@ enum GitHardening {
         "fetch.recurseSubmodules=false",
         "status.submoduleSummary=false",
         "diff.submodule=short",
+        // An untracked file always counts, for the host's "is it clean?" and for the check
+        // `git worktree remove` makes itself.
+        "status.showUntrackedFiles=all",
         // Output the parsers can rely on.
         "core.quotePath=true",
         "diff.noprefix=false",

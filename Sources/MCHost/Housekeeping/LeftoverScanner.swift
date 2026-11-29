@@ -154,7 +154,9 @@ struct LeftoverScanner: Sendable {
     /// No uncommitted change and no untracked file that git does not ignore.
     private func isClean(_ path: String) async -> Bool {
         let status = try? await git.git(["status", "--porcelain"], in: path)
-        return status?.status == 0 && status?.stdout.isEmpty == true
+        guard status?.status == 0, status?.stdout.isEmpty == true else { return false }
+        // Nor a file git was told not to watch, whose edits the status above cannot show.
+        return await git.hidesNothing(in: path)
     }
 
     static let mainBranches = ["main", "master", "develop"]
@@ -338,6 +340,7 @@ struct LeftoverCleaner: Sendable {
         guard item.kind == .worktree, let project = leftover.project else {
             return trash(URL(fileURLWithPath: item.path)) ? nil : "could not be moved to the Trash"
         }
+        guard await git.hidesNothing(in: item.path) else { return "git was told not to watch some of its files" }
         guard let removed = try? await git.git(["worktree", "remove", item.path], in: project, touching: [item.path]),
               removed.status == 0 else {
             return "git refused to remove the worktree"

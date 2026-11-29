@@ -35,7 +35,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 
 | Kind | Safe to remove when |
 |---|---|
-| Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work, and its commits are on another branch |
+| Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work (and no file git was told not to watch), and its commits are on another branch |
 | Build folder | it is a known build folder (`.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv`), git ignores it, and no session works in that checkout |
 | Scratchpad | an agent's temporary folder, a week old, with no session in its project |
 

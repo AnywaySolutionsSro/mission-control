@@ -117,12 +117,20 @@ extension GitService {
         return PendingWork(changed: summary.changedFiles, unmerged: unmerged)
     }
 
+    static let hiddenRefusal =
+        "The worktree has files git was told not to watch (assume-unchanged or skip-worktree): check them, then remove it in a terminal."
+
     /// `git worktree remove` (git refuses if anything changed since), then the branch with
     /// `-d` (git refuses unless merged), then the record. Returns the outcome for the user.
     func removeIfClean(_ record: WorktreeRecord) async -> Result<String, GitServiceError> {
         guard FileManager.default.fileExists(atPath: record.path) else {
             forget(record)
             return .success("The worktree was already gone; branch \(record.branch) is kept.")
+        }
+        // git itself would not see an edit in a file marked assume-unchanged or skip-worktree.
+        guard await reader.hidesNothing(in: record.path) else {
+            log("git: kept the worktree of \(record.sessionId): its index hides files from git")
+            return .failure(.refused(Self.hiddenRefusal))
         }
         let removed: ProcessResult
         do {

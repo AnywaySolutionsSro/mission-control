@@ -352,4 +352,100 @@ struct GitVectorTests {
             #expect(there == notThere && there.status != 0 && there.stdout.isEmpty)
         }
     }
+
+    // MARK: - Work that git is told not to see (H2 review)
+
+    /// A session worktree of a fresh fixture, its record, and a housekeeping scanner for which
+    /// it is old enough to remove.
+    func withWorktree(
+        _ body: (GitFixture, GitService, WorktreeRecord, LeftoverScanner, LeftoverCleaner) async throws -> Void
+    ) async throws {
+        let f = try GitFixture()
+        defer { f.cleanup() }
+        let service = f.service()
+        _ = try await service.createWorktree(sessionId: Self.session, repoPath: f.repo, title: "Work")
+        let record = try #require(service.registry.record(for: Self.session))
+        let git = GitRunner(runner: SystemProcessRunner(timeout: .seconds(30)), tools: GitTools(git: GitFixture.git, gh: nil))
+        let scope = DiskScope(home: f.base.path, projects: [f.repo], appSupport: f.hostRoot.path, scratchRoot: f.base.path + "/scratch")
+        let scanner = LeftoverScanner(
+            git: git, scope: scope, liveDirectories: [], now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture)
+        try await body(f, service, record, scanner, LeftoverCleaner(git: git, trash: { _ in false }))
+    }
+
+    /// Whatever housekeeping would do with the worktree if it were told it is safe.
+    func forced(_ scanner: LeftoverScanner, _ record: WorktreeRecord, in f: GitFixture) async throws -> Leftover {
+        let found = try #require(await scanner.scan(projects: [f.repo]).found.first { $0.item.path == record.path })
+        #expect(!found.item.isSafe, "\(found.item.note)")
+        let item = HousekeepingItem(
+            kind: .worktree, path: record.path, bytes: 0, isSafe: true, isAutomatic: true, note: "")
+        return Leftover(item: item, project: f.repo, branch: record.branch)
+    }
+
+    /// With `status.showUntrackedFiles=no` git's status, and the check `git worktree remove`
+    /// makes itself, take a worktree with new files for clean.
+    @Test func anUntrackedFileKeepsAWorktreeWhateverTheConfigSays() async throws {
+        try await withWorktree { f, service, record, scanner, cleaner in
+            try f.git(["config", "status.showUntrackedFiles", "no"])
+            try f.write("new-work.txt", "not committed\n", in: record.path)
+            // Live: git's own status of the worktree is empty.
+            #expect(try f.git(["status", "--porcelain"], in: record.path) == "")
+
+            #expect(await service.pendingWork(record) == GitService.PendingWork(changed: 1, unmerged: 0))
+            #expect(await service.removeIfClean(record)
+                == .failure(.refused("The worktree has uncommitted changes: commit or discard them in it first.")))
+            #expect(await cleaner.remove(try await forced(scanner, record, in: f)) == "git refused to remove the worktree")
+            await service.sessionEnded(Self.session)
+            await service.sweep(live: [])
+            #expect(service.registry.record(for: Self.session)?.ended == true)
+            #expect(FileManager.default.fileExists(atPath: record.path + "/new-work.txt"))
+        }
+    }
+
+    /// git does not look at a file marked assume-unchanged or skip-worktree: an edit in one
+    /// shows in no status, and `git worktree remove` deletes it without `--force`.
+    @Test(arguments: ["--assume-unchanged", "--skip-worktree"])
+    func anEditGitWasToldNotToWatchKeepsAWorktree(flag: String) async throws {
+        try await withWorktree { f, service, record, scanner, cleaner in
+            try f.git(["update-index", flag, "README.md"], in: record.path)
+            try f.write("README.md", "work nobody committed\n", in: record.path)
+            // Live: git's own status of the worktree is empty.
+            #expect(try f.git(["status", "--porcelain"], in: record.path) == "")
+            #expect(await service.pendingWork(record) == GitService.PendingWork(changed: 0, unmerged: 0))
+
+            #expect(await service.removeIfClean(record) == .failure(.refused(GitService.hiddenRefusal)))
+            #expect(await cleaner.remove(try await forced(scanner, record, in: f)) == "git was told not to watch some of its files")
+            // The session ending, and every later sweep, keep it.
+            await service.sessionEnded(Self.session)
+            await service.sweep(live: [])
+            #expect(service.registry.record(for: Self.session)?.ended == true)
+            #expect(try String(contentsOfFile: record.path + "/README.md", encoding: .utf8) == "work nobody committed\n")
+
+            // Told to watch again and with the edit undone, it goes as any clean worktree.
+            try f.git(["update-index", flag.replacingOccurrences(of: "--", with: "--no-"), "README.md"], in: record.path)
+            try f.git(["checkout", "-q", "--", "README.md"], in: record.path)
+            await service.sweep(live: [])
+            #expect(service.registry.record(for: Self.session) == nil)
+            #expect(!FileManager.default.fileExists(atPath: record.path))
+        }
+    }
+
+    @Test func anIndexThatCannotBeListedHidesSomething() async {
+        let listing = ProcessResult(status: 0, stdout: Data("H a.txt\u{0}H s.txt\u{0}".utf8), stderr: Data())
+        func runner(_ answer: @escaping @Sendable () throws -> ProcessResult) -> GitRunner {
+            GitRunner(
+                runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil),
+                listing: RecordingRunner { args in try GitPreflight.answer(args) ?? answer() })
+        }
+        #expect(await runner { listing }.hidesNothing(in: "/r"))
+        #expect(await runner { .ok() }.hidesNothing(in: "/r"))
+        #expect(await runner { .ok("H a.txt\u{0}h b.txt\u{0}") }.hidesNothing(in: "/r") == false)
+        #expect(await runner { .ok("S a.txt\u{0}") }.hidesNothing(in: "/r") == false)
+        #expect(await runner { .fail("fatal") }.hidesNothing(in: "/r") == false)
+        #expect(await runner { throw ProcessRunnerError.outputTooLarge }.hidesNothing(in: "/r") == false)
+        // Without a runner of its own for the listing, the one for everything else is used.
+        let plain = GitRunner(runner: RecordingRunner { GitPreflight.answer($0) ?? listing }, tools: GitTools(git: GitFixture.git, gh: nil))
+        #expect(await plain.hidesNothing(in: "/r"))
+        #expect(GitHardening.overrides.contains("status.showUntrackedFiles=all"))
+        #expect(GitService.listingLimit > GitService.outputLimit)
+    }
 }

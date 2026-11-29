@@ -67,7 +67,7 @@ The branch is named `mc/` followed by part of the session's id and its name. The
 - Otherwise it is **kept**. The project's Git panel lists it as "Kept · N changed files · M unmerged", with **Remove worktree…**.
 - Every 10 minutes, and when the host starts, the Studio checks kept worktrees again and removes those whose work has since been merged or discarded.
 
-A worktree is never removed if its state can't be read.
+A worktree is never removed if its state can't be read. It is also kept, and **Remove worktree…** refuses, while git was told not to watch some of its files (`git update-index --assume-unchanged` or `--skip-worktree`, or a sparse checkout): an edit in such a file shows in no status. Check those files, then remove the worktree in a terminal.
 
 To remove a kept worktree yourself, press **Remove worktree…** and confirm: "Deletes the worktree folder. Git refuses if it has uncommitted changes; the branch stays unless it is merged." A worktree whose session is still running can't be removed: end the session first.
 
