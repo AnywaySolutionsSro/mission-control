@@ -258,7 +258,7 @@ extension ServiceHarness {
         defer { h.cleanup() }
         let service = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(monthlyCapUSD: 1, billingDay: 1),
-            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, http: http,
+            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, git: .fake, http: http,
             clock: { h.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         // $0.95 hard stop; $0.015 left: room for one summary request (about $0.012 worst case), not two.
         try h.prefill(0.935)
@@ -340,7 +340,7 @@ extension ServiceHarness {
         defer { h.cleanup() }
         let service = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, http: http,
+            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, git: .fake, http: http,
             clock: { h.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         // The second project's request goes first and is rate limited; then the first
         // project's run, mid tool loop, may not send its next request.
@@ -564,7 +564,7 @@ extension ServiceHarness {
 
     @Test func publicInitializer() async throws {
         let service = SupervisorService(
-            store: try Store(path: ":memory:"), keys: FakeKeys(nil), budget: SupervisorBudgetConfig(), projects: { nil })
+            store: try Store(path: ":memory:"), keys: FakeKeys(nil), budget: SupervisorBudgetConfig(), projects: { nil }, git: .fake)
         #expect(await service.handle(.openProject(projectPath: "/p"), client: ClientOutbox()) == [.error("unknown project")])
         #expect(await service.budgetSnapshot().state == .notConfigured)
         // The default timeline and log: a run whose key vanishes before any request (so no
@@ -578,7 +578,7 @@ extension ServiceHarness {
             "INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status) VALUES ('r', '/p', 'summary', 'onDemand', 'm', 0, 'running')")
         let defaults = SupervisorService(
             store: broken, keys: FakeKeys(testKey, uses: 1), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [project.info] }, runner: SupervisorFakeGit())
+            projects: { [project.info] }, runner: SupervisorFakeGit(), git: .fake)
         let recorder = OutboxRecorder()
         defer { recorder.stop() }
         #expect(await defaults.handle(.refreshProjectSummary(projectPath: project.root.path), client: recorder.outbox) == [])

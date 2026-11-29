@@ -45,7 +45,7 @@ import Testing
 
         func service(owner: uid_t = getuid()) -> ArtifactService {
             var config = ArtifactService.Configuration(
-                gitRunner: ArtifactRunner.standard(), packRunner: ArtifactRunner.standard(),
+                gitRunner: ArtifactRunner.standard(), git: .fake, packRunner: ArtifactRunner.standard(),
                 tempRoot: base.appendingPathComponent("packs"), home: home, clock: { Date() })
             config.scratchpadBase = tmp
             config.scratchpadOwner = owner
@@ -209,7 +209,7 @@ import Testing
         #expect(await h.engine.artifactRoots(of: codex).transcript == nil)
         let clock = h.clock
         await h.engine.useArtifacts(ArtifactService(.init(
-            gitRunner: ArtifactRunner.standard(), packRunner: ArtifactRunner.standard(),
+            gitRunner: ArtifactRunner.standard(), git: .fake, packRunner: ArtifactRunner.standard(),
             tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path, clock: { clock.now })))
         let listed = ArtifactServiceTests.items(await h.engine.handle(.listArtifacts(sessionId: "s-1")))
         #expect(listed.map(\.relativePath) == ["report.html"])
