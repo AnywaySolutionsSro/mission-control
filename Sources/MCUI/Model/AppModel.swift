@@ -75,6 +75,7 @@ public final class AppModel {
                 projectSelectionChanged(from: oldValue.projectPath)
             }
             selectionChanged(from: oldValue)
+            reviewReplyFollowsSelection()
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()
@@ -136,6 +137,8 @@ public final class AppModel {
     /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
     /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
     var owedDryRuns: [String: Date] = [:]
+    /// The request id each owed dry run went with: a host that echoes it is matched by it.
+    var dryRunRequests: [String: UUID] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -282,9 +285,13 @@ public final class AppModel {
         settleUntil.map { clock() < $0 } ?? false
     }
 
-    /// The selected card, or the first card when the selection is stale.
+    /// The selected card, or the first card while none is selected. Nil while the selected
+    /// decision is not among `cards` (a search or filter hides it, or it was picked on a
+    /// supervisor's review card): the keys never fall back to another card. A card that
+    /// leaves moves the selection on through `clampSelection`, not through this.
     public var selectedCard: DecisionCardModel? {
-        cards.first { $0.id == selection.decisionId } ?? cards.first
+        guard let id = selection.decisionId else { return cards.first }
+        return cards.first { $0.id == id }
     }
 
     /// A session this window just asked the host to start, opened as soon as it appears.
@@ -506,8 +513,8 @@ public final class AppModel {
             refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .commandOutput(let sessionId, let command, let output):
-            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .commandOutput(let sessionId, let command, let output, let requestId):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }
@@ -686,6 +693,7 @@ public final class AppModel {
         inFlight[entry.record.id] = nil
         guard let note = entry.message, !isReplying else { return }
         selection.decisionId = entry.record.id
+        selection.reviewReplyId = nil
         replyDraft = note
         isReplying = true
     }

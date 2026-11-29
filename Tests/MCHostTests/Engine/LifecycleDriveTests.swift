@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// Model, effort, restart and update over the drivers, and the Codex version gate.
-@Suite struct LifecycleDriveTests {
+@Suite(.timeLimit(.minutes(1))) struct LifecycleDriveTests {
     private func start(_ h: LifecycleHarness, agent: AgentKind = .claude, prompt: String? = nil) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
         #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt, agent: agent)).isEmpty)
@@ -83,10 +83,17 @@ import Testing
             #expect(await h.engine.handle(.setSessionModel(sessionId: id, model: nil, effort: nil)) == [.error("nothing to change")])
             #expect(await h.engine.handle(.setSessionModel(sessionId: "nope", model: "opus", effort: nil)) == [.error("unknown session")])
             #expect(await h.engine.handle(.setSessionModel(sessionId: id, model: "gpt-x", effort: nil)) == [.error("unknown model or effort")])
+            // A model taken and an effort refused: the stored choice is what the agent runs.
+            drivers.last?.applyFailures["effort"] = .refused("effort")
+            #expect(await h.engine.handle(.setSessionModel(sessionId: id, model: "sonnet", effort: "high"))
+                == [.error("The agent refused the request.")])
+            #expect(try h.launch(id)?.model == "sonnet")
+            #expect(try h.launch(id)?.effort == nil)
+            drivers.last?.applyFailures["effort"] = nil
             drivers.last?.applyFailures["model"] = .timedOut("set_model")
             #expect(await h.engine.handle(.setSessionModel(sessionId: id, model: "opus", effort: nil))
                 == [.error("The agent did not answer in time.")])
-            #expect(try h.launch(id)?.model == nil)
+            #expect(try h.launch(id)?.model == "sonnet")
             try h.store.setDrive(.terminal, sessionId: id)
             #expect(await h.engine.handle(.setSessionModel(sessionId: id, model: "opus", effort: nil))
                 == [.error("this conversation is open in a terminal")])

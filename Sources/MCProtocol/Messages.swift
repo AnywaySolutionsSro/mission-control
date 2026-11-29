@@ -273,7 +273,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     // Structured sessions (protocol version 3). A host that predates them skips these lines.
     /// Runs a native command on the session's agent; answered with `commandOutput` or an
     /// error. From a laptop, the commands the host names sensitive need a presence proof.
-    case runCommand(sessionId: String, command: SessionCommand, proof: PresenceProof? = nil)
+    /// `requestId` (nil from a client that predates it) comes back on its `commandOutput`.
+    case runCommand(sessionId: String, command: SessionCommand, proof: PresenceProof? = nil, requestId: UUID? = nil)
     /// Switches the session's permission mode; answered with its `sessionUpdated`. From a
     /// laptop, switching to `bypass` needs a presence proof.
     case setSessionMode(sessionId: String, mode: PermissionMode, proof: PresenceProof? = nil)
@@ -379,8 +380,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case sessionCatalog(SessionCatalog)
     /// The answer to `searchFiles`, best match first.
     case fileMatches(sessionId: String, requestId: UUID, items: [FileMatch])
-    /// The answer to `runCommand`, to the requesting client only.
-    case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput)
+    /// The answer to `runCommand`, to the requesting client only, with the request's
+    /// `requestId` (nil when it had none, and from a host that predates it).
+    case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
 }

@@ -413,15 +413,15 @@ import Testing
         // The agent did not offer it.
         let plain = try await rig.ask(Asked.bash("npm test unit", id: "b"))
         #expect(!plain.offersSessionScope && plain.notes.isEmpty)
-        #expect(await rig.decide(plain, .allow, scope: .session) == [])
+        #expect(await rig.decide(plain, .allow, scope: .session) == [.error(HostEngine.onceOnlyNotice)])
         // Octopod's rules escalate `git push`: decided one request at a time.
         let escalated = try await rig.ask(Asked.bash("git push origin main", id: "c", sessionScope: true))
         #expect(escalated.ruleReason == "git push" && !escalated.offersSessionScope && escalated.notes.isEmpty)
-        #expect(await rig.decide(escalated, .allow, scope: .session) == [])
+        #expect(await rig.decide(escalated, .allow, scope: .session) == [.error(HostEngine.onceOnlyNotice)])
         // More permissions are never given for the session, whatever the request offers.
         let more = try await rig.ask(Asked.tool("Bash", ["command": "npm test unit"], id: "d", sessionScope: true, escalate: true))
         #expect(!more.offersSessionScope && more.notes.isEmpty)
-        #expect(await rig.decide(more, .allow, scope: .session) == [])
+        #expect(await rig.decide(more, .allow, scope: .session) == [.error(HostEngine.onceOnlyNotice)])
         // A rule text that hides something, is too long or is missing is no offer.
         for (index, rule) in ["Bash(npm\u{1B}[8m rm -rf /\u{1B}[0m)", String(repeating: "r", count: ApprovalBroker.maxSessionRule + 1), "", nil].enumerated() {
             let request = ApprovalRequest(
@@ -429,7 +429,7 @@ import Testing
                 cwd: nil, offersSessionScope: true, alwaysEscalate: false, readable: true, sessionRule: rule)
             let record = try await rig.ask(request)
             #expect(!record.offersSessionScope && record.notes.isEmpty)
-            #expect(await rig.decide(record, .allow, scope: .session) == [])
+            #expect(await rig.decide(record, .allow, scope: .session) == [.error(HostEngine.onceOnlyNotice)])
         }
         #expect(rig.stub.calls.answers == [.allow(scope: .session, switchMode: nil)] + Array(repeating: .allow(scope: .once, switchMode: nil), count: 7))
         // An allow that is only "once" does not use the offer.

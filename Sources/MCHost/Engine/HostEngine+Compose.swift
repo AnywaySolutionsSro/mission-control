@@ -52,9 +52,14 @@ extension HostEngine {
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        // A session the old engine runs that still waits on its terminal (a Codex session
+        // before its first hook) gets nothing: it could answer a dialog there.
+        if session.drive == nil, needsTerminal(sessionId: session.id) { return [.error(Self.needsTerminalReason)] }
         if let clientId = message.clientId, let known = compose.sent[clientId] {
             // A resend after a reconnect, or a second press: acknowledged, never sent twice.
             guard known.sessionId == session.id else { return [.error("invalid message")] }
+            // A send that timed out has no state the host knows: it says so again.
+            if known.state == nil, !known.sending { return [.error(Self.mayNotHaveBeenSent)] }
             return [.inputState(sessionId: session.id, clientId: clientId, state: known.state ?? .queued)]
         }
         let input = AgentInput(
@@ -66,6 +71,7 @@ extension HostEngine {
     /// Hands the message to the session's agent, started first when it has none.
     private func deliver(_ input: AgentInput, to session: SessionInfo, answering: Bool) async -> [ServerMessage] {
         let receipt: SendReceipt
+        defer { compose.sent(input.clientId) }
         do throws(AgentFailure) {
             let driver = try await ensureRunning(session)
             receipt = try await driver.send(input)

@@ -1,10 +1,11 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
 /// The composer over the drivers: messages, taking one back, and interrupting a turn.
-@Suite struct ComposeEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposeEngineTests {
     private func send(
         _ h: EngineHarness, _ id: String, _ text: String, clientId: UUID? = UUID(), mentions: [Mention]? = nil,
         client: ClientOutbox? = nil
@@ -170,10 +171,28 @@ import Testing
         drivers.last?.sendFailure = .timedOut("write")
         let clientId = UUID()
         #expect(await send(h, id, "maybe", clientId: clientId) == [.error(HostEngine.mayNotHaveBeenSent)])
-        // Never "send it again": a repeat is acknowledged as waiting, not sent twice.
-        #expect(await send(h, id, "maybe", clientId: clientId) == [.inputState(sessionId: id, clientId: clientId, state: .queued)])
+        // Never "send it again": a repeat says the same, and is not sent twice.
+        #expect(await send(h, id, "maybe", clientId: clientId) == [.error(HostEngine.mayNotHaveBeenSent)])
         #expect(drivers.last?.calls.inputs.count == 1)
         #expect(await h.status(id) == .idle)
+    }
+
+    /// A repeat that arrives while the first send is still under way is acknowledged as waiting.
+    @Test func aRepeatDuringTheSendWaits() async throws {
+        let agent = ComposeAgent()
+        let (h, _) = try await composeHarness([agent])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let clientId = UUID()
+        let engine = h.engine
+        let repeated = Mutex<[ServerMessage]?>(nil)
+        agent.whileSending = {
+            let reply = await engine.handle(.sendText(sessionId: id, text: "again", clientId: clientId))
+            repeated.withLock { $0 = reply }
+        }
+        _ = await send(h, id, "once", clientId: clientId)
+        #expect(repeated.withLock { $0 } == [.inputState(sessionId: id, clientId: clientId, state: .queued)])
+        #expect(agent.calls.inputs.count == 1)
     }
 
     @Test func anyOtherFailureIsDroppedWithFixedWords() async throws {
@@ -307,6 +326,14 @@ import Testing
         state.note(ids.last!, .delivered)
         #expect(state.sent[ids.last!]?.state == .dropped)
         state.note(UUID(), .dropped)
+        // A connection that went is not kept alive by the messages it sent.
+        let released = UUID()
+        do {
+            let outbox = ClientOutbox()
+            state.track(released, sessionId: "s", client: outbox)
+            #expect(state.sent[released]?.client === outbox)
+        }
+        #expect(state.sent[released]?.client == nil)
         // Without a word on a message, the caller's own answer stands.
         #expect(state.state(of: UUID(), or: .queued) == .queued)
         #expect(state.state(of: ids.last!, or: .queued) == .dropped)

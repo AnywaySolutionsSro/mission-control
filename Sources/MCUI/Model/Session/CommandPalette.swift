@@ -12,6 +12,8 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
         /// Rewind files or the conversation to the session's last message, or fork from its
         /// newest item (the rewind surface asks before anything changes).
         case rewind(RewindKind)
+        /// ⌘K only: shows another session, or a project's page (spec §8a.3).
+        case openSession(String), openProject(String)
     }
 
     public enum RewindKind: Equatable, Sendable {
@@ -65,6 +67,31 @@ public enum CommandPalette {
         public static let commands = "Commands"
         public static let skills = "Skills"
         public static let agents = "Agents"
+        public static let sessions = "Sessions"
+        public static let projects = "Projects"
+    }
+
+    /// The mark before a session's or a project's name in the palette (dropped for ranking).
+    static let placeMark = "›"
+    /// The most sessions and projects ⌘K lists.
+    static let maxPlaces = 200
+
+    /// ⌘K's rows for going elsewhere: the other sessions, newest activity first, then the
+    /// projects. Names are cleaned and cut; nothing here reaches the host.
+    public static func placeRows(sessions: [SessionRowModel], projects: [ProjectInfo], except sessionId: String) -> [PaletteRow] {
+        let others = sessions.filter { $0.id != sessionId }.sorted { $0.lastActivity > $1.lastActivity }.prefix(maxPlaces)
+        let sessionRows = others.map { session in
+            PaletteRow(
+                id: "session:" + session.id, title: placeMark + CardText.plain(session.name, maxLength: 80),
+                summary: CardText.plain(session.projectName + " · " + session.task, maxLength: 160), section: Section.sessions,
+                action: .openSession(session.id), caution: nil)
+        }
+        let projectRows = projects.prefix(maxPlaces).map { project in
+            PaletteRow(
+                id: "project:" + project.path, title: placeMark + CardText.plain(project.name, maxLength: 80),
+                summary: "Open the project's page", section: Section.projects, action: .openProject(project.path), caution: nil)
+        }
+        return sessionRows + projectRows
     }
 
     /// What a terminal row says when the catalog gives no reason.

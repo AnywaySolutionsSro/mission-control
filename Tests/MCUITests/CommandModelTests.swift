@@ -32,7 +32,7 @@ struct CommandModelTests {
     }
 
     var commands: [SessionCommand] {
-        sent.all.compactMap { if case .runCommand(_, let command, _) = $0 { command } else { nil } }
+        sent.all.compactMap { if case .runCommand(_, let command, _, _) = $0 { command } else { nil } }
     }
 
     var texts: [String] {
@@ -496,5 +496,35 @@ struct ShownCommandOutputTests {
         for (name, title) in titles {
             #expect(ShownCommandOutput(command: name, output: .done).title == title)
         }
+    }
+}
+
+/// Spec §8a.3: ⌘K also lists the other sessions and the projects, and goes to them.
+@MainActor
+@Suite(.timeLimit(.minutes(15))) struct PalettePlacesTests {
+    let base = CommandModelTests()
+
+    @Test func thePaletteListsOtherSessionsAndProjectsAndGoesThere() throws {
+        let model = base.makeModel()
+        model.apply(.projects([ProjectInfo(name: "demo", path: "/p/demo")]))
+        model.togglePalette()
+        let state = try #require(model.palette)
+        let sessions = state.index.rows.filter { $0.section == CommandPalette.Section.sessions }
+        #expect(!sessions.isEmpty)
+        #expect(!sessions.contains { $0.action == .openSession(CommandModelTests.id) })
+        #expect(sessions.allSatisfy { $0.title.hasPrefix(CommandPalette.placeMark) })
+        let project = try #require(state.index.rows.first { $0.section == CommandPalette.Section.projects })
+        #expect(project.action == .openProject("/p/demo"))
+        // Typing a session's name finds it; choosing it shows that session.
+        let other = try #require(sessions.first)
+        model.setPaletteQuery(String(other.title.dropFirst()))
+        let index = try #require(model.palette?.rows.firstIndex { $0.id == other.id })
+        model.choosePaletteRow(at: index)
+        guard case .openSession(let target) = other.action else { return }
+        #expect(model.selection.sessionId == target)
+        #expect(model.palette == nil)
+        // A project row opens its page.
+        #expect(model.perform(.openProject("/p/demo"), sessionId: target))
+        #expect(model.selection.projectPath == "/p/demo")
     }
 }
