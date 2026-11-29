@@ -129,14 +129,14 @@ public actor SupervisorService {
         switch message {
         case .openProject(let path):
             guard let client else { return [.error("no client channel")] }
-            guard let project = await project(path) else { return [.error("unknown project")] }
+            guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
             subscribers[project.path, default: [:]][client.id] = client
             do {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
                 return [.projectState(state), .supervisorBudget(await budget())]
             } catch {
-                return [.error("store failure")]
+                return [.error(HostErrorText.storeFailure)]
             }
         case .closeProject(let path):
             subscribers[path]?[client?.id ?? UUID()] = nil
@@ -239,7 +239,7 @@ public actor SupervisorService {
             guard !startsSession else { return [] }
             return [.newSessionDraft(projectPath: idea.projectPath, prompt: idea.proposedPrompt ?? idea.title)]
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 
@@ -251,7 +251,7 @@ public actor SupervisorService {
             if let updated = try ledger.idea(id: id) { broadcast(.ideaUpdated(updated), to: idea.projectPath) }
             return []
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 
@@ -259,13 +259,13 @@ public actor SupervisorService {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [.error("empty message")] }
         guard text.utf8.count <= Self.maxThreadMessageBytes else { return [.error("message too long")] }
         guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
-        guard let project = await project(path) else { return [.error("unknown project")] }
+        guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
         do {
             if let ideaId {
                 guard let idea = try ledger.idea(id: ideaId), idea.projectPath == path else { return [.error("unknown idea")] }
             }
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         // From here to the launch nothing suspends: no other run can start in between.
         if let refusal = await refusal(path: path, origin: .onDemand) { return [.error(refusal)] }
@@ -273,7 +273,7 @@ public actor SupervisorService {
         do {
             try ledger.insert(message, runId: nil)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         broadcast(.threadMessage(message), to: path)
         return launch(.chat(message), project: project, origin: .onDemand, client: client)
@@ -335,7 +335,9 @@ public actor SupervisorService {
 
     func budget() async -> SupervisorBudget {
         let inputs = await budgetInputs()
-        let (state, reason) = BudgetPolicy.state(inputs)
+        var (state, reason) = BudgetPolicy.state(inputs)
+        // A stuck scheduled run is said where the budget is shown (Settings › Supervisor).
+        if state == .active, config.scheduledIdeas, stuckScheduledRun() { reason = Self.stuckScheduledReason }
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,

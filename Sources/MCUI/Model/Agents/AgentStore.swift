@@ -124,6 +124,25 @@ public final class AgentStore {
         }
     }
 
+    /// The host's structured error: only the request it answers stops waiting.
+    func requestFailed(_ subject: HostErrorSubject) {
+        switch subject.request {
+        case RequestName.setSessionModel?:
+            if let sessionId = subject.sessionId { switching[sessionId] = nil }
+        case RequestName.restartSession?:
+            if let sessionId = subject.sessionId { restarting.remove(sessionId) }
+        case RequestName.listConversations?:
+            if let path = subject.path { loadingConversations.remove(path) }
+        case RequestName.beginLogin?, RequestName.submitLoginCode?:
+            if let flow = login, flow.agent.rawValue == subject.itemId,
+               flow.phase == .starting || flow.phase == .submitting {
+                login = flow.with(phase: .failed("The host refused the sign-in."))
+            }
+        default:
+            return
+        }
+    }
+
     /// Lifecycle states of sessions that no longer exist are dropped.
     func keepLifecycles(of ids: Set<String>) {
         lifecycles = lifecycles.filter { ids.contains($0.key) }

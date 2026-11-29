@@ -123,6 +123,12 @@ extension AppModel {
         showToast(.info, Self.staleRewindMessage)
     }
 
+    /// `sessionId`'s dry run, if one is checking, ends without a preview.
+    func failRewind(of sessionId: String, _ message: String) {
+        guard let request = rewind, request.sessionId == sessionId, case .checking = request.phase else { return }
+        rewind = request.with(phase: .failed(message))
+    }
+
     /// A dry run asked before `cutoff` (any, when nil) ends without a preview.
     func failRewind(askedBefore cutoff: Date?, _ message: String) {
         guard let request = rewind, case .checking(let since) = request.phase, cutoff.map({ since <= $0 }) ?? true

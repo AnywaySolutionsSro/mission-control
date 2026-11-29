@@ -292,6 +292,9 @@ extension ServiceHarness {
             _ = await h.service.handle(.refreshProjectSummary(projectPath: h.path), client: recorder.outbox)
             await h.service.waitForRuns()
             #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: API key rejected" } })
+            // OLD3: a run's failure names its project.
+            let subject = HostErrorSubject(path: h.path)
+            #expect(await recorder.waitFor { $0.contains { $0.errorSubject == subject } })
             #expect(await recorder.waitFor { $0.contains { $0.budgetValue?.reason == "API key rejected" } })
             #expect(await h.service.handle(.refreshProjectSummary(projectPath: h.path), client: nil) == [.error("API key rejected")])
             h.keys.set("sk-ant-new-key")

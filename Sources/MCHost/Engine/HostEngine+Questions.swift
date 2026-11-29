@@ -76,7 +76,7 @@ extension HostEngine {
             return []
         } catch {
             log("host: answering a question failed: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 

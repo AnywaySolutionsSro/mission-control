@@ -68,7 +68,7 @@ extension HostEngine: SessionResumer {
         let command: [String]
         let cwd: String
         do {
-            guard let found = try self.session(sessionId) else { return [.error("unknown session")] }
+            guard let found = try self.session(sessionId) else { return [.error(HostErrorText.unknownSession)] }
             guard found.status == .interrupted else { return [.error("session is not interrupted")] }
             let launch = try store.launchRecord(sessionId: sessionId) ?? LaunchRecord.assumed(for: found)
             command = try ResumeCommand.arguments(

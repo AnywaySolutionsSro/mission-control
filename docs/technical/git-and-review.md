@@ -224,6 +224,8 @@ A session started with `SessionIsolation.worktree` works in its own git worktree
 - Otherwise it is kept. It shows as a `KeptWorktree` on the project's Git panel until the user removes it with `removeWorktree`.
 - Removal never uses `--force`. `GitService.removeIfClean` first refuses a worktree whose index hides files from git (`GitRunner.hidesNothing`), on every path: a session ending, the sweep and **Remove worktree…**. `git worktree remove` refuses if anything changed. `git branch -d` refuses unless the branch is merged.
 - If the pending work cannot be read, nothing is removed.
+- Confirming a removal re-resolves the session's place (`HostEngine.gitPlace`) and `GitService.removeKept` refuses with "The worktree is in use again or already gone." unless the session is still ended, the record belongs to the previewed project, and `git worktree remove <path>` for the record's path is exactly the previewed command.
+- The client sends a removal's `previewGitAction` even for a session it knows is gone (`AppModel.scope(of:)` leaves `.removeWorktree` out): a kept worktree's session has always ended. Other per-session Git requests of a gone session are not sent.
 
 `HostEngine.sweepWorktrees` runs at start and every 10 minutes (`HostEngine.worktreeSweepInterval`). It settles worktrees whose sessions are gone. It is skipped when the store cannot say which sessions live. A live session's worktree is never touched.
 

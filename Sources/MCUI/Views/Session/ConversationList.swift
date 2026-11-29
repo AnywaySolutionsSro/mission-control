@@ -4,6 +4,14 @@ import SwiftUI
 /// The conversation: a lazily built column of rows, anchored at the bottom, that follows
 /// new rows while the user is at the bottom and offers "↓ N new" while they read history.
 /// The rows are the store's tail window; "Show earlier" asks it to grow.
+///
+/// Built for text that streams (spec §8a.2, §8a.5):
+/// - Rows keep their ids, and each row view is compared before it is drawn again
+///   (`TimelineRowView.==`), so an update draws the one row it changed.
+/// - No row reads its own geometry.
+/// - While the user reads history, nothing anchors the list to its bottom: SwiftUI keeps
+///   the row the scroll position names (the list's `ScrollPosition`, by row id) where it
+///   is, as rows below grow and rows above are added (`sizeChangeAnchor`).
 struct ConversationList: View {
     /// The reading column fills the window (the user wants the room a wide window gives);
     /// only the session view's side margins hold it in.
@@ -65,8 +73,7 @@ struct ConversationList: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // Only while following: a reading user's line never moves as a row below grows.
-        .defaultScrollAnchor(follow.isFollowing ? .bottom : nil, for: .sizeChanges)
+        .defaultScrollAnchor(Self.sizeChangeAnchor(isFollowing: follow.isFollowing), for: .sizeChanges)
         .onScrollPhaseChange(phaseChanged)
         .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
@@ -77,6 +84,12 @@ struct ConversationList: View {
                 newItemsPill
             }
         }
+    }
+
+    /// Where the list holds on when its content changes size: the bottom while following,
+    /// nothing otherwise, so a reading user's line never moves as a row below grows.
+    static func sizeChangeAnchor(isFollowing: Bool) -> UnitPoint? {
+        isFollowing ? .bottom : nil
     }
 
     func row(_ row: TimelineRow) -> TimelineRowView {
@@ -90,7 +103,7 @@ struct ConversationList: View {
         if let chip = Self.echoChip(of: row, in: pending, localIds: localIds) {
             PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
         } else {
-            self.row(row)
+            self.row(row).equatable()
         }
     }
 
@@ -186,35 +199,85 @@ struct ConversationList: View {
 }
 
 /// One row of the conversation.
-struct TimelineRowView: View {
-    let row: TimelineRow
-    var agentName = "Claude"
-    var attachments: [String: ComposerAttachment] = [:]
-    var expansion = StripExpansion.collapsed
-    var onToggleStrip: ((String) -> Void)?
-    var userRowActions: UserRowActions?
+///
+/// Equal to another row view when everything it draws from is equal (`Face`). The two
+/// callbacks are compared only by whether they are there: a list passes the same ones to
+/// every row for as long as it shows a session.
+struct TimelineRowView: View, Equatable {
+    /// What the row draws from, as values. Only what this row uses: a strip's expansion
+    /// for a tool row, the sent attachments for a user row.
+    struct Face: Equatable, Sendable {
+        let row: TimelineRow
+        let agentName: String
+        let attachments: [String: ComposerAttachment]
+        let isExpanded: Bool
+        let highlightsFailures: Bool
+        let hasToggle: Bool
+        let hasUserActions: Bool
+    }
+
+    let face: Face
+    let onToggleStrip: ((String) -> Void)?
+    let userRowActions: UserRowActions?
+
+    var row: TimelineRow { face.row }
+    var agentName: String { face.agentName }
+
+    init(
+        row: TimelineRow, agentName: String = "Claude", attachments: [String: ComposerAttachment] = [:],
+        expansion: StripExpansion = .collapsed, onToggleStrip: ((String) -> Void)? = nil, userRowActions: UserRowActions? = nil
+    ) {
+        face = Self.face(
+            row, agentName: agentName, attachments: attachments, expansion: expansion,
+            hasToggle: onToggleStrip != nil, hasUserActions: userRowActions != nil)
+        self.onToggleStrip = onToggleStrip
+        self.userRowActions = userRowActions
+    }
+
+    static func face(
+        _ row: TimelineRow, agentName: String, attachments: [String: ComposerAttachment], expansion: StripExpansion,
+        hasToggle: Bool, hasUserActions: Bool
+    ) -> Face {
+        switch row {
+        case .user:
+            Face(
+                row: row, agentName: agentName, attachments: attachments, isExpanded: false, highlightsFailures: false,
+                hasToggle: false, hasUserActions: hasUserActions)
+        case .tools(let id, _):
+            Face(
+                row: row, agentName: agentName, attachments: [:], isExpanded: expansion.isExpanded(id),
+                highlightsFailures: !expansion.expandsByDefault, hasToggle: hasToggle, hasUserActions: false)
+        case .assistant, .notice:
+            Face(
+                row: row, agentName: agentName, attachments: [:], isExpanded: false, highlightsFailures: false,
+                hasToggle: false, hasUserActions: false)
+        }
+    }
+
+    nonisolated static func == (lhs: TimelineRowView, rhs: TimelineRowView) -> Bool {
+        lhs.face == rhs.face
+    }
 
     var body: some View {
         switch row {
         case .user(let id, let at, let text):
             if let userRowActions {
-                UserBubble(text: text, at: at, known: attachments)
+                UserBubble(text: text, at: at, known: face.attachments)
                     .contextMenu { UserRowMenu(itemId: id, actions: userRowActions) }
             } else {
-                UserBubble(text: text, at: at, known: attachments)
+                UserBubble(text: text, at: at, known: face.attachments)
             }
-        case .assistant(_, let at, let text):
+        case .assistant(let id, let at, let text):
             VStack(alignment: .leading, spacing: Metrics.sm) {
-                AssistantBubble(text: text, at: at, agentName: agentName)
-                MentionedArtifactChips(text: text)
+                AssistantBubble(text: text, at: at, agentName: face.agentName, rowId: id)
+                SettledMentions(text: text)
             }
-        case .tools(let id, let calls):
+        case .tools(_, let calls):
             if let call = calls.first, let question = call.question {
-                QuestionExchangeView(call: call, question: question, agentName: agentName)
+                QuestionExchangeView(call: call, question: question, agentName: face.agentName)
             } else {
                 ToolStepsView(
-                    calls: calls, isExpanded: expansion.isExpanded(id),
-                    highlightsFailures: !expansion.expandsByDefault, onToggle: toggle)
+                    calls: calls, isExpanded: face.isExpanded, highlightsFailures: face.highlightsFailures, onToggle: toggle)
             }
         case .notice(_, let at, let text):
             NoticeRow(text: text, at: at)
@@ -224,6 +287,39 @@ struct TimelineRowView: View {
     /// The strip's line was clicked.
     func toggle() {
         onToggleStrip?(row.id)
+    }
+}
+
+/// The artifact chips under a reply, for its text once it has held still: while the reply
+/// streams, the chips stay those of the last text that rested for `delay`, so the mentions
+/// are not searched again on every update. The first text is shown at once.
+struct SettledMentions: View {
+    static let defaultDelay: Duration = .milliseconds(300)
+
+    let text: String
+    var delay = SettledMentions.defaultDelay
+    @State private var settled: String
+
+    init(text: String, delay: Duration = SettledMentions.defaultDelay) {
+        self.text = text
+        self.delay = delay
+        _settled = State(initialValue: text)
+    }
+
+    var body: some View {
+        MentionedArtifactChips(text: settled)
+            .task(id: text, settle)
+    }
+
+    @Sendable func settle() async {
+        if let text = await Self.rested(text, for: delay) {
+            settled = text
+        }
+    }
+
+    /// `text` after `delay`, or nil when the wait was cancelled (newer text came).
+    nonisolated static func rested(_ text: String, for delay: Duration) async -> String? {
+        (try? await Task.sleep(for: delay)) == nil ? nil : text
     }
 }
 

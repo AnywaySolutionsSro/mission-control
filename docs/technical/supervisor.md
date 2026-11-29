@@ -57,6 +57,7 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 |---|---|---|---|
 | `summary` | `claude-haiku-5-5` | 2 048 | $0.25 |
 | `ideas` | `claude-sonnet-5-5` | 4 096 | $1.00 |
+| `ideas`, scheduled | `claude-haiku-5-5` | 4 096 | $0.30 |
 | `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
 | `doctor` | `claude-sonnet-5-5` | 4 096 | $1.50 |
 
@@ -64,15 +65,16 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 - A run makes at most `SupervisorRunKind.maxRequests` requests, tool rounds included: 16 for `doctor`, 8 for every other kind. The last request may call no tool. A request is also sent as the last one when no further request as costly would fit the run's cap (`SupervisorAgent.isLast`, see [The last request](#the-last-request)).
 - No request starts that could take the run past its cap.
 - One run per project at a time. One global run at a time.
-- `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. A hook point for a scheduled daily summary exists in `SupervisorService`. Nothing calls it.
+- `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. The only scheduled runs are scheduled ideas (see [Scheduled ideas](#scheduled-ideas)). A hook point for a scheduled daily summary exists in `SupervisorService.digest`; nothing calls it.
+- `SupervisorRunKind.model(_:)` and `runCapUSD(_:)` give a run's model and cap by its origin: a scheduled `ideas` run uses Haiku and $0.30, every other run the kind's own `model` and `runCapUSD`. `SupervisorTask.origin` carries the origin to `SupervisorAgent`, and the ledger row records the model the run used.
 
 A `doctor` run is the supervisor panel's Doctor mode (see [Doctor mode](#doctor-mode)).
 
-An ideas run must answer through the `submit_ideas` tool. `IdeaSchema` validates the answer: at most 3 ideas, each with a `kind`, `title`, `rationale`, optional `proposedPrompt` and `businessLogic`.
+An ideas run must answer through the `submit_ideas` tool. `IdeaSchema.validate(_:limit:)` validates the answer: at most `limit` ideas (3 by default; a scheduled run passes `ScheduledIdeasPolicy.maxIdeas`, also 3), each with a `kind`, `title`, `rationale`, optional `proposedPrompt` and `businessLogic`.
 
 ## Budget
 
-The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`.
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, and `scheduledIdeas` (default `true`; absent in an older file reads as `true`). `SupervisorBudgetConfig.init(_:)` carries all of them to the service; saving Settings calls `SupervisorService.reconfigure`.
 
 - The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
 - Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
@@ -86,7 +88,7 @@ The budget is the user's, set in Settings and stored as `SupervisorConfig` in `c
 |---|---|
 | `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
 | `active` | Runs are admitted |
-| `limited` | Past the warning. Only on-demand runs are admitted. Nothing schedules a run (`SupervisorService.digest` has no caller), so in practice it runs like `active`; the client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
+| `limited` | Past the warning. Only on-demand runs are admitted: no scheduled ideas run starts. The client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
 | `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
 
 ### How spending is counted
@@ -537,7 +539,20 @@ Input rules, checked before the engine is asked:
 
 ### Git proposal tools
 
-`Tools/GitProposalTools.swift`, group `gitProposal`. No tools in this group yet.
+`Tools/GitProposalTools.swift`, group `gitProposal`: `propose_git_action` (chat, needs a project, project threads only: never `worksInPanel`). It costs `.subprocess`: it reads the project's git state through `SupervisorAppAccess.gitState` (`HostEngine.supervisorGitState`), which is `GitService.info(…, readsGitHub: false)`: git only, no `gh`, so the GitHub part is `.unknown`. It never spends the run's two GitHub reads.
+
+- Input: `action`, one of `push`, `createDraftPR`, `removeWorktree` (`GitAction`'s raw values, matched exactly), and an optional `sessionId`.
+- It returns `ThreadAction.gitAction(target:action:)`. It runs nothing and builds no command.
+- No `sessionId` (absent or null): the target is `.project(path: context.projectPath)`. `removeWorktree` without one is refused with "refused: give the session whose kept worktree to remove".
+- With one, the id must be 1–128 UTF-8 bytes and match exactly:
+  - `push` and `createDraftPR`: a session in `context.sessions` whose `projectPath` is the run's project, else "refused: no session of this project has that id";
+  - `removeWorktree`: a `sessionId` among the first 512 of the project's `GitInfo.keptWorktrees`, else "refused: that session has no kept worktree".
+- A `sessionId` that is not a string is refused the same way.
+- An action outside the three is refused with "refused: the action must be push, createDraftPR or removeWorktree".
+- When the git state is nil or has a `problem`, the call is refused with "refused: the project's git state can't be read".
+- Guidance: "When the user asks to push, open a draft pull request or remove a kept worktree, call propose_git_action. The user reviews the exact command before anything runs."
+
+The host checks the target again when the click asks for a preview (`HostEngine.gitPlace`, `GitService.preview`): a project the scan lists, a session it runs, or a worktree it kept for an ended session.
 
 ### Note tools
 
@@ -589,8 +604,8 @@ The client draws a supervisor message's proposal as a card under it (spec §8). 
 - `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen`, `intact` and `fitsLayout`: an allow-list.
 - `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
 - `layout` is the verdict of `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it, every line's typographic width and ink stay within the width (1 point of tolerance), and no line's ink reaches more than a quarter of its height above or below its own line box, where it would overprint a neighbour.
-- `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). A text that is not intact is never measured.
-- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict and refuses with "This prompt can't be started: it can't be shown whole on a card."
+- `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). Only `.fits` and `.overflows` are kept that way: a `.tooSlow` verdict stands for `CardLayoutStore.slowRetry` (30 s, on the injected `now` clock); the next `verdict(for:)` after that measures the text again, so a moment of load does not refuse a text for long. A text that is not intact is never measured.
+- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict (`AppModel.startRefusal`) and refuses with "This prompt can't be started: it can't be shown whole on a card." A verdict the store no longer keeps (it was cleared at 512) reads as `.pending`, which starts a new measurement; that start is refused with "Still checking… Try again in a moment." (`stillCheckingMessage`), and the next try uses the new verdict.
 - No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
 - Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
 - `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
@@ -615,10 +630,20 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+`NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
 
 - the session's name and status (`SessionRowModel`), or "Session ended";
 - the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
+#### Git action
+
+`Views/Supervisor/Cards/GitActionCard.swift` and `Model/Supervisor/AppModel+SupervisorGit.swift` (spec §8.2).
+
+- The card shows the action ("push", "draft pull request", "remove worktree"), the branch the client last read for the target (`GitPanelModel.info`; a kept worktree's from the project's `keptWorktrees`), sanitized with `CardText.plain`, and the target: "Project: <name>", "Session: <name>" ("session ended" once unlisted), or "Kept worktree of an ended session", with its changed files and unmerged commits (`KeptWorktree.changedFiles`, `unmergedCommits`) while the project's git state lists it. It never shows a command.
+- **Review and confirm…** calls `AppModel.reviewProposedGitAction(messageId:)`. While a Git sheet or a confirmation is open (`GitPanelModel.sheet` or `preview` set) it does nothing, so one click asks for one preview. Otherwise it finds the live proposal on the open project page, checks `canReviewGitAction` again, opens the Git sheet (`GitPanelModel.sheet`: the project's for `removeWorktree`, where kept worktrees are listed, else the target's), and calls `GitPanelModel.requestPreview(_:for:)`, which sends `previewGitAction(target:action:)`. That is all it sends.
+- The host's `gitActionPreview` opens `GitConfirmSheet`, which shows the directory, the exact command and the push destination. Only its **Run** sends `confirmGitAction` with the host's single-use token. The card never sends it.
+- `canReviewGitAction` needs `connection == .connected` and the proposal's project page open, and the target still there: the page's own project; a session in `projectPageSessions` that the host has not reported gone (`isGone`); or, for `removeWorktree`, a session in the project's last `GitInfo.keptWorktrees`, gone or not (its session has ended by definition). The button is disabled otherwise.
+- Facts sit in truncating `CardFact`s. The action does not depend on them: the confirmation sheet shows the host's own facts in full.
 
 ## Sessions started from proposals
 
@@ -804,7 +829,7 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 - **Who runs them.** Only a service given an `initiativeFolder` runs checks. `HostRuntime` passes `<host folder>/initiative` when `runsInitiative` is set: the windowed app (`HostRuntime.standard`) always, a `--host-only` run unless `MC_INITIATIVE=off` (`LaunchOptions.runsInitiative`; `scripts/e2e.sh` sets it, so e2e never runs brew, npm, pnpm, pip or softwareupdate). Every other `HostRuntime`, and every test, runs none.
 - **Setup.** `InitiativeSetup` (`Sources/MCHost/Initiative/InitiativeSetup.swift`) holds the checks, the runner, the `ToolLocator`, the loop's `sleep` and the checks' `ProcessGroups`. `InitiativeSetup.standard(app:folder:…)` makes the folder ready (`CheckEnvironment.prepare`) and lists `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative` and `CleanupReviewInitiative` (`standardChecks`). A folder that cannot be made ready is logged and no check runs. The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
 - **The loop.** It starts in `init` (`InitiativeLoop`, a task held outside the actor) and calls `initiativeTick()` after each `sleep`: 5 minutes in the app (`InitiativeSetup.tickInterval`). The task holds the service weakly. `deinit` and `stopInitiative()` (called by `HostRuntime.stop()`) cancel it and kill every check process still running. Tests call `initiativeTick()` directly.
-- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then pushes the feeds that changed. G4's scheduled ideas run is not wired in yet.
+- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then, when the Studio is quiet, starts a scheduled ideas run if one is due (`runScheduledIdeasIfDue`, see [Scheduled ideas](#scheduled-ideas)), then pushes the feeds that changed. Scheduled ideas are never forced: they wait for a quiet tick.
 - **Which check.** `InitiativeRunner` (`Sources/MCHost/Initiative/InitiativeRunner.swift`) takes the longest-waiting due check (`CheckSchedule.due(at:)`), one per call.
   - While the Studio is not quiet only `disk` runs (`busyChecks`), plus a check forced after waiting 12 hours (`longestWait`), as housekeeping does.
   - The 12 hours count from the later of its due time and the launch (`CheckSchedule.startedAt`): after the app was off for 36 hours, nothing is forced at launch, only 12 hours later.
@@ -841,6 +866,29 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 - `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
 - After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
 - Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
+
+### Scheduled ideas
+
+The supervisor proposes ideas for active projects by itself (spec §17.2, ruling R39; `Sources/MCHost/Supervisor/SupervisorService+Scheduled.swift`, `ScheduledIdeasPolicy.swift`).
+
+- **When.** `initiativeTick()` calls `runScheduledIdeasIfDue()` only when the tick found the Studio quiet and, asked again right before (the check may have taken a while), `heavyWork` is false and `quiet` is true. It is never forced. So only a service with an initiative loop starts scheduled ideas (the app's host; never a test that does not call it directly).
+- **Gates, in order.** Each one that fails starts nothing and reads nothing more:
+  0. The switch: `SupervisorBudgetConfig.scheduledIdeas` (Settings › Supervisor › **Suggest ideas on a schedule**). Off, nothing starts.
+  1. `BudgetPolicy.admit` with origin `scheduled`: no usable key, the supervisor switched off, no cap or billing day, past the warning threshold or the hard stop all refuse.
+  2. No scheduled run in flight (`SupervisorStore.scheduledRunsInFlight`, `running` ledger rows with origin `scheduled`): one scheduled run at a time.
+  3. The day's scheduled spending (`SupervisorStore.scheduledSpend(since:)`, reserved plus charged of `scheduled` runs started since the start of the day in the service's calendar) plus one run's cap ($0.30) fits under `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50; `hasRoom`). A spending that is not a finite, non-negative number leaves no room.
+  4. Per listed project (at most 512), skipping one the supervisor is busy with and one whose next look (`InitiativeState.nextLook`) has not come: no ideas run of any origin started in the last 24 hours (`SupervisorStore.lastIdeasRun`). On-demand ideas count, so an **Ask for ideas** defers the scheduled one by a day. A failed run counts too: the 24 hours are its backoff.
+  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. **The project-level mute and snooze have no writer yet** (G7 adds them); today only the kind-wide mute can be set.
+- **Facts.** Only projects past gate 5 are read with git: one `log -n 1 --no-color --format=%H %ct` through `HardenedGit` (`scheduledProbe`) on the service's runner. In the app that is `SystemProcessRunner`, with its 10-second timeout and output cap. The output (first 256 bytes) must be exactly a full object id and a commit time from 0 to 2^40 seconds; anything else, or a failed git, gives no HEAD and no commit time. The last activity is the later of that commit time and the latest `lastActivity` of the project's sessions, matched by the exact `projectPath` string (sessions that cannot be read count as none); a time after now is left out.
+- **Next look.** A project read and found not due (no HEAD, unchanged, inactive) is not read again for `ScheduledIdeasPolicy.lookAgainAfter` (1 hour). The times live in memory and are dropped for projects no longer listed.
+- **Policy.** `ScheduledIdeasPolicy.due` keeps a project whose HEAD is known and differs from `SupervisorStore.lastIdeasHead`, that had no ideas run for `minInterval` (24 hours; a run in the future counts as recent) and whose last activity is at most `activeWithin` (7 days) old and not after now. Unknown values are never due. The order is least recently run first (never run first), ties by path.
+- **Start.** The first due project that `refusal(path:origin:)` admits is launched as an `ideas` run with origin `scheduled` and no client. Between the refusal and the launch nothing suspends, and `startScheduled` checks again from the live state: the switch, no scheduled run in flight, the project not paused, and no ideas run of it in the last day.
+- **The HEAD.** An ideas run of either origin records the HEAD it gathered (`ProjectContext.headSha`) in `supervisor_ideas_heads` (`SupervisorStore.recordIdeasHead`, from `SupervisorService+Runs`) only once it stored its ideas. A failed run records nothing, so the next day it runs again on the same HEAD. A failure to record is logged (`supervisor: cannot record the HEAD an ideas run saw: …`); the run still counts.
+- **The run.** Haiku, cap $0.30, at most 3 ideas, 8 requests, with the same tools, prompt, dedupe and storage as an on-demand ideas run. Each request reserves its worst case as usual, so the period's hard stop holds too. Its ideas reach the feed as ordinary `new` ideas; nothing happens until the user acts on one.
+- **Switching off mid-run.** With `scheduledIdeas` off, `reserve` refuses every further request of a scheduled run ("scheduled ideas were switched off"): the run ends before its next request. A request already sent finishes.
+- **A stuck run.** A `running` scheduled row that no task of this host runs (its end could not be written) blocks gate 2. While scheduled ideas are on and the state is `active`, the budget's reason says so (`SupervisorService.stuckScheduledReason`), shown under **This period** in Settings. The next start settles it (`abandonInFlight`).
+- **Worst case.** One run at a time, each at most $0.30, admitted only while the day's total plus $0.30 is at most $1.50: at most $1.50 a day of scheduled work, about $45 a month.
+- An unreadable ledger or feed is logged (`supervisor: scheduled ideas cannot read their records: …`) and starts nothing.
 
 ### Suggestion tools
 
