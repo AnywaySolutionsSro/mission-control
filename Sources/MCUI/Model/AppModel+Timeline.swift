@@ -29,21 +29,6 @@ extension AppModel {
         }
     }
 
-    /// `sessionId`'s composer text. The session view binds its editor to its own session
-    /// through these, never through the selection: an editor reporting its text after the
-    /// selection moved on (an input method committing as the view goes away) must not
-    /// write into the next session's draft (W4-FIX bug 2).
-    public func composerDraft(for sessionId: String) -> String {
-        composerDrafts[sessionId] ?? ""
-    }
-
-    /// Keeps `text` as `sessionId`'s draft (empty clears it); a session that is gone takes none.
-    public func setComposerDraft(_ text: String, for sessionId: String) {
-        guard text.isEmpty || sessions.contains(where: { $0.id == sessionId }) else { return }
-        composerDrafts[sessionId] = text.isEmpty ? nil : text
-        mentionDraftChanged(text, sessionId: sessionId)
-    }
-
     // MARK: Watching
 
     /// The one session whose timeline should stream: the selected, live session, while the
@@ -125,19 +110,12 @@ extension AppModel {
             } else if store.state != .ended {
                 store.markEnded()
                 endedSessions[id] = allSessionRows.first { $0.id == id }
-                // Its composer left the window without resigning: the keys come back (R2 I-7).
+                // Its composer left the window without resigning: the keys come back (R2 I-7),
+                // and its `@` picker (only ever the shown session's) closes with the keyboard.
                 if id == selection.sessionId { isComposerFocused = false }
-                if mentionPicker?.sessionId == id { closeMentionPicker() }
             }
         }
-        let drafts = composerDrafts.filter { live.contains($0.key) }
-        if drafts.count != composerDrafts.count {
-            composerDrafts = drafts
-        }
-        let mentions = composerMentions.filter { live.contains($0.key) }
-        if mentions.count != composerMentions.count {
-            composerMentions = mentions
-        }
+        reconcileDrafts(live: live)
         reconcileSentInputs()
         reconcileModes(live: live)
         reconcileCommands(live: live)
@@ -208,10 +186,13 @@ extension AppModel {
             if reset {
                 let keepsPlace = store.isReloadingEarlier
                 store.replaceAll(items)
-                // Rows the user asked for above the window: the reading position stays.
-                if !keepsPlace {
+                // Rows the user asked for above the window: the reading position stays. A
+                // reset (a resync after a reconnect) never pulls a reader down: only a
+                // list that follows starts again at the bottom.
+                if !keepsPlace, store.follower.isFollowing {
                     _ = store.follower.jumpToBottom()
                 }
+                seedPromptHistory(from: items, in: sessionId)
             } else {
                 store.merge(items)
                 _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
@@ -268,6 +249,7 @@ extension AppModel {
         store.replaceAll(items)
         store.state = .ready
         _ = store.follower.jumpToBottom()
+        seedPromptHistory(from: items, in: sessionId)
     }
 
     /// The host answers a watch it cannot serve with `.error("timeline …")`, which names no

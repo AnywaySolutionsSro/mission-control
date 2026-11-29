@@ -81,6 +81,119 @@ while some chip has no answer yet.
 
 The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 
+## Optimistic echo
+
+The user's bubble is drawn the moment Return is pressed (spec §8a.1); nothing waits for the
+host.
+
+- **Drawing.** `deliver` adds the `SentInput` and calls `showEcho(of:in:)`
+  (`Sources/MCUI/Model/AppModel+Echoes.swift`). That gives the session's held
+  `TimelineStore` an echo: a user item from `OptimisticEcho.item(clientId:text:at:)`
+  (`Sources/MCUI/Model/Session/OptimisticEcho.swift`), id `clientId.uuidString.lowercased()`.
+- **The store** (`Sources/MCUI/Model/Timeline/TimelineStore+Echoes.swift`) keeps echoes
+  apart from the host's rows, oldest first, at most `TimelineStore.maxEchoes` (20). They are
+  drawn after every host row, so the agent's rows of a running turn arrive above a message
+  sent into it. An echo is never the watch cursor, is never trimmed, and survives a reset
+  that does not name it. `addEcho` refuses an id the store holds, held before a trim, or
+  holds as a plan. Echo text is bounded and sanitized like any user row. Every echo change
+  costs O(echoes), never O(rows).
+- **Confirmation.** The host's item with an echo's id removes the echo and is placed where
+  the host's order puts it, like any new item (it is not counted as new in
+  `lastBatchCount`). So host order `a1, a2, user` draws that way, and the next tool call
+  after the user item starts a new strip. `lastId` moves to it.
+- **Removal** without the host's item (`removeEchoes`, counted in `rowIdentityChanges`):
+  - the host showed the message under its own id (`noteShown`, matched by text);
+  - a take-back the host dropped;
+  - "Send again" under a new id (the new echo goes last);
+  - a reset, for an echo whose message no longer has a chip;
+  - the session ended (gone or done).
+- **A settled message keeps its echo.** When the turn ends, a delivered message's chip
+  goes (`reconcileSentInputs`), but its echo stays, drawn as a plain bubble, until its item
+  comes or a reset drops it. The bubble never blinks out between the turn's end and the
+  item.
+- **Drawing the chip.** `ConversationList` gets `localIds` (the store's `echoIds`). A row
+  that is an echo with a pending chip is drawn as that chip's `PendingInputBubble`. A chip
+  without an echo is drawn below the rows (`ConversationList.unechoed`). An echo row offers
+  no rewind or fork menu.
+- **Rewind and fork never target an echo.** The `/rewind` rows look for the last user
+  message among `hostRows(of:)`. `rewindFiles`, `rewindConversation` and `fork` refuse an
+  item id that is an echo (`isEcho`).
+- "Sending…" shows after `OptimisticEcho.unconfirmedAfter` (2 s). `AppModel.sendingAfter`
+  is the same value.
+- **No echo** while the conversation is not held, or while the message waits in the
+  offline queue. A queued message is echoed when the queue flushes on reconnect.
+
+## Drafts and prompt history
+
+`Sources/MCUI/Model/AppModel+Drafts.swift`, `AppModel+PromptHistory.swift` and
+`AppModel+DraftCache.swift` keep the composer's local state (spec §8a.3, §8a.4 rule 3).
+None of it waits for the host.
+
+- **`DraftStore`** (`Sources/MCUI/Model/Session/DraftStore.swift`) holds each session's
+  `Draft`: text, `selection` (UTF-16, clamped into the text) and mentions (at most
+  `DraftMentions.limit`). An empty draft is not kept. One session's change is made in place
+  (`updateDraft(of:_:)`), so a keystroke costs that draft, not every draft.
+  `reconcileDrafts(live:)` drops the drafts and histories of removed sessions.
+- **Observation.** `AppModel.draftStore` is `@ObservationIgnored`.
+  - `draft(for:)` and `composerDraft(for:)` observe one session's draft, through the key path
+    `\.[observedDraft: sessionId]`.
+  - A change of a draft's text or mentions notifies only that key, plus `\.composerDrafts`
+    or `\.composerMentions` for readers of the whole maps.
+  - A change of the caret or selection alone (`setDraftSelection`) notifies nobody.
+  - So a keystroke invalidates the composer and nothing else. `ComposerIsolationTests`
+    checks this with an `InvalidationProbe`.
+  - `composerDrafts` and `composerMentions` are computed views of the store.
+- **The editor** (`Sources/MCUI/Views/Session/ComposerEditor.swift`; the text view is in
+  `ComposerTextView.swift`):
+  - It restores `ComposerEditor.selection` once, when it appears.
+  - It reports every later selection change through `onSelection`, after the text on an
+    edit, its own placements included.
+  - The session view passes these through `DraftKeeping` (`Views/Session/DraftKeeping.swift`),
+    which reads nothing under observation.
+- **Measuring.** `ComposerTextView.fittingHeight` re-wraps the whole text only when the
+  width changes; an edit re-lays out its own range. `rewrapCount` counts the full re-wraps.
+- **`PromptHistory`** (`Sources/MCUI/Model/Session/PromptHistory.swift`), per session in
+  `AppModel.promptHistories`:
+  - It keeps at most 200 prompts, each at most `entryLimit` (16 384) scalars. A longer one
+    is cut and ends in "…".
+  - Every composer send is recorded as typed (`recordSent`): plain text, a message sent
+    with attachments (without the host paths added for them), and a command Octopod ran
+    itself. A command still waiting for its argument is not recorded.
+  - The first reset of a conversation (`applyTimeline(reset: true)` or `restoreTimeline`)
+    seeds the history once with the conversation's user messages, as the rows show them. A
+    prompt already recorded that the conversation also shows is kept once, in the
+    conversation's place.
+- **↑ / ↓.**
+  - `ComposerEditorCoordinator.handle` gives ↑ and ↓ to the `@` picker and the `/` list
+    first.
+  - Otherwise, with no input-method composition and no selection, ↑ with the caret on the
+    first laid-out line (`ComposerTextView.caretEdges()`) or ↓ on the last calls
+    `AppModel.recallPrompt(_:in:)`. A recalled multi-line prompt follows the same rule: ↑
+    on its first line and ↓ on its last walk the history, and its other lines move the
+    caret. While the composer shows a recalled prompt unedited (`isShowingRecalled`), the
+    `/` list stays closed for that text.
+  - While the session's `@` picker is open, there is no recall at all
+    (`Composer.recallHandler` is nil, and `recallPrompt` refuses). A recall closes any other
+    picker and cancels its search.
+  - The first ↑ parks the unsent draft. ↓ past the newest prompt brings it back. So does
+    sending a recalled prompt (the parked draft returns to the emptied composer).
+  - Editing a recalled prompt ends the recall (`PromptHistory.editing`): ↓ no longer
+    replaces the edit, and the next ↑ parks the edit as the draft.
+  - The recalled text replaces the draft, and the caret goes to its end.
+- **Drafts across a restart** (`AppModel+DraftCache.swift`, `CachedState.drafts`,
+  `Sources/MCClient/Offline/CachedState.swift`):
+  - The offline cache keeps the non-empty drafts of listed sessions, the selected session's
+    first. At most `CachedDraft.maxCount` (32) are kept, each at most
+    `CachedDraft.maxTextBytes` (64 KiB) of text; a longer one is not kept.
+  - `OfflineCacheKeeper.save` also saves when only a draft changed.
+  - At launch, `restore` puts drafts back into listed sessions whose draft is empty, even
+    over a live snapshot. It reads the file as untrusted: it drops an id outside 1–128
+    bytes, a text over the cap, a mention the picker would refuse, and entries past the
+    cap, and it clamps the selection. A line holding a control, bidi or other hidden scalar
+    comes back revealed (`TextSanitizer.reveal` tokens), with the caret at the end.
+  - A file written before drafts were kept reads with none. The cache exists only on the
+    MacBook (client role), so drafts on the Studio's own window last until the app quits.
+
 ## Catalog and modes
 
 - `SessionCatalogStore` (`Sources/MCUI/Model/Session/SessionCatalogStore.swift`) keeps each
@@ -157,8 +270,10 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     terminal hand-off (a working session asks first). The row shows the reason as its
     tooltip and in its accessibility label.
   - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
-    the mode, Plan, rename, resume, help (the palette) or End session. An `unknown`
-    surface is left out.
+    the mode, Plan, rename, resume, help (the palette), End session or Review
+    (`openReview`). `mention` and `background` have no sheet of their own yet: the row
+    shows a toast that says where they are (`AppModel.mentionHint`, `backgroundHint`). An
+    `unknown` surface is left out.
   - `native(name)` → `CommandPalette.nativeAction`:
     - **Panels.** MCP, context, usage, status, rules, hooks and memory become
       `.openPanel(SessionPanel)`: `open(_:sessionId:)` opens the session panel.
@@ -209,7 +324,11 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     nothing) and gives it back on close.
   - Changing the session, area or project closes both (`closeCommandTransients`). A
     session that goes takes its rows, answers and transients (`reconcileCommands`).
-- **Keys.** ⌘K is `KeyIntent.openPalette` (`KeyMap`), also a Session menu item (`AppScenes`).
+- **Keys.** ⌘K is `KeyIntent.openPalette` (`ShortcutCatalog`), also a Session menu item (`AppScenes`).
+  - No row is highlighted until the user types or moves (`PaletteState.showsHighlight`), and
+    Return then chooses nothing. The field closes only its own opening
+    (`closePalette(opening:)`), so a late report from a palette that went never closes one
+    opened since.
   - `AppModel.cancel` (Escape at the window) closes the palette, then the sheet, before
     anything else. With no field taking text, it closes the shown answer card.
   - The field (`PaletteField`, `Views/Session/PaletteField.swift`) takes the keyboard as soon
@@ -230,8 +349,9 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   sheet, and a click on it closes them (`tapBackdrop`).
   - On close it lingers, clear, for `backdropLinger` (0.3 s, the exit transition), so the
     rest of a double-click lands nowhere. `lingerBackdrop` runs as the view's task.
-  - Transitions are `CommandMotion`: `Motion.quick` with a slight scale, or a 0.1 s fade
-    under Reduce Motion.
+  - Transitions are `CommandMotion`, which is the `paletteOpen` motion token (see
+    "Motion"). The field takes the keyboard as it is inserted, so keys typed during the
+    spring are kept.
 - **Caret.** `ComposerEditorCoordinator.show` keeps the caret when text is only appended.
   When a completion or a palette row fills the composer, `ComposerEditor.caretRequest` goes
   up (`Composer.acceptedCount`, `AppModel.composerCaretRequest`). `place` then discards and
@@ -247,6 +367,137 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - A rewind preview never becomes a card.
   - A link is text with Copy (⌘⇧C) and Open (⌘⇧O). It is never opened by itself. Open
     appears only for a clean `http`/`https` URL with a host and no user name or password.
+
+## Keyboard and focus
+
+One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are under
+`Sources/MCUI/Model/Focus/` unless a path says otherwise.
+
+- **`FocusTarget`** (`FocusTarget.swift`) names what has the keyboard: `.composer(sessionId:)`,
+  `.conversation(sessionId:)`, `.approval(UUID)`, `.sidebar` (every list outside a session),
+  `.terminal(sessionId:)`, or `.transient(...)`: `.completion` (the `@` picker), `.palette`,
+  `.sheet(String)` (names in `FocusSheet`: the sheets, `field` for any text field that is not
+  the composer, `bypass` for a focused "Allow everything?" bar), `.panel(SessionPanel)`,
+  `.rewind`, `.shortcuts`.
+- **`FocusCoordinator`** (`FocusCoordinator.swift`) is a value with the rules. Each returns the
+  next coordinator.
+  - `opening(_:)` remembers what a transient took focus from. `closing(_:exists:)` returns
+    focus there, or to `fallback` (the shown session's composer, else `.sidebar`) when
+    `exists` says the target is gone. A transient that closes under another leaves that one
+    focused, and it returns focus where the closed one would have. At most `depthLimit` (8)
+    are tracked.
+  - `switching(to:drive:)` focuses the new session's composer, or its terminal.
+  - `approvalArrived(_:sessionId:lastTyped:draftIsEmpty:now:)` gives the card focus only in
+    the shown session and only from the composer, the conversation or the lists. A composer
+    that changed within `typingGrace` (1.5 s) or holds unsent text keeps focus, and `hint` is
+    true. A transient, the terminal or another focused card always keeps focus.
+  - `approvalResolved(_:next:exists:)` returns focus from a focused card to where it took it
+    from, or to `next`, the card waiting behind it. A card under an open transient (its note
+    field) is replaced the same way.
+  - `typed(printable:)` moves focus from the conversation to the composer.
+  - `moving(to:)` is an explicit move (a click, ⌘L, ⌘↩) and forgets open transients.
+- **`AppModel+Focus.swift`** keeps one coordinator in `AppModel.focusState`
+  (`KeyboardFocus`) in step with the model. `focusClock` (`FocusClock`, not observed) holds
+  the last Escape, the last typing time, the composer's caret and the announcer.
+  - `reconcileFocus()` runs after every host event, every change of `selection` or
+    `isComposerFocused`, an optimistic verdict, and before and after each key
+    (`AppModel.swift`, `AppModel+Intents.swift`). `RootView` also calls it when the open
+    transients change (`FocusReconciler` in `Views/FocusBinding.swift`), which covers closing
+    by a click.
+  - It settles, in order: the session shown (`settleSession`), the shown session's approvals
+    (`settleApprovals`) and the transients open (`observedTransients`: a panel, Review, New
+    session, the session sign-in sheet, Esc Esc's rewind, a focused bypass bar, a text field,
+    the palette, the argument sheet, the `@` picker, the shortcut overlay).
+  - A session always opens with its composer focused. Approvals already pending in it are
+    recorded as known, so none "arrives": its card shows the hint and no key is armed.
+  - When one of those decided the focus, `applyFocus()` moves the keyboard: it sets
+    `isComposerFocused`, or bumps `blurToken` so the window takes the keys. Otherwise
+    `adoptObserved` follows the user: the composer when it reports focus, the conversation
+    when it lost it, and outside a session the card the decision keys act on.
+  - When a focused card goes and another already waits, that one takes focus and
+    `settleUntil` is set: `y`, `a` and `n` do nothing for `settleDuration` (0.6 s).
+    `windowBecameKey(_:)` (from `RootView`, on `NSWindow.didBecomeKeyNotification`) sets the
+    same pause for a focused card. In the Inbox and on Home `adoptObserved` sets it when a
+    key's own decision (`focusClock.isPerformingKey`, the card in `inFlight`) moved the
+    selection to the next card; a click on a card's button sets none.
+  - `setEditing(_:_:)` clears `isComposerFocused` when a field takes the keyboard, and
+    reconciles: the field is the transient `.sheet(FocusSheet.field)`, so leaving search, a
+    rename, a note or a form field returns focus where it was.
+  - An approval's arrival is announced through `focusClock.announce`: politely
+    (`accessibilitySpeechAnnouncementPriority = .low`) when the card did not take focus.
+  - The composer's menus and an unfocused "Allow everything?" bar are not transients. They
+    are entries of `AppModel.cancellable`, the ordered list of what Escape closes. Tab in the
+    composer while the bar asks sets `bypassFocused` (`.sheet(FocusSheet.bypass)`): Return is
+    `.confirm`, Tab `.focusComposer`, ⇧⇥ `.cycleMode`. `confirmByKey` confirms only with the
+    bar focused and an empty draft, and takes the Return either way; `typed(_:in:)` clears
+    `bypassFocused` and returns focus to the composer.
+  - `FocusClock.announce(_:polite:)` builds the announcement (`message(_:polite:)`) and hands
+    it to `announcer`; tests replace `announcer`.
+- **`ShortcutCatalog`** (`ShortcutCatalog.swift`) is the table: `Shortcut` rows with `id`,
+  `keys` (`KeyInput`), `title`, `intent` (`KeyIntent`), `scope` and `taps` (2 for Esc Esc).
+  Scopes: `anywhere`, `session`, `composer`, `list`, `approvalCard`, `transient`.
+  - `hint(for:)` gives the key every card, button, the inbox legend (`KeyLegend`) and the
+    overlay draw. `active(for:session:)` is what the overlay lists. `collisions` must be empty.
+  - `typing` lists what typing does in the composer (Return, ⇧Return, `/`, `@`); those are the
+    editor's, not routed.
+  - `transientIntents(of:)` says which transient-scope rows a transient uses: Rewind picks and
+    confirms, the bypass bar confirms, the overlay scrolls (↑/↓, Page keys). The router and
+    `active(for:session:)` both read it.
+- **`KeyRouter.intent(for:focus:context:lastEscapeAt:now:)`** (`KeyRouter.swift`) is the only
+  place a key becomes an intent. It reads the catalog's rows.
+  - A chord (`anywhere`, `session`) means the same wherever focus is.
+  - Escape: `.cancel` on a transient, a card or a list; in the composer or on the conversation
+    `.cancel` when `KeyContext.canCancel` or a completion is open, else `.interrupt` when a
+    turn runs, else `.openRewind` when the last Escape that did nothing was at most
+    `doubleEscape` (0.5 s) ago and the draft is empty, else nil.
+  - `y`, `n`, `a` only with focus on `.approval(id)` and `KeyContext.pendingApproval == id`.
+    `a` without `offersSessionScope` is nil. Return is `.confirm` there only with
+    `KeyContext.confirmsCard` (a plan whose Approve button `y` armed).
+  - Composer: ⇧⇥ `.cycleMode`; Tab, or → at the end, `.acceptCompletion` with a completion
+    open; ↑/↓ `.historyPrevious`/`.historyNext` with the caret on the first/last line.
+  - Prompt history: the editor (`ComposerEditor.recall`) checks the caret's line as laid out,
+    then `DraftKeeping.recall` calls `AppModel.recallByKey(_:in:)`. That routes ↑ or ↓ with the
+    edge set (`FocusClock.caretEdge`), and `.historyPrevious` / `.historyNext` call
+    `recallPrompt(_:in:)`. Nothing is recalled unless the composer has focus, so not while the
+    `@` picker or anything else is open.
+  - →: `EditorCommand.right`. `Composer.acceptByRightArrow` routes it for the `@` picker
+    (`composerKey`), and accepts from the `/` list itself when `caretAtEnd` says so
+    (`AppModel.isComposerCaretAtEnd(in:)`, from `noteComposerCaret`).
+  - `KeyMap.intent(for:)` (`Model/KeyMap.swift`) is the router's answer for `.sidebar`.
+- **`AppModel.handle(_:)`** (`Model/AppModel+Intents.swift`) reconciles, routes, and performs.
+  Plain keys still belong to a text field or the terminal. A key with no intent typed on the
+  conversation, or on a focused card of the session, goes into the composer
+  (`typeIntoComposer`); a card's own keys and digits never do. `approveByKey` never sends an
+  allow for a plan or a form: it calls `focusCard(id:)`. For a plan that may be approved, in
+  its session, it also sets `armedPlan`; `confirmByKey` (Return) then calls `approvePlan`, and
+  any other key clears it. `PlanApprovalCard` draws the ring and ↩ on Approve while armed.
+  A repeating Escape is dropped before it is routed (`EditorCommandHandling.perform`,
+  `PaletteKeys.perform`; the window only takes key-down presses).
+- **The composer's keys.** `Composer.onKey` (`Views/Session/Composer.swift`) offers Escape,
+  Tab, ⇧⇥ and Return to `AppModel.composerKey(_:)` after the `@` picker and the `/` list had
+  them (and ↑/↓ while a transient is open over the composer). Escape, Tab and ⇧⇥ are always
+  taken, so focus never leaves the composer.
+  `SessionView` reports the caret (`noteComposerCaret`) and typing (`typed(_:in:)`).
+- **Esc Esc.** `openRewindByKeys` asks `rewindConversation` for the last user message and
+  opens `.transient(.rewind)`; `moveRewind(by:)` and `.confirm` are ↑/↓ and Return. Return
+  confirms only with an empty draft, and `typed(_:in:)` cancels the question.
+- **Session keys** (`Model/AppModel+SessionSwitch.swift`): `stepSession(by:)` walks
+  `sidebarSessionIds`; `openSession(at:)` is ⌥⌘1…9; `jumpToApproval()` is ⌘↩ (it also ends any
+  field's editing). ⌘L is `focusComposerByKey`, ⌘⇧L `focusConversationByKey`. The menu
+  (`App/AppScenes.swift`) carries all of them, so they work while a text view has the
+  keyboard: ⌃⇥, ⌃⇧⇥, ⌘], ⌘[, ⌥⌘1…9, ⌘↩, ⌘L, ⌘⇧L and ⌘/. While the New session panel is up
+  the menu's ⌘↩ goes to the panel.
+- **Views.** `ShortcutOverlay` (`Views/ShortcutOverlay.swift`) draws
+  `ShortcutGroup.groups(of: model.activeShortcuts)`: one row per action (keys that do the same
+  share it), scrolled by `focusState.shortcutsScroll`. `DecisionCard` draws key caps only on
+  the selected card. `InlineApprovals` draws `ApprovalHint`
+  ("⌘↩ to review", `Views/Session/ApprovalHint.swift`) above a front card that waits, and the
+  focus ring (`focusRing`) on one that has the keyboard; `InlineApprovalCard` draws key hints
+  only then. `SessionRegion` sets VoiceOver's order: header, banners, conversation, approval,
+  composer.
+- **Tests:** `Tests/MCUITests/Feel/` (`FocusCoordinatorTests`, `KeyRouterTests`,
+  `ShortcutCatalogTests`, `ApprovalFocusTests`, `ComposerKeyTests`, `FocusFixTests`),
+  `ShortcutOverlaySnapshotTests`, `KeyboardTests`.
 
 ## Mentions: the `@` picker
 
@@ -457,9 +708,102 @@ animated.
 
 ### Scrolling
 
-`ConversationList.sizeChangeAnchor` anchors the list to its bottom only while it follows. While
-the user reads history there is no size-change anchor, and the list's `ScrollPosition` (by row
-id, with `scrollTargetLayout`) keeps the row in view where it is.
+The rules are `TailFollower`'s (`Sources/MCUI/Model/Timeline/TailFollower.swift`):
+
+- `followDistance` is 40 pt. `scrolled(distanceFromBottom:byUser:)` follows again within
+  it (a bounce past the bottom counts; NaN does not), and away from it only the user's own
+  scroll stops following.
+- `contentGrew(by:aboveViewport:)` returns a `ScrollAdjustment`: `.followToBottom` for growth
+  below while following, `.offsetWithoutAnimation(delta)` for growth above, `.none`
+  otherwise (and for a delta that is not positive and finite). A reading user is never
+  pulled down.
+- `showsJumpToLatest` is true while not following.
+
+`ConversationList` runs them on its geometry (`Sources/MCUI/Views/Session/TailFollow.swift`):
+
+- `onScrollGeometryChange` gives `ListMetrics` (content height and distance from the bottom,
+  in whole points), and `geometryChanged` applies `TailFollowLogic.react(old:new:follower:)`.
+- Crossing the follow line is reported through `TailFollowInput.onScroll` with the distance
+  and whether the user scrolled (`isUserDriven(phase)`); the model applies it with
+  `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)`.
+- Growth that leaves the distance to the bottom unchanged happened above what the user
+  reads, or under a list held at its bottom: `.offsetWithoutAnimation`. The list's
+  `ScrollPosition` (by row id, with `scrollTargetLayout`) has already moved the offset in
+  that layout pass, so the list does nothing more. Growth that moved the distance happened
+  below: while following, and off the bottom, the list scrolls to it (`.followToBottom`),
+  but never while the user scrolls (`userScrolling`), so a slow scroll up during streaming
+  is not snapped back.
+- A fresh list starts at its newest row (`defaultScrollAnchor`); `ConversationList.appeared`
+  tells a reading follower so (`onJumpToLatest`), so a session left while reading history
+  reopens at the bottom with no stale pill. With the turn cursor on a row (the list shown
+  or hidden again), the fresh list scrolls back to that row and keeps reading. Coming back within the cross-fade revives the
+  leaving view, which keeps its place and its pill.
+- `sizeChangeAnchor` anchors the list to its bottom only while it follows.
+- A reset of the timeline (`AppModel.commitTimeline`, a resync after a reconnect) re-arms
+  the follower only when it was following; a reader keeps their place and their unseen count.
+
+`JumpToLatestPill` (`Sources/MCUI/Views/Session/JumpToLatestPill.swift`) shows
+"↓ Jump to latest", with "· N new" when items arrived unseen, while the follower
+`showsJumpToLatest`. A click scrolls to the newest row and calls `onJumpToLatest`. While the
+conversation has the keyboard (`TailFollowInput.showsKeys`), the pill names the keys
+(`TailFollowLogic.pillKeys`, from the catalog: "End ⌘↓").
+
+End and ⌘↓ are `KeyIntent.jumpToLatest`, two `.list` rows of `ShortcutCatalog`
+(`jump-to-latest`, `jump-to-latest-command`). `KeyRouter` gives them only with focus on
+`.conversation`; on the sidebar or a card they mean nothing, and in the composer they are text
+keys, so they keep moving the caret. `ShortcutCatalog.active` lists them only for the
+conversation. `AppModel.jumpToLatestByKey` (`AppModel+SessionView.swift`) re-arms the
+follower; `ConversationList.followingChanged` then scrolls to the bottom, unless the user's
+own scroll re-armed it or the list is already within the follow line
+(`TailFollowLogic.scrollsOnRearm`).
+
+### Motion
+
+`Sources/MCUI/Theme/Motion+Session.swift` names the session view's motion as
+`Motion.Token`s. Each token is a `Spring` (`Motion.spring`); a spring keeps its velocity when
+its target moves, so a second change redirects the first instead of restarting it.
+
+| Token | Spring | Transition | Used by |
+|---|---|---|---|
+| `bubbleArrive` | 0.25 s | fade, rise 8 pt | conversation rows (`Interaction.rowTransition`) |
+| `cardArrive` | 0.25 s | fade, rise 8 pt | approval, plan and form cards, queued rows |
+| `cardResolve` | 0.2 s | fade, scale 0.97 | a card leaving once answered |
+| `paletteOpen` | 0.16 s | fade, scale 0.98 from the top | palette, argument sheet (`CommandMotion`) |
+| `completionOpen` | 0.16 s | fade, scale 0.98 from the bottom | `MentionPickerView`, `SlashSuggestionList` |
+| `sessionSwitch` | 0.16 s | cross-fade | `SessionView`, animated by `SessionsBoard` |
+| `banner` | 0.25 s | fade, drop 8 pt | `SessionBanners` rows (keyed by `SessionBanner.id`, one per kind), `TerminalHandoffBar`, `OpenInTerminalConfirmBar` |
+| `jumpPill` | 0.2 s | fade, scale 0.9 from the bottom | `JumpToLatestPill` |
+
+- `Motion.transition(_:reduceMotion:)` builds the transition from `transitionKind` and
+  `removalKind`. For every token but `bubbleArrive` and `sessionSwitch`
+  (`Motion.carriesAnimation`), it carries the token's animation, so the view moves with its
+  token whatever update inserts it, and no animation spreads to its neighbours.
+  `ArrivalTransition` (`.arrives(_:)`, `.arrivesAsCard()`) applies it under the
+  environment's Reduce Motion setting. A view leaves `Inert` (no hit testing, disabled,
+  hidden from VoiceOver), so the second click of a double-click on an answered card's
+  Approve never lands on the card that takes its place.
+- **Rows** move only when they arrive at the tail. `ConversationList` animates with
+  `TailFollowLogic.rowAnimation(from:to:reduceMotion:)`, keyed on the last row's id. It
+  compares the rows' `Ends` as last drawn: the old last row within the last
+  `arrivalWindow` (64) rows is an arrival (`.token(.bubbleArrive)`); rows added above are
+  `.rowsLoadedAbove`; anything else is `.rowsReplaced`. `MotionPolicy` gives the last two no
+  animation, and an echo taken over in place changes neither end.
+- **Session switches.** `SessionView` cross-fades (`crossFadesAsSession`). The view that
+  leaves is `SessionLeaving`: `Inert`, and `sessionIsLeaving` in its environment, so its `ComposerEditor` never asks for the keyboard.
+  `SessionsBoard` animates only a change of the shown session's id, so showing or hiding the
+  session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
+  (⌃⇥ held down) instant, so at most one fade is in flight.
+- **Banners** are always laid out (an empty `SessionBanners` has no height), so each row
+  arrives and leaves with its own transition, once.
+- The front approval card is keyed by its decision id, so the next card arrives as the
+  answered one resolves.
+- Under Reduce Motion a token is a 0.1 s `easeOut` fade, or nothing (`bubbleArrive`). It never
+  scales or moves anything.
+- `MotionPolicy.animation(for:reduceMotion:)` is nil for `.streamedText`, `.readingLine`,
+  `.caret`, `.contentAboveViewport`, `.rowsLoadedAbove` and `.rowsReplaced`. Streamed text is
+  kept still by `MarkdownBlocksView.still`.
+- Nothing waits for a token: views are inserted at once and take input from their first
+  frame. The palette's `KeyboardTakingField` becomes first responder as it enters the window.
 
 ### Memory
 
@@ -495,7 +839,8 @@ id, with `scrollTargetLayout`) keeps the row in view where it is.
   - `reconcileHandoff()` (after every host event) keeps `terminalSessions`, the sessions in a
     terminal at the last event. The shown session going into one drops the composer's focus
     (`focusComposer()` refuses then); the shown session coming back from one focuses the
-    composer, when the link takes text.
+    composer, when the link takes text. The focus coordinator does the same from the drive
+    (see [Keyboard and focus](#keyboard-and-focus)).
 - **Open.** `openInTerminal(sessionId:)` (⌘T, the More menu, a banner):
   - needs `connection == .connected`, a live session not already in a terminal, a known
     agent, and no hand-off of it on its way; nothing is queued offline;

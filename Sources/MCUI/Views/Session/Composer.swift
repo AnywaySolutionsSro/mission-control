@@ -44,6 +44,14 @@ struct Composer: View {
     var caretRequest = 0
     /// The `@` picker and the draft's mentions; nil: no mentions.
     var mentions: MentionActions?
+    /// A key neither list took, for the key router (`AppModel.composerKey`): Escape, Tab,
+    /// ⇧⇥ and the arrows. Nil: the composer's own handling only.
+    var onKey: ((EditorCommand) -> Bool)?
+    /// Whether the caret is at the end of the text, with nothing selected (for →).
+    var caretAtEnd: (() -> Bool)?
+    /// The draft's caret and selection, and the prompt history (`ComposerEditor`); nil:
+    /// neither is kept.
+    var draftKeeping: DraftKeeping?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var memo = SuggestionMemo()
@@ -66,7 +74,8 @@ struct Composer: View {
 
     /// The `/` list for the text, ranked once per change of text, list state or rows.
     var listing: RankedRows {
-        guard isEnabled else { return .none }
+        // A recalled prompt opens no list: ↑ / ↓ keep walking the history until the user types.
+        guard isEnabled, draftKeeping?.isRecalled(text) != true else { return .none }
         return memo.listing(suggestions, text: text, index: commandIndex ?? CommandPalette.fallbackIndex(agent))
     }
 
@@ -142,7 +151,8 @@ struct Composer: View {
             // falls back to a line break.
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
             caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
-            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges)
+            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges, selection: draftKeeping?.selection,
+            onSelection: draftKeeping?.selectionMoved, onRecall: recallHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -153,6 +163,12 @@ struct Composer: View {
             }
             .opacity(isEnabled ? 1 : 0.55)
             .help(disabledReason ?? "")
+    }
+
+    /// ↑ / ↓ through the prompt history: never while the `@` picker is open, whatever it lists.
+    var recallHandler: ((PromptRecall) -> Bool)? {
+        guard isEnabled, mentions?.picker == nil else { return nil }
+        return draftKeeping?.recall
     }
 
     /// A click on the card: the editor takes the keyboard (when it takes text at all).
@@ -174,12 +190,16 @@ struct Composer: View {
     }
 
     /// The editor's keys: the `@` picker's, then the suggestion list's while it is open,
-    /// then ⇧⇥ for the mode.
+    /// then the key router's (`onKey`), or ⇧⇥ for the mode without one.
     func handleKey(_ command: EditorCommand) -> Bool {
+        if command == .right {
+            return acceptByRightArrow()
+        }
         if let mentions, mentions.key(command) {
             return true
         }
         guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else {
+            if let onKey, isEnabled { return onKey(command) }
             return cycleMode(on: command)
         }
         suggestions = outcome.state
@@ -187,6 +207,18 @@ struct Composer: View {
             fill(replacement)
         }
         return true
+    }
+
+    /// → accepts the highlighted row only with the caret at the end of the text; anywhere
+    /// else, and with no list open, it moves the caret. The `@` picker's goes through the key
+    /// router (`onKey`), which knows the caret; the `/` list is this view's own.
+    func acceptByRightArrow() -> Bool {
+        guard isEnabled else { return false }
+        if mentions?.picker != nil {
+            return onKey?(.right) ?? false
+        }
+        guard !visibleSuggestions.isEmpty, caretAtEnd?() == true else { return false }
+        return acceptHighlighted()
     }
 
     /// Tab or → at the end of the line (the key router's `acceptCompletion`): the
@@ -334,7 +366,7 @@ struct SlashSuggestionList: View {
     let items: [PaletteRow]
     let highlighted: Int
     /// Matches past the list's limit.
-    var hidden = 0
+    let hidden: Int
     let onAccept: (PaletteRow) -> Void
 
     var body: some View {
@@ -357,6 +389,8 @@ struct SlashSuggestionList: View {
             fill: Palette.surface, stroke: Palette.strokeStrong, floating: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Commands")
+        // Opens and closes with the completion token; keys reach the editor from its first frame.
+        .arrives(.completionOpen)
     }
 }
 

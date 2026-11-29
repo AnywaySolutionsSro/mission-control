@@ -41,6 +41,10 @@ public actor SupervisorService {
     let log: @Sendable (String) -> Void
 
     var config: SupervisorBudgetConfig
+    /// The home folder the run's tools read below and write as "~" (the doctor reads the
+    /// agents' config there). Given by whoever builds the service; empty means none, and
+    /// then the doctor's tools refuse. Never looked up here.
+    let home: String
     /// SHA-256 of the key the API last rejected; a different key clears it.
     var rejectedKey: String?
     var billingStop: (reason: String, until: Date)?
@@ -57,7 +61,8 @@ public actor SupervisorService {
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
     /// With `initiativeFolder` the service runs its initiative checks there (the app's own
-    /// host); without it, none run and the feed only reads the store.
+    /// host); without it, none run and the feed only reads the store. `home` is the user's
+    /// home folder for the run's tools; it has no default that looks one up.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
@@ -67,11 +72,12 @@ public actor SupervisorService {
         clock: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
         log: @escaping @Sendable (String) -> Void = { _ in },
-        initiativeFolder: URL? = nil
+        initiativeFolder: URL? = nil,
+        home: String = ""
     ) {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
-            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log,
+            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
             initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
     }
 
@@ -81,9 +87,10 @@ public actor SupervisorService {
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
-        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil,
+        log: @escaping @Sendable (String) -> Void, home: String = "", initiative setup: InitiativeSetup? = nil,
         brain: (any SupervisorBrain)? = nil
     ) {
+        self.home = home
         ledger = SupervisorStore(store: store)
         sessions = store
         self.brain = brain ?? APIBrain(agent: SupervisorAgent(client: AnthropicClient(http: http), keys: keys))
@@ -361,7 +368,9 @@ public actor SupervisorService {
 
     func budget() async -> SupervisorBudget {
         let inputs = await budgetInputs()
-        let (state, reason) = BudgetPolicy.state(inputs)
+        var (state, reason) = BudgetPolicy.state(inputs)
+        // A stuck scheduled run is said where the budget is shown (Settings › Supervisor).
+        if state == .active, config.scheduledIdeas, stuckScheduledRun() { reason = Self.stuckScheduledReason }
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,

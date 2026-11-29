@@ -326,6 +326,21 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         }
     }
 
+    @Test func aTurnsOriginPicksTheModelAndCapOfItsRun() async throws {
+        try await Self.withProject { project in
+            let chat = Self.turn(project, kind: .ideas)
+            #expect(SupervisorTask(chat).origin == .onDemand && SupervisorTask(chat).model == "claude-sonnet-5-5")
+            let scheduled = BrainTurn(
+                thread: chat.thread, kind: .ideas, origin: .scheduled, prompt: chat.prompt, tools: chat.tools, gate: chat.gate)
+            let task = SupervisorTask(scheduled)
+            #expect(task.origin == .scheduled && task.model == "claude-haiku-5-5" && task.runCapUSD == 0.30)
+            // The request the brain sends for it names that model.
+            let http = FakeHTTP([.reply(Responses.ideas([Responses.idea("Add tests")]))])
+            _ = await events(of: Self.brain(http).turn(scheduled))
+            #expect(http.requests.first?.json["model"]?.stringValue == "claude-haiku-5-5")
+        }
+    }
+
     @Test func aThreadKeyNamesTheGlobalThreadOrAProject() {
         #expect(ThreadKey(projectPath: ThreadMessage.globalThread) == .global)
         #expect(ThreadKey(projectPath: "/tmp/demo") == .project("/tmp/demo"))
@@ -453,7 +468,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         let service = SupervisorService(
             store: try Store(path: ":memory:"), keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
             projects: { listed }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: http, clock: { Date() },
-            calendar: TestCalendar.utc, log: { _ in }, brain: brain)
+            calendar: TestCalendar.utc, log: { _ in }, home: "/home/someone", brain: brain)
         let recorder = OutboxRecorder()
         defer { recorder.stop() }
         try await body(service, project, http, recorder)
@@ -477,7 +492,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
             #expect(turn.thread == .project(path) && turn.kind == .chat && turn.origin == .onDemand)
             #expect(turn.prompt.user.contains("What next?") && turn.prompt.system.contains(turn.prompt.fence.nonce))
             #expect(turn.tools.allowsProposals && turn.tools.isProjectThread && turn.tools.projectPath == path)
-            #expect(turn.tools.git != nil && turn.tools.home == NSHomeDirectory())
+            #expect(turn.tools.git != nil && turn.tools.home == "/home/someone")
             #expect(brain.turns.withLock { $0.count } == 1)
         }
     }

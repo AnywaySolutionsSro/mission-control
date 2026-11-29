@@ -50,6 +50,8 @@ public struct HousekeepingCardModel: Equatable, Sendable {
     public let totals: [String]
     public let scannedAt: Date
     public let lastCleanup: String?
+    /// "Recent cleanups", ready to draw.
+    public let recent: RecentCleanupsModel
 
     init(_ report: HousekeepingReport) {
         let all = report.items.map(HousekeepingRowModel.init)
@@ -64,13 +66,15 @@ public struct HousekeepingCardModel: Equatable, Sendable {
         totals = report.totals.map { CardText.plain($0.label, maxLength: 60) + " " + HousekeepingFormat.bytes($0.bytes) }
         scannedAt = report.scannedAt
         lastCleanup = report.lastCleanup.map(Self.describe)
+        recent = RecentCleanupsModel(report)
     }
 
     /// "Freed 1.2 GB (3 removed, 1 left alone)", with "automatically" when no click did it.
+    /// The counts are the whole ones (the lists name the first 100 only).
     static func describe(_ result: HousekeepingResult) -> String {
-        let left = result.failed.isEmpty ? "" : ", \(result.failed.count) left alone"
+        let left = result.failedCount == 0 ? "" : ", " + HousekeepingSummary.number(result.failedCount) + " left alone"
         return (result.automatic ? "Automatically freed " : "Freed ") + HousekeepingFormat.bytes(result.freedBytes)
-            + " (\(result.cleaned.count) removed" + left + ")"
+            + " (" + HousekeepingSummary.number(result.cleanedCount) + " removed" + left + ")"
     }
 }
 

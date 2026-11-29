@@ -122,10 +122,19 @@ struct PlanApprovalCard: View {
         }
     }
 
+    /// `y` put the keyboard on Approve: it draws the ring and the key that confirms.
+    private var isArmed: Bool { model.isPlanArmed(card.id) }
+
+    /// The key on Approve: Return once `y` put the keyboard there, none before.
+    static func approveKey(armed: Bool) -> String? {
+        armed ? ShortcutCatalog.hint(for: .confirm) : nil
+    }
+
     @ViewBuilder private var approveOrOpen: some View {
         if model.canApprove(id: card.id) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: nil) }
+            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: Self.approveKey(armed: isArmed)) }
                 .buttonStyle(PillStyle(kind: .approve))
+                .focusRing(isArmed, shape: Capsule())
             Button(action: approveAcceptingEdits) {
                 PillLabel(title: "Approve and accept edits", symbol: "pencil.and.list.clipboard", key: nil)
             }

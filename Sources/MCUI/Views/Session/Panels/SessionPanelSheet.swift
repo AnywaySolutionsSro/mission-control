@@ -18,8 +18,8 @@ struct SessionPanelSheet: View {
     /// The MCP sign-in this client asked for, while its server still needs one.
     var signIn: McpSignIn?
     /// The link to the host is down: what shows is as of `state.receivedAt`.
-    var isOffline = false
-    var now = Date()
+    let isOffline: Bool
+    let now: Date
     let onSignIn: (String) -> Void
     let onClose: () -> Void
 
@@ -30,6 +30,11 @@ struct SessionPanelSheet: View {
         if let failure = state.failure, state.content != nil { return failure }
         guard isOffline, let at = state.receivedAt else { return nil }
         return "Last updated " + Age.format(from: at, to: now) + " ago · offline"
+    }
+
+    /// The status line warns when the last update failed.
+    static func statusColor(_ state: PanelState) -> Color {
+        state.failure == nil ? Palette.textTertiary : Palette.warning
     }
 
     var body: some View {
@@ -53,7 +58,7 @@ struct SessionPanelSheet: View {
                 }
                 Text(verbatim: status)
                     .font(Typography.small)
-                    .foregroundStyle(state.failure == nil ? Palette.textTertiary : Palette.warning)
+                    .foregroundStyle(Self.statusColor(state))
                     .lineLimit(1)
             }
             Spacer()

@@ -52,7 +52,8 @@ enum CardTextLayout {
         let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
         let range = CTFrameGetVisibleStringRange(frame)
         let covered = range.location == 0 && range.length == attributed.length
-        let lines = CTFrameGetLines(frame) as? [CTLine] ?? []
+        // Core Text's frame lines are always an array of `CTLine`.
+        let lines = CTFrameGetLines(frame) as! [CTLine]
         return covered && lines.allSatisfy { fits($0, width: width) }
     }
 

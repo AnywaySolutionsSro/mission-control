@@ -90,7 +90,11 @@ struct ClaudeSessionTests {
     func aModeTheLaunchCouldNotProduceFailsTheHandshake(mode: String) async {
         let reply = H.reply.replacingOccurrences(of: #""default""#, with: #""\#(mode)""#)
         let (session, transport) = H.make(H.script(reply: reply))
-        await #expect(throws: AgentFailure.handshakeFailed("unexpected permission mode")) { try await session.start() }
+        // Bypass that was not launched has a failure of its own: it is one of the two that
+        // stop even a process that was already running.
+        let expected: AgentFailure = mode == "bypassPermissions" ? .refused("bypass not launched") : .handshakeFailed("unexpected permission mode")
+        await #expect(throws: expected) { try await session.start() }
+        #expect(ClaudeSession.mustStop(expected) == (mode == "bypassPermissions"))
         #expect(transport.stopCalls == 1)
     }
 

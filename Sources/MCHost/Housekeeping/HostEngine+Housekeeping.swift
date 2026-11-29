@@ -101,7 +101,7 @@ extension HostEngine {
         guard case .cleanUpLeftovers(let ids) = message else {
             return [.housekeeping(await scanLeftovers().report)]
         }
-        let result = await cleanUp(automatic: false) { ids.contains($0.id) }
+        let result = await cleanUp(mode: .click) { ids.contains($0.id) }
         return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
     }
 
@@ -155,23 +155,26 @@ extension HostEngine {
             return (scanned.found, totals, scanned.complete, caches)
         }.value
         let volume = housekeeping.volume(home)
+        let logged = cleanups()
         let review = found.filter { $0.cleanupClass == .needsReview }.reduce(Int64(0)) { $0 + $1.item.bytes }
         let report = HousekeepingWire.fitted(HousekeepingReport(
             scannedAt: clock(), volumeTotalBytes: volume?.total, volumeFreeBytes: volume?.free,
             items: found.prefix(HousekeepingReport.maxItems).map { HousekeepingWire.item($0.item) }, totals: totals, isComplete: complete,
-            lastCleanup: housekeeping.lastCleanup, recentCleanups: Array(cleanups().prefix(Self.reportedCleanups)),
-            needsReviewBytes: review))
+            lastCleanup: housekeeping.lastCleanup, recentCleanups: logged.prefix(Self.reportedCleanups).map { $0.shown(home: home) },
+            needsReviewBytes: review, cleanupCount: logged.count))
         housekeeping.report = report
         broadcast(.housekeeping(report))
         return (report, found + caches)
     }
 
-    /// Scans again and removes the leftovers `wanted` picks (on an automatic run the app's
-    /// own caches and ended brokers' journals are among them), each only if it is still in
-    /// its class when its turn comes, and only while the cleanup log can be written.
+    /// Scans again and removes the leftovers `wanted` picks (on an automatic run, any `mode`
+    /// but `.click`, the app's own caches and ended brokers' journals are among them), each
+    /// only if it is still in its class when its turn comes, and only while the cleanup log
+    /// can be written.
     func cleanUp(
-        automatic: Bool, priority: TaskPriority = .utility, _ wanted: @Sendable (HousekeepingItem) -> Bool
+        mode: HousekeepingResult.Mode, priority: TaskPriority = .utility, _ wanted: @Sendable (HousekeepingItem) -> Bool
     ) async -> HousekeepingResult {
+        let automatic = mode != .click
         let cleaner = LeftoverCleaner(git: git.writer, trash: housekeeping.trash) { [weak self] in await self?.currentScanner() }
         let found = await scanLeftovers(priority: priority, withCaches: automatic).found
         let chosen = Self.inOrder(found.filter { wanted($0.item) })
@@ -179,7 +182,7 @@ extension HostEngine {
         let sessions = git.registry.all.reduce(into: [String: String]()) { $0[DiskScope.canonical($1.path)] = $1.sessionId }
         guard (try? cleanupLog.append([], now: clock())) != nil else {
             log("host: " + Self.logUnwritable)
-            return summary(chosen.map { ($0, .left(Self.logUnwritable)) }, automatic: automatic)
+            return summary(chosen.map { ($0, .left(Self.logUnwritable)) }, mode: mode)
         }
         let done = await Task.detached(priority: priority) {
             var done: [(Leftover, LeftoverCleaner.Verdict)] = []
@@ -192,7 +195,7 @@ extension HostEngine {
             }
             return done
         }.value
-        return summary(done, automatic: automatic)
+        return summary(done, mode: mode)
     }
 
     /// The order things go in, without what another chosen item holds: git takes a worktree
@@ -221,7 +224,8 @@ extension HostEngine {
         do {
             try cleanupLog.append([CleanupRecord(
                 at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
-                trashPath: trashPath, note: item.note, automatic: automatic)], now: clock())
+                trashPath: trashPath, note: item.note, automatic: automatic, restorable: outcome == .trashed && trashPath != nil,
+                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil)], now: clock())
             return true
         } catch {
             // The one removal the cleanup log does not hold is named here instead: its class, a
@@ -245,8 +249,9 @@ extension HostEngine {
 
     /// What a clean-up did, for the clients and the host's log. An automatic run that
     /// removed nothing does not replace the last clean-up the user is shown.
-    private func summary(_ done: [(Leftover, LeftoverCleaner.Verdict)], automatic: Bool) -> HousekeepingResult {
+    private func summary(_ done: [(Leftover, LeftoverCleaner.Verdict)], mode: HousekeepingResult.Mode) -> HousekeepingResult {
         var cleaned: [(path: String, bytes: Int64, trashed: Bool)] = []
+        var classes: [String] = []
         var failed: [(path: String, problem: String)] = []
         for (leftover, verdict) in done {
             switch verdict {
@@ -256,10 +261,11 @@ extension HostEngine {
                 log("host: housekeeping left " + SupervisorText.line(leftover.item.path + ": " + problem, maxBytes: Self.loggedPathBytes))
             case .removed(let outcome, _):
                 cleaned.append((leftover.item.path, leftover.item.bytes, outcome == .trashed))
+                classes.append(leftover.cleanupClass.rawValue)
             }
         }
-        let result = HousekeepingWire.result(at: clock(), automatic: automatic, cleaned: cleaned, failed: failed)
-        if !automatic || !cleaned.isEmpty { housekeeping.lastCleanup = result }
+        let result = HousekeepingWire.result(at: clock(), mode: mode, cleaned: cleaned, failed: failed, classes: classes)
+        if mode == .click || !cleaned.isEmpty { housekeeping.lastCleanup = result }
         log("host: housekeeping removed \(cleaned.count) leftovers (\(HousekeepingFormat.bytes(result.freedBytes))), left \(failed.count)")
         return result
     }
@@ -293,7 +299,8 @@ extension HostEngine {
         housekeeping.schedule = schedule
         guard case .run(let mode) = decision else { return }
         let priority: TaskPriority = mode == .background ? .background : .utility
-        housekeeping.running = Task(priority: priority) { [weak self] in await self?.runHousekeeping(priority: priority) }
+        let run: HousekeepingResult.Mode = mode == .lowDisk ? .lowDisk : .scheduled
+        housekeeping.running = Task(priority: priority) { [weak self] in await self?.runHousekeeping(mode: run, priority: priority) }
     }
 
     /// When the schedule is asked next: when it said to wait until, but within
@@ -308,9 +315,9 @@ extension HostEngine {
     /// One scheduled run: a scan, and with the user's switch on (as it is by default) the
     /// removal of the automatic classes. A run that removed something scans again and tells
     /// every client.
-    private func runHousekeeping(priority: TaskPriority) async {
+    private func runHousekeeping(mode: HousekeepingResult.Mode, priority: TaskPriority) async {
         if config.effectiveHousekeeping.cleansAutomatically {
-            let result = await cleanUp(automatic: true, priority: priority) { $0.isAutomatic }
+            let result = await cleanUp(mode: mode, priority: priority) { $0.isAutomatic }
             if result.cleanedCount > 0 {
                 await scanLeftovers(priority: priority)
                 broadcast(.housekeepingResult(result))

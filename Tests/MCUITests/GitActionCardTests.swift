@@ -40,9 +40,9 @@ struct GitActionCardTests {
         get throws { try #require(model.projectPageSessions.first).id }
     }
 
-    @Test func theClickOpensTheGitSheetAndAsksForThePreviewAndNothingElse() {
+    @Test func theClickOpensTheGitSheetAndAsksForThePreviewAndNothingElse() throws {
         let id = propose(1, .project(path: F.path), .push)
-        model.reviewProposedGitAction(messageId: id)
+        GitActionCard(model: model, messageId: id, proposal: try proposal(id)).review()
         #expect(sent.all == [.previewGitAction(target: .project(path: F.path), action: .push)])
         #expect(model.git.sheet?.target == .project(path: F.path))
         #expect(model.git.preview == nil)

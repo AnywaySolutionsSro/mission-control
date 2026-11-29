@@ -24,12 +24,17 @@ public struct AgentLaunchSpec: Sendable, Equatable {
     public let folderTrusted: Bool
     /// Already scrubbed of API keys and of the app's own variables.
     public let environment: [String: String]
+    /// Codex only: the last policy the session said app-server runs with
+    /// (`AgentEvent.policy`), as the host stored it. A restore uses it when the journal no
+    /// longer says. Nil when the host has none: the policy is then not known.
+    public let lastAppliedPolicy: CodexPolicy?
 
     public init(
         sessionId: String, agent: AgentKind, executable: URL, workingDirectory: URL, conversation: Conversation,
         mode: PermissionMode, model: String?, effort: String?, extraDirectories: [String], folderTrusted: Bool,
-        environment: [String: String]
+        environment: [String: String], lastAppliedPolicy: CodexPolicy? = nil
     ) {
+        self.lastAppliedPolicy = lastAppliedPolicy
         self.sessionId = sessionId
         self.agent = agent
         self.executable = executable

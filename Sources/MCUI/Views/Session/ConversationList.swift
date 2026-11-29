@@ -28,8 +28,13 @@ struct ConversationList: View {
     /// The turn cursor's row (`j`/`k`): marked with an accent hairline and scrolled to the
     /// centre; nil follows the tail again.
     var cursorId: String?
-    /// Messages sent but not yet in the conversation, drawn below its rows.
+    /// Messages sent but not yet confirmed. A message whose echo is among the rows (at
+    /// their tail) is drawn there, dimmed with its chip; one without an echo is drawn below
+    /// the rows.
     var pending: [PendingChip] = []
+    /// The rows that are echoes (`TimelineStore.isLocal`): drawn with their chip while they
+    /// have one, and never offering rewind or fork.
+    var localIds: Set<String> = []
     /// A pending message's "Take back" and "Send again"; nil hides them (read-only).
     var pendingActions: PendingInputActions?
     /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
@@ -45,6 +50,15 @@ struct ConversationList: View {
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var phase: ScrollPhase = .idle
+    /// What the list last drew and where it sat, read without redrawing it.
+    @State private var seen = Seen()
+
+    /// The rows' ends as last drawn and the last distance from the bottom. A reference, so
+    /// writing it on every geometry change never redraws the list.
+    final class Seen {
+        var ends: TailFollowLogic.Ends?
+        var distanceFromBottom: CGFloat = 0
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -54,12 +68,14 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
-                ForEach(pending) { chip in
+                ForEach(Self.unechoed(pending, localIds: localIds)) { chip in
                     PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
                 }
             }
             .scrollTargetLayout()
-            .animation(Interaction.rowAnimation(reduceMotion: reduceMotion), value: rows.last?.id)
+            // Only rows arriving at the tail move; a reset or rows loaded above do not.
+            .animation(
+                TailFollowLogic.rowAnimation(from: seen.ends, to: rows, reduceMotion: reduceMotion), value: rows.last?.id)
             // Room above for a hovered bubble's copy button, and beside for the cursor.
             .padding(.vertical, Metrics.sm)
             .padding(.horizontal, Self.gutter)
@@ -70,13 +86,19 @@ struct ConversationList: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(Self.sizeChangeAnchor(isFollowing: follow.isFollowing), for: .sizeChanges)
         .onScrollPhaseChange(phaseChanged)
-        .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
+        .onScrollGeometryChange(for: ListMetrics.self, of: ListMetrics.init, action: geometryChanged)
+        .onChange(of: TailFollowLogic.Ends(rows), initial: true, rowsChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
         .onChange(of: pending.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
+        .onChange(of: follow.isFollowing, followingChanged)
+        .onAppear(perform: appeared)
         .overlay(alignment: .bottom) {
-            if !follow.isFollowing {
-                newItemsPill
+            if follow.follower.showsJumpToLatest {
+                JumpToLatestPill(
+                    unseenCount: follow.unseenCount, keys: follow.showsKeys ? TailFollowLogic.pillKeys : nil,
+                    onJump: jumpToLatest)
+                    .arrives(.jumpPill)
             }
         }
     }
@@ -90,13 +112,33 @@ struct ConversationList: View {
     func row(_ row: TimelineRow) -> TimelineRowView {
         TimelineRowView(
             row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip,
-            userRowActions: userRowActions)
+            userRowActions: localIds.contains(row.id) ? nil : userRowActions)
+    }
+
+    /// The row as drawn: an echo still pending is drawn as its pending bubble.
+    @ViewBuilder func content(_ row: TimelineRow) -> some View {
+        if let chip = Self.echoChip(of: row, in: pending, localIds: localIds) {
+            PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
+        } else {
+            self.row(row).equatable()
+        }
+    }
+
+    /// The pending chip whose echo `row` is; a row the host sent is never drawn as one.
+    static func echoChip(of row: TimelineRow, in pending: [PendingChip], localIds: Set<String>) -> PendingChip? {
+        guard case .user(let id, _, _) = row, localIds.contains(id) else { return nil }
+        return pending.first { $0.input.itemId == id }
+    }
+
+    /// The chips with no echo (their conversation is not held, or the echo went).
+    static func unechoed(_ pending: [PendingChip], localIds: Set<String>) -> [PendingChip] {
+        pending.filter { !localIds.contains($0.input.itemId) }
     }
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
     func markedRow(_ row: TimelineRow) -> some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            self.row(row).equatable()
+            content(row)
             if let rewind, rewind.request.itemId == row.id {
                 RewindConfirmBar(request: rewind.request, onConfirm: rewind.confirm, onCancel: rewind.cancel)
             }
@@ -130,33 +172,53 @@ struct ConversationList: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var newItemsPill: some View {
-        Button(action: jumpToLatest) {
-            Text(verbatim: TailFollowLogic.pillTitle(unseen: follow.unseenCount))
-                .font(Typography.bodyEmphasis)
-                .foregroundStyle(Palette.accent)
-                .padding(.horizontal, Metrics.md + 2)
-                .frame(height: Metrics.controlHeight)
-                .flatLayer(Capsule(), fill: Palette.surface, stroke: Palette.strokeStrong)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: TailFollowLogic.pillAccessibilityLabel(unseen: follow.unseenCount)))
-        .padding(.bottom, Metrics.md)
-    }
-
     func phaseChanged(_ old: ScrollPhase, _ new: ScrollPhase) {
         phase = new
     }
 
-    func nearBottomChanged(_ old: Bool, _ new: Bool) {
-        report(nearBottom: new, phase: phase)
+    /// A fresh list starts at its newest row (`defaultScrollAnchor`), and the follower
+    /// agrees: a session left while reading history opens at the bottom with no stale pill.
+    /// With the turn cursor on a row, the list goes back to that row instead, and still
+    /// reads history.
+    func appeared() {
+        if cursorId != nil {
+            cursorMoved()
+        } else if !follow.isFollowing {
+            follow.onJumpToLatest()
+        }
     }
 
-    /// Reports the position only when the user moved the list.
-    func report(nearBottom: Bool, phase: ScrollPhase) {
-        if TailFollowLogic.isUserDriven(phase) {
-            follow.onUserScroll(nearBottom)
+    func rowsChanged(_ old: TailFollowLogic.Ends, _ new: TailFollowLogic.Ends) {
+        seen.ends = new
+    }
+
+    /// The list's real follow-tail path: report crossing the follow line, and scroll as
+    /// `TailFollower` says (`TailFollowLogic.react`).
+    func geometryChanged(_ old: ListMetrics, _ new: ListMetrics) {
+        seen.distanceFromBottom = new.distanceFromBottom
+        apply(TailFollowLogic.react(
+            old: old, new: new, follower: follow.follower, userScrolling: TailFollowLogic.isUserDriven(phase)))
+    }
+
+    func apply(_ reaction: ListReaction) {
+        if let distance = reaction.report {
+            follow.onScroll(distance, TailFollowLogic.isUserDriven(phase))
+        }
+        switch reaction.scroll {
+        case .followToBottom:
+            position.scrollTo(edge: .bottom)
+        case .offsetWithoutAnimation, .none:
+            // Rows above moved the offset with them in the same layout pass: the list's
+            // `ScrollPosition` names a row, which stays where it is. Nothing animates.
+            break
+        }
+    }
+
+    /// Following again by a key (End, ⌘↓) or a send, not by the user's own scroll: back to
+    /// the newest row, unless the list already sits within the follow line.
+    func followingChanged(_ old: Bool, _ new: Bool) {
+        if TailFollowLogic.scrollsOnRearm(isFollowing: new, phase: phase, distanceFromBottom: seen.distanceFromBottom) {
+            position.scrollTo(edge: .bottom)
         }
     }
 

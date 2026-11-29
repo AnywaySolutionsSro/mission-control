@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@example/server-github", "--token", "FAKEARGTOKEN"],
+      "env": {"GITHUB_TOKEN": "ghp_FAKE0123456789abcdefghij0123456789"}
+    },
+    "tracker": {
+      "type": "http",
+      "url": "https://tracker.example.com/mcp?api_key=FAKEURLKEY",
+      "headers": {"Authorization": "Bearer FAKEHEADERTOKEN", "X-Team": "FAKETEAM"}
+    }
+  }
+}

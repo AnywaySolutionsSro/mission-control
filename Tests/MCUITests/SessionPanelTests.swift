@@ -207,6 +207,19 @@ struct SessionPanelTests {
         #expect(commands.count == 2)
     }
 
+    /// A sign-in in progress ends with its session.
+    @Test func aSignInGoesWithItsSession() {
+        let model = makeModel(open: Self.codex)
+        model.apply(.sessionCatalog(Self.catalog(Self.codex, mcp: [McpServerInfo(name: "cf", state: .needsAuth, toolCount: nil)])))
+        model.open(.mcp, sessionId: Self.codex)
+        model.signInMcp(server: "cf", sessionId: Self.codex)
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .waiting)
+        model.apply(.event(seq: 5, .sessionRemoved(id: Self.claude)))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .waiting)
+        model.apply(.event(seq: 6, .sessionRemoved(id: Self.codex)))
+        #expect(model.mcpSignIn(sessionId: Self.codex) == nil)
+    }
+
     @Test func claudeSignsInInATerminal() {
         let model = makeModel()
         model.apply(.sessionCatalog(Self.catalog(Self.claude, mcp: [McpServerInfo(name: "cloudflare", state: .needsAuth, toolCount: nil)])))
@@ -286,6 +299,9 @@ struct SessionPanelTests {
         #expect(!late.isRefreshing && late.failure == AppModel.noAnswerMessage)
         #expect(late.content == .table(title: "", rows: [["a"]]))
         #expect(SessionPanelSheet.status(late, isOffline: false, now: clock.date) == AppModel.noAnswerMessage)
+        // A failed update is said as a warning; any other status quietly.
+        #expect(SessionPanelSheet.statusColor(late) == Palette.warning)
+        #expect(SessionPanelSheet.statusColor(.empty) == Palette.textTertiary)
         #expect(SessionPanelSheet.placeholder(.empty, isOffline: false) == SessionPanelSheet.empty)
         #expect(SessionPanelSheet.placeholder(PanelState(content: nil, receivedAt: nil, requestedAt: clock.date, failure: nil),
                                               isOffline: false) == SessionPanelSheet.asking)

@@ -127,7 +127,7 @@ extension BrainTurn {
 }
 
 extension SupervisorTask {
-    /// The task the API agent runs for `turn`: the same prompt and the same tool context.
+    /// The task the API agent runs for `turn`: the same prompt, tool context and origin.
     init(_ turn: BrainTurn) {
         let tools = turn.tools
         self.init(
@@ -136,5 +136,7 @@ extension SupervisorTask {
             allowsPanelProposals: tools.allowsPanelProposals, isProjectThread: tools.isProjectThread, projects: tools.projects,
             sessions: tools.sessions, decisions: tools.decisions, app: tools.app, git: tools.git, project: tools.project,
             reads: tools.reads, home: tools.home)
+        // The origin picks the run's model and cap (a scheduled ideas run is cheaper).
+        origin = turn.origin
     }
 }

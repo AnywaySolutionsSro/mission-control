@@ -56,6 +56,15 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
 
     // MARK: - Requests
 
+    /// Branches go newest first; two of the same date keep git's order, and an unreadable date goes last.
+    @Test func branchesAreListedNewestFirstAndTiesKeepTheirOrder() {
+        let u = "\u{1f}"
+        let raw = ["b\(u)\(u)\(u)abc\(u)100\(u)one", "a\(u)\(u)\(u)abc\(u)100\(u)two",
+                   "d\(u)\(u)\(u)abc\(u)soon\(u)four", "c\(u)\(u)\(u)abc\(u)200\(u)three"].joined(separator: "\n")
+        let names = SupervisorGit.branchesText(raw).split(separator: "\n").map { $0.prefix { $0 != " " } }
+        #expect(names == ["c", "b", "a", "d"])
+    }
+
     @Test func theLogRequestIsExact() {
         let request = SupervisorGit.logRequest(ref: "main", since: "v1", path: "Sources/A.swift", limit: 20, skip: 0)
         #expect(request.arguments == SupervisorGitRequest.Subcommand.log.command + SupervisorGitRequest.blobGuards + [
