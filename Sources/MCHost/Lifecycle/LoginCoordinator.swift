@@ -9,7 +9,7 @@ import MCProtocol
 ///   a cancel can stop it.
 actor LoginCoordinator {
     private var claude = false
-    private var codex: (token: Int, transport: any AgentTransport)?
+    private var codex: (token: Int, transport: any AgentTransport, callback: Int?)?
     private var tokens = 0
 
     /// The name of the agent's sign-in window (`TerminalHandoff.signInWindow`).
@@ -29,9 +29,25 @@ actor LoginCoordinator {
     func keep(codex transport: any AgentTransport) async -> Int {
         let earlier = codex?.transport
         tokens += 1
-        codex = (tokens, transport)
+        codex = (tokens, transport, nil)
         _ = await earlier?.stop(grace: .zero)
         return tokens
+    }
+
+    /// Records the callback port of the page the Codex sign-in `token` gave the host, if it
+    /// is still the current one.
+    func setCallback(_ port: Int, codex token: Int) {
+        if codex?.token == token { codex?.callback = port }
+    }
+
+    /// The Codex sign-in's callback port while it is under way.
+    func codexCallback() -> Int? {
+        codex?.callback
+    }
+
+    /// The Codex sign-in's process while it is under way.
+    func codexTransport() -> (any AgentTransport)? {
+        codex?.transport
     }
 
     /// Forgets the Codex sign-in `token` names, if it is still the current one: its process

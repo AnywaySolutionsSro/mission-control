@@ -110,6 +110,10 @@ extension HostEngine {
             await finishLogin(.codex, generation: generation, failure: Self.codexLoginForeignReason, lifecycle)
             return
         }
+        // Its callback port may be forwarded from a laptop until the sign-in ends (`loginCallbacks`).
+        if let callback = SignInLinks.callback(of: login.url) {
+            await lifecycle.login.setCallback(callback.port, codex: token)
+        }
         let lifetime = TimeInterval(CodexLogin.defaultLoginTimeout.components.seconds)
         broadcast(.loginPrompt(agent: .codex, url: login.url, userCode: nil, expiresAt: clock().addingTimeInterval(lifetime)))
         Task { await self.followCodexLogin(login.completed, token: token, generation: generation, lifecycle) }

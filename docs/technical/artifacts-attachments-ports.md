@@ -166,7 +166,7 @@ Each command is an argument array with a 5 s deadline and bounded output. The ap
 1. The laptop listens on 127.0.0.1 only (`LoopbackListener`).
 2. For each accepted connection it starts `ssh … -- <host> forward <port>`, with the connection's socket as stdin and stdout.
 3. On the Studio, `mc-relay` sends `authorizeForward(port:)` on the control socket.
-4. `PortWatcher.authorize` answers `forwardAuthorized(port:address:)`. The address is `nil` unless a live session listens on that port right now. The scan it uses is at most 2 s old.
+4. `PortWatcher.authorize` answers `forwardAuthorized(port:address:)`. The address is `nil` unless a live session listens on that port right now (the scan it uses is at most 2 s old), or a Codex sign-in under way listens on its own callback port, by a fresh scan of that sign-in's process (see [agents-and-lifecycle.md](agents-and-lifecycle.md#signing-an-agent-in)).
 5. The relay connects to the Studio's loopback and carries the bytes (`RelayForward`). It holds its control connection open for the life of the forward. That connection is the host's lease.
 
 Limits: 32 leases on the host (`PortWatcher.maxForwards`), 8 forwards on the laptop, 32 connections per forward.
