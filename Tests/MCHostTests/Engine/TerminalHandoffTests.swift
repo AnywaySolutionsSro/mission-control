@@ -18,6 +18,16 @@ final class HandoffTmux: Sendable {
         var windows: Set<String> = []
         var commands: [[String]] = []
         var panes: [String: [Int32]] = [:]
+        /// What `list-panes -a` prints for a window, after its name (`TmuxPane.format`):
+        /// listed while the window is there.
+        var listed: [String: [String]] = [:]
+        /// Each window's tmux id (`$<n>`), for `list-panes -a`, `list-sessions -F
+        /// #{session_id}` and `kill-session -t $<n>`.
+        var ids: [String: String] = [:]
+        /// The targets `kill-session` was given.
+        var killTargets: [String] = []
+        /// How often `list-panes -a` was asked.
+        var paneListings = 0
         /// Calls that answer with a failure, by their first argument.
         var failing: Set<String> = []
         /// `kill-session` answers 0 and the window stays.
@@ -73,6 +83,9 @@ final class HandoffTmux: Sendable {
                 return ProcessResult(status: 1, stdout: Data(), stderr: Data("tmux said no".utf8))
             }
             switch call {
+            case "list-sessions" where args.contains("#{session_id}"):
+                let ids = state.windows.sorted().compactMap { state.ids[$0] }
+                return ProcessResult(status: 0, stdout: Data(ids.joined(separator: "\n").utf8), stderr: Data())
             case "list-sessions":
                 return Self.list(&state)
             case "new-session":
@@ -80,12 +93,19 @@ final class HandoffTmux: Sendable {
                 if let at = args.firstIndex(of: "-s"), args.indices.contains(at + 1) { state.windows.insert(args[at + 1]) }
                 if let at = args.firstIndex(of: "--") { state.commands.append(Array(args[(at + 1)...])) }
             case "kill-session":
-                let name = String((args.last ?? "").dropFirst())
+                let target = args.last ?? ""
+                state.killTargets.append(target)
+                let name = target.hasPrefix("$") ? state.ids.first { $0.value == target }?.key ?? "" : String(target.dropFirst())
                 guard state.windows.contains(name) else {
                     return ProcessResult(status: 1, stdout: Data(), stderr: Data("can't find session".utf8))
                 }
                 if !state.killLeavesWindow { state.windows.remove(name) }
                 state.onKill?()
+            case "list-panes" where args.contains("-a"):
+                state.paneListings += 1
+                let lines = state.listed.sorted { $0.key < $1.key }.filter { state.windows.contains($0.key) }
+                    .flatMap { name, panes in panes.map { name + "\t" + (state.ids[name] ?? "$0") + "\t" + $0 } }
+                return ProcessResult(status: 0, stdout: Data(lines.joined(separator: "\n").utf8), stderr: Data())
             case "list-panes":
                 let name = String((args.dropLast(2).last ?? "").dropFirst())
                 let pids = state.panes[name, default: []].map(String.init).joined(separator: "\n")

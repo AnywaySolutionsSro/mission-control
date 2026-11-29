@@ -314,18 +314,20 @@ import Testing
     @Test func anOrdinaryStartNeverNeedsTmux() async throws {
         let t = try await HandoffHarness()
         defer { t.h.cleanup() }
+        // The host's start lists the old terminals (I7); nothing after it may ask tmux.
+        let atStart = t.h.runner.calls.count
         // tmux cannot run at all: every call fails.
         t.tmux.set { $0.failing = ["list-sessions", "new-session", "kill-session", "list-panes"] }
         let session = try await t.started()
         #expect(await t.engine.liveSessionIds == [session.id])
         // Starting and running the agent asked tmux nothing.
         #expect(t.order.all.isEmpty)
-        #expect(t.h.runner.calls.isEmpty)
+        #expect(t.h.runner.calls.count == atStart)
         // A stopped agent starts again without it, too.
         await t.engine.stopAgent(of: session.id)
         _ = try await t.engine.ensureRunning(session)
         #expect(t.h.recorder.specs.count == 2)
-        #expect(t.h.runner.calls.isEmpty)
+        #expect(t.h.runner.calls.count == atStart)
         // Only the hand-off needs tmux, and it fails closed: the agent is left running.
         #expect(await t.open(session.id) == openError(.terminal))
         #expect(t.agents[1].stops == 0)
