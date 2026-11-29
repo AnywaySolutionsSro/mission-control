@@ -31,6 +31,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Housekeeping removes only what the host calls safe | `LeftoverScanner`, `DiskScope` | [health-and-housekeeping.md](health-and-housekeeping.md) |
 | Signed updates only | `UpdateConfiguration`, `SparkleDelegate` | [updates.md](updates.md) |
 | Logs carry no secrets | `LogRedaction`, `HostEngine+Logging.swift` | [resilience.md](resilience.md#logging) |
+| Only this user's host reaches a session's broker, and a broker is started without a secret in its arguments | `BrokerServer`, `BrokerChannel.connect`, `BrokerLauncher`, `BrokerScanner` | [session-broker.md](session-broker.md#the-hosts-side) |
 
 ## Where secrets are kept
 
@@ -82,6 +83,8 @@ Each of these is true of the code today. A change that breaks one is a security 
 - A prompt always follows `--`, so it can never be read as an option.
 - Every process has a deadline and an output cap (`SystemProcessRunner`).
 - `mc-relay` compares the client's text. It never executes it.
+- A broker gets the agent's environment as its own environment, scrubbed (`AgentEnvironment.scrubbed`), never as arguments. `BrokerLauncher.launch` refuses agent arguments that hold a credential.
+- A session's folder is called dead, and so may be deleted and its agent reaped, only when nobody listens on its socket and no process holds its lock (`BrokerScanner`). What a `meta.json` or a journal says is never run.
 
 ### Files
 

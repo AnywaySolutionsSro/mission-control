@@ -84,6 +84,10 @@ Drivers and the engine are tested against recorded protocol lines, never against
   its end; `stopCalls` counts stops. `delayMs` is virtual time (`virtualElapsed`), so nothing
   sleeps. A mismatch records a test issue that prints both lines, unless the transport was
   made with `recordsIssues: false`. An idle script (past its last step) exits on `closeInput`.
+- **Broker.** `FakeBroker.swift` is a session's broker in memory, for tests of the host's
+  side (see [session-broker.md](session-broker.md#the-hosts-side)). Its `connect` stands in
+  for the socket. It keeps a journal, answers `hello` with a welcome and the replay, applies
+  each write id once, and can refuse, stall, drop the connection or vanish.
 - **Runtime.** `ScriptedRuntime.swift` builds an `AgentRuntime`. Scripts are keyed by the
   executable's file name, and every spawn gets a fresh replay. A `Recorder` keeps every launch
   spec, transport spec and transport. A guard failure is reported at the caller's location.
