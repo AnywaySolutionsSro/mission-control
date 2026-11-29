@@ -74,16 +74,25 @@ struct GitInstall: Equatable, Sendable {
 }
 
 /// Finds a `GitInstall` once per executable. Nothing here runs in a repository.
+///
+/// One belongs to each `GitTools`: the composition root's runs `runner`, a real process
+/// runner; a test's answers from a fake, or from installs it already knows.
 actor GitInstalls {
-    static let shared = GitInstalls(runner: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16))
     static let xcrun = URL(fileURLWithPath: "/usr/bin/xcrun")
     static let maxPathBytes = 1_024
 
-    private let runner: any ProcessRunning
+    /// nil: nothing is ever asked, and only `found` is known.
+    private let runner: (any ProcessRunning)?
     private var found: [URL: GitInstall] = [:]
 
     init(runner: any ProcessRunning) {
         self.runner = runner
+    }
+
+    /// Knows `installs` and runs nothing: any other git is missing.
+    init(known installs: [GitInstall]) {
+        runner = nil
+        found = Dictionary(installs.map { ($0.git, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The install of `git`. Throws `gitMissing` when git does not answer and `gitTooOld`
@@ -105,6 +114,7 @@ actor GitInstalls {
 
     /// stdout of a successful run from `/`, without the host's own git variables, or nil.
     private func answer(_ executable: URL, _ arguments: [String]) async -> String? {
+        guard let runner else { return nil }
         let run = try? await runner.run(
             GitHardening.env, GitHardening.prefix(directory: "/") + [executable.path] + arguments, stdin: nil)
         guard let run, run.status == 0 else { return nil }

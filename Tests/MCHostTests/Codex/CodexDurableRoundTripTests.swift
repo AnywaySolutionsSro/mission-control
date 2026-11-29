@@ -7,7 +7,7 @@ import Testing
 /// X5, end to end: a `CodexSession` over a real `BrokerTransport`, a real broker with its
 /// socket and journal on a temporary data root (`RoundTrip`), and a `/bin/sh` process that
 /// answers as an app-server does. The "app" quits and comes back twice.
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.realProcesses, .timeLimit(.minutes(3)))
 struct CodexDurableRoundTripTests {
     private typealias H = CodexHarness
     private typealias R = CodexRestore
@@ -126,7 +126,10 @@ struct CodexDurableRoundTripTests {
         await #expect(throws: AgentFailure.notRunning) { _ = try await after.send(codexInput("more")) }
     }
 
-    @Test func aTurnAndItsOpenRequestSurviveTheAppQuittingTwice() async throws {
+    /// `cutBeforeTheTurn`: the place of rest before the turn was already cut, so nothing may
+    /// be cut while the request is open; otherwise the first cut is at that place, before
+    /// the request, and the next finds nothing new.
+    @Test(arguments: [false, true]) func aTurnAndItsOpenRequestSurviveTheAppQuittingTwice(cutBeforeTheTurn: Bool) async throws {
         let h = try RoundTrip()
         defer { h.cleanUp() }
 
@@ -139,10 +142,20 @@ struct CodexDurableRoundTripTests {
         #expect(await codexEventually {
             ((try? FileManager.default.contentsOfDirectory(atPath: h.folder.path)) ?? []).contains { $0.hasPrefix("pinned-") }
         })
+        // A place of rest before the turn, made explicitly: a request answered at rest (a
+        // history page Codex answers with nothing) is the last line handled, and the
+        // session notes it as the place the journal may be cut at.
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await first.history() }
+        #expect(await codexEventually { await first.rest.map { $0.seq } == (await first.handledSeq) })
+        if cutBeforeTheTurn { #expect(await first.checkpoint()) }
         #expect(try await first.send(codexInput("go", id: R.message)) == .startedTurn)
         #expect(await shown.wait { !$0.compactMap(\.codexApproval).isEmpty })
         let request = try #require(shown.approvals.first)
+        // A cut never passes the open request: no place of rest lies beyond it.
+        #expect(await first.checkpoint() == !cutBeforeTheTurn)
         #expect(!(await first.checkpoint()))
+        let kept = try #require(JournalReader.read(directory: h.folder, limits: .init()))
+        #expect(kept.records.contains { String(decoding: $0.line, as: UTF8.self).contains("requestApproval") })
         await first.detach()
         await shown.waitForEnd()
         #expect(!shown.all.contains { Self.isExit($0) || $0 == .approvalCancelled(request.id) })
@@ -174,10 +187,20 @@ struct CodexDurableRoundTripTests {
         #expect(before.records.isEmpty == false && Self.answerIds(in: h) == [answerId])
         try await attached.write(Data(#"{"id":\#(request.id.raw),"result":{"decision":"accept"}}"#.utf8), id: answerId)
         #expect(Self.lines(in: h, containing: #""decision""#) == 1)
-        // At rest, and the consumer has everything: the journal is cut.
-        #expect(await codexEventually { await second.checkpoint() })
-        // The broker has cut it: what is kept is the pinned handshake, and a gap after it.
-        #expect(await codexEventually { JournalReader.read(directory: h.folder, limits: .init())?.gaps.isEmpty == false })
+        // At rest, and the consumer has everything: the journal is cut. The place of rest is
+        // the one after the answered turn, past every record read before the answer (the
+        // replay may note an earlier one, before the request, which must not be the cut).
+        let lastBefore = before.records.map(\.seq).max() ?? 0
+        #expect(await codexEventually { (await second.rest?.seq ?? 0) > lastBefore })
+        #expect(await second.checkpoint())
+        // The broker has cut it: what is kept is the pinned handshake, and a gap after it. The
+        // request is gone with the cut (an earlier cut, before the turn, already left a gap,
+        // so the gap alone does not say this cut arrived).
+        #expect(await codexEventually {
+            guard let journal = JournalReader.read(directory: h.folder, limits: .init()) else { return false }
+            return !journal.gaps.isEmpty
+                && !journal.records.contains { String(decoding: $0.line, as: UTF8.self).contains("requestApproval") }
+        })
         await second.detach()
         await restored.waitForEnd()
         #expect(kill(process.pid, 0) == 0)
@@ -188,7 +211,10 @@ struct CodexDurableRoundTripTests {
         try await third.start()
         #expect(await third.currentTurnId == nil)
         #expect(await third.openRequests.isEmpty)
-        #expect(later.all.count { if case .catalog = $0 { true } else { false } } == 1)
+        // The catalog is published as the restore's events are read: waited for, then once.
+        let isCatalog: @Sendable (AgentEvent) -> Bool = { if case .catalog = $0 { true } else { false } }
+        #expect(await later.wait { $0.contains(where: isCatalog) })
+        #expect(later.all.count(where: isCatalog) == 1)
         await #expect(throws: AgentFailure.self) { try await third.answer(request.id, with: .deny(message: nil)) }
         // A new turn runs as ever, with a request id no earlier host used.
         #expect(try await third.send(codexInput("more")) == .startedTurn)

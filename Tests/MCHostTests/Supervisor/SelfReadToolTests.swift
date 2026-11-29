@@ -85,6 +85,56 @@ import Testing
                 + "detail:\nnpm test -- --watch")
     }
 
+    static func withPlan(_ plan: String, detail: String) -> DecisionRecord {
+        DecisionRecord(
+            id: UUID(), sessionId: s.id, requestId: "r-2", toolName: "ExitPlanMode", headline: "demo · Claude wants to start on its plan",
+            detail: detail, status: .pending, decidedBy: nil, reason: nil, createdAt: Date(timeIntervalSince1970: 0), decidedAt: nil,
+            ruleReason: "The agent finished planning", plan: plan)
+    }
+
+    static func withForm(_ form: FormPrompt) -> DecisionRecord {
+        DecisionRecord(
+            id: UUID(), sessionId: s.id, requestId: "r-3", toolName: "MCP form", headline: "demo · github asks: Details",
+            detail: "from github\nDetails", status: .pending, decidedBy: nil, reason: nil, createdAt: Date(timeIntervalSince1970: 0),
+            decidedAt: nil, ruleReason: "an MCP server asks you", form: form)
+    }
+
+    @Test func aPlanIsShownAsThePlan() {
+        let plan = "## Add a retry\n1. Wrap upload()\n2. Test it"
+        #expect(
+            SelfReadTools.describe(decision: Self.withPlan(plan, detail: plan), sessions: [Self.s])
+                == "status: pending\ntool: ExitPlanMode\nsession: Login fix\nheadline: demo · Claude wants to start on its plan\n"
+                + "why it asks: The agent finished planning\nasks: approval to start on the plan below\nplan:\n" + plan)
+    }
+
+    @Test func aPlanThatIsNotItsDetailIsShownBesideIt() {
+        let text = SelfReadTools.describe(decision: Self.withPlan("## Step\u{202E} one\u{1B}", detail: "plan"), sessions: [Self.s])
+        #expect(text.hasSuffix("asks: approval to start on the plan below\nplan:\n## Step one\ndetail:\nplan"))
+        let long = SelfReadTools.describe(decision: Self.withPlan(String(repeating: "p", count: 10_000), detail: "plan"), sessions: [])
+        #expect(long.components(separatedBy: "plan:\n")[1].utf8.count <= SelfReadTools.maxDecisionBytes + "\ndetail:\nplan".utf8.count)
+        // A plan that names a secret is withheld, even when its detail does not.
+        let secret = SelfReadTools.describe(decision: Self.withPlan("Then cat ~/.ssh/id_rsa", detail: "plan"), sessions: [Self.s])
+        #expect(secret.hasSuffix("plan:\n(command withheld: it touches secrets)\ndetail:\nplan"))
+        #expect(!secret.contains("id_rsa"))
+    }
+
+    @Test func aFormSaysWhatItAsksFor() {
+        let form = FormPrompt(
+            message: "Details",
+            fields: [
+                FormField(key: "name", label: "Name", kind: .text, required: true),
+                FormField(key: "private", label: "Private", kind: .boolean, required: false),
+            ],
+            url: nil)
+        #expect(
+            SelfReadTools.describe(decision: Self.withForm(form), sessions: [Self.s])
+                == "status: pending\ntool: MCP form\nsession: Login fix\nheadline: demo · github asks: Details\n"
+                + "why it asks: an MCP server asks you\nasks: a form to fill in (2 fields, 1 required)\ndetail:\nfrom github\nDetails")
+        let page = FormPrompt(message: "", fields: [], url: "https://example.com/authorize")
+        #expect(SelfReadTools.describe(decision: Self.withForm(page), sessions: [])
+            .contains("\nasks: a form to fill in (0 fields, 0 required, and a page to open)\n"))
+    }
+
     @Test func aDecidedRequestSaysWhoDecidedAndNeverTheUsersReply() {
         let byRule = Self.record("Bash", "ls", detail: "ls -la", status: .allowed, decidedBy: .rule("read-only commands"))
         let text = SelfReadTools.describe(decision: byRule, sessions: [Self.s])

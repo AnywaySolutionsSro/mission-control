@@ -105,13 +105,13 @@ import Testing
         let project = ProjectInfo(name: "demo", path: harness.projectPath)
         let supervisor = SupervisorService(
             store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(),
+            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let engine = HostEngine(
             store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none,
+            clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, git: .none(hostRoot: harness.paths.root), review: .none,
             runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
             agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)
         let ledger = SupervisorStore(store: harness.store)

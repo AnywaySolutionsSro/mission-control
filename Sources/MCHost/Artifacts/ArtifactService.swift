@@ -17,6 +17,8 @@ import MCProtocol
 public actor ArtifactService {
     public struct Configuration: Sendable {
         public var gitRunner: any ProcessRunning
+        /// The host's git, which `gitRunner` runs.
+        public var git: GitTools
         public var packRunner: any ProcessRunning
         /// Where packed downloads are written (created 0700).
         public var tempRoot: URL
@@ -36,10 +38,11 @@ public actor ArtifactService {
         public var scratchpadOwner = getuid()
 
         public init(
-            gitRunner: any ProcessRunning, packRunner: any ProcessRunning, tempRoot: URL, home: String,
+            gitRunner: any ProcessRunning, git: GitTools, packRunner: any ProcessRunning, tempRoot: URL, home: String,
             clock: @escaping @Sendable () -> Date
         ) {
             self.gitRunner = gitRunner
+            self.git = git
             self.packRunner = packRunner
             self.tempRoot = tempRoot
             self.home = home
@@ -47,10 +50,10 @@ public actor ArtifactService {
         }
 
         /// git bounded to 5 s and 1 MiB of output; ditto to 10 minutes. `home` is the home
-        /// folder the lister treats as the user's.
-        public static func live(home: String) -> Configuration {
+        /// folder the lister treats as the user's; `git` is the host's.
+        public static func live(home: String, git: GitTools) -> Configuration {
             Configuration(
-                gitRunner: SystemProcessRunner(timeout: .seconds(5), outputLimit: 1 << 20),
+                gitRunner: SystemProcessRunner(timeout: .seconds(5), outputLimit: 1 << 20), git: git,
                 packRunner: SystemProcessRunner(timeout: .seconds(600)),
                 tempRoot: FileManager.default.temporaryDirectory.appendingPathComponent("mc-artifacts-\(getuid())"),
                 home: home,
@@ -71,7 +74,7 @@ public actor ArtifactService {
     }
 
     private let config: Configuration
-    private let lister: ArtifactLister
+    let lister: ArtifactLister
     private let packer: ArtifactPacker
     private var pins: [String: [String]] = [:]
     /// Per session, the artifact ids last listed, their roots and relative paths.
@@ -82,7 +85,7 @@ public actor ArtifactService {
 
     public init(_ config: Configuration) {
         self.config = config
-        lister = ArtifactLister(runner: config.gitRunner, home: config.home, maxBytes: config.maxBytes)
+        lister = ArtifactLister(runner: config.gitRunner, tools: config.git, home: config.home, maxBytes: config.maxBytes)
         packer = ArtifactPacker(runner: config.packRunner)
     }
 
