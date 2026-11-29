@@ -70,7 +70,7 @@ struct ProjectFiles: Sendable {
         let count = min(limit ?? Self.maxLines, Self.maxLines)
         guard first >= 1, count >= 1 else { return .failure(.invalid("offset and limit must be positive")) }
         let data: Data
-        switch resolve(path).flatMap(Self.readRegularFile) {
+        switch resolve(path).flatMap(readBelowRoot) {
         case .success(let read): data = read
         case .failure(let failure): return .failure(failure)
         }
@@ -80,6 +80,15 @@ struct ProjectFiles: Sendable {
             .map { String(format: "%6d\t", $0.offset + 1) + $0.element }
         let text = numbered.isEmpty ? "(no lines at offset \(first); the file has \(lines.count))" : numbered.joined(separator: "\n")
         return .success(SupervisorText.clean(text, maxBytes: Self.maxReadBytes))
+    }
+
+    /// At most `maxFileBytes` of the regular file at a path `resolve` returned. It is opened
+    /// from the root one component at a time, never through a link (`openBelowRoot`), so a
+    /// folder swapped for a link after the check is not followed.
+    private func readBelowRoot(_ resolved: String) -> Result<Data, Failure> {
+        let node = openBelowRoot(resolved)
+        guard node.descriptor >= 0 else { return .failure(.notFound) }
+        return Self.read(node, upTo: Self.maxFileBytes).map(Result.success) ?? .failure(.notAFile)
     }
 
     /// The directory's entries, sorted: "/" after directories, "@" after symlinks. Entries

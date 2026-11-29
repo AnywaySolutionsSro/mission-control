@@ -251,7 +251,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 - Every path is resolved with `realpath` and checked to lie inside the root.
 - `PathGuard` refuses a symlink that leads out before anything is resolved.
 - A component that looks like a secret (`SensitiveNames`) or git's own data is refused.
-- Files are opened without following a final symlink.
+- `read_file` opens the resolved path from the root one component at a time, each with `O_NOFOLLOW` (`openBelowRoot`), so neither the file nor a folder on the way to it can be a link swapped in after the check.
 - Limits: 32 KiB or 400 lines per read, 1 MiB per file, 300 directory entries, 50 matches, 2 000 scanned files and 16 MiB read per search.
 - `search` is `ProjectFiles.search(_:in:)`: it checks the pattern and the path, then calls the bounded search described under [Walking a project](#walking-a-project). Files are searched depth first in name order. The byte limit is a ceiling: the file that would pass it is read only up to it.
 

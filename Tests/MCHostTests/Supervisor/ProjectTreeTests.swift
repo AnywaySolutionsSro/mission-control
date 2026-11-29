@@ -214,6 +214,31 @@ struct NavProject {
         #expect(nav.files.search("needle", in: path, maxBytes: 1 << 20, maxMatches: 50) == SearchResult([], 0, false))
         #expect(swap.swaps == 3)
     }
+
+    /// `read_file` and `read_project_file`: a folder in the middle of the path, or the file
+    /// itself, becomes a link out after the check.
+    @Test(arguments: ["sub", "sub/inner", "sub/inner/login.txt"])
+    func aReadDoesNotFollowALinkSwappedInAfterTheCheck(_ swapped: String) throws {
+        let swap = SwapOnResolve()
+        let nav = try NavProject(resolveLinks: { swap.resolve($0) })
+        defer { nav.cleanup() }
+        try nav.write("sub/inner/login.txt", "needle\n")
+        let outside = try nav.outside()
+        try FileManager.default.createDirectory(atPath: outside + "/inner", withIntermediateDirectories: true)
+        try Data("outside secret\n".utf8).write(to: URL(fileURLWithPath: outside + "/inner/login.txt"))
+        #expect(try nav.files.readFile("sub/inner/login.txt", offset: nil, limit: nil).get() == "     1\tneedle\n     2\t")
+        let target = ["sub": outside, "sub/inner": outside + "/inner", "sub/inner/login.txt": outside + "/inner/login.txt"][swapped]
+        swap.arm(replacing: nav.root + "/" + swapped, with: try #require(target))
+        #expect(nav.files.readFile("sub/inner/login.txt", offset: nil, limit: nil) == .failure(.notFound))
+        #expect(swap.swaps == 1)
+        // A folder, a pipe and a locked file are not files to read.
+        #expect(nav.files.readFile(".", offset: nil, limit: nil) == .failure(.notAFile))
+        #expect(mkfifo(nav.root + "/pipe", 0o600) == 0)
+        #expect(nav.files.readFile("pipe", offset: nil, limit: nil) == .failure(.notAFile))
+        try nav.write("locked.txt")
+        chmod(nav.root + "/locked.txt", 0)
+        #expect(nav.files.readFile("locked.txt", offset: nil, limit: nil) == .failure(.notFound))
+    }
 }
 
 /// A bounded search's result, comparable.
