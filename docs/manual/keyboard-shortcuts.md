@@ -9,7 +9,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 
 | Keys | Does |
 |---|---|
-| ⌘N | New session |
+| ⌘N | New session (in the project on screen, at its first prompt) |
 | ⌘0 | Home |
 | ⌘1 | Inbox |
 | ⌘2 | Sessions |

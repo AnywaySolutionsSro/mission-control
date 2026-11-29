@@ -41,6 +41,9 @@ struct DriveState {
     var stopping = false
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
+    /// How a scheduled flush of streamed text waits out `HostEngine.flushDelay`. A real sleep
+    /// in the app; tests pass a clock they move, so the cadence follows the engine's time.
+    var flushWait: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 }
 
 /// The transport a driver was made over. The runtime hands the engine a driver, not its

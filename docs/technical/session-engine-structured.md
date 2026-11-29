@@ -1629,7 +1629,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 
 | Event | What the engine does |
 |---|---|
-| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later |
+| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later; the flush waits through `DriveState.flushWait` (a real sleep in the app, a clock the test moves in `HostLatencyTests`) |
 | `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |
