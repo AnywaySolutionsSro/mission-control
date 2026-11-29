@@ -12,6 +12,9 @@ import MCProtocol
 /// One run per project at a time, on demand (a daily digest hook exists, nothing calls it
 /// by default). Clients subscribe per project with `openProject`; later updates reach them
 /// through their `ClientOutbox`.
+///
+/// Its own initiative loop (`SupervisorService+Initiative`) runs free, deterministic checks
+/// at quiet moments and keeps the suggestions feed; they need no API key.
 public actor SupervisorService {
     public static let maxThreadMessageBytes = 16 << 10
     public static let maxSummaryBytes = 16 << 10
@@ -44,9 +47,14 @@ public actor SupervisorService {
     var busy: Set<String> = []
     var runs: [UUID: Task<Void, Never>] = [:]
     var lastBudget: SupervisorBudget?
+    /// The initiative checks' schedule and the feeds last sent.
+    var initiative: InitiativeState
+    nonisolated let initiativeLoop: InitiativeLoop
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
+    /// With `initiativeFolder` the service runs its initiative checks there (the app's own
+    /// host); without it, none run and the feed only reads the store.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
@@ -55,11 +63,13 @@ public actor SupervisorService {
         runner: any ProcessRunning = SystemProcessRunner(),
         clock: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
-        log: @escaping @Sendable (String) -> Void = { _ in }
+        log: @escaping @Sendable (String) -> Void = { _ in },
+        initiativeFolder: URL? = nil
     ) {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
-            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log)
+            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log,
+            initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
     }
 
     init(
@@ -68,7 +78,7 @@ public actor SupervisorService {
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
-        log: @escaping @Sendable (String) -> Void
+        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil
     ) {
         ledger = SupervisorStore(store: store)
         sessions = store
@@ -82,11 +92,27 @@ public actor SupervisorService {
         self.calendar = calendar
         self.log = log
         config = budget
+        initiative = Self.initiativeState(setup, store: store, now: clock(), log: log)
+        initiativeLoop = InitiativeLoop(groups: setup?.groups ?? ProcessGroups())
         do {
             try ledger.abandonInFlight(at: clock())
         } catch {
             log("supervisor: could not settle runs left in flight: \(error)")
         }
+        // The loop holds the service weakly: it ends with it.
+        if let sleep = setup?.sleep {
+            initiativeLoop.start { [weak self] in
+                while !Task.isCancelled {
+                    await sleep()
+                    guard !Task.isCancelled, let service = self else { return }
+                    await service.initiativeTick()
+                }
+            }
+        }
+    }
+
+    deinit {
+        initiativeLoop.stop()
     }
 
     /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
@@ -106,7 +132,9 @@ public actor SupervisorService {
             guard let project = await project(path) else { return [.error("unknown project")] }
             subscribers[project.path, default: [:]][client.id] = client
             do {
-                return [.projectState(try state(of: project.path)), .supervisorBudget(await budget())]
+                let state = try state(of: project.path)
+                initiative.sentFeeds[project.path] = state.suggestions
+                return [.projectState(state), .supervisorBudget(await budget())]
             } catch {
                 return [.error("store failure")]
             }
@@ -150,17 +178,19 @@ public actor SupervisorService {
     }
 
     /// The project's state, bounded so it always fits one protocol line (1 MiB, with room for
-    /// JSON escaping): the newest ideas and the latest messages within a byte budget.
-    func state(of path: String) throws -> ProjectSupervisorState {
+    /// JSON escaping): the newest ideas, the latest messages within a byte budget, and the
+    /// project's suggestions (at most 50 short items).
+    func state(of path: String, feed: [Suggestion]? = nil) throws -> ProjectSupervisorState {
         var budget = Self.maxStateThreadBytes
         let thread = try ledger.thread(projectPath: path).reversed().prefix { message in
             budget -= message.body.utf8.count + Self.actionBytes(message.action)
             return budget >= 0
         }
+        let feed = feed ?? suggestions(projectPath: path).items
         return ProjectSupervisorState(
             projectPath: path, summary: try ledger.latestSummary(projectPath: path),
             ideas: Array(try ledger.openIdeas(projectPath: path).prefix(Self.maxStateIdeas)),
-            thread: thread.reversed(), busy: busy.contains(path), notes: notes(projectPath: path))
+            thread: thread.reversed(), busy: busy.contains(path), notes: notes(projectPath: path), suggestions: feed)
     }
 
     /// The bytes an action adds to a message in the state.

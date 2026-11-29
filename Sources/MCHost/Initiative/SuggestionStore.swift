@@ -62,7 +62,9 @@ struct SuggestionStore: Sendable {
     /// first-seen date; items it no longer reports are removed. A dismissal ends when the
     /// facts change; a snooze ends when the urgency rises. Facts of another kind, a repeated
     /// id (the first one is kept), an over-long subject and facts past `maxPerKind` are dropped.
+    /// A time that is not finite is refused (`StoreError.invalid`) and changes nothing.
     func replace(kind: Suggestion.Kind, with facts: [SuggestionFact], now: Date) throws {
+        guard now.timeIntervalSince1970.isFinite else { throw StoreError.invalid("a suggestion time must be finite") }
         let accepted = Self.accepted(facts, kind: kind)
         let time = SQLValue.real(now.timeIntervalSince1970)
         try store.withDatabase { db in
