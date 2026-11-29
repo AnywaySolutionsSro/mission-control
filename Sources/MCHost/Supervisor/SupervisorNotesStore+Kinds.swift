@@ -33,8 +33,8 @@ extension SupervisorNotesStore {
 
     /// The notes of one project, or the global ones for `globalScope`, oldest first and
     /// bounded like `notes(projectPath:)`. Each has its kind (a kind this version does not
-    /// know, or none, reads as `.fact`), its reason, its scope, and as `createdAt` the time
-    /// the user last vouched for it: when it was confirmed or replaced, else when it was saved.
+    /// know, or none, reads as `.fact`), its reason, its scope, and `confirmedAt` when it was
+    /// confirmed or replaced at a time within `validTimes`.
     func memory(projectPath: String) throws -> [SupervisorNote] {
         try store.withDatabase { db in
             try Self.makeMemorySchema(db)
@@ -111,10 +111,10 @@ extension SupervisorNotesStore {
         }
     }
 
-    /// True when the note's date (its last confirmation, as `memory(projectPath:)` reads it)
-    /// is at least `staleAfter` before `now`.
+    /// True when the note's `vouchedAt` (its last confirmation, else when it was saved) is at
+    /// least `staleAfter` before `now`.
     static func isStale(_ note: SupervisorNote, now: Date) -> Bool {
-        now.timeIntervalSince(note.createdAt) >= staleAfter
+        now.timeIntervalSince(note.vouchedAt) >= staleAfter
     }
 
     /// True when the text names state the app can read for itself, which a note must not
@@ -195,14 +195,14 @@ extension SupervisorNotesStore {
         let scope: MemoryScope = projectPath == globalScope ? .global : .project
         return try db.query(
             """
-            SELECT id, substr(text, 1, ?), CASE WHEN confirmed_at BETWEEN ? AND ? THEN confirmed_at ELSE created_at END,
-                kind, substr(reason, 1, ?)
+            SELECT id, substr(text, 1, ?), created_at, kind, substr(reason, 1, ?),
+                CASE WHEN confirmed_at BETWEEN ? AND ? THEN confirmed_at END
             FROM supervisor_notes
             WHERE project_path = ? AND created_at BETWEEN ? AND ?
             ORDER BY created_at, rowid LIMIT ?
             """,
-            [.int(Int64(maxReadCharacters)), .real(validTimes.lowerBound), .real(validTimes.upperBound),
-             .int(Int64(BoardLimits.noteBytes + 1)), .text(projectPath),
+            [.int(Int64(maxReadCharacters)), .int(Int64(BoardLimits.noteBytes + 1)), .real(validTimes.lowerBound),
+             .real(validTimes.upperBound), .text(projectPath),
              .real(validTimes.lowerBound), .real(validTimes.upperBound), .int(Int64(SupervisorNoteLimits.maxNotes))]
         ) { row -> SupervisorNote? in
             let text = normalized(try row.text(1))
@@ -211,7 +211,8 @@ extension SupervisorNotesStore {
             let reason = try row.optionalText(4).map { SupervisorText.line($0, maxBytes: BoardLimits.noteBytes) }
             return SupervisorNote(
                 id: id, projectPath: projectPath, text: text, createdAt: Date(timeIntervalSince1970: row.real(2)), kind: kind,
-                reason: reason?.isEmpty == false ? reason : nil, scope: scope)
+                reason: reason?.isEmpty == false ? reason : nil, scope: scope,
+                confirmedAt: row.optionalReal(5).map(Date.init(timeIntervalSince1970:)))
         }.compactMap { $0 }
     }
 }

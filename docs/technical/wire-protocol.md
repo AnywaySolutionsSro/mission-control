@@ -303,7 +303,7 @@ An older or newer peer:
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
-`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason` and `scope`, which no host sends yet), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
+`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason`, `scope` and `confirmedAt`, which no host sends yet: the page still reads notes without them), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
 

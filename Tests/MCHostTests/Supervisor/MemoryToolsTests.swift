@@ -182,6 +182,11 @@ import Testing
         let text = await prompt(Self.project)
         #expect(text.contains("- fact: We release on Fridays (unconfirmed since 2026-08-30)"))
         #expect(!text.contains("Use in-stream MCP (unconfirmed"))
+        // A confirmation renews the date shown.
+        let confirmed = SupervisorNote(
+            id: Self.saved, projectPath: Self.project, text: "x", createdAt: Self.t0, kind: .fact,
+            confirmedAt: Self.t0.addingTimeInterval(85 * Self.day))
+        #expect(MemoryPrompt.line(confirmed, now: Self.t0.addingTimeInterval(91 * Self.day)) == "- fact: x (2026-11-23)")
     }
 
     @Test(.timeLimit(.minutes(1))) func everyNoteCarriesItsDateInThePrompt() async throws {

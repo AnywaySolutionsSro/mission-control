@@ -148,7 +148,7 @@ enum MemoryTools {
 }
 
 /// The notes part of a thread's prompt: the global notes, then the thread's project's, each
-/// with its kind, its reason and its date, or "(unconfirmed since …)" once it is stale. Fenced
+/// with its kind, its reason and its date (`vouchedAt`), or "(unconfirmed since …)" once it is stale. Fenced
 /// as untrusted context; each section is bounded like `SupervisorPrompts.notesBody`.
 enum MemoryPrompt {
     static let header =
@@ -175,7 +175,7 @@ enum MemoryPrompt {
     static func line(_ note: SupervisorNote, now: Date) -> String {
         let text = SupervisorText.line(note.text, maxBytes: SupervisorNoteLimits.maxBytes)
         let reason = note.reason.map { SupervisorText.line($0, maxBytes: BoardLimits.noteBytes) } ?? ""
-        let date = note.createdAt.formatted(.iso8601.year().month().day())
+        let date = note.vouchedAt.formatted(.iso8601.year().month().day())
         let age = SupervisorNotesStore.isStale(note, now: now) ? "(unconfirmed since \(date))" : "(\(date))"
         return "- \((note.kind ?? .fact).rawValue): \(text)" + (reason.isEmpty ? "" : " (because: \(reason))") + " " + age
     }

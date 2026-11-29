@@ -28,8 +28,10 @@ import Testing
         }
     }
 
-    func note(confirmed: Date, kind: MemoryKind = .fact) -> SupervisorNote {
-        SupervisorNote(id: id, projectPath: "/p", text: "We release on Fridays", createdAt: confirmed, kind: kind, scope: .project)
+    func note(saved: Date = .distantPast, confirmed: Date?) -> SupervisorNote {
+        SupervisorNote(
+            id: id, projectPath: "/p", text: "We release on Fridays", createdAt: saved, kind: .fact, scope: .project,
+            confirmedAt: confirmed)
     }
 
     func columns() throws -> [String] {
@@ -46,6 +48,7 @@ import Testing
         #expect(read[0].scope == .project)
         #expect(read[0].reason == nil)
         #expect(read[0].createdAt == t0)
+        #expect(read[0].confirmedAt == nil)
     }
 
     @Test func addingTheColumnsTwiceIsHarmless() throws {
@@ -161,8 +164,13 @@ import Testing
     @Test func confirmingANoteMovesItsDate() throws {
         _ = try notes.add("We release on Fridays", kind: .fact, reason: nil, scope: "/p", source: nil, id: id, at: t0)
         let later = t0.addingTimeInterval(100 * day)
+        #expect(try notes.memory(projectPath: "/p").map(\.confirmedAt) == [nil])
         #expect(try notes.confirm(id, at: later))
-        #expect(try notes.memory(projectPath: "/p").map(\.createdAt) == [later])
+        #expect(try notes.memory(projectPath: "/p").map(\.confirmedAt) == [later])
+        #expect(try notes.memory(projectPath: "/p").map(\.createdAt) == [t0])
+        // A confirmation time outside the valid range, written by hand, reads as none.
+        try store.rawDatabase.execute("UPDATE supervisor_notes SET confirmed_at = 1e300")
+        #expect(try notes.memory(projectPath: "/p").map(\.confirmedAt) == [nil])
         #expect(try notes.confirm(UUID(), at: later) == false)
         #expect(throws: StoreError.self) { try notes.confirm(id, at: Date(timeIntervalSince1970: -1)) }
         // The page's own read still shows when it was saved.
@@ -174,7 +182,8 @@ import Testing
         let later = t0.addingTimeInterval(day)
         let replaced = try notes.replace(id, with: " Use\ngRPC\u{202E} ", at: later)
         #expect(replaced == SupervisorNote(
-            id: id, projectPath: "/p", text: "Use gRPC", createdAt: later, kind: .decision, reason: "simple", scope: .project))
+            id: id, projectPath: "/p", text: "Use gRPC", createdAt: t0, kind: .decision, reason: "simple", scope: .project,
+            confirmedAt: later))
         #expect(try notes.memory(projectPath: "/p") == [replaced])
     }
 
@@ -190,6 +199,16 @@ import Testing
         #expect(try notes.replace(id, with: "use rest", at: t0).text == "use rest")
     }
 
+    @Test func confirmedAtIsOptionalOnTheWire() throws {
+        let older = note(saved: t0, confirmed: nil)
+        let encoded = try JSONEncoder().encode(older)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("confirmedAt"))
+        #expect(try JSONDecoder().decode(SupervisorNote.self, from: encoded) == older)
+        let confirmed = note(saved: t0, confirmed: t0 + day)
+        #expect(try JSONDecoder().decode(SupervisorNote.self, from: JSONEncoder().encode(confirmed)) == confirmed)
+        #expect(confirmed.vouchedAt == t0 + day && older.vouchedAt == t0)
+    }
+
     // MARK: - Ageing
 
     @Test func aNoteIsStaleAfterNinetyDaysWithoutConfirmation() {
@@ -198,6 +217,9 @@ import Testing
         #expect(!SupervisorNotesStore.isStale(note(confirmed: t0), now: t0 + 89 * day))
         #expect(!SupervisorNotesStore.isStale(note(confirmed: t0), now: t0 - 400 * day))
         #expect(!SupervisorNotesStore.isStale(note(confirmed: .distantFuture), now: t0))
+        // Never confirmed: its save date counts.
+        #expect(SupervisorNotesStore.isStale(note(saved: t0, confirmed: nil), now: t0 + 90 * day))
+        #expect(!SupervisorNotesStore.isStale(note(saved: t0, confirmed: nil), now: t0 + 89 * day))
     }
 
     // MARK: - State is not memory

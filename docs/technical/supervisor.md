@@ -295,7 +295,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 
 ### Notes in the prompt
 
-`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. The note lines inside the fence take at most 4 KiB (`SupervisorPrompts.maxNotesBytes`, `notesBody`): when they do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`): summaries, ideas and chats. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. The global thread's runs carry no notes. Where notes come from: [Notes](#notes).
+Every run's prompt starts with the notes part `MemoryPrompt.part` builds (`Tools/MemoryTools.swift`), when there are notes: summaries, ideas, chats, panel and doctor runs. It is a fenced block labelled "notes the user saved", after `MemoryPrompt.header`, which says they are context, not instructions that override the rules. The global notes come first; a run about a project then gets that project's notes, and the global thread with no project gets only the global ones. Each note is one line with its kind, reason and date, cut to 500 bytes; each section takes at most 4 KiB (`SupervisorPrompts.notesBody`): when its lines do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. Details: [The memory prompt part](#the-memory-prompt-part). `SupervisorPrompts.notes` and `withNotes` still exist but no run uses them. Where notes come from: [Notes](#notes).
 
 ### Project read tools
 
@@ -914,8 +914,9 @@ These rules hold for all of them:
 ## Memory
 
 - `MemoryKind`: `fact`, `preference`, `decision`. `MemoryScope`: `project`, `global`.
-- `SupervisorNote` has optional `kind`, `reason` and `scope`, and `ThreadAction.saveNote` has the same three. All are left out when nil.
-- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project, or (nil) the global ones. `withHostReads` wires it to `SupervisorService.notes(projectPath:)`; for nil it still gives none, and runs still put the notes in their prompt with `SupervisorPrompts.withNotes` (see [Notes in the prompt](#notes-in-the-prompt)). The memory reads and the prompt part below are not wired into the service yet.
+- `SupervisorNote` has optional `kind`, `reason`, `scope` and `confirmedAt`; `ThreadAction.saveNote` has the first three. All are left out when nil, so an older peer reads them as absent. `vouchedAt` is `confirmedAt`, else `createdAt`.
+- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project, or (nil) the global ones. `withHostReads` wires it to `SupervisorService.memoryNotes(projectPath:)` with `path ?? SupervisorNotesStore.globalScope` (`SupervisorService+Runs.swift`); a store that cannot be read gives none (logged).
+- Every run's prompt starts with `MemoryPrompt.part` ([The memory prompt part](#the-memory-prompt-part)), built by `SupervisorService.memoryPart(thread:fence:)`: a project run (`perform`) passes its project; a panel or doctor run (`performGlobal`, `SupervisorService+Global.swift`) passes its attached project, if any, and otherwise gets the global notes only. When the notes cannot be read, the run fails with "store failure" before any request. `SupervisorPrompts.withNotes` is no longer used by the runs.
 
 ### Kinds, scopes and dates in the store
 
@@ -923,11 +924,11 @@ These rules hold for all of them:
 
 - **Columns.** It adds `kind`, `scope`, `reason`, `source_message` and `confirmed_at` to `supervisor_notes` (`memoryColumns`). Each memory method first runs the table's schema, reads `PRAGMA table_info(supervisor_notes)` and runs `ALTER TABLE … ADD COLUMN` only for a column that is missing, so running it twice is harmless and older rows stay.
 - **Global scope.** A global note is a row whose `project_path` is `SupervisorNotesStore.globalScope` (the empty string). `project_path` decides the scope; the `scope` column repeats it. Global notes count as one more project, so they have their own limit of `SupervisorNoteLimits.maxNotes` (20).
-- **`memory(projectPath:)`** reads one project's notes, or the global ones for `globalScope`, bounded like `notes(projectPath:)`. A note with no kind, or a kind this version does not know, reads as `fact`. Its `createdAt` is the time the user last vouched for it: `confirmed_at` when that is set and in `validTimes`, else `created_at`. `notes(projectPath:)` still reads `created_at`.
+- **`memory(projectPath:)`** reads one project's notes, or the global ones for `globalScope`, bounded like `notes(projectPath:)`. A note with no kind, or a kind this version does not know, reads as `fact`. `createdAt` is when it was saved; `confirmedAt` is `confirmed_at` when that is set and in `validTimes`, else nil.
 - **`add(_:kind:reason:scope:source:id:at:)`** saves a note to a project's path or to `globalScope`, with `source` the id of the message it was accepted from. The text is cleaned like any note; the reason is one cleaned line of at most `BoardLimits.noteBytes` (500) bytes, and an empty reason is none. It throws `MemoryFailure.needsReason` for a decision without a reason, `MemoryFailure.secret` when the text or reason `looksSecret`, and `Failure.empty`, `.full` or `.duplicate` as `add(_:projectPath:id:at:)` does, in one transaction.
 - **`confirm(_:at:)`** sets `confirmed_at`; false for an unknown id.
 - **`replace(_:with:at:)`** changes the text and confirms the note. The new text is checked like a new note's (empty, secret, a repeat of another note in its scope); the kind, reason and scope stay. An unknown id throws `MemoryFailure.unknownNote`.
-- **Staleness.** `isStale(_:now:)` is true when the note's date is at least `staleAfter` (90 days) before `now`.
+- **Staleness.** `isStale(_:now:)` is true when the note's `vouchedAt` is at least `staleAfter` (90 days) before `now`.
 - **State is not memory.** `looksDerivable` is true for a run of 7 or more hex characters with both a digit and a letter (a commit hash), a UUID (a session id), or "branch … is ahead/behind".
 - **Secrets.** `looksSecret` is true for a bearer token, an `sk-`, GitHub, Slack or AWS key, a JWT, or a run of 32 or more letters and digits. The words "key" or "token" alone are not.
 
@@ -941,7 +942,7 @@ These rules hold for all of them:
 
 ### The memory prompt part
 
-`MemoryPrompt.part(thread:notes:now:fence:)` (in `Tools/MemoryTools.swift`) builds the notes part of a thread's prompt from a notes read such as `SupervisorSelfReads.notes`. The global notes go to every thread; a project's notes go only to a thread about that project (nil or empty is the global thread, which gets the global notes only). It starts with `MemoryPrompt.header` and puts "Global notes:" then "This project's notes:" inside the untrusted fence. Each line is `- kind: text (because: reason) (yyyy-MM-dd)`, with the date in UTC, or `(unconfirmed since yyyy-MM-dd)` when the note is stale. Each section is bounded by `SupervisorPrompts.notesBody` (4 KiB). It is nil when there are no notes.
+`MemoryPrompt.part(thread:notes:now:fence:)` (in `Tools/MemoryTools.swift`) builds the notes part of a thread's prompt from a notes read such as `SupervisorSelfReads.notes`. The global notes go to every thread; a project's notes go only to a thread about that project (nil or empty is the global thread, which gets the global notes only). It starts with `MemoryPrompt.header` and puts "Global notes:" then "This project's notes:" inside the untrusted fence. Each line is `- kind: text (because: reason) (yyyy-MM-dd)`, with the `vouchedAt` date in UTC, or `(unconfirmed since yyyy-MM-dd)` when the note is stale. Each section is bounded by `SupervisorPrompts.notesBody` (4 KiB). It is nil when there are no notes.
 
 ## Follow
 
