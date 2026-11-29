@@ -291,8 +291,8 @@ struct DecisionReviewCardTests {
     }
 
     /// The gate and the authenticator are main-actor fakes, so each step needs one main-actor
-    /// turn, however long other tests hold the main actor before it. No time limit.
-    @Test func appLockStillAsksBeforeADangerousApproval() async {
+    /// turn, however long other tests hold the main actor before it. The time limit is a hang guard.
+    @Test(.timeLimit(.minutes(15))) func appLockStillAsksBeforeADangerousApproval() async {
         let model = F.model([F.escalated], sent: sent)
         let lock = AppLock(preferences: LockPreferences(defaults: scratch.defaults), authenticator: authenticator)
         lock.activate()
@@ -309,7 +309,7 @@ struct DecisionReviewCardTests {
         #expect(sent.all == [.decide(id: F.escalated.id, verdict: .allow, message: nil)])
     }
 
-    @Test func aRemoteClientsApprovalCarriesItsPresenceProof() async {
+    @Test(.timeLimit(.minutes(15))) func aRemoteClientsApprovalCarriesItsPresenceProof() async {
         let model = F.model([F.escalated], sent: sent)
         let signer = FakePresenceSigner()
         model.presenceSigner = signer
