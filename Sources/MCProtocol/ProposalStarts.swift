@@ -32,10 +32,19 @@ public struct StartOrigin: Codable, Sendable, Hashable {
     public let messageId: UUID?
     /// The idea it carries out: the idea card's, or the one the proposal names.
     public let ideaId: UUID?
+    /// The proposal record (`SupervisorProposal`) it carries out. Absent from older clients;
+    /// a host that predates it ignores it.
+    public let proposalId: UUID?
 
-    public init(messageId: UUID?, ideaId: UUID?) {
+    public init(messageId: UUID?, ideaId: UUID?, proposalId: UUID? = nil) {
         self.messageId = messageId
         self.ideaId = ideaId
+        self.proposalId = proposalId
+    }
+
+    /// The origin of a session started from a proposal record.
+    public init(proposal: UUID) {
+        self.init(messageId: nil, ideaId: nil, proposalId: proposal)
     }
 }
 
