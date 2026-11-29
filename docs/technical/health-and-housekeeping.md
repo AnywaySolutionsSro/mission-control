@@ -131,8 +131,8 @@ On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent f
 
 **Clean** (`LeftoverScanner.isClean`) means all of:
 
-- `git status --porcelain --untracked-files=all` prints nothing, run with `LeftoverScanner.cleanOptions`: `-c status.showUntrackedFiles=all -c core.trustctime=true -c core.checkStat=default`. They override what the repository's or the user's config could hide from both `git status` and `git worktree remove`: untracked files (`status.showUntrackedFiles=no`), and an edit of the same size with its modification time put back (`core.trustctime=false`, `core.checkStat=minimal`);
-- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened `git ls-files -v -z` and reads it as a stream, so a repository of any size is checked: one 64 KiB chunk is held at a time, and each is released before the next is read. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
+- `git status --porcelain --untracked-files=all` prints nothing. Every git the host runs overrides what could hide work from it (`GitHardening.overrides`: `status.showUntrackedFiles=all`, `core.untrackedCache=false`, `core.trustctime=true`, `core.checkStat=default`), whatever the repository's or the user's config says;
+- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened, sandboxed `git ls-files -v -z` that `HardenedGit.invocation` prepares (through `GitRunner.hidesNothing`) and reads it as a stream, so a repository of any size is checked: one 64 KiB chunk is held at a time, and each is released before the next is read. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
 - git answered both. The listing counts as clean only when it ended without a hit and git exited with 0. A timeout (60 s), a read that fails, more than 256 MiB of output, or a git that cannot be started reads as not clean.
 
 `isClean` is asked last of a worktree's facts, so the least time passes between that answer and a removal. Git compares change times by the second: an edit made in the same second as the last index refresh, with its size and modification time kept, is not seen.
@@ -204,7 +204,7 @@ A session that started between the scan and the removal therefore keeps its chec
 
 | `CleanupClass.removal` | How |
 |---|---|
-| `git` | `git worktree remove` with `LeftoverScanner.cleanOptions`, then `git branch -d`, through `GitRunner` (so with `GitHardening`'s options); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
+| `git` | `git worktree remove`, then `git branch -d`, through `GitRunner` (so sandboxed, with `GitHardening`'s overrides, also for the status git runs inside the worktree); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
 | `trash` | the identity is checked once more, then `FileManager.trashItem(at:resultingItemURL:)`; the resulting URL is kept as the record's `trashPath` |
 | `permanent` | `SafeRemover.removeTree`, inside the class's root (`LeftoverCleaner.root`): the app's `worktrees` folder for `appBuildFolder`, the kind's own folder for `appCache`. A folder anywhere else is refused, even if a classifier wrongly called it the app's |
 

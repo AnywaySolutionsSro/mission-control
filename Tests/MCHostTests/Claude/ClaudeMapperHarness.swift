@@ -118,7 +118,7 @@ enum MapperHarness {
         .turnEnded(TurnEnd(outcome: outcome, startedByAgent: byAgent))
     }
 
-    static func metrics(_ cost: Double? = 0.5, model: String? = "claude-haiku-5-5") -> AgentEvent {
-        .metrics(SessionMetrics(model: model, contextUsedPercent: nil, costUSD: cost))
+    static func metrics(_ cost: Double? = 0.5, model: String? = "claude-haiku-5-5", context: Double? = nil) -> AgentEvent {
+        .metrics(SessionMetrics(model: model, contextUsedPercent: context, costUSD: cost))
     }
 }

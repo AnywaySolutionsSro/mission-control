@@ -31,7 +31,7 @@ Pull requests and checks come from GitHub's `gh` tool on the Studio. Without it 
 Octopod never runs these without showing you the exact command first.
 
 1. Press **Push…** or **Create draft PR…**.
-2. The confirmation sheet shows what it does, the folder it runs in on the Studio (**Runs on the host in**), the exact command, and where it publishes to.
+2. The confirmation sheet shows what it does, the folder it is about on the Studio (**Runs on the host in**), the command, and where it publishes to. A push names the address itself, not `origin`: that address and no other gets the commit.
    - **Push branch**: "Sends this branch’s commits to origin and sets it as the upstream. Never forced."
    - **Create draft pull request**: opens a draft pull request titled from the branch's commits. Nothing is merged.
 3. Press **Run**, or **Cancel** (Escape).
@@ -39,6 +39,20 @@ Octopod never runs these without showing you the exact command first.
 "This confirmation works once, within two minutes of the preview." If it expired or new commits were made since, Octopod asks you to preview it again.
 
 Octopod never pushes to the repository's default branch (such as `main` or `master`), and never pushes from a detached HEAD.
+
+### What Octopod's own git leaves out
+
+An agent can edit a project's git settings. So that this can never start a program on the Studio, the git that Octopod runs itself (for the Git panel, review, worktrees, push and housekeeping) can start no program but git, and ignores some of the repository's settings. Git that you or an agent run in a terminal is not affected.
+
+- **Hooks don't run.** A new worktree runs no `post-checkout` hook, and a push from the panel runs no `pre-push` hook. Pushing to a repository on the same Mac runs none of that repository's hooks either, and never updates a branch that is checked out there.
+- **Filters don't run, including Git LFS.** A separate worktree made by Octopod holds LFS pointer files, not the large files: run `git lfs pull` in it if the session needs them. In a project that uses LFS or another filter, the panel and the review may list a filtered file as changed when only its filtered form differs.
+- **Diff drivers and textconv don't apply.** The review shows the stored text of every file. A file your driver would convert (a spreadsheet, an encrypted file) shows as binary or as raw text.
+- **Submodules are not looked into.** A submodule that sits at another commit shows as changed. Changes inside a submodule do not show.
+- **Commit signatures are not checked or shown,** and a push from the panel is not signed.
+- **A push uses only your own git settings.** It goes to the one address the confirmation shows. The repository's own push settings are ignored: a credential helper, a rewritten or second push address, push options, tags that would follow. If origin has more than one push address, Octopod refuses: "origin has more than one push address: the app pushes to exactly one."
+- **A bare repository gets no Git panel.** Octopod reads only a folder with a checkout.
+- **After a push the branch follows origin,** unless origin is set up to fetch only some branches (a single-branch clone). The result then says "Its upstream could not be set: origin is not set up to fetch this branch." The push itself went through.
+- **Git must be recent.** A git older than the May 2024 security releases (2.39.4, 2.45.1 and the ones between) is not used: the panel then says "Git could not be run." Update the Xcode command line tools or Homebrew's git.
 
 ## Separate worktrees
 
@@ -55,7 +69,7 @@ The branch is named `mc/` followed by part of the session's id and its name. The
 - Otherwise it is **kept**. The project's Git panel lists it as "Kept · N changed files · M unmerged", with **Remove worktree…**.
 - Every 10 minutes, and when the host starts, the Studio checks kept worktrees again and removes those whose work has since been merged or discarded.
 
-A worktree is never removed if its state can't be read.
+A worktree is never removed if its state can't be read. It is also kept, and **Remove worktree…** refuses, while git was told not to watch some of its files (`git update-index --assume-unchanged` or `--skip-worktree`, or a sparse checkout): an edit in such a file shows in no status. Check those files, then remove the worktree in a terminal.
 
 To remove a kept worktree yourself, press **Remove worktree…** and confirm: "Deletes the worktree folder. Git refuses if it has uncommitted changes; the branch stays unless it is merged." A worktree whose session is still running can't be removed: end the session first.
 

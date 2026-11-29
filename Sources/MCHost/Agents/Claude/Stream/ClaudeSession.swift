@@ -8,7 +8,8 @@ import MCProtocol
 ///   (`apiProvider` `firstParty` with a `subscriptionType`), or the process is stopped.
 /// - **Every `system/init`** must say `apiKeySource: "none"`, must not report bypass in a
 ///   session that was not launched in bypass, and the first must name the conversation that
-///   was launched. Otherwise the process is stopped at once and every later call throws.
+///   was launched (unless a `/clear` was written before it). Otherwise the process is
+///   stopped at once and every later call throws.
 /// - **Approvals** go out only as the answer to a request the live process sent and that is
 ///   still open, once (`ClaudeSession+Approvals.swift`).
 /// - **Requests** of Octopod's each have a deadline on the injected clock. A timeout fails
@@ -56,6 +57,8 @@ public actor ClaudeSession: AgentSession {
     /// burst from a process that reads its input drains at once; one more than this means
     /// the process has taken none for as long as it took to ask that often.
     static let maxQueuedRefusals = 256
+    /// The `system` line that carries the CLI's command list after it changed.
+    static let commandsChangedSubtype = "commands_changed"
 
     public nonisolated let events: AsyncStream<AgentEvent>
 
@@ -122,6 +125,22 @@ public actor ClaudeSession: AgentSession {
     private var released = false
     /// A `system/init` was read, or may be among the lines a journal no longer holds.
     var sawInit = false
+    /// What the CLI last listed, for the catalog. Nil before the handshake.
+    var listing: ClaudeCatalog.Listing?
+    /// The MCP servers `mcp_status` last listed.
+    var servers: [McpServerInfo] = []
+    /// The message whose rewind was previewed last, and may therefore be rewound to.
+    var previewedRewind: String?
+    /// A clear command was written as the start of a turn: the process may name a new
+    /// conversation with its first init.
+    var wroteClear = false
+    /// Counts every `system/init` and `result`: a rewind preview in flight across one is void.
+    var turnMarks = 0
+    /// The session's folder with its links resolved, once it was asked for.
+    var realFolder: String?
+    var files = ClaudeFiles.real
+    /// Ends when every `send` begun so far has ended: the next one waits for it.
+    var sendTail: Task<Void, Never>?
     /// Why the `initialize` reply was not accepted.
     var handshakeRefusal: AgentFailure?
     private var exit: AgentExit?
@@ -302,12 +321,14 @@ public actor ClaudeSession: AgentSession {
         var events: [AgentEvent] = []
         if let conversation = launchedConversation {
             let model = spec.model.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
-            mapper.readyAnnounced(model: model)
+            mapper.readyAnnounced(model: model, conversation: conversation)
             events.append(.ready(AgentReady(
                 conversationId: conversation, model: model, mode: shaken.mode, cliVersion: shaken.version.description,
                 subscription: reply.subscription.map { TextSanitizer.plain($0, maxLength: ClaudeEventMapper.maxSubscriptionLength) })))
         }
-        events.append(.catalog(ClaudeSession.catalog(sessionId: spec.sessionId, reply: reply, launched: spec.mode)))
+        let listed = ClaudeCatalog.Listing(reply)
+        listing = listed
+        events.append(.catalog(ClaudeCatalog.make(sessionId: spec.sessionId, listing: listed, mcp: servers, launched: spec.mode)))
         emit(events)
     }
 
@@ -361,10 +382,13 @@ public actor ClaudeSession: AgentSession {
             // A fork's conversation is known only now: its handshake ends here.
             if first, launchedConversation == nil, !restoring { Task { await self.secure(through: nil) } }
             awaitingTurn = false
+            turnMoved()
             emit(mapper.map(inbound, at: now))
         case .result:
             awaitingTurn = false
+            turnMoved()
             emit(mapper.map(inbound, at: now))
+        case .system(subtype: Self.commandsChangedSubtype, let body): relisted(body)
         case .unknown(let type): unread(type)
         default: emit(mapper.map(inbound, at: now))
         }
@@ -382,6 +406,12 @@ public actor ClaudeSession: AgentSession {
         guard !toldIncomplete else { return [] }
         toldIncomplete = true
         return [.notice(.warning(Self.incompleteHistoryWarning))]
+    }
+
+    /// A turn began or ended: it may have changed the files a rewind preview described.
+    private func turnMoved() {
+        previewedRewind = nil
+        turnMarks &+= 1
     }
 
     /// The answer to one of Octopod's requests. A refusal carries the CLI's code only.
@@ -414,7 +444,7 @@ public actor ClaudeSession: AgentSession {
             fail(.apiKeyInUse)
         } else if initial.permissionMode == Self.bypassModeValue, spec.mode != .bypass {
             fail(.refused(Self.bypassNotLaunched))
-        } else if !sawInit, let launched = launchedConversation, launched.lowercased() != initial.sessionId.lowercased() {
+        } else if !sawInit, !wroteClear, let launched = launchedConversation, launched.lowercased() != initial.sessionId.lowercased() {
             fail(.handshakeFailed("conversation mismatch"))
         }
         sawInit = true
@@ -569,37 +599,5 @@ public actor ClaudeSession: AgentSession {
 
     static func seconds(_ duration: Duration) -> TimeInterval {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-    }
-}
-
-/// The ids of the messages this session sent, which the mapper asks about from its
-/// `ourMessageIds` closure. The most recent `limit` are kept.
-final class ClaudeSentMessages: @unchecked Sendable {
-    static let limit = 1_024
-
-    private let lock = NSLock()
-    private var order: [UUID] = []
-    private var ids: Set<UUID> = []
-
-    /// False when the id was there already.
-    @discardableResult
-    func insert(_ id: UUID) -> Bool {
-        lock.withLock {
-            guard ids.insert(id).inserted else { return false }
-            order.append(id)
-            if order.count > Self.limit { ids.remove(order.removeFirst()) }
-            return true
-        }
-    }
-
-    func remove(_ id: UUID) {
-        lock.withLock {
-            guard ids.remove(id) != nil else { return }
-            order.removeAll { $0 == id }
-        }
-    }
-
-    func contains(_ id: UUID) -> Bool {
-        lock.withLock { ids.contains(id) }
     }
 }

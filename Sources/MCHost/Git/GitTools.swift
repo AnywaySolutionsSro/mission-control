@@ -2,18 +2,27 @@ import Foundation
 
 /// The `git` and `gh` executables the host runs, found once at start.
 public struct GitTools: Sendable, Equatable {
-    static let gitCandidates = ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]
+    /// The git every Mac with the developer tools has.
+    public static let systemGit = URL(fileURLWithPath: "/usr/bin/git")
+    static let gitCandidates = [systemGit.path, "/opt/homebrew/bin/git", "/usr/local/bin/git"]
     static let ghCandidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-    /// Runs each tool in a chosen directory with a fixed environment added: `env -C`.
-    static let env = URL(fileURLWithPath: "/usr/bin/env")
+
+    /// What gh may start besides itself and git: the keychain's tool, where its sign-in is.
+    public static let ghPrograms = ["/usr/bin/security"]
 
     public let git: URL?
     /// nil when GitHub's CLI is not installed: PRs and checks are then not shown.
     public let gh: URL?
+    /// The programs gh's sandbox lets it start, besides itself and git.
+    public let ghPrograms: [String]
 
-    public init(git: URL?, gh: URL?) {
+    /// The tools of this Mac, found once: every part of the host runs the same git.
+    public static let located = locate()
+
+    public init(git: URL?, gh: URL?, ghPrograms: [String] = GitTools.ghPrograms) {
         self.git = git
         self.gh = gh
+        self.ghPrograms = ghPrograms
     }
 
     /// The first executable candidate of each.
@@ -32,43 +41,59 @@ public enum GitToolError: Error, Equatable, Sendable {
     case ghMissing
     /// The directory is not an absolute path: nothing ran.
     case invalidDirectory
+    /// Not a command the host runs, or one with an option or path it never passes: nothing ran.
+    case refused(String)
+    /// The repository's config could not be answered in full (see `HardenedGit.facts`):
+    /// nothing ran.
+    case unsafeConfiguration
+    /// git is older than the releases the hardening relies on (`GitInstall.Version`):
+    /// nothing ran.
+    case gitTooOld
 }
 
-/// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory:
-/// `/usr/bin/env -C <dir> <fixed environment> <tool> <args>`. Prompts are off (the host has
-/// no terminal) and no program the repository's config names ever runs (`GitHardening`).
+/// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory.
+/// Both go through `HardenedGit`, the host's one way to start git: gh starts git itself, so
+/// it gets the hardening in its environment. Prompts are off (the host has no terminal).
 struct GitRunner: Sendable {
-    static let gitEnvironment = GitHardening.environment
     static let ghEnvironment = [
         "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1", "NO_COLOR=1", "LC_ALL=C",
     ]
-    static let gitOptions = GitHardening.options + ["--no-pager"]
 
     let runner: any ProcessRunning
     let tools: GitTools
 
-    /// The whole argument vector for `/usr/bin/env`.
-    func gitArguments(_ args: [String], in directory: String) throws -> [String] {
-        guard let git = tools.git else { throw GitToolError.gitMissing }
-        return try Self.prefix(directory) + Self.gitEnvironment + [git.path] + Self.gitOptions + args
+    private var hardened: HardenedGit { HardenedGit(runner: runner, git: tools.git) }
+
+    /// See `HardenedGit.run`.
+    func git(_ args: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {
+        try await hardened.run(args, in: directory, touching: touching)
     }
 
-    func ghArguments(_ args: [String], in directory: String) throws -> [String] {
-        guard let gh = tools.gh else { throw GitToolError.ghMissing }
-        return try Self.prefix(directory) + Self.ghEnvironment + [gh.path] + args
+    /// Whether the index of the checkout at `directory` hides no change: no entry is marked
+    /// assume-unchanged or skip-worktree. git does not look at such a file, so `git status`
+    /// and `git worktree remove` take a checkout with edits in one for clean.
+    ///
+    /// The listing can be as long as the repository is large, so it is not held: `scan`
+    /// (`HiddenChangeScan`) starts the hardened, sandboxed `git ls-files -v -z` that
+    /// `HardenedGit.invocation` prepared and reads it as a stream. False when the checkout
+    /// cannot be prepared or the scan cannot vouch for it.
+    func hidesNothing(
+        in directory: String,
+        scan: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
+    ) async -> Bool {
+        guard case .ready(let call)? = try? await hardened.invocation(GitCommands.indexFlags, in: directory) else { return false }
+        return await scan(call.executable, call.arguments)
     }
 
-    func git(_ args: [String], in directory: String) async throws -> ProcessResult {
-        try await runner.run(GitTools.env, try gitArguments(args, in: directory), stdin: nil)
+    /// See `HardenedGit.push`.
+    func push(commit: String, branch: String, to url: String, from directory: String, scratch: URL) async throws -> ProcessResult {
+        try await hardened.push(commit: commit, branch: branch, to: url, from: directory, scratch: scratch)
     }
 
+    /// See `HardenedGit.tool`.
     func gh(_ args: [String], in directory: String) async throws -> ProcessResult {
-        try await runner.run(GitTools.env, try ghArguments(args, in: directory), stdin: nil)
-    }
-
-    private static func prefix(_ directory: String) throws -> [String] {
-        guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
-        return ["-C", directory]
+        guard let gh = tools.gh else { throw GitToolError.ghMissing }
+        return try await hardened.tool(gh, args, environment: Self.ghEnvironment, programs: tools.ghPrograms, in: directory)
     }
 }
 

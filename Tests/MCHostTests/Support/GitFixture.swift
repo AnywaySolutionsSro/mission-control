@@ -12,6 +12,8 @@ struct GitFixture {
     let ghLog: URL
     let ghDir: URL
     static let git = URL(fileURLWithPath: "/usr/bin/git")
+    /// The fake `gh` is a shell script: what its sandbox must let it start, besides git.
+    static let ghPrograms = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/cat"]
 
     /// `gh` answers from files in `ghDir`: `auth-status` (exit code), `pr-view.json` and
     /// `pr-view.status`, `pr-create.out`, `repo-view.json` (default: private `o/r`); every
@@ -86,7 +88,7 @@ struct GitFixture {
         clock: @escaping @Sendable () -> Date = { Date() }, log: @escaping @Sendable (String) -> Void = { _ in }
     ) -> GitService {
         GitService(
-            hostRoot: hostRoot, tools: GitTools(git: Self.git, gh: gh ? self.gh : nil),
+            hostRoot: hostRoot, tools: GitTools(git: Self.git, gh: gh ? self.gh : nil, ghPrograms: Self.ghPrograms),
             reader: reader, writer: writer, clock: clock, log: log)
     }
 

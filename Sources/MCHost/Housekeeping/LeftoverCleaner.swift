@@ -140,10 +140,11 @@ struct LeftoverCleaner: Sendable {
         }
     }
 
-    /// Git decides once more, with the same options the clean check uses.
+    /// Git decides once more, with the same overrides the clean check ran with
+    /// (`GitHardening.overrides`), also for the status it runs inside the worktree.
     private func removeWorktree(_ leftover: Leftover) async -> Verdict {
-        let remove = LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: leftover.item.path)
-        let removed = try? await git.git(remove, in: leftover.project)
+        let path = leftover.item.path
+        let removed = try? await git.git(GitCommands.worktreeRemove(path: path), in: leftover.project, touching: [path])
         guard removed?.status == 0 else { return .left(Self.gitRefused) }
         if let branch = leftover.branch {
             _ = try? await git.git(GitCommands.deleteMergedBranch(branch), in: leftover.project)

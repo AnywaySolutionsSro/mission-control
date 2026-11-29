@@ -60,13 +60,12 @@ struct StartFromSupervisorTests {
     @Test func onlyTheSupervisorsSessionProposalsAreShown() throws {
         let proposal = try #require(ThreadBubbleModel(F.proposal(1, prompt: "Go \u{1B}[2Jnow\u{202E}")).proposal)
         #expect(proposal == SessionProposalModel(.startSession(ideaId: Fixtures.id(101), prompt: "Go now")))
-        #expect(proposal.prompt == "Go now" && proposal.preview == "Go now" && proposal.ideaId == Fixtures.id(101))
+        #expect(proposal.prompt == "Go now" && proposal.ideaId == Fixtures.id(101))
         #expect(ThreadBubbleModel(F.proposal(2, role: .user)).proposal == nil)
         #expect(ThreadBubbleModel(F.proposal(3, prompt: "\u{1B}\u{202E}\n ")).proposal == nil)
         #expect(SessionProposalModel(.unknown) == nil)
         #expect(ThreadBubbleModel(F.message(4, .supervisor, "plain")).proposal == nil)
         let long = try #require(SessionProposalModel(.startSession(ideaId: nil, prompt: String(repeating: "a ", count: 3_000))))
-        #expect(long.preview.count <= SupervisorText.Limits.promptPreview + 1)
         #expect(long.prompt.count <= SupervisorText.Limits.prompt + 1)
     }
 
@@ -80,7 +79,7 @@ struct StartFromSupervisorTests {
         model.openStartPicker(target)
         #expect(page.startPicker == target)
         #expect(starts.isEmpty)
-        model.startFromSupervisor(target, mode: mode)
+        model.startShown(target, mode: mode)
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: mode,
@@ -93,14 +92,14 @@ struct StartFromSupervisorTests {
         #expect(page.started == [target])
         // Started once: the card cannot start it again on this visit.
         model.openStartPicker(target)
-        model.startFromSupervisor(target, mode: mode)
+        model.startShown(target, mode: mode)
         #expect(page.startPicker == nil)
         #expect(starts.count == 1)
     }
 
     @Test func theAcceptedIdeaShowsAcceptedAndNoNewSessionPanelOpens() {
         let model = opened()
-        model.startFromSupervisor(.idea(Fixtures.id(103)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(103)), mode: .rules)
         let accepted = F.idea(3, title: "A weekly digest of decided requests", status: .accepted, age: 1_800)
         model.apply(.ideaUpdated(accepted))
         #expect(model.projectPage?.idea(Fixtures.id(103))?.status == .accepted)
@@ -110,7 +109,7 @@ struct StartFromSupervisorTests {
 
     @Test func theNewSessionOpensWhenItAppears() {
         let model = opened()
-        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .acceptEdits)
+        model.startShown(.idea(Fixtures.id(101)), mode: .acceptEdits)
         let session = SessionInfo(
             id: "s-new", name: "mission-control-0042", projectPath: F.path, status: .working, lastActivity: Fixtures.now,
             task: nil)
@@ -130,7 +129,7 @@ struct StartFromSupervisorTests {
         #expect(StartModePill.kind(.rules, remembered: model.newSessionPermissionMode) == .outline)
         #expect(StartModePill.kind(.bypass, remembered: .bypass) == .deny)
         #expect(StartModePill.kind(.rules, remembered: .rules) == .primary)
-        model.startFromSupervisor(.idea(Fixtures.id(102)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(102)), mode: .rules)
         #expect(defaults.permissionMode == .rules)
     }
 
@@ -139,15 +138,15 @@ struct StartFromSupervisorTests {
         model.openStartPicker(.idea(Fixtures.id(999)))
         model.openStartPicker(.message(Fixtures.id(201)))
         #expect(model.projectPage?.startPicker == nil)
-        model.startFromSupervisor(.idea(Fixtures.id(999)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(999)), mode: .rules)
         model.apply(.reconnecting(attempt: 1))
         model.openStartPicker(.idea(Fixtures.id(101)))
         #expect(model.projectPage?.startPicker == nil)
-        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .bypass)
+        model.startShown(.idea(Fixtures.id(101)), mode: .bypass)
         #expect(sent.all.isEmpty)
         model.closeProjectPage()
         model.cancelStartPicker()
-        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(101)), mode: .rules)
         #expect(sent.all == [.closeProject(projectPath: F.path)])
     }
 
@@ -159,7 +158,7 @@ struct StartFromSupervisorTests {
         let target = StartTarget.message(Fixtures.id(202))
         model.openStartPicker(target)
         #expect(page.startPicker == target)
-        model.startFromSupervisor(target, mode: .rules)
+        model.startShown(target, mode: .rules)
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: "Add an e2e test that drops the host connection mid-approval.",
@@ -171,8 +170,8 @@ struct StartFromSupervisorTests {
 
     @Test func aProposalWithoutAnIdeaOnThePageStartsWithoutAccepting() {
         let model = opened(thread: [F.proposal(1, idea: nil), F.proposal(2, prompt: "Other", idea: Fixtures.id(999))])
-        model.startFromSupervisor(.message(Fixtures.id(201)), mode: .acceptEdits)
-        model.startFromSupervisor(.message(Fixtures.id(202)), mode: .acceptEdits)
+        model.startShown(.message(Fixtures.id(201)), mode: .acceptEdits)
+        model.startShown(.message(Fixtures.id(202)), mode: .acceptEdits)
         #expect(sent.all == [
             .startSession(
                 projectPath: F.path, prompt: "Add an e2e test that drops the host connection mid-approval.",
@@ -189,35 +188,35 @@ struct StartFromSupervisorTests {
         let model = opened()
         let page = model.projectPage!
         let target = StartTarget.idea(Fixtures.id(101))
-        #expect(!model.handleStartKey(key("1"), target: target))
-        #expect(!model.handleStartKey(key("s", .command), target: target))
-        #expect(model.handleStartKey(key("s"), target: target))
+        #expect(!model.handleShownStartKey(key("1"), target: target))
+        #expect(!model.handleShownStartKey(key("s", .command), target: target))
+        #expect(model.handleShownStartKey(key("s"), target: target))
         #expect(page.startPicker == target)
-        #expect(!model.handleStartKey(key("j"), target: target))
-        #expect(!model.handleStartKey(key("5"), target: target))
-        #expect(!model.handleStartKey(key("0"), target: target))
-        #expect(model.handleStartKey(key("4"), target: target))
+        #expect(!model.handleShownStartKey(key("j"), target: target))
+        #expect(!model.handleShownStartKey(key("5"), target: target))
+        #expect(!model.handleShownStartKey(key("0"), target: target))
+        #expect(model.handleShownStartKey(key("4"), target: target))
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .bypass,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
         // Started: `s` does nothing more.
-        #expect(!model.handleStartKey(key("s"), target: target))
+        #expect(!model.handleShownStartKey(key("s"), target: target))
     }
 
     @Test func escapeClosesThePickerAndOnlyThePicker() {
         let model = opened()
         let page = model.projectPage!
         let target = StartTarget.message(Fixtures.id(202))
-        #expect(!model.handleStartKey(key(KeyEquivalent.escape.character), target: target))
-        #expect(model.handleStartKey(key("s"), target: target))
-        #expect(model.handleStartKey(key(KeyEquivalent.escape.character), target: target))
+        #expect(!model.handleShownStartKey(key(KeyEquivalent.escape.character), target: target))
+        #expect(model.handleShownStartKey(key("s"), target: target))
+        #expect(model.handleShownStartKey(key(KeyEquivalent.escape.character), target: target))
         #expect(page.startPicker == nil)
         #expect(model.isShowingProject)
         #expect(starts.isEmpty)
         // Picker on one card: the other card's digits are not its own.
-        #expect(model.handleStartKey(key("s"), target: .idea(Fixtures.id(102))))
-        #expect(!model.handleStartKey(key("2"), target: target))
-        #expect(model.handleStartKey(key("2"), target: .idea(Fixtures.id(102))))
+        #expect(model.handleShownStartKey(key("s"), target: .idea(Fixtures.id(102))))
+        #expect(!model.handleShownStartKey(key("2"), target: target))
+        #expect(model.handleShownStartKey(key("2"), target: .idea(Fixtures.id(102))))
         #expect(starts == [.startSession(
             projectPath: F.path, prompt: model.projectPage!.idea(Fixtures.id(102))!.startPrompt, permissionMode: .acceptEdits,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(102)), title: "Should ended sessions stay listed for a day?")])
@@ -226,9 +225,9 @@ struct StartFromSupervisorTests {
     @Test func keysNeedAPageAndAConnection() {
         let model = opened()
         model.apply(.reconnecting(attempt: 1))
-        #expect(!model.handleStartKey(key("s"), target: .idea(Fixtures.id(101))))
+        #expect(!model.handleShownStartKey(key("s"), target: .idea(Fixtures.id(101))))
         model.closeProjectPage()
-        #expect(!model.handleStartKey(key("s"), target: .idea(Fixtures.id(101))))
+        #expect(!model.handleShownStartKey(key("s"), target: .idea(Fixtures.id(101))))
     }
 
     // MARK: Views, called directly
@@ -237,15 +236,15 @@ struct StartFromSupervisorTests {
         let model = opened()
         let page = model.projectPage!
         let idea = StartTarget.idea(Fixtures.id(101))
-        StartSessionButton(model: model, target: idea, help: "").open()
+        StartSessionButton(model: model, target: idea, help: "", canStart: true).open()
         #expect(page.startPicker == idea)
-        StartSessionPicker(model: model, target: idea).cancel()
+        StartSessionPicker(model: model, target: idea, approvedPrompt: F.ideas[0].proposedPrompt ?? "").cancel()
         #expect(page.startPicker == nil)
-        let keys = StartKeys(model: model, target: idea)
+        let keys = StartKeys(model: model, target: idea, approvedPrompt: F.ideas[0].proposedPrompt)
         #expect(keys.handle(FakeKeyPress(key: KeyEquivalent("s"), modifiers: [])) == .handled)
         keys.focusWhenOpened()
         #expect(keys.handle(FakeKeyPress(key: KeyEquivalent("x"), modifiers: [])) == .ignored)
-        StartModePill(model: model, target: idea, mode: .acceptEdits).start()
+        StartModePill(model: model, target: idea, mode: .acceptEdits, approvedPrompt: F.ideas[0].proposedPrompt ?? "").start()
         keys.focusWhenOpened()
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
@@ -269,7 +268,7 @@ struct StartFromSupervisorSnapshotTests {
 
     @Test func proposalCardPickerAndAStartedIdea() {
         let model = Models.projectPage(state: F.state(ideas: [F.ideas[2]], thread: F.threadWithProposal))
-        model.startFromSupervisor(.idea(Fixtures.id(103)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(103)), mode: .rules)
         model.openStartPicker(.message(Fixtures.id(202)))
         assertAppearances(of: ProjectPageSnapshotTests.window(model), size: SnapshotSize.window, named: "project-proposal-picker")
     }

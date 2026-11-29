@@ -228,10 +228,11 @@ struct GitWorktreeTests {
 }
 
 extension SystemProcessRunner {
-    /// Runs `/usr/bin/env <args>` synchronously, for runners that pass some calls through.
+    /// Runs `/usr/bin/env <args>` (or the sandbox around it, when `args` are its own)
+    /// synchronously, for runners that pass some calls through.
     func runSync(_ args: [String]) throws -> ProcessResult {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.executableURL = args.first == "-p" ? GitHardening.sandbox : GitHardening.env
         process.arguments = args
         let out = Pipe()
         let err = Pipe()
