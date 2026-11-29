@@ -21,7 +21,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 @Suite struct SupervisorToolGroupTests {
     @Test func theGroupsAreTheV1OnesThenTheNewOnesInOrder() {
         #expect(SupervisorTools.groups.map(\.name) == [
-            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "notes",
+            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal",
             "sessions", "sessionControl", "decisionReview", "studio", "suggestions", "doctor", "doctorProposal",
             "plan", "delegation", "memory", "follow",
         ])

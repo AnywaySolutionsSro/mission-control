@@ -22,16 +22,19 @@ import Testing
     ]
     /// Tools v2 §17.5: the suggestions feed for the chat.
     static let suggestions = ["list_suggestions"]
-    /// The assistant spec: the board, retiring a note, and following work. `propose_sessions`
-    /// is left out while `DelegationTools.isOffered` is off.
-    static let assistant = ["read_board", "propose_plan", "propose_note_retire", "session_checks", "ship_readiness", "attention"]
+    /// The assistant spec: reading the board and following work. Held back until their cards
+    /// are drawn (A6): `propose_sessions` (`DelegationTools.isOffered`), `propose_plan`
+    /// (`PlanTools.proposesPlans`) and `propose_note_retire` (`MemoryTools.retiresNotes`).
+    static let assistant = ["read_board", "session_checks", "ship_readiness", "attention"]
 
     @Test func theBuiltCatalogueIsExactlyTheSpecs() {
         let names = SupervisorTools.registry.tools.map(\.name)
         #expect(names.count == Set(names).count)
         #expect(Set(names) == Set(Self.toolsV2 + Self.doctor + Self.suggestions + Self.assistant))
-        #expect(!DelegationTools.isOffered)
-        #expect(!names.contains(DelegationTools.proposeSessions))
+        #expect(!DelegationTools.isOffered && !PlanTools.proposesPlans && !MemoryTools.retiresNotes)
+        for held in [DelegationTools.proposeSessions, PlanTools.proposePlan, MemoryTools.proposeRetire] {
+            #expect(!names.contains(held))
+        }
     }
 
     @Test func everyProposingToolReturnsOnlyAThreadAction() async {
@@ -39,7 +42,7 @@ import Testing
         // A tool proposes exactly when its name says so.
         #expect(proposing.map(\.name).allSatisfy { $0.hasPrefix("propose_") })
         #expect(SupervisorTools.registry.tools.filter(\.isReadOnly).allSatisfy { !$0.name.hasPrefix("propose_") })
-        #expect(proposing.count == 12)
+        #expect(proposing.count == 10)
         for tool in proposing {
             if case .object(let definition) = tool.mcpDefinition, case .object(let hints)? = definition["annotations"] {
                 #expect(hints["readOnlyHint"] == .bool(false))
@@ -59,13 +62,13 @@ import Testing
     }
 
     @Test func noGroupIsLeftEmpty() {
-        // Two groups are empty on purpose: `notes`, whose tool moved to `memory`, and
-        // `delegation`, switched off until its cards are drawn. Neither adds guidance.
+        // One group is empty on purpose: `delegation`, switched off until its cards are drawn.
+        // It adds no guidance.
         let empty = SupervisorTools.groups.filter(\.tools.isEmpty)
-        #expect(empty.map(\.name) == ["notes", "delegation"])
+        #expect(empty.map(\.name) == ["delegation"])
         #expect(empty.allSatisfy { $0.guidance.isEmpty })
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
-        #expect(filled.count == SupervisorTools.groups.count - 2)
+        #expect(filled.count == SupervisorTools.groups.count - 1)
         #expect(!DelegationTools.group(enabled: true).tools.isEmpty)
         #expect(MemoryTools.group.tools.map(\.name).contains(MemoryTools.proposeNote))
     }

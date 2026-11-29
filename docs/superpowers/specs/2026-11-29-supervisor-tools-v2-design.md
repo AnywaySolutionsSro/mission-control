@@ -362,7 +362,7 @@ decodes to none.
 
 Tool definitions are sent with every request. Measured by task S13 on the built registry
 (2026-11-29: the v2 tools, the doctor's, `list_suggestions`, and the assistant's plan, memory
-and follow tools; delegation switched off). Bytes are the JSON of the definitions
+and follow tools; delegation, `propose_plan` and `propose_note_retire` held back until A6 draws their cards). Bytes are the JSON of the definitions
 `SupervisorToolRegistry.offered(in:)` gives, encoded with sorted keys as
 `SupervisorToolGroupTests.encodedBytes` does, in each kind's widest context (`fullContext`: a
 project, proposals in a thread and in the panel) and in the panel's. "Worst case" prices every
@@ -374,26 +374,27 @@ request and cache reads on the rest.
 |---|---|---|---|---|---|---|
 | summary (Haiku, 8 requests) | 3 → 6 | 2 157 | 4 KiB | $0.007 | 3% of $0.25 | $0.001 |
 | ideas (Sonnet, 8), without `submit_ideas` | 3 → 9 | 3 234 (3 910 with it) | 8 KiB | $0.032 ($0.039) | 3% (4%) of $1 | $0.005 |
-| chat, a project's thread (Sonnet, 8) | 18 → 51 | 18 899 | 20 KiB | $0.189 | 38% of $0.50 | $0.028 |
-| chat, the panel with a project attached | 45 | 16 038 | 20 KiB | $0.160 | 32% of $0.50 | $0.023 |
-| chat, the panel without a project | 31 | 11 519 | 20 KiB | $0.115 | 23% of $0.50 | $0.017 |
+| chat, a project's thread (Sonnet, 8) | 18 → 49 | 17 480 | 20 KiB | $0.175 | 35% of $0.50 | $0.026 |
+| chat, the panel with a project attached | 44 | 15 076 | 20 KiB | $0.151 | 30% of $0.50 | $0.022 |
+| chat, the panel without a project | 30 | 10 557 | 20 KiB | $0.106 | 21% of $0.50 | $0.015 |
 | doctor (Sonnet, 16), with a project | 16 | 6 500 | 12 KiB | $0.130 | 9% of $1.50 | $0.013 |
 | doctor, without a project | 13 | 5 650 | 12 KiB | $0.113 | 8% of $1.50 | $0.012 |
 | briefing | 0 | none sent | 8 KiB | — | — | — |
 
 With the delegation tools switched on (`propose_session` as a brief, `propose_sessions` added),
-a project's thread is offered 52 tools in 19 979 bytes, 501 bytes under its budget. The longest
+a project's thread is offered 50 tools in 18 560 bytes; with `propose_plan` and
+`propose_note_retire` back as well, 52 tools in 19 979 bytes, 501 bytes under its budget. The longest
 description is 340 bytes. The estimate these figures replace was 44 tools and 15.9 KiB for a chat
 ($0.104 worst case, 21% of its cap); the doctor, suggestion and assistant tools came after it.
 
-A worst case of over a third of a chat's cap for the definitions alone is too much without the
+A worst case of a third of a chat's cap for the definitions alone is too much without the
 three measures below; with them the bill is nearer the cached column:
 
 1. **Prompt caching (R3).** `cache_control: {"type": "ephemeral"}` on the last tool definition
    and on the last content block of the newest message. Requests 2–8 of a run then read the
    definitions and the earlier rounds at 0.1× instead of 1×. `SupervisorUsage` and `ModelPrice`
    already count cache reads and writes. Measured: all definitions of an 8-request chat in a
-   project's thread (about 4.7k real tokens) cost $0.189 uncached and about $0.028 cached. Reservations still assume the worst case, so the hard stop is
+   project's thread (about 4.4k real tokens) cost $0.175 uncached and about $0.026 cached. Reservations still assume the worst case, so the hard stop is
    as safe as today.
 2. **A byte budget per kind, as a test.** Definitions offered to a run may total at most
    4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor),

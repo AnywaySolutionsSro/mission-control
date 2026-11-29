@@ -382,14 +382,14 @@ extension JSONValue {
     /// `selfReads` and `selfReadsWithProject` with the live session reads and the Studio reads in their place.
     static let selfAndSessionReads = Array(selfReads.dropLast()) + liveSessionReads + studioReads + ["list_suggestions"]
     static let selfAndSessionReadsWithProject = Array(selfReadsWithProject.dropLast()) + liveSessionReads + studioReads + ["list_suggestions"]
-    /// The memory proposals, offered to a project thread.
-    static let memoryProposals = ["propose_note", "propose_note_retire"]
+    /// The memory proposals, offered to a project thread (`propose_note_retire` waits for A6).
+    static let memoryProposals = ["propose_note"]
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
     /// its own records, the live session reads, the decision review proposal, the Studio reads and the board.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
         + selfReads.dropLast() + liveSessionReads + ["propose_session_control", "propose_decision_review"] + studioReads + ["list_suggestions"] + planTools + followTools
-    /// The board's read and the plan proposal.
-    static let planTools = ["read_board", "propose_plan"]
+    /// The board's read (`propose_plan` waits for A6).
+    static let planTools = ["read_board"]
     /// What a session's checks say, whether a checkout is ready to ship and what needs the user.
     static let followTools = ["session_checks", "ship_readiness", "attention"]
 }
