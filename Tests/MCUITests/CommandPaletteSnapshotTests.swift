@@ -51,11 +51,10 @@ struct CommandPaletteSnapshotTests {
         assertAppearances(of: keys, size: CGSize(width: 720, height: 240), named: "command-argument-uncommitted")
     }
 
-    func output(_ name: SessionCommand.Name, _ output: CommandOutput, canConfirm: Bool = false) -> some View {
+    func output(_ name: SessionCommand.Name, _ output: CommandOutput) -> some View {
         Canvas(alignment: .top) {
             CommandOutputView(
-                output: ShownCommandOutput(command: name, output: output), canConfirmRewind: canConfirm,
-                actions: OutputActions(model: model, sessionId: CommandPaletteTests.id))
+                output: ShownCommandOutput(command: name, output: output), actions: OutputActions(model: model, sessionId: CommandPaletteTests.id))
         }
     }
 
@@ -68,8 +67,6 @@ struct CommandPaletteSnapshotTests {
             McpServerInfo(name: "linear", state: .needsAuth, toolCount: nil),
         ])
         assertAppearances(of: output(.mcpList, servers), size: Self.outputSize, named: "command-output-mcp")
-        let preview = CommandOutput.rewindPreview(files: ["Sources/App/Login.swift", "Tests/LoginTests.swift"], added: 12, removed: 40)
-        assertAppearances(of: output(.rewindFiles, preview, canConfirm: true), size: Self.outputSize, named: "command-output-rewind")
         assertAppearances(
             of: output(.mcpLogin, .openURL("https://example.com/oauth/authorize?client=octopod")), size: Self.outputSize,
             named: "command-output-link")

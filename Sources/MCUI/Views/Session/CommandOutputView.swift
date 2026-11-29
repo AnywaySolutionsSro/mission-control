@@ -3,12 +3,11 @@ import MCProtocol
 import SwiftUI
 
 /// A command's answer above the composer (`ShownCommandOutput`): text, a table, the MCP
-/// servers, a rewind preview with its confirm button, or a link. A link is plain text with
+/// servers, or a link. A link is plain text with
 /// Copy (⌘⇧C) and Open (⌘⇧O); it is never opened by itself, and Open is offered only for
 /// `http(s)`. Escape closes the card (`AppModel.cancel`), as does ×.
 struct CommandOutputView: View {
     let output: ShownCommandOutput
-    var canConfirmRewind = false
     let actions: OutputActions
     var opener: any URLOpening = NSWorkspace.shared
     var pasteboard: NSPasteboard = .general
@@ -49,8 +48,6 @@ struct CommandOutputView: View {
             OutputTable(title: title, rows: rows, hidden: hidden)
         case .mcp(let servers):
             OutputTable(title: "", rows: servers.map(Self.cells), hidden: 0)
-        case .rewindPreview(let files, let hidden, let added, let removed):
-            rewind(files: files, hidden: hidden, added: added, removed: removed)
         case .link(let text, let url):
             link(text: text, url: url)
         }
@@ -58,24 +55,6 @@ struct CommandOutputView: View {
 
     static func cells(_ server: ShownCommandOutput.McpRow) -> [String] {
         [server.name, server.state, server.tools.map { "\($0) tools" } ?? ""]
-    }
-
-    private func rewind(files: [String], hidden: Int, added: Int, removed: Int) -> some View {
-        VStack(alignment: .leading, spacing: Metrics.sm) {
-            Text(verbatim: Self.rewindSummary(files: files.count + hidden, added: added, removed: removed))
-                .font(Typography.secondary)
-            OutputTable(title: "", rows: files.map { [$0] }, hidden: hidden)
-            if canConfirmRewind {
-                HStack {
-                    Spacer()
-                    Button("Rewind files", action: actions.confirmRewind).buttonStyle(PillStyle(kind: .deny))
-                }
-            }
-        }
-    }
-
-    static func rewindSummary(files: Int, added: Int, removed: Int) -> String {
-        "\(files) \(files == 1 ? "file" : "files") go back: +\(added) −\(removed) lines."
     }
 
     private func link(text: String, url: URL?) -> some View {
@@ -110,12 +89,10 @@ struct CommandOutputView: View {
 /// What the output's buttons do.
 struct OutputActions {
     var dismiss: () -> Void
-    var confirmRewind: () -> Void
 
     @MainActor
     init(model: AppModel, sessionId: String) {
         dismiss = { model.dismissCommandOutput(sessionId: sessionId) }
-        confirmRewind = { model.confirmRewind(sessionId: sessionId) }
     }
 }
 

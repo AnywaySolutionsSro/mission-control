@@ -157,8 +157,6 @@ public final class AppModel {
     public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
     /// Raised when the model fills the composer: its caret goes to the end.
     public internal(set) var composerCaretRequest = 0
-    /// The item of each session's last rewind dry run: what its preview's confirm rewinds.
-    @ObservationIgnored var rewindPreviews: [String: String] = [:]
     /// Each session's palette rows, built once per catalog (`AppModel+Commands`).
     public internal(set) var paletteIndexes: [String: PaletteIndex] = [:]
     /// The click-catcher behind the palette or the argument sheet.

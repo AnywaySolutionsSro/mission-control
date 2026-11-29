@@ -165,12 +165,11 @@ struct CommandFocusTests {
     @Test func aSessionThatGoesTakesItsPaletteRowsAndAnswers() {
         let model = makeModel()
         model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
-        model.runSessionCommand(.rewindFiles(itemId: "i", dryRun: true), sessionId: Self.id)
         model.togglePalette()
         let others = Fixtures.sessions.filter { $0.id != Self.id }
         model.apply(.event(seq: 2, .snapshot(sessions: others, pending: [])))
         #expect(model.palette == nil && model.commandBackdrop == nil)
-        #expect(model.commandOutputs.isEmpty && model.paletteIndexes.isEmpty && model.rewindPreviews.isEmpty)
+        #expect(model.commandOutputs.isEmpty && model.paletteIndexes.isEmpty)
         model.reconcileCommands(live: [])
     }
 

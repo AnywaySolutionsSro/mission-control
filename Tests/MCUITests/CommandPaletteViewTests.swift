@@ -242,7 +242,6 @@ struct CommandPaletteViewTests {
         #expect(model.commandArgument == nil)
         model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
         let output = OutputActions(model: model, sessionId: Self.id)
-        output.confirmRewind()
         #expect(model.commandOutputs[Self.id] != nil)
         output.dismiss()
         #expect(model.commandOutputs[Self.id] == nil)
@@ -298,8 +297,6 @@ struct CommandPaletteViewTests {
     }
 
     @Test func theOutputsTextReadsWell() {
-        #expect(CommandOutputView.rewindSummary(files: 1, added: 3, removed: 0) == "1 file go back: +3 −0 lines.")
-        #expect(CommandOutputView.rewindSummary(files: 2, added: 0, removed: 4) == "2 files go back: +0 −4 lines.")
         #expect(CommandOutputView.cells(ShownCommandOutput.McpRow(name: "github", state: "Connected", tools: 3))
             == ["github", "Connected", "3 tools"])
         #expect(CommandOutputView.cells(ShownCommandOutput.McpRow(name: "x", state: "Off", tools: nil)) == ["x", "Off", ""])

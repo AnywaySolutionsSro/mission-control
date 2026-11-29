@@ -91,8 +91,8 @@ The commands come from the session itself: the agent's built-in commands, your o
 
 The palette lists:
 
-- **Octopod:** commands Octopod does itself, such as `/context`, `/mcp`, `/usage`, `/model` or `/rename`. They open a panel, a menu or a field. Their answers show in a card above the composer; close it with ×.
-- **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal, and the palette says why.
+- **Octopod:** commands Octopod does itself, such as `/model`, `/rename`, `/review` or `/add-dir`. They open a menu, a field or a sheet. Their answers show in a card above the composer; close it with × or Escape. Panel commands (`/context`, `/mcp`, `/usage`, `/status`, `/permissions`, `/hooks`, `/memory`) are listed, but this version says "This panel isn't available in this version." instead of opening one.
+- **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal; this version shows the reason.
 - **Skills** and **Agents:** choosing an agent puts `@name` into the composer.
 
 A command marked **Changes your Claude settings** (or Codex settings) writes your agent's configuration. A command marked **Asks for details** opens a small sheet first:
@@ -105,7 +105,7 @@ Return runs it; if the text can't be used, the sheet says why and stays open.
 
 When you type a command and press Return:
 
-- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/context` opens the context answer and `/model opus` switches the model. During a turn the model can't change: Octopod says so and keeps what you typed.
+- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/model opus` switches the model. During a turn the model can't change: Octopod says so and keeps what you typed.
 - If what follows the command can't be used (for example `/add-dir ../x`), the command's sheet opens with it and says why. What you typed stays in the composer until the command runs.
 - `/review main` reviews against the branch when `main` is the session's branch or upstream, and `/review a1b2c3d` a commit when it starts one of the session's recent commits. Anything else is review instructions.
 - A skill or your own command can't take the name of a command Octopod does itself.
@@ -115,7 +115,5 @@ When you type a command and press Return:
 Commands need the connection. Offline, Octopod shows "Not connected: the command was not sent."
 
 Escape or × closes an answer card. A link in an answer (for example a sign-in page) is shown as text with **Copy** (⌘⇧C) and **Open** (⌘⇧O). Octopod never opens it by itself, and offers **Open** only for plain web links (not ones with a user name in them).
-
-**Rewind files** shows which files go back and how many lines change. Nothing changes until you press **Rewind files**.
 
 In a session the Studio drives through its terminal, every command is sent to the agent as text. Some open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't switch to the terminal for you: press ⌘T to answer it there. If the session stays on such a screen, the conversation shows **This session is waiting in its terminal**.

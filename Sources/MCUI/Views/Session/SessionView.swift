@@ -109,8 +109,7 @@ struct SessionView: View {
             }
             if let output = model.commandOutputs[session.id] {
                 CommandOutputView(
-                    output: output, canConfirmRewind: model.canConfirmRewind(sessionId: session.id),
-                    actions: OutputActions(model: model, sessionId: session.id))
+                    output: output, actions: OutputActions(model: model, sessionId: session.id))
                     .column()
             }
             composer

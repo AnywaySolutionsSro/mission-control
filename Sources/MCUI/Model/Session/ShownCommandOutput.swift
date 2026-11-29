@@ -12,7 +12,6 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         case text(String)
         case table(title: String, rows: [[String]], hidden: Int)
         case mcp([McpRow])
-        case rewindPreview(files: [String], hidden: Int, added: Int, removed: Int)
         /// The link as shown; `url` only when it may be opened.
         case link(text: String, url: URL?)
     }
@@ -30,8 +29,6 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         public static let cell = 200
         public static let title = 120
         public static let servers = 128
-        public static let files = 200
-        public static let path = 240
         public static let url = 2_048
     }
 
@@ -40,18 +37,9 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
     public let command: SessionCommand.Name
     public let title: String
     public let content: Content
-    /// The item of the dry run this preview answers (set only on a rewind preview that
-    /// came while this client's dry run was the last one sent).
-    public let rewindItem: String?
-
-    public init(id: Int = 0, command: SessionCommand.Name, output: CommandOutput, rewindItem: String? = nil) {
+    public init(id: Int = 0, command: SessionCommand.Name, output: CommandOutput) {
         self.id = id
         self.command = command
-        if command == .rewindFiles, case .rewindPreview = output {
-            self.rewindItem = rewindItem
-        } else {
-            self.rewindItem = nil
-        }
         title = Self.title(for: command)
         content = Self.content(of: output)
     }
@@ -64,10 +52,8 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         case .text(let text): .text(lines(text))
         case .table(let title, let rows): table(title: title, rows: rows)
         case .mcp(let servers): .mcp(servers.prefix(Limits.servers).map(mcpRow))
-        case .rewindPreview(let files, let added, let removed):
-            .rewindPreview(
-                files: files.prefix(Limits.files).map { CardText.plain($0, maxLength: Limits.path) },
-                hidden: max(files.count - Limits.files, 0), added: max(added, 0), removed: max(removed, 0))
+        // Rewind previews are the rewind surface's; here one only says it ran.
+        case .rewindPreview: .done("The command ran.")
         case .openURL(let link): self.link(link)
         }
     }
@@ -133,7 +119,6 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         case .permissionRules: "Permission rules"
         case .hooks: "Hooks"
         case .memoryFiles: "Memory files"
-        case .rewindFiles: "Rewind files"
         case .export: "Export"
         case .review: "Review"
         default: "Command"

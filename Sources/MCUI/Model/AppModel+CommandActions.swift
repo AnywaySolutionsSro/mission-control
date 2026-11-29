@@ -11,11 +11,12 @@ extension AppModel {
         case .run(let command): return runSessionCommand(command, sessionId: sessionId)
         case .needsArgument(let name): askArgument(name, sessionId: sessionId)
         case .insert(let text): insertIntoComposer(text, sessionId: sessionId)
-        case .openPanel(let panel): return showPanel(panel, sessionId: sessionId)
+        case .openPanel: return panelUnavailable()
         case .show(let surface, let argument): return show(surface, argument: argument, sessionId: sessionId)
         case .openTerminal(let reason):
+            // The terminal hand-off (U5) opens it; until then the row only says why.
             showToast(.info, reason)
-            openTerminalPane()
+            return false
         }
         return true
     }
@@ -28,30 +29,14 @@ extension AppModel {
             showToast(.error, "Not connected: the command was not sent.")
             return false
         }
-        if case .rewindFiles(let itemId, true) = command {
-            rewindPreviews[sessionId] = itemId
-        }
         onSend(.runCommand(sessionId: sessionId, command: command))
         return true
     }
 
-    /// A panel's content: its command's answer shows in the output view (the session
-    /// panels replace this).
-    @discardableResult
-    func showPanel(_ panel: SessionPanel, sessionId: String) -> Bool {
-        runSessionCommand(Self.command(for: panel), sessionId: sessionId)
-    }
-
-    static func command(for panel: SessionPanel) -> SessionCommand {
-        switch panel {
-        case .mcp: .mcpList
-        case .context: .context
-        case .usage: .usage
-        case .rules: .permissionRules
-        case .hooks: .hooks
-        case .memory: .memoryFiles
-        case .info: .status
-        }
+    /// A panel row before the session panels (U5) exist: nothing is sent, and it says so.
+    func panelUnavailable() -> Bool {
+        showToast(.info, "This panel isn't available in this version.")
+        return false
     }
 
     /// A passthrough row: its text goes into the composer, which takes the keyboard with the
@@ -119,8 +104,8 @@ extension AppModel {
         }
     }
 
-    /// After the sessions change: rows, answers and rewinds of sessions that went go with
-    /// them, and so does a palette or sheet open over one.
+    /// After the sessions change: rows and answers of sessions that went go with them, and
+    /// so does a palette or sheet open over one.
     func reconcileCommands(live: Set<String>) {
         let indexes = paletteIndexes.filter { live.contains($0.key) }
         if indexes.count != paletteIndexes.count {
@@ -130,7 +115,6 @@ extension AppModel {
         if outputs.count != commandOutputs.count {
             commandOutputs = outputs
         }
-        rewindPreviews = rewindPreviews.filter { live.contains($0.key) }
         let open = palette?.sessionId ?? commandArgument?.sessionId
         if let open, !live.contains(open) {
             closeCommandTransients()

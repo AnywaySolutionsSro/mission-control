@@ -148,15 +148,16 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - Typed, an exact name is matched before any alias.
 - **Actions** (`PaletteRow.Action`), from the command's `route`:
   - `passthrough` → `.insert("/name ")`: it only fills the composer.
-  - `terminal(reason)` → `.openTerminal(reason:)`. The reason shows as a toast, and the
-    session's terminal pane opens.
+  - `terminal(reason)` → `.openTerminal(reason:)`. For now the reason shows as a toast and
+    nothing else happens; the terminal hand-off (task U5) will open it.
   - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
     the mode, Plan, rename, resume, help (the palette) or End session. An `unknown`
     surface is left out.
   - `native(name)` → `CommandPalette.nativeAction`:
     - **Panels.** MCP, context, usage, status, rules, hooks and memory become
-      `.openPanel(SessionPanel)`. Until the panels land, a panel sends its command and the
-      answer shows in the output view.
+      `.openPanel(SessionPanel)`. Until the session panels (task U5) land, such a row sends
+      nothing and says "This panel isn't available in this version." A typed one keeps its
+      draft.
     - **Arguments.** `review`, `addDirectory` and `goal` become `.needsArgument`, and so
       does a `compact` with instructions that don't pass.
     - **Run at once.** `compact`, `newConversation`, `fork` (latest), `reloadPlugins`,
@@ -190,7 +191,7 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - A refused text keeps the sheet open with the reason (`AppModel+CommandSurfaces.swift`).
 - **Running.** `runSessionCommand` sends `.runCommand(sessionId:command:proof: nil)` only on
   a live link. A command is never queued; a refusal shows "Not connected: the command was
-  not sent." A dry-run `rewindFiles` records its item in `rewindPreviews`.
+  not sent."
 - **State.** `AppModel.palette` (`PaletteState`), `commandArgument` (`CommandArgumentRequest`),
   `commandBackdrop` and `commandOutputs`.
   - The palette and the sheet add `TextInput.palette` / `.commandArgument` to
@@ -230,13 +231,9 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
 - **Answers.** `.commandOutput` becomes `ShownCommandOutput` (`Model/Session/ShownCommandOutput.swift`),
   sanitized and cut once when it arrives (`AppModel+CommandAnswers.swift`). Each answer is a
   new card with its own `id`. A session the client doesn't know is ignored.
-  - `CommandOutputView` draws text, tables (200 rows, 8 columns), MCP servers, rewind
-    previews and links.
-  - A rewind preview carries the item of this client's last dry run (`rewindItem`).
-    **Rewind files** shows only while that item is still the last dry run
-    (`canConfirmRewind`). Any other answer, or closing the card, forgets the dry run.
-    `confirmRewind` checks again before it sends `dryRun: false`, and keeps the preview if
-    the send fails.
+  - `CommandOutputView` draws text, tables (200 rows, 8 columns), MCP servers and links.
+  - Answers to `rewindFiles` are not shown here: rewind belongs to the rewind surface
+    (task U5). A rewind preview under any other command reads "The command ran."
   - A link is text with Copy (⌘⇧C) and Open (⌘⇧O). It is never opened by itself. Open
     appears only for a clean `http`/`https` URL with a host and no user name or password.
 

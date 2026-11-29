@@ -93,13 +93,13 @@ struct CommandModelTests {
         #expect(model.palette?.selection == count - 1)
         model.movePaletteSelection(by: 1)
         #expect(model.palette?.selection == 0)
-        model.setPaletteQuery("context")
+        model.setPaletteQuery("review")
         model.choosePaletteRow()
-        #expect(commands == [.context])
+        #expect(model.commandArgument?.name == .review)
         #expect(model.palette == nil)
         model.choosePaletteRow()
         model.movePaletteSelection(by: 1)
-        #expect(commands == [.context])
+        #expect(sent.all.isEmpty)
     }
 
     @Test func anEmptyResultTakesNoKeys() {
@@ -153,9 +153,11 @@ struct CommandModelTests {
 
     @Test func nativeRowsRunOrOpenAndSurfacesOpen() {
         let model = makeModel()
+        // Panels open with the session panels; until then nothing is sent, and it says so.
         choose("/mcp", in: model)
         choose("/context", in: model)
-        #expect(commands == [.mcpList, .context])
+        #expect(sent.all.isEmpty)
+        #expect(model.toast?.message == "This panel isn't available in this version.")
         choose("/model", in: model)
         #expect(model.composerMenu == .model)
         choose("/rename", in: model)
@@ -163,15 +165,15 @@ struct CommandModelTests {
         model.cancelRename()
         choose("/login", in: model)
         #expect(model.toast?.message == "Signing in is an interactive browser flow in a terminal.")
-        #expect(model.sessionPane == .terminal)
+        #expect(model.sessionPane == .conversation && sent.all.isEmpty)
     }
 
-    @Test func everyPanelSendsItsCommand() {
+    @Test func noPanelSendsAnythingYet() {
         let model = makeModel()
         for panel in SessionPanel.allCases {
-            #expect(model.perform(.openPanel(panel), sessionId: Self.id))
+            #expect(!model.perform(.openPanel(panel), sessionId: Self.id))
         }
-        #expect(commands == [.mcpList, .context, .usage, .permissionRules, .hooks, .memoryFiles, .status])
+        #expect(sent.all.isEmpty)
     }
 
     @Test func aCommandIsNeverQueuedWhileTheLinkIsDown() {
@@ -230,11 +232,15 @@ struct CommandModelTests {
 
     @Test func returnOnATypedNativeCommandRunsItAndNeverSendsText() {
         let model = makeModel()
-        model.setComposerDraft("/context", for: Self.id)
+        model.setComposerDraft("/add-dir /srv/extra", for: Self.id)
         model.sendComposer()
-        #expect(commands == [.context])
+        #expect(commands == [.addDirectory(path: "/srv/extra")])
         #expect(texts.isEmpty)
         #expect(model.composerDraft(for: Self.id).isEmpty)
+        // A panel command is not sent as text either; it keeps the draft until panels open.
+        model.setComposerDraft("/context", for: Self.id)
+        model.sendComposer()
+        #expect(texts.isEmpty && model.composerDraft(for: Self.id) == "/context")
         // An agent's own command and plain text are sent as typed.
         model.setComposerDraft("/compact keep it", for: Self.id)
         model.sendComposer()
@@ -341,45 +347,14 @@ struct CommandModelTests {
         #expect(model.commandOutputs.isEmpty && model.palette == nil && sent.all.isEmpty)
     }
 
-    @Test func aRewindPreviewConfirmsTheDryRunItShowed() {
+    /// Rewind answers belong to the rewind surface: no card shows them here.
+    @Test func rewindAnswersAreNotShownAsCards() {
         let model = makeModel()
         let preview = CommandOutput.rewindPreview(files: ["a.swift"], added: 3, removed: 1)
-        // A preview this client never asked for offers nothing to confirm.
         model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-        model.confirmRewind(sessionId: Self.id)
-        #expect(sent.all.isEmpty)
-        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        #expect(model.commandOutputs[Self.id]?.rewindItem == "item-1")
-        #expect(model.canConfirmRewind(sessionId: Self.id))
-        model.confirmRewind(sessionId: Self.id)
-        #expect(commands.last == .rewindFiles(itemId: "item-1", dryRun: false))
-        #expect(model.commandOutputs[Self.id] == nil)
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-    }
-
-    /// Any other answer, a dismissed card, or a newer dry run for another item ends what a
-    /// shown preview may confirm.
-    @Test func aRewindIsConfirmedOnlyForTheItemItsPreviewShows() {
-        let model = makeModel()
-        let preview = CommandOutput.rewindPreview(files: ["a.swift"], added: 3, removed: 1)
-        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        model.dismissCommandOutput(sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
-        model.runSessionCommand(.rewindFiles(itemId: "item-2", dryRun: true), sessionId: Self.id)
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-        model.confirmRewind(sessionId: Self.id)
-        #expect(!commands.contains(.rewindFiles(itemId: "item-1", dryRun: false)))
-        #expect(!commands.contains(.rewindFiles(itemId: "item-2", dryRun: false)))
+        #expect(model.commandOutputs.isEmpty)
+        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: preview))
+        #expect(model.commandOutputs[Self.id]?.content == .done("The command ran."))
     }
 
     @Test func eachAnswerIsANewCardWithItsOwnId() {
@@ -392,16 +367,6 @@ struct CommandModelTests {
         #expect(model.commandOutputs[Self.id] == model.commandOutputs[Self.id])
     }
 
-    @Test func aRewindThatCouldNotGoStaysOnScreen() {
-        let model = makeModel()
-        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(
-            sessionId: Self.id, command: .rewindFiles, output: .rewindPreview(files: [], added: 0, removed: 0)))
-        model.apply(.reconnecting(attempt: 1))
-        model.confirmRewind(sessionId: Self.id)
-        #expect(model.commandOutputs[Self.id] != nil)
-        #expect(commands == [.rewindFiles(itemId: "item-1", dryRun: true)])
-    }
 }
 
 /// A command's answer is the agent's text: cut and sanitized once, when it arrives.
@@ -453,12 +418,6 @@ struct ShownCommandOutputTests {
         #expect(cut.count == L.servers)
     }
 
-    @Test func aRewindPreviewIsCutAndNeverNegative() {
-        let files = (0..<(L.files + 2)).map { "src/f\($0).swift" }
-        #expect(content(.rewindPreview(files: files, added: -1, removed: Int.max))
-            == .rewindPreview(files: Array(files.prefix(L.files)), hidden: 2, added: 0, removed: Int.max))
-    }
-
     @Test func onlyACleanHttpLinkCanBeOpened() {
         #expect(content(.openURL("https://example.com/x")) == .link(text: "https://example.com/x", url: URL(string: "https://example.com/x")))
         #expect(content(.openURL("HTTP://example.com")) == .link(text: "HTTP://example.com", url: URL(string: "HTTP://example.com")))
@@ -478,18 +437,11 @@ struct ShownCommandOutputTests {
         #expect(url == nil)
     }
 
-    @Test func onlyARewindPreviewCarriesTheItem() {
-        let preview = CommandOutput.rewindPreview(files: [], added: 0, removed: 0)
-        #expect(ShownCommandOutput(id: 1, command: .rewindFiles, output: preview, rewindItem: "i").rewindItem == "i")
-        #expect(ShownCommandOutput(id: 2, command: .rewindFiles, output: .done, rewindItem: "i").rewindItem == nil)
-        #expect(ShownCommandOutput(id: 3, command: .context, output: preview, rewindItem: "i").rewindItem == nil)
-    }
-
     @Test func eachCommandHasATitle() {
         let titles: [SessionCommand.Name: String] = [
             .context: "Context", .usage: "Usage and limits", .status: "Session info", .memoryMode: "Session info",
             .mcpList: "MCP servers", .mcpLogin: "MCP servers", .permissionRules: "Permission rules", .hooks: "Hooks",
-            .memoryFiles: "Memory files", .rewindFiles: "Rewind files", .export: "Export", .review: "Review",
+            .memoryFiles: "Memory files", .rewindFiles: "Command", .export: "Export", .review: "Review",
             .compact: "Command",
         ]
         for (name, title) in titles {
