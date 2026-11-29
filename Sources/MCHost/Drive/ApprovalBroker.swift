@@ -44,7 +44,10 @@ public struct DecisionDraft: Equatable, Sendable {
     }
 }
 
-/// Approvals over the rules engine (spec §5). Pure: no store, no clock, no session.
+/// Approvals over the rules engine (spec §5). No store, no clock, no session, and nothing is
+/// written. It does read the file system: the rules engine and the card of an edit tool
+/// resolve paths and links (`RuleEngine`, `Headline.editTarget`), so the same request can
+/// read differently once a link on its path changes.
 ///
 /// `dispose` says whether a request is answered at once or asked; `answer` says what a
 /// resolved decision sends back. Neither ever makes an allow that a rule or the user did

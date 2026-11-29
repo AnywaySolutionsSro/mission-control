@@ -261,6 +261,13 @@ struct ApprovalBrokerTests {
         // A form that is not the form of its own request (another message, another page).
         #expect(box.asked(.elicitation(server: "zoo", message: "Other", form: form, url: nil))?.denyOnly == true)
         #expect(box.asked(.elicitation(server: "zoo", message: "Who?", form: form, url: "https://example.com"))?.form == nil)
+        // A message too long to show whole: deny-only, like a cut tool detail.
+        let long = String(repeating: "m", count: FormSchema.maxMessage + 1)
+        let cut = FormSchema.prompt(message: long, schema: nil, url: nil)
+        let unread = box.asked(.elicitation(server: "zoo", message: long, form: cut, url: nil))
+        #expect(cut != nil)
+        #expect(unread?.denyOnly == true)
+        #expect(unread?.ruleReason == ApprovalBroker.unreadableReason)
         let bare = FormPrompt(message: "", fields: [], url: nil)
         #expect(box.asked(.elicitation(server: " ", message: "", form: bare, url: nil))?.headline == "proj · An MCP server asks")
     }

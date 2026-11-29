@@ -12,8 +12,10 @@ import MCProtocol
 ///
 /// What is sent back is always exactly what the user typed or picked under the names shown.
 /// Limits a property puts on a value that the form does not show (`format`, `minimum`,
-/// `maxLength`, `default` and the like) are accepted and left to the server to enforce; only
-/// `pattern`, which a person cannot be expected to satisfy unseen, makes it not a form.
+/// `maximum`, `minLength`, `maxLength`) are accepted and left to the server to enforce.
+/// Two keywords the form cannot show make it not a form: `pattern`, which a person cannot be
+/// expected to satisfy unseen, and `default`, a value the server may fill in for a field the
+/// user left empty and so never saw.
 public enum FormSchema {
     public static let maxFields = 12
     public static let maxChoices = 50
@@ -26,7 +28,9 @@ public enum FormSchema {
     public static let maxText = 10_000
 
     /// Property keywords that change the kind of value in ways the form cannot show.
-    static let unsupportedKeywords = ["oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties", "pattern"]
+    static let unsupportedKeywords = [
+        "oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties", "pattern", "default",
+    ]
     /// Schema keywords that add to or change the fields beyond `properties`.
     static let unsupportedRootKeywords = [
         "oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "patternProperties", "dependentSchemas",
@@ -121,14 +125,18 @@ public enum FormSchema {
 
     // MARK: The answer
 
-    /// True for a form `prompt` could have made: at most `maxFields` fields with plain,
-    /// distinct keys, each of a kind this version shows, choices that are short lists of
-    /// plain strings, and a page that is a web address. Any other form can only be declined.
+    /// True for a form `prompt` could have made: a plain message within `maxMessage`, at most
+    /// `maxFields` fields with plain, distinct keys and plain labels, each of a kind this
+    /// version shows, choices that are short lists of plain strings, and a page that is a web
+    /// address. Any other form can only be declined.
     public static func isShownInFull(_ prompt: FormPrompt) -> Bool {
         let keys = prompt.fields.map(\.key)
-        guard keys.count <= maxFields, Set(keys).count == keys.count, prompt.url.map(isWebAddress) ?? true else { return false }
+        guard keys.count <= maxFields, Set(keys).count == keys.count, prompt.url.map(isWebAddress) ?? true,
+              prompt.message.isEmpty || isPlain(prompt.message, maxLength: maxMessage)
+        else { return false }
         return prompt.fields.allSatisfy { field in
-            guard isPlain(field.key, maxLength: maxKey) else { return false }
+            // A label with a line break would read as a line of its own in `plainText`.
+            guard isPlain(field.key, maxLength: maxKey), isPlain(field.label, maxLength: maxLabel) else { return false }
             switch field.kind {
             case .text, .number, .boolean: return true
             case .choice(let choices): return choice(.array(choices.map { .string($0) })) != nil
@@ -137,18 +145,22 @@ public enum FormSchema {
         }
     }
 
-    /// `prompt` is the form of this `message` and `url`: an elicitation names both twice, and
-    /// a form that says something else than its request is not what the server asked.
+    /// `prompt` is the form of this `message` and `url`, with the whole message: an
+    /// elicitation names both twice, and a form that says something else than its request is
+    /// not what the server asked. A message longer than `maxMessage` is cut in the form, so
+    /// the user would not read all of it: that is not carried either.
     public static func carries(_ prompt: FormPrompt, message: String, url: String?) -> Bool {
-        prompt.url == url && prompt.message == TextSanitizer.plain(message, maxLength: maxMessage)
+        let whole = TextSanitizer.plain(message, maxLength: maxMessage + 1)
+        return prompt.url == url && whole.count <= maxMessage && prompt.message == whole
     }
 
     /// `values` when they fit `prompt`'s fields: no name the form did not show, every
     /// required field present (a required text not empty), every value of its field's kind.
     /// `nil` otherwise, and for a form not shown in full: then nothing is accepted. No values
-    /// fit a form without fields.
+    /// at all (`nil`: the client sent no form) fit only a form without fields; a form with
+    /// fields, even all optional, needs the values the user saw, be they none (`[:]`).
     public static func validated(_ values: [String: JSONValue]?, for prompt: FormPrompt) -> [String: JSONValue]? {
-        let values = values ?? [:]
+        guard let values = values ?? (prompt.fields.isEmpty ? [:] : nil) else { return nil }
         let known = Set(prompt.fields.map(\.key))
         guard isShownInFull(prompt), values.keys.allSatisfy(known.contains) else { return nil }
         for field in prompt.fields {

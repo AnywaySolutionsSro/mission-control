@@ -254,6 +254,16 @@ struct ApprovalAnswerTests {
 
     @Test func aFormThatDoesNotFitOrNobodyFilledInAnswersNothing() {
         #expect(Self.answer(Self.record(), request: Self.form, form: nil) == nil)
+        // All fields optional, and the client sent no form at all.
+        let optional = FormPrompt(message: "m", fields: [FormField(key: "a", label: "a", kind: .text, required: false)], url: nil)
+        let asked = Self.request(.elicitation(server: "zoo", message: "m", form: optional, url: nil))
+        #expect(Self.answer(Self.record(), request: asked, form: nil) == nil)
+        #expect(Self.answer(Self.record(), request: asked, form: [:]) == .form(accepted: true, values: [:]))
+        // A message cut in the form: never accepted.
+        let long = String(repeating: "m", count: FormSchema.maxMessage + 1)
+        let cut = Self.request(.elicitation(
+            server: "zoo", message: long, form: FormSchema.prompt(message: long, schema: nil, url: nil), url: nil))
+        #expect(Self.answer(Self.record(), request: cut, form: [:]) == nil)
         #expect(Self.answer(Self.record(), request: Self.form, form: ["name": .number(1)]) == nil)
         #expect(Self.answer(Self.record(), request: Self.form, form: ["name": .string("a"), "x": .null]) == nil)
         #expect(Self.answer(Self.record(by: .phone), request: Self.form, form: ["name": .string("a")]) == nil)

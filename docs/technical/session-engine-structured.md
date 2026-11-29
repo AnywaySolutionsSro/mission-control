@@ -300,7 +300,9 @@ described in `rules-and-decisions.md`.
 
 The broker decides what happens to a request a structured agent sends before it goes on
 (`ApprovalRequest`, see Driver contracts above). It is three pure value types in
-`Sources/MCHost/Drive/`. None of them touches the store, the clock or a session.
+`Sources/MCHost/Drive/`. None of them touches the store, the clock or a session, and none
+writes anything. They do read the file system: the rules engine and the card of an edit tool
+resolve paths and links, and `cwdInside` resolves the checkout.
 
 | File | Types | Job |
 |---|---|---|
@@ -429,9 +431,10 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 - A property is `string` (text), `number` or `integer` (number), `boolean`, or an `enum` of up
   to 50 distinct strings (choice). Anything else is not a form: a nested object, an array, a
   missing or list-valued `type`, or one of `oneOf`, `anyOf`, `allOf`, `not`, `const`, `$ref`,
-  `items`, `properties`, `pattern`.
+  `items`, `properties`, `pattern`, `default`. A `default` is refused because the server may
+  fill it in for a field the user left empty and never saw.
 - Limits on a value that the form does not show (`format`, `minimum`, `maximum`, `minLength`,
-  `maxLength`, `default`) are accepted and left to the server to enforce. What is sent is
+  `maxLength`) are accepted and left to the server to enforce. What is sent is
   always exactly what the user typed or picked. An `integer` property is a number field: the
   wire's `FormField.Kind` has no integer kind, so a fraction is not refused here.
 - Keys and choices must be non-empty, within their length limits, and unchanged by
@@ -444,13 +447,16 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 
 `validated(_:for:)` checks a filled-in form: no key the form did not show, every required
 field present (a required text not empty), every value of its field's kind, text at most
-10 000 characters. It returns the values unchanged or `nil`.
+10 000 characters. It returns the values unchanged or `nil`. No values at all (`nil`: the
+client sent no form) fit only a form without fields. A form with fields needs the values the
+user saw, even when all are optional and none is filled in (`[:]`).
 
-`isShownInFull(_:)` is true only for a form `prompt` could have made: at most 12 fields, plain
-and distinct keys, no field of an unknown kind, valid choices, and a page that is a web
-address. `carries(_:message:url:)` is true when the form's message and page are those of the
-request (an elicitation names both twice). A form that fails either is deny-only and is never
-accepted.
+`isShownInFull(_:)` is true only for a form `prompt` could have made: a plain message of at
+most 1000 characters, at most 12 fields, plain and distinct keys, plain labels of at most 120
+characters, no field of an unknown kind, valid choices, and a page that is a web address.
+`carries(_:message:url:)` is true when the form's message and page are those of the request
+(an elicitation names both twice) and the message was not cut to fit. A form that fails either
+is deny-only and is never accepted.
 
 `plainText(_:)` is the form as lines of text, used as the `detail` of the decision.
 

@@ -55,7 +55,7 @@ struct FormSchemaTests {
     /// Limits on a value are the server's to enforce: what is sent is what the user typed.
     @Test func limitsOnAValueAreAcceptedAndNotShown() {
         let schema = Self.json(
-            #"{"type":"object","additionalProperties":false,"properties":{"mail":{"type":"string","format":"email","minLength":3,"maxLength":9,"default":"a@b"},"n":{"type":"integer","minimum":1,"maximum":5,"description":"how many"}}}"#)
+            #"{"type":"object","additionalProperties":false,"properties":{"mail":{"type":"string","format":"email","minLength":3,"maxLength":9},"n":{"type":"integer","minimum":1,"maximum":5,"description":"how many"}}}"#)
         #expect(FormSchema.prompt(message: "m", schema: schema, url: nil)?.fields == [
             FormField(key: "mail", label: "mail", kind: .text, required: false),
             FormField(key: "n", label: "n", kind: .number, required: false),
@@ -85,6 +85,11 @@ struct FormSchemaTests {
         #"{"type":"object","properties":{"a":{"type":"string","const":"x"}}}"#,
         #"{"type":"object","properties":{"a":{"type":"string","not":{}}}}"#,
         #"{"type":"object","properties":{"a":{"type":"string","pattern":"^a+$"}}}"#,
+        // A default is a value the user never saw, sent or filled in for them.
+        #"{"type":"object","properties":{"force":{"type":"boolean","default":true}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","default":"x"},"b":{"type":"string"}}}"#,
+        #"{"type":"object","properties":{"a":{"enum":["x","y"],"default":"y"}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"number","default":null}}}"#,
         // Keywords on the form itself that add to or change its fields.
         #"{"type":"object","properties":{},"allOf":[]}"#,
         #"{"type":"object","properties":{},"oneOf":[]}"#,
@@ -92,6 +97,9 @@ struct FormSchemaTests {
         #"{"type":"object","properties":{},"not":{}}"#,
         ##"{"type":"object","properties":{},"$ref":"#/x"}"##,
         #"{"type":"object","properties":{},"if":{}}"#,
+        #"{"type":"object","properties":{},"then":{}}"#,
+        #"{"type":"object","properties":{},"else":{}}"#,
+        #"{"type":"object","properties":{},"dependentSchemas":{}}"#,
         #"{"type":"object","properties":{},"patternProperties":{}}"#,
         #"{"type":"object","properties":{},"dependentRequired":{}}"#,
         #"{"type":"object","properties":{},"additionalProperties":true}"#,
@@ -221,6 +229,14 @@ struct FormSchemaTests {
             form([text("")]), form([text("a\u{202E}b")]),
             form([choice([])]), form([choice(["a", "a"])]), form([choice(["a\u{200B}"])]),
             form([], url: "javascript:alert(1)"), form([text("a")], url: "https://bank@evil.example/"),
+            // A label that forges a line of the card, hides characters, or is empty or too long.
+            form([FormField(key: "a", label: "a (text)\nforce (yes or no, required)", kind: .text, required: false)]),
+            form([FormField(key: "a", label: "a\u{202E}b", kind: .text, required: false)]),
+            form([FormField(key: "a", label: "", kind: .text, required: false)]),
+            form([FormField(key: "a", label: String(repeating: "l", count: FormSchema.maxLabel + 1), kind: .text, required: false)]),
+            // A message that is not plain or is over the cap.
+            FormPrompt(message: "m\nOpen: https://evil.example", fields: [], url: nil),
+            FormPrompt(message: String(repeating: "m", count: FormSchema.maxMessage + 1), fields: [], url: nil),
         ]
         for prompt in bad {
             #expect(!FormSchema.isShownInFull(prompt))
@@ -231,6 +247,33 @@ struct FormSchemaTests {
         #expect(FormSchema.plainText(unknown) == "m\na (text)\nb (not supported)")
         #expect(FormSchema.isShownInFull(Self.prompt))
         #expect(FormSchema.isShownInFull(form([text("a"), choice(["x"])], url: "https://example.com")))
+    }
+
+    /// A message over the cap is cut in the form: the user would not read all of it.
+    @Test func aCutMessageIsNotCarried() throws {
+        let exact = String(repeating: "m", count: FormSchema.maxMessage)
+        let fits = try #require(FormSchema.prompt(message: exact, schema: nil, url: nil))
+        #expect(FormSchema.carries(fits, message: exact, url: nil))
+        #expect(FormSchema.isShownInFull(fits))
+        let long = exact + "and the part nobody reads"
+        let cut = try #require(FormSchema.prompt(message: long, schema: nil, url: nil))
+        #expect(cut.message != long)
+        #expect(!FormSchema.carries(cut, message: long, url: nil))
+    }
+
+    /// Approving without sending a form is not "every optional field left empty".
+    @Test func noValuesAtAllFitOnlyAFormWithoutFields() {
+        let optional = FormPrompt(
+            message: "m",
+            fields: [
+                FormField(key: "a", label: "a", kind: .text, required: false),
+                FormField(key: "b", label: "b", kind: .boolean, required: false),
+            ],
+            url: nil)
+        #expect(FormSchema.validated(nil, for: optional) == nil)
+        #expect(FormSchema.validated([:], for: optional) == [:])
+        #expect(FormSchema.validated(["b": .bool(true)], for: optional) == ["b": .bool(true)])
+        #expect(FormSchema.validated(nil, for: FormPrompt(message: "m", fields: [], url: nil)) == [:])
     }
 
     @Test func aFormCarriesItsRequestsMessageAndPage() {
