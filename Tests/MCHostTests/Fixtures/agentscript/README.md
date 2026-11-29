@@ -148,5 +148,17 @@ To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir
 | `codex/file-search.agentscript`, `queue`, `background`, `history`, `catalog` | not recorded | After a start: `fuzzyFileSearch` with a match under another root and one that climbs out; a queued message added, listed and deleted during a turn; background terminals stopped and cleaned; three turns of history in two pages; `skills/changed` followed by `skills/list`. |
 | `codex/login.agentscript` | not recorded | A whole script, no thread: `initialize`, `initialized`, `account/login/start`, `account/login/completed`. |
 
+| `codex/journal-idle.journal` | made from `handshake`, `handshake-reads`, `turn` | A session's journal in a folder Codex does not trust: the start, one whole turn. Idle at the end. |
+| `codex/journal-mid-turn.journal` | made from `handshake-trusted`, `handshake-reads`, `turn` | A trusted folder (with the `config/read` reply). Ends after two streamed pieces of the answer. |
+| `codex/journal-open-approval.journal`, `journal-answered-approval.journal` | made from `handshake-trusted`, `handshake-reads`, `approval-accept` | Ends at the command approval (JSON-RPC id 0), unanswered; and the same with the host's `accept` and the rest of the turn. |
+| `codex/journal-exited.journal` | made from `handshake-trusted`, `handshake-reads`, `crash` | Ends with an exit entry (signal 9) while a command runs and an approval is open. |
+
+The `codex/journal-*.journal` files are a session broker's journal as it is on disk
+(`docs/technical/session-broker.md`): one entry per line, numbered from 1, each agent line in
+Base64. `CodexRestoreJournalTests.theJournalFixturesAreWhatALiveSessionJournals` makes each one
+again from the scripts named above and compares the lines, and
+`theJournalFixturesNameNoPersonalData` applies the scan below to the decoded lines. The fake
+agent does not replay them.
+
 The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
 first line says so. A test joins them: a start, then `handshake-reads`, then one turn.
