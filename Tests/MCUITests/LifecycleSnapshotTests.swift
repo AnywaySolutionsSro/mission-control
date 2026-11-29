@@ -140,7 +140,7 @@ struct LifecycleSnapshotTests {
         assertAppearances(
             of: RootView(model: model, terminalHost: HostAddress("studio.local")), size: SnapshotSize.window,
             named: "session-needs-login")
-        #expect(NeedsLoginBanner.title(for: .claude) == "Claude needs you to sign in")
+        #expect(SessionBanner.loginRequired(.claude).title(agentName: "Claude") == "Claude needs you to sign in")
     }
 
     @Test func signInSheetOverTheWindowAndRestarting() {

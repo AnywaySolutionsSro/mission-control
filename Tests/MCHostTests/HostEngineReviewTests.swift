@@ -37,6 +37,31 @@ import Testing
         }
     }
 
+    @Test func theReviewPanelShowsAFilesOwnPatchAndSaysWhatItLeftOut() async throws {
+        try await withHarness { h in
+            let repo = try Self.repository(h)
+            try repo.write("conf", "one\ntwo\n")
+            try repo.commitAll()
+            try h.addSession()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/.env", "TOKEN=placeholder-secret\n")
+            try repo.git("add", "-A")
+            let replies = await h.engine.handle(.fileDiff(sessionId: "s-1", path: "conf", base: .head))
+            let hunk = DiffHunk(
+                oldStart: 1, oldCount: 2, newStart: 0, newCount: 0, section: "",
+                lines: [DiffHunkLine(kind: .removed, text: "one"), DiffHunkLine(kind: .removed, text: "two")])
+            #expect(replies == [.fileDiff(FileDiff(
+                sessionId: "s-1", path: "conf", base: .head, hunks: [hunk],
+                note: "Changes to other files under this path are not shown."))])
+            // The note travels; a diff without one encodes as before.
+            let wire = String(decoding: try JSONEncoder().encode(replies), as: UTF8.self)
+            #expect(wire.contains("\"note\":\"Changes to other files under this path are not shown.\"") && !wire.contains("placeholder"))
+            let plain = try JSONEncoder().encode(FileDiff(sessionId: "s", path: "a", base: .head, hunks: []))
+            #expect(!String(decoding: plain, as: UTF8.self).contains("note"))
+            #expect(try JSONDecoder().decode(FileDiff.self, from: plain).note == nil)
+        }
+    }
+
     @Test func errorsComeBackInTheAnswer() async throws {
         try await withHarness { h in
             try h.addSession()

@@ -93,6 +93,9 @@ struct AgentSettingsCard: View {
                     if let status = model.updateStatus(of: row.agent) {
                         AgentFact(symbol: "arrow.triangle.2.circlepath", text: status, color: Palette.textSecondary)
                     }
+                    ForEach(Self.notes(for: row.agent), id: \.self) { note in
+                        AgentFact(symbol: "info.circle", text: note, color: Palette.textSecondary)
+                    }
                 }
                 Spacer(minLength: Metrics.md)
                 actions
@@ -126,6 +129,19 @@ struct AgentSettingsCard: View {
                 ? "Claude updates itself; this restarts idle sessions on the new build."
                 : "Updates Codex on the host, then resumes its idle sessions.")
         }
+    }
+
+    /// The Codex minor Octopod drives (the host's `CodexVersionGate.supported`).
+    static let supportedCodex = "0.172"
+
+    /// What the user should know about driving the agent: for Codex, the one version
+    /// Octopod supports, and that folder trust is the user's to give, in a terminal.
+    static func notes(for agent: AgentKind) -> [String] {
+        guard agent == .codex else { return [] }
+        return [
+            "Octopod supports Codex \(supportedCodex).x; another version opens in a terminal only",
+            "Trust questions are answered in a terminal",
+        ]
     }
 
     func signIn() {

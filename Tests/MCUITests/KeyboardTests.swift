@@ -117,7 +117,7 @@ struct KeyboardTests {
         // In the conversation pane the keys stay the app's.
         #expect(press(model, "o"))
         // With the live terminal showing, plain keys belong to the session.
-        model.sessionPane = .terminal
+        model.handToTerminal()
         #expect(!press(model, "o"))
         #expect(model.selection.area == .sessions)
         model.show(.inbox)
