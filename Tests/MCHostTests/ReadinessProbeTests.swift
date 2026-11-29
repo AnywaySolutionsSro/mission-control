@@ -43,6 +43,7 @@ private let pmsetOutput = """
         #expect(items[2].fix == "sudo pmset -a autorestart 1")
         #expect(items[4].detail == "Installed (1.90.4).")
         #expect(items[6].fix == "sudo fdesetup authrestart")
+        #expect(items[6].detail.contains("a trade-off, not a fault"))
         #expect(ReadinessProbe.combinedPowerFix(items) == "sudo pmset -a sleep 0 autorestart 1")
     }
 
@@ -66,6 +67,8 @@ private let pmsetOutput = """
         let items = await ReadinessProbe(runner: runner).run()
         #expect(items.allSatisfy { $0.state == .ok })
         #expect(items[4].detail == "Installed.")
+        #expect(items[6].detail.contains("unattended restarts and automatic login need"))
+        #expect(items[6].detail.contains("isn't encrypted"))
         #expect(ReadinessProbe.combinedPowerFix(items) == nil)
     }
 

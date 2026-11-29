@@ -82,7 +82,7 @@ created with:
 - `projectRoots`: `["~/code"]`. The git repositories directly inside these folders are the
   projects you can start sessions in.
 - `claudePath` and `tmuxPath`: resolved once. Edit them if you move either tool.
-- `ntfy`: a random topic, disabled (see below).
+- `ntfy`: a random topic, disabled. Set it up in Settings, not here (see below).
 
 Restart the app after editing `config.json`.
 
@@ -180,14 +180,16 @@ the laptop stops and says "Update Octopod on this Mac" instead of retrying.
 
 The host can send a short headline to [ntfy](https://ntfy.sh) when a decision is waiting.
 
-1. In `~/Library/Application Support/Octopod/config.json` on the Studio, set
-   `"enabled": true` under `ntfy`, then restart the app.
-2. Install the ntfy app on your phone and subscribe to the `topic` shown in `config.json`
-   (on server `https://ntfy.sh`, unless you changed `server`).
+1. On the Studio, open **Settings › Notifications › Phone push (ntfy)**, turn on
+   **Push to my phone**, pick what to push under **Push for**, and press **Save**.
+2. Install the ntfy app on your phone and subscribe to the **Topic** shown there, on the
+   same **Server** (`https://ntfy.sh` unless you changed it).
+
+The [user manual](docs/manual/notifications.md#phone-push-ntfy) has the details.
 
 The topic is random (160 bits) and is the only secret: anyone who knows it can read your
 headlines. Headlines carry only the project name and a short summary, at most 120 characters,
-and never tool input or transcript text. You can point `server` at a self-hosted ntfy (https).
+and never tool input or transcript text. You can set **Server** to a self-hosted ntfy (https).
 
 ### Approve from the phone (optional, off by default)
 

@@ -104,7 +104,7 @@ struct HousekeepingSettingsCard: View {
             }
             SettingsNote(
                 symbol: "hand.raised.fill",
-                text: "Never touched: anything with uncommitted work, unmerged commits, a session using it, or outside your projects. Build folders go to the Trash.")
+                text: "Never touched: anything with uncommitted work, unmerged commits, a session using it, or outside your projects. Build folders and scratchpads go to the Trash; worktrees are removed through git.")
         }
     }
 }
