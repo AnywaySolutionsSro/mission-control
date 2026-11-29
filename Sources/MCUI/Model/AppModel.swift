@@ -325,7 +325,7 @@ public final class AppModel {
         self.now = now
         self.clock = clock
         self.ports = ports
-        git.send = { [unowned self] message in self.sendScoped(message) }
+        git.send = { [weak self] in self?.sendScoped($0) }
         ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
         projectSources.send = { [weak self] in self?.onSend($0) }
@@ -414,6 +414,9 @@ public final class AppModel {
             logos.apply(candidates: items, of: path)
         case .projectSources, .projectSourcePreview, .directoryListing:
             _ = projectSources.apply(message)
+        case .sessionCatalog, .fileMatches, .commandOutput, .inputState:
+            // Structured sessions: nothing shows these until the client model for them lands.
+            return
         }
     }
 

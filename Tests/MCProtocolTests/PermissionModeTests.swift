@@ -23,7 +23,7 @@ struct PermissionModeTests {
     }
 
     @Test func theWireValuesAreStable() throws {
-        #expect(PermissionMode.allCases.map(\.rawValue) == ["rules", "acceptEdits", "bypass"])
+        #expect(PermissionMode.allCases.map(\.rawValue) == ["rules", "acceptEdits", "plan", "bypass"])
         let json = String(
             decoding: try LineCodec.encode(ClientMessage.startSession(projectPath: "/p", prompt: nil, permissionMode: .bypass)),
             as: UTF8.self)
@@ -40,7 +40,7 @@ struct PermissionModeTests {
     @Test func anUnknownModeDecodesAsRules() throws {
         let message = try decode(ClientMessage.self, #"{"startSession":{"projectPath":"/p","permissionMode":"yolo"}}"#)
         #expect(message == .startSession(projectPath: "/p", prompt: nil, permissionMode: .rules))
-        let json = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":"2027-01-15T08:00:00Z","permissionMode":"plan"}"#
+        let json = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":"2027-01-15T08:00:00Z","permissionMode":"warp"}"#
         #expect(try decode(SessionInfo.self, json).permissionMode == .rules)
         #expect(try decode(PermissionMode.self, #""acceptEdits""#) == .acceptEdits)
         #expect(throws: DecodingError.self) { try decode(PermissionMode.self, "1") }

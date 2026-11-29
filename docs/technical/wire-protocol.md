@@ -74,6 +74,7 @@ Three request groups are served per connection before they reach the engine:
 |---|---|
 | The line does not decode | `error("invalid message")`, then the connection closes |
 | A well-formed message with an unknown case | `error("unsupported message")`, the link stays |
+| `runCommand` with a command the host cannot read | `error("unsupported command")`, the link stays |
 | A request the host refuses | `error(<reason>)` or the feature's own error message |
 
 ### Per-client channel
@@ -137,9 +138,9 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 ## Versions and features
 
-- `ProtocolVersion.current` is `2`. Version 2 added `DecidedBy.phone`.
+- `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities. The only one is `ping`. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)` and pings only a host that announces it.
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping` and `structuredSessions`. `HostFeature.current` is what the host announces. It is listed by hand and holds only `ping`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)` and pings only a host that announces it.
 
 Compatibility inside one version rests on optional fields:
 
@@ -147,6 +148,7 @@ Compatibility inside one version rests on optional fields:
 - Enums with an `unknown` case decode unknown raw values to it: `SessionStatus`, `AgentKind`.
 - `PermissionMode` decodes an unknown value as `.rules`, the mode that asks the most.
 - `SessionInfo` and `DecisionRecord` have hand-written decoders that default missing fields.
+- The version 3 types follow the same rules. [Structured sessions](#structured-sessions-version-3) lists what each one does with a value it does not know.
 
 ## Client messages
 
@@ -157,6 +159,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Link | `hello`, `ping`, `relayHello` |
 | Decisions | `decide`, `answerQuestion`, `answerTrustPrompt` |
 | Sessions | `startSession`, `renameSession`, `sendText`, `sendNow`, `interrupt`, `retire`, `resumeSession`, `setSessionModel`, `restartSession`, `resumeConversation` |
+| Structured sessions | `runCommand`, `setSessionMode`, `searchFiles`, `openInTerminal`, `returnFromTerminal`, `cancelInput` |
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
 | Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
 | Timeline | `watchTimeline`, `unwatchTimeline` |
@@ -170,7 +173,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
 
-Six messages can carry a `PresenceProof`: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource` and `removeProjectSource`. See [presence-and-phone.md](presence-and-phone.md).
+Six messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource` and `removeProjectSource`. See [presence-and-phone.md](presence-and-phone.md). `runCommand`, `setSessionMode` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
 
 ## Server messages
 
@@ -182,6 +185,7 @@ All cases of `ServerMessage`.
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
 | Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
 | Timeline | `timeline` |
+| Structured sessions | `sessionCatalog`, `fileMatches`, `commandOutput`, `inputState` |
 | Supervisor | `projectState`, `ideaUpdated`, `threadMessage`, `projectSummary`, `supervisorBudget`, `newSessionDraft`, `supervisorThread` |
 | Agents | `agentInventory`, `sessionLifecycle`, `loginPrompt`, `loginCompleted`, `loginFailed`, `agentUpdate` |
 | Git | `gitInfo`, `gitActionPreview`, `gitActionResult` |
@@ -202,17 +206,94 @@ Three kinds of delivery exist:
 
 `Sources/MCProtocol/Models.swift`:
 
-- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`. `displayName` is `title ?? name`.
+- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`.
 - `SessionStatus`: `working`, `waitingOnMe`, `idle`, `done`, `errored`, `interrupted`, `unknown`.
 - `AgentKind`: `claude`, `codex`, `unknown`.
-- `PermissionMode`: `rules`, `acceptEdits`, `bypass`.
-- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`.
+- `PermissionMode`: `rules`, `acceptEdits`, `plan`, `bypass`.
+- `SessionDrive`: `structured`, `terminal`. `SessionRestriction`: `untrustedFolder`.
+- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`, `plan`, `form`, `offersSessionScope`.
+- `DecisionScope`: `once`, `session`.
 - `DecisionStatus`: `pending`, `allowed`, `denied`, `expired`.
 - `DecidedBy`: `rule(String)`, `user`, `phone`.
 - `Verdict`: `allow`, `deny`.
 - `ProjectInfo`: `name`, `path`, `logoHash`, `hasGit`.
 
 Other payload types sit in the file named after their area: `Artifacts.swift`, `Attachments.swift`, `Git.swift`, `Review.swift`, `Health.swift`, `Housekeeping.swift`, `Lifecycle.swift`, `Ports.swift`, `SignIn.swift`, `Supervisor.swift`, `SupervisorContext.swift`, `Timeline.swift`, `Questions.swift`, `ProjectSources.swift`, `ProjectLogos.swift`, `Presence.swift`, `ClientDevice.swift`.
+
+## Structured sessions (version 3)
+
+> This area is being rebuilt. See [session-engine-structured.md](session-engine-structured.md). This section describes the wire types that exist in the code today. The host does not drive sessions through them yet.
+
+### Types
+
+- `Sources/MCProtocol/AgentCatalog.swift`: `SessionCatalog` (a session's commands, agents, models, modes and MCP servers), `AgentCommandInfo` (with `Source`, `Surface` and `Route`), `McpServerInfo`, `Mention`, `FileMatch`, `InputState`.
+- `Sources/MCProtocol/SessionCommands.swift`: `SessionCommand` (27 commands, each with a `SessionCommand.Name`), `ReviewTarget`, `CommandOutput`. `SessionCommand.allSamples` holds one command of every name, for tests.
+- `Sources/MCProtocol/Questions.swift`: `FormPrompt` and `FormField` (kinds `text`, `number`, `boolean`, `choice`). `QuestionItem` gains `secret` (default `false`) and `id`.
+- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId` and `userModified`.
+- `Sources/MCProtocol/Models.swift`: `PermissionMode.plan`, `SessionDrive`, `SessionRestriction`, `DecisionScope`, and the new `SessionInfo` and `DecisionRecord` fields listed under [Core models](#core-models).
+
+### Messages
+
+| `ClientMessage` | Meaning |
+|---|---|
+| `runCommand(sessionId:command:proof:)` | Run a `SessionCommand` on the session's agent |
+| `setSessionMode(sessionId:mode:proof:)` | Switch the session's permission mode |
+| `searchFiles(sessionId:query:requestId:)` | The agent's file search |
+| `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
+| `returnFromTerminal(sessionId:)` | End the terminal hand-off |
+| `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
+
+| `ServerMessage` | Meaning |
+|---|---|
+| `sessionCatalog(SessionCatalog)` | What a session offers |
+| `fileMatches(sessionId:requestId:items:)` | The answer to `searchFiles` |
+| `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
+| `inputState(sessionId:clientId:state:)` | What became of a sent message |
+
+Two existing messages gained optional fields:
+
+- `sendText`: `clientId`, `mentions`, `queue`.
+- `decide`: `scope`, `form`, `switchMode`.
+
+Without the new fields both encode exactly as in version 2.
+
+### Values a peer does not know
+
+Every field added to an existing type is optional on decode. A missing field takes its default. A malformed one reads as absent.
+
+| Type | A value this side does not know reads as |
+|---|---|
+| `PermissionMode` | `.rules` |
+| `SessionDrive` | `.structured` |
+| `SessionInfo.restriction` | `nil` |
+| `DecisionScope` | `.once`, the narrowest |
+| `InputState` | `.queued` |
+| `TimelineItem.Kind` | `.unknown` |
+| `AgentCommandInfo.Source`, `AgentCommandInfo.Surface`, `McpServerInfo.State` | `.unknown` |
+| `CommandOutput` | `.unknown` |
+| `SessionCommand.Name` | `.unknown`, which is not in `allCases` |
+| `SessionCommand` | `.unknown`. So does a known command whose arguments do not decode |
+| `ReviewTarget` | `.unknown` |
+| `Mention.Kind` | `.unknown` |
+| `FormField.Kind` | `.unknown` |
+
+`SessionCommand`, `ReviewTarget`, `FormField.Kind` and `CommandOutput` are read by hand in the shape Swift synthesises (`WireCase` and `WireKey` in `Sources/MCProtocol/SessionCommands.swift`). They refuse only a value that is not a JSON object. So no nested value of these types ends a connection.
+
+What each side does with an unknown value:
+
+- **Command.** `SessionCommand.isUnknown` is true for `.unknown` and for `.review(.unknown)`. `HostEngine.handle` answers `runCommand` with such a command with `error("unsupported command")`.
+- **Mention.** `[Mention].known` drops the mentions of an unknown kind. The message itself is kept.
+- **Form field.** A form keeps every field it can read. A field of an unknown kind stays in `FormPrompt.fields` with kind `.unknown`, so a client can show it as unsupported. `FormPrompt.canBeAccepted` is false when a required field has an unknown kind: the user cannot fill it in, so the form can only be declined. A form that does not decode at all still reads as `nil` in `DecisionRecord.form`.
+- **Catalog.** `SessionCatalog` decodes leniently. A missing list is empty. A command, model or MCP server that does not decode is left out. A command whose route is `.native(.unknown)` is left out. A repeated mode is dropped.
+
+### What the host and the client do today
+
+- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
+- `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
+- The host does not send the four new server messages. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) ignores them.
+- The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
+- The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
+- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits and bypass (`Sources/MCUI/Views/PermissionModeViews.swift`). They do not offer plan mode.
 
 ## Text that crosses the wire
 

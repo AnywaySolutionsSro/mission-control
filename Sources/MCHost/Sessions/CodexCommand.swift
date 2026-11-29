@@ -30,13 +30,15 @@ enum CodexCommand {
     /// - acceptEdits: the same. The workspace-write sandbox already applies edits inside the
     ///   project without asking, which is what acceptEdits means; edits outside it and
     ///   commands that need to leave the sandbox still go through the hook.
+    /// - plan: `on-request` too. The TUI has no plan flag, so here it asks as the rules do;
+    ///   the structured driver sets the plan collaboration mode per turn.
     /// - bypass: `never`, so nothing asks and nothing reaches the inbox, but the sandbox stays:
     ///   an escalation fails back to the model. The research rules out
     ///   `--dangerously-bypass-approvals-and-sandbox` and does not define bypass as
     ///   `danger-full-access`, so no mode ever leaves the sandbox.
     static func approvalPolicy(for mode: PermissionMode) -> String {
         switch mode {
-        case .rules, .acceptEdits: "on-request"
+        case .rules, .acceptEdits, .plan: "on-request"
         case .bypass: "never"
         }
     }

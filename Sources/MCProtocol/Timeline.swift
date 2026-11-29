@@ -27,11 +27,14 @@ public struct TimelineItem: Codable, Sendable, Hashable, Identifiable {
         case toolCall(ToolCall)
         /// Claude's current plan (its latest todo list); the newest one is the plan.
         case plan([PlanStep])
+        /// Something the host says about the conversation (interrupted, compacted, resumed,
+        /// handed to a terminal): a thin row, not a message (protocol version 3).
+        case notice(text: String)
         /// A record kind this client doesn't know; skipped when drawing.
         case unknown
 
         private enum Tag: String, Codable {
-            case userMessage, assistantText, toolCall, plan
+            case userMessage, assistantText, toolCall, plan, notice
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -49,6 +52,7 @@ public struct TimelineItem: Codable, Sendable, Hashable, Identifiable {
             case .assistantText: self = .assistantText(text: try container.decode(String.self, forKey: .text))
             case .toolCall: self = .toolCall(try container.decode(ToolCall.self, forKey: .toolCall))
             case .plan: self = .plan(try container.decode([PlanStep].self, forKey: .steps))
+            case .notice: self = .notice(text: try container.decode(String.self, forKey: .text))
             }
         }
 
@@ -67,6 +71,9 @@ public struct TimelineItem: Codable, Sendable, Hashable, Identifiable {
             case .plan(let steps):
                 try container.encode(Tag.plan, forKey: .kind)
                 try container.encode(steps, forKey: .steps)
+            case .notice(let text):
+                try container.encode(Tag.notice, forKey: .kind)
+                try container.encode(text, forKey: .text)
             case .unknown:
                 try container.encode("unknown", forKey: .kind)
             }
@@ -98,6 +105,11 @@ public struct ToolCall: Codable, Sendable, Hashable {
     /// An `AskUserQuestion` call: what Claude asked, and the answers once its result came
     /// (none when the user skipped). `nil` for every other tool and from an older host.
     public let question: QuestionPrompt?
+    /// The tool call this one ran under (a subagent's work nests under its Task call).
+    /// `nil` at the top level, and from a host that predates it.
+    public let parentToolUseId: String?
+    /// The user changed the tool's input before it ran. `nil` when the agent does not say.
+    public let userModified: Bool?
 
     public init(
         toolUseId: String,
@@ -109,7 +121,9 @@ public struct ToolCall: Codable, Sendable, Hashable {
         filePath: String? = nil,
         linesAdded: Int? = nil,
         linesRemoved: Int? = nil,
-        question: QuestionPrompt? = nil
+        question: QuestionPrompt? = nil,
+        parentToolUseId: String? = nil,
+        userModified: Bool? = nil
     ) {
         self.toolUseId = toolUseId
         self.name = name
@@ -121,14 +135,17 @@ public struct ToolCall: Codable, Sendable, Hashable {
         self.linesAdded = linesAdded
         self.linesRemoved = linesRemoved
         self.question = question
+        self.parentToolUseId = parentToolUseId
+        self.userModified = userModified
     }
 
     private enum CodingKeys: String, CodingKey {
         case toolUseId, name, summary, detail, status, durationMs, filePath, linesAdded, linesRemoved, question
+        case parentToolUseId, userModified
     }
 
     /// The fields an older host also sent decode as before; a `question` that does not
-    /// decode reads as none.
+    /// decode reads as none, and so do `parentToolUseId` and `userModified`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         toolUseId = try container.decode(String.self, forKey: .toolUseId)
@@ -141,6 +158,8 @@ public struct ToolCall: Codable, Sendable, Hashable {
         linesAdded = try container.decodeIfPresent(Int.self, forKey: .linesAdded)
         linesRemoved = try container.decodeIfPresent(Int.self, forKey: .linesRemoved)
         question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
+        parentToolUseId = (try? container.decodeIfPresent(String.self, forKey: .parentToolUseId)) ?? nil
+        userModified = (try? container.decodeIfPresent(Bool.self, forKey: .userModified)) ?? nil
     }
 }
 
