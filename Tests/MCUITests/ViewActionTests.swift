@@ -113,6 +113,12 @@ struct ViewActionTests {
         host.frame = CGRect(x: 0, y: 0, width: 480, height: 80)
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width > 0)
+        // Typing in a field: the button stays, without its ⌘Z.
+        model.setEditing(.search, true)
+        let typing = NSHostingView(rootView: ToastView(model: model))
+        typing.frame = CGRect(x: 0, y: 0, width: 480, height: 80)
+        typing.layoutSubtreeIfNeeded()
+        #expect(typing.fittingSize.width > 0)
         model.undoToast()
         #expect(undone)
     }
