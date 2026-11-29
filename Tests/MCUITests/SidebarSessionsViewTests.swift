@@ -261,7 +261,7 @@ struct SidebarSessionsViewTests {
         let model = S.model()
         model.openLiveView(sessionId: "s-7f3a")
         assertAppearances(
-            of: SessionHeader(model: model, session: try row(model, "s-7f3a"), isEnded: false, pane: .conversation)
+            of: SessionHeader(model: model, session: try row(model, "s-7f3a"), isEnded: false)
                 .padding(Metrics.lg)
                 .background(Palette.canvas),
             size: CGSize(width: 980, height: 90),

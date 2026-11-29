@@ -18,6 +18,12 @@ struct ReviewSnapshotTests {
         assertAppearances(of: pane(ReviewFixtures.openModel()), size: Self.size, named: "review-diff")
     }
 
+    @Test func aDiffThatLeavesOtherFilesOut() {
+        let model = ReviewFixtures.openModel()
+        model.apply(.fileDiff(ReviewFixtures.diff(note: "Changes to other files under this path are not shown.")))
+        assertAppearances(of: pane(model), size: Self.size, named: "review-diff-note")
+    }
+
     @Test func unwrappedWithAFoldedHunkAndTheSecondCurrent() {
         let model = ReviewFixtures.openModel()
         model.review!.wrapsLines = false

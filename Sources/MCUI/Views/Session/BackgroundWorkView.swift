@@ -9,6 +9,8 @@ struct BackgroundWorkView: View {
     let agent: AgentKind
     let isExpanded: Bool
     let onToggle: () -> Void
+    /// Stops one task (`SessionCommand.stopTask`); nil leaves Stop out.
+    var onStop: ((String) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
@@ -55,6 +57,10 @@ struct BackgroundWorkView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(task.summary)
+            if let onStop {
+                Spacer(minLength: Metrics.sm)
+                BackgroundStopButton(task: task, onStop: onStop)
+            }
         }
     }
 
@@ -91,6 +97,28 @@ struct BackgroundWorkView: View {
         case .agent: "person.2"
         case .unknown: "gearshape"
         }
+    }
+}
+
+/// Stop on one background task (`SessionCommand.stopTask`).
+struct BackgroundStopButton: View {
+    static let title = "Stop"
+    static let help = "Stop this background task; the session stays"
+
+    let task: BackgroundTaskRow
+    let onStop: (String) -> Void
+
+    var body: some View {
+        Button(Self.title, action: stop)
+            .buttonStyle(.plain)
+            .font(Typography.small.weight(.semibold))
+            .foregroundStyle(Palette.accent)
+            .help(Self.help)
+            .accessibilityLabel(Text(verbatim: Self.title + " " + task.summary))
+    }
+
+    func stop() {
+        onStop(task.id)
     }
 }
 

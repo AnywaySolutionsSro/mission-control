@@ -360,6 +360,8 @@ struct FormCardTests {
         #expect(FormCardModel.number("9007199254740992") == 9_007_199_254_740_992)
         #expect(FormCardModel.number("9007199254740992.0") == 9_007_199_254_740_992)
         #expect(FormCardModel.number("2.50") == 2.5)
+        // Leading zeros are digits like any other: the value, not the length, is checked.
+        #expect(FormCardModel.number(String(repeating: "0", count: 40) + "7") == 7)
         for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", "", "-", "١٢", String(repeating: "9", count: 65),
                      "9007199254740993", "-9999999999999999", "9007199254740993.0", "9007199254740993.00"] {
             #expect(FormCardModel.number(text) == nil)

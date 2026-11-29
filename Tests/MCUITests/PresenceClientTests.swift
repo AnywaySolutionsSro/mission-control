@@ -136,14 +136,14 @@ struct PresenceClientTests {
         #expect(sent.all.count == before)
     }
 
-    @Test func trustingAFolderIsSigned() async throws {
+    @Test func openingInATerminalIsSigned() async throws {
         let signer = FakePresenceSigner()
         let model = model(signer: signer)
-        model.sendProven(.trust(sessionId: "s-1"), reason: AppModel.trustReason) { .answerTrustPrompt(sessionId: "s-1", trust: true, proof: $0) }
-        #expect(await until { sent.all.contains { if case .answerTrustPrompt("s-1", true, .some) = $0 { true } else { false } } })
+        model.sendProven(.openInTerminal(sessionId: "s-1", interrupt: false), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-1", interrupt: false, proof: $0) }
+        #expect(await until { sent.all.contains { if case .openInTerminal("s-1", false, .some) = $0 { true } else { false } } })
         model.presenceSigner = nil
-        model.sendProven(.trust(sessionId: "s-2"), reason: AppModel.trustReason) { .answerTrustPrompt(sessionId: "s-2", trust: true, proof: $0) }
-        #expect(sent.all.contains { if case .answerTrustPrompt("s-2", true, nil) = $0 { true } else { false } })
+        model.sendProven(.openInTerminal(sessionId: "s-2", interrupt: false), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0) }
+        #expect(sent.all.contains { if case .openInTerminal("s-2", false, nil) = $0 { true } else { false } })
     }
 }
 

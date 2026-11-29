@@ -255,7 +255,7 @@ struct SessionNameViewTests {
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 980, height: 120), styleMask: [.titled], backing: .buffered,
             defer: true)
-        let header = SessionHeader(model: model, session: try row(model, "s-a111"), isEnded: false, pane: .conversation)
+        let header = SessionHeader(model: model, session: try row(model, "s-a111"), isEnded: false)
         window.contentView = NSHostingView(rootView: header)
         #expect(model.handle(KeyInput(key: "r", modifiers: [.command, .shift])))
         window.contentView = NSHostingView(rootView: header)

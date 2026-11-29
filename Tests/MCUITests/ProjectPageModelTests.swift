@@ -80,7 +80,7 @@ struct ProjectPageModelTests {
         let model = makeModel()
         model.show(.sessions)
         model.select(session: "s-c04e")
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         model.openProject(F.path)
         #expect(!model.showsLiveTerminal)
@@ -115,7 +115,7 @@ struct ProjectPageModelTests {
         #expect(!model.perform(.focusComposer))
         #expect(!model.perform(.toggleTerminal))
         #expect(!model.perform(.interrupt))
-        #expect(model.sessionPane == .conversation)
+        #expect(!model.showsLiveTerminal)
         // Nor is any card: the deciding keys do nothing.
         #expect(model.decidableCard == nil)
         #expect(!model.handle(key("a")))
@@ -351,7 +351,7 @@ struct ProjectPageModelTests {
         #expect(model.selection.projectPath == F.other)
         // Its live terminal takes them; the intent still works.
         model.closeProjectPage()
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(!model.handle(key("p")))
         #expect(model.perform(.openProject))
         #expect(model.selection.projectPath == F.other)

@@ -59,8 +59,8 @@ Also restrict your Tailscale network so that only the laptop reaches the Studio'
 With the approval key in place, the Studio accepts some requests from the laptop only with a fresh Touch ID confirmation:
 
 - approving a request the rules always send to you (a "dangerous" request);
-- starting or resuming a session in **Accept edits** or **Allow everything** mode;
-- trusting a folder (**Trust Folder**);
+- starting or resuming a session in **Accept edits**, **Plan** or **Allow everything** mode;
+- opening a session in a terminal (**Open in terminal**);
 - adding or removing a project source.
 
 The laptop asks for Touch ID (or the password) at the moment you do it. A confirmation is good for that one request, for two minutes. If you cancel, the toast says "Not sent: confirming it with Touch ID is required." or "Not approved: authentication is required."
