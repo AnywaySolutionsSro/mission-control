@@ -75,10 +75,9 @@ extension HostEngine {
 
 extension SupervisorAppAccess {
     /// Reads through the engine `engine()` gives, which may be gone (then: nothing). The
-    /// Studio's health and ports start their processes through `studio` (the app's own
-    /// `SupervisorStudioSources.live()` by default).
+    /// Studio's health and ports start their processes through `studio`; it has no default.
     public static func reading(
-        _ engine: @escaping @Sendable () -> HostEngine?, studio: SupervisorStudioSources = .live()
+        _ engine: @escaping @Sendable () -> HostEngine?, studio: SupervisorStudioSources
     ) -> SupervisorAppAccess {
         var access = SupervisorAppAccess(
             usage: { await engine()?.supervisorUsage() },
@@ -101,6 +100,11 @@ extension SupervisorAppAccess {
         access.sessionActivity = { await engine()?.supervisorSessionActivity(sessionId: $0, limit: $1) ?? [] }
         access.health = { await engine()?.supervisorHealth(using: studio) }
         access.ports = { await engine()?.supervisorPorts(sessionId: $0, using: studio) }
+        access.sessionWork = { await engine()?.supervisorSessionWork(sessionId: $0) }
+        access.sessionGit = { await engine()?.supervisorSessionGit(sessionId: $0) }
+        access.attentionFacts = {
+            await engine()?.supervisorAttentionFacts() ?? SupervisorAttentionFacts(now: Date(), working: [:])
+        }
         return access
     }
 }

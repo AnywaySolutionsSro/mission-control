@@ -123,7 +123,7 @@ import Testing
         let session = try h.addSession()
         try dir.append("a hello\n")
         let engine = h.engine
-        let access = SupervisorAppAccess.reading { engine }
+        let access = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await access.usage() == nil)
         #expect(await access.git(h.projectPath)?.target == .project(path: h.projectPath))
         #expect(await access.git("/nowhere") == nil)
@@ -135,7 +135,7 @@ import Testing
         #expect(await h.engine.supervisorReads(sessionId: session.id).isEmpty)
 
         // An engine that is gone reads as nothing at all.
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await gone.usage() == nil)
         #expect(await gone.git(h.projectPath) == nil)
         #expect(await gone.artifacts(session.id) == nil)

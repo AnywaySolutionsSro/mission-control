@@ -5,7 +5,8 @@ import MCProtocol
 /// What the supervisor's Studio reads may start: `ps`, `sysctl` and `vm_stat` for a health
 /// sample, `ps` and `lsof` for a port scan, each through `runner` (argument arrays, bounded
 /// output, each run with the runner's own timeout). Without a runner neither read is
-/// available. `ownPID` is the app itself: a port scan never looks under it.
+/// available. `ownPID` is the app itself: a port scan never looks under it. There is no
+/// live default: `HostRuntime` passes the port runner the composition root built.
 public struct SupervisorStudioSources: Sendable {
     public let runner: (any ProcessRunning)?
     public let ownPID: Int32
@@ -17,12 +18,6 @@ public struct SupervisorStudioSources: Sendable {
 
     /// No runner: health and ports are not available.
     public static let none = SupervisorStudioSources(runner: nil)
-
-    /// The app's own: a `SystemProcessRunner` with the port scanner's timeout and output cap
-    /// for every run (5 s and 1 MiB).
-    public static func live() -> SupervisorStudioSources {
-        SupervisorStudioSources(runner: SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit))
-    }
 }
 
 /// What the supervisor's `studio_health` and `session_ports` ask the engine. Reads only: one

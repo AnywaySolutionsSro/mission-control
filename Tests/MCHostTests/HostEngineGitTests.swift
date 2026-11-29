@@ -65,8 +65,8 @@ import Testing
             #expect(state.github == .unknown && state.pullRequest == nil && state.problem == nil)
             #expect(state.target == .project(path: r.repo) && state.branch == panel.branch && state.keptWorktrees == panel.keptWorktrees)
             #expect(await engine.supervisorGitState(projectPath: "/nowhere") == nil)
-            #expect(await SupervisorAppAccess.reading { engine }.gitState(r.repo)?.github == .unknown)
-            #expect(await SupervisorAppAccess.reading { nil }.gitState(r.repo) == nil)
+            #expect(await SupervisorAppAccess.reading({ engine }, studio: .none).gitState(r.repo)?.github == .unknown)
+            #expect(await SupervisorAppAccess.reading({ nil }, studio: .none).gitState(r.repo) == nil)
             #expect(await SupervisorAppAccess().gitState(r.repo) == nil)
         }
     }
@@ -82,7 +82,7 @@ import Testing
             // The supervisor's worktree list names the session by this directory.
             let engine = r.h.engine
             #expect(await engine.supervisorSessionDirectory(sessionId: session.id) == path)
-            #expect(await SupervisorAppAccess.reading { engine }.sessionDirectory(session.id) == path)
+            #expect(await SupervisorAppAccess.reading({ engine }, studio: .none).sessionDirectory(session.id) == path)
             #expect(await engine.supervisorSessionDirectory(sessionId: "no-such-session") == nil)
             // The review shows the worktree's changes, not the project's.
             #expect(await r.h.engine.reviewRoot(of: session).path == path)

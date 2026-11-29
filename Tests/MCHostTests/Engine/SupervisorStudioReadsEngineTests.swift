@@ -115,10 +115,8 @@ import Testing
         let none = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await none.health() == nil)
         #expect(await none.ports("s-1") == nil)
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await gone.health() == nil)
         #expect(await gone.ports(nil) == nil)
-        // The app's own sources run real processes, which tests refuse.
-        #expect(SupervisorStudioSources.live().runner != nil && SupervisorStudioSources.live().ownPID == getpid())
     }
 }

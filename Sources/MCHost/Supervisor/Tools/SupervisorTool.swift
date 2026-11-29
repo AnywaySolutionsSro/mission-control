@@ -50,6 +50,15 @@ public struct SupervisorAppAccess: Sendable {
     /// What the processes of one session, or (nil) of every session, listen on, from one fresh
     /// scan; nil when the host cannot scan.
     public var ports: @Sendable (_ sessionId: String?) async -> [SessionPort]? = { _ in nil }
+    /// A session's tool calls from the timeline the engine holds, and when its review was last
+    /// opened, for `session_checks` and `ship_readiness`; nil for a session the host does not know.
+    public var sessionWork: @Sendable (_ sessionId: String) async -> SupervisorSessionWork? = { _ in nil }
+    /// A session's checkout's git state without GitHub (no `gh` runs), for `ship_readiness`;
+    /// nil for a session the host does not know.
+    public var sessionGit: @Sendable (_ sessionId: String) async -> GitInfo? = { _ in nil }
+    /// The engine's clock and when each working session's turn began and last showed
+    /// something new, for `attention`. Without an engine: now, and no spans.
+    public var attentionFacts: @Sendable () async -> SupervisorAttentionFacts = { SupervisorAttentionFacts(now: Date(), working: [:]) }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },

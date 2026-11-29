@@ -53,6 +53,18 @@ import Testing
         #expect(text(directory.stdout) == real + "\n")
     }
 
+    @Test func outputIsHandedOverAsItArrivesInOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chunks = SupervisorLogs.Box<[String]>([])
+        let result = try await runner().run(
+            URL(fileURLWithPath: "/bin/sh"), ["-c", "echo one; sleep 0.3; echo two >&2; sleep 0.3; echo three"], stdin: nil
+        ) { pipe, data in
+            chunks.withLock { $0.append("\(pipe == .stdout ? "out" : "err"):\(String(decoding: data, as: UTF8.self))") }
+        }
+        #expect(chunks.withLock { $0 } == ["out:one\n", "err:two\n", "out:three\n"])
+        #expect(text(result.stdout) == "one\nthree\n" && text(result.stderr) == "two\n")
+    }
+
     @Test func aTimeoutEndsTheWholeGroup() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         await #expect(throws: ProcessRunnerError.timedOut) {
@@ -76,14 +88,43 @@ import Testing
         }
     }
 
+    /// The nice value a check's `sh` reports for itself. The script waits for its stdin to
+    /// close, which happens after the priority is set.
+    func niceOfCheck() async throws -> String {
+        text(try await sh("read x; ps -o nice= -p $$").stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A child starts at this test process's own nice value. The gate may run niced (FLK10
+    /// saw 5), so "normal" means "as the host", never a literal 0; a host niced past 10
+    /// cannot lower a forced check back to 10.
+    static var hostNice: Int32 { getpriority(PRIO_PROCESS, 0) }
+    static var forcedNice: Int32 { max(10, hostNice) }
+
     @Test func aForcedCheckRunsAtBackgroundPriority() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        // The script waits for its stdin to close, which happens after the priority is set.
-        let script = "read x; ps -o nice= -p $$"
-        let forced = try await CheckPriority.$isBackground.withValue(true) { try await sh(script) }
-        #expect(text(forced.stdout).trimmingCharacters(in: .whitespacesAndNewlines) == "10")
-        let normal = try await sh(script)
-        #expect(text(normal.stdout).trimmingCharacters(in: .whitespacesAndNewlines) == "0")
+        let forced = try await CheckPriority.$isBackground.withValue(true) { try await niceOfCheck() }
+        #expect(forced == "\(Self.forcedNice)")
+        #expect(try await niceOfCheck() == "\(Self.hostNice)")
+    }
+
+    /// The priority is set on the forced check's own leader only: checks that start at the
+    /// same moment, forced or not, each keep their own.
+    @Test func concurrentForcedAndNormalChecksKeepTheirOwnPriority() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runs = 12
+        let found = try await withThrowingTaskGroup(of: (forced: Bool, nice: String).self) { group in
+            for run in 0..<runs {
+                let forced = run.isMultiple(of: 2)
+                group.addTask {
+                    try await CheckPriority.$isBackground.withValue(forced) { (forced, try await niceOfCheck()) }
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(found.count == runs)
+        for run in found {
+            #expect(run.nice == "\(run.forced ? Self.forcedNice : Self.hostNice)")
+        }
     }
 
     @Test func quittingKillsTheChecksStillRunning() async throws {
