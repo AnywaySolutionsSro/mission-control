@@ -61,6 +61,7 @@ Each of these is true of the code today. A change that breaks one is a security 
 - A question is answered, never approved. The phone never answers one.
 - `HostEngine.handle` calls `presenceRefusal` before anything else.
 - The supervisor never decides. `propose_decision_review` returns a request's id, a suggestion and a reason; the client draws its own record in the Inbox's `DecisionCard`, and only the user's click on it calls `AppModel.decide`. The tool refuses to suggest `allow` unless `DecisionReviewTools.mayAllow` holds: pending, `ruleReason == HostEngine.undecidedReason`, not secret-related, not truncated, and no question, plan or form. See [supervisor.md](supervisor.md#decision-review-tools).
+- The supervisor never controls a session. `propose_session_control` returns a session id, one of five controls (interrupt, compact, model or effort, stop a task, resume; none widens what the session may do) and a reason, checked against the session's live state; a session in a terminal is refused. Only the user's click on `SessionControlCard` sends, once, through the session's own intent, after `AppModel.controlAvailability` checks the state again. See [supervisor.md](supervisor.md#session-control-tools).
 
 ### Input from a client
 

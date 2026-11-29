@@ -93,6 +93,9 @@ public final class AppModel {
     /// The supervisor's latest budget (its spend this billing period), once the host
     /// reports it. Settings shows it, and every project page starts from it.
     public internal(set) var supervisorBudget: SupervisorBudget?
+    /// Supervisor messages whose session control the user clicked: each sends once
+    /// (see `AppModel+SupervisorControl`).
+    public internal(set) var controlledProposals: Set<UUID> = []
     /// The "Needs you" queue: approvals plus every other kind of attention.
     public let attention = AttentionQueue()
     /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).

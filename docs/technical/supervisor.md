@@ -685,7 +685,20 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Session control tools
 
-`Tools/SessionControlTools.swift`, group `sessionControl`. No tools in this group yet.
+`Tools/SessionControlTools.swift`, group `sessionControl`: `propose_session_control` (chat, `worksInPanel`, needs no project, costs nothing). It proposes one control of a session: interrupt, compact, a model or effort change, stopping a background task, or resume (spec §8.4). The tool only validates, against the session's live state (`SupervisorAppAccess.sessionState`, the same read as `session_state`), and returns `ThreadAction.sessionControl(sessionId:control:reason:)`. It sends nothing to the session; the user's click on the card does.
+
+- Input: `sessionId`, `control` (`interrupt`, `compact`, `set_model`, `stop_task`, `resume`, matched exactly) and `reason` (all required); `instructions` (compact), `model` and `effort` (set_model) and `taskId` (stop_task) are optional. A field another control does not use is ignored.
+- **The session.** 1–128 bytes, exactly the id of one of `readableSessions` (a project's own run: only its project's), with a live state whose session has that id. Else "refused: no session of this project has that id".
+- **The reason.** As for decision review (`DecisionReviewTools.reason`): terminal sequences removed, cleaned, trimmed, 1–300 bytes, else "refused: give a reason of at most 300 bytes".
+- **Terminal.** A session whose `drive` is `.terminal` is refused for every control: "refused: that session is open in a terminal".
+- **Per control** (refusals verbatim):
+  - `interrupt`: status `working` or `waitingOnMe`, else "refused: that session is not working".
+  - `resume`: status `interrupted`, else "refused: that session was not interrupted".
+  - `compact`: `drive == .structured`, else "refused: that session cannot be compacted". The instructions (at most 16 KiB looked at, else "refused: instructions are text of at most 500 bytes") lose whole terminal sequences, are cleaned with `SupervisorText.clean`, trimmed and cut to 500 bytes (`maxInstructionsBytes`, ending in "…"). Empty becomes none.
+  - `set_model`: a model, an effort or both ("refused: give a model, an effort or both"; a non-string or empty value counts as neither). The model must be one of `SupervisorSessionState.models` ("refused: that model is not in the session's list (see session_state)"). The effort is 1–32 ASCII letters, digits, `-` or `_` ("refused: an effort is one word such as low, medium or high"). The pair, with an absent part kept, must differ from the session's model and recorded effort ("refused: the session already uses that model and effort").
+  - `stop_task`: a `taskId` among the session's `backgroundTasks`, else "refused: that session has no such background task".
+- Guidance: "Propose an interrupt, a compact, a model change, stopping a task or a resume only when the user asks for it. Look at session_state first."
+- None of the five widens what a session may do (spec R13). Ending a session and changing its permission mode are not proposals.
 
 ### Decision review tools
 
@@ -866,7 +879,7 @@ The gate guards these buttons:
 - `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
 - `StartSessionPicker` lays its mode pills out on one row where they fit, and on two (`StartSessionPicker.rows`) in a narrower column, through `ViewThatFits`.
 - A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
-- `NoteCard` draws through it too; compact's instructions in `SessionControlCard` do, ready for its button.
+- `NoteCard` draws through it too, and `SessionControlCard` for compact's instructions: its button is disabled until the gate allows the action.
 
 ### The v2 cards
 
@@ -877,7 +890,26 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`SessionControlCard` is inert in this build (spec §8.6). It shows a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
+#### Session control
+
+`Views/Supervisor/Cards/SessionControlCard.swift` and `Model/Supervisor/AppModel+SupervisorControl.swift` (spec §8.4). Drawn in a project's thread and in the panel.
+
+- The card shows a chip naming the control ("Proposed: interrupt", "… compact", "… change model", "… stop a task", "… resume"), the session ("Session “name” · status", or "Session ended"), a fact line from the client's own state (`SessionControlCard.detail`), compact's instructions through `ExpandableText` and the gate, and the reason as `SupervisorOpinion`.
+- `AppModel.controlAvailability(_:)` returns `ControlAvailability`: `.ready`, `.done(String)` or `.unavailable(String)`. It needs `connection == .connected` ("Not connected to the Studio."), the session listed ("The session has ended.") and not in a terminal ("The session is open in a terminal."), then:
+
+| Control | Card facts | Ready while | Click sends (the intent) |
+|---|---|---|---|
+| `interrupt` | name, status | status is `working` or `waitingOnMe`, else "The session is not working any more." | `interrupt(sessionId:)` (`AppModel.interrupt(sessionId:)`, with its toast) |
+| `compact` | name, status, "Context N% used" when known, the instructions in full | `drive == .structured`, else "This session can't be compacted." | `runCommand(sessionId:command: .compact(instructions:))` through `sendCommand` |
+| `set_model` | name, status, "Model <current> → <proposed> · effort <current> → <proposed>" | the pair differs from the session's (else `.done`: "Already on this model." or "Already on this model and effort."), the model is in the session's list ("That model is not offered for this session."), the effort is one the target model lists ("That effort is not offered for this model."), and `canChooseModel` ("The session can't change its model now.") | `setSessionModel(sessionId:model:effort:)`, marked switching (`AgentStore.markSwitching`) as the composer's menu does |
+| `stop_task` | name, status, "Background <kind> task · <summary>" from `SessionInfo.backgroundTasks` | the task id is still listed ("That task has finished."); `.done("Stopping…")` while a stop of it is awaited | `runCommand(... .stopTask(id:))` through `stopBackgroundTask` (the Agents view shows it stopping) |
+| `resume` | name, status | status is `interrupted`, else "The session is not interrupted any more." | `resumeSession(sessionId:)` (`AppModel.resume(sessionId:)`) |
+
+- The model's list and current pair are `menuChoices(for:)`'s lifecycle: the session's catalog when it lists models, else the agent's.
+- The task's kind and summary come from the host's `BackgroundTaskInfo`, cleaned with `CardText.plain`; the supervisor's words never name the task. A task no longer listed reads "Background task <id>".
+- **The click.** The button (titled "Interrupt session", "Compact", "Change model", "Stop task", "Resume session") calls `SessionControlCard.run()`. It checks `canRun` (ready, `intact`, and for compact the gate's `allowsAction`) and that the message's live proposal (`AppModel.controlProposal(_:)`, in the open project's thread or the panel's) is still the one drawn, then `AppModel.runProposedControl(messageId:)`. That re-checks the live proposal, `intact` and `controlAvailability`, records the message in `AppModel.controlledProposals`, and sends through the same intent as the session's own control. So the host's checks (`driveRefusal`, presence for a command that needs it) apply as they do there.
+- **Once.** A message in `controlledProposals` sends nothing again; its card shows a "Sent" chip. The set lives for the app's run.
+- While not ready, the card shows the reason as a chip in place of the button.
 
 #### Decision review
 

@@ -51,7 +51,7 @@ struct ThreadActionCards: View {
         case .note:
             proposals.note.map { NoteCard(model: model, messageId: messageId, proposal: $0) }
         case .sessionControl:
-            proposals.sessionControl.map { SessionControlCard(model: model, proposal: $0) }
+            proposals.sessionControl.map { SessionControlCard(model: model, messageId: messageId, proposal: $0) }
         case .decisionReview:
             proposals.decisionReview.map { DecisionReviewCard(model: model, proposal: $0) }
         }
