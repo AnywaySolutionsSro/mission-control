@@ -51,7 +51,7 @@ import Testing
         #expect(try rig.h.session(rig.id)?.permissionMode == .plan)
         // Without a switch nothing about the session's mode changes either.
         let next = try await rig.ask(Asked.plan(id: "p2"))
-        #expect(await rig.decide(next, .allow, scope: .session) == [])
+        #expect(await rig.decide(next, .allow, scope: .session) == [.error(HostEngine.onceOnlyNotice)])
         #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: nil))
         #expect(try rig.h.session(rig.id)?.permissionMode == .plan)
         #expect(rig.stub.calls.applied.isEmpty)

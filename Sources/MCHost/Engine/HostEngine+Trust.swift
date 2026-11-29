@@ -51,6 +51,8 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
+        // The answer is typed into a pane: never into a session a driver or a terminal runs.
+        if let reason = Self.paneRefusal(for: session) { return [.error(reason)] }
         guard session.agent == .claude, dialogState.trust[session.id] == .folder else {
             return [.error(Self.noTrustQuestionReason)]
         }

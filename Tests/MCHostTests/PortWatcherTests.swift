@@ -265,18 +265,20 @@ struct PortServingTests {
     }
 
     @Test func theLiveWatcherScansTheEnginesSessions() async throws {
-        // tmux (fake) lists no panes, so nothing beyond tmux runs.
+        // A session without an agent has no processes, so nothing is scanned for it.
         let harness = try EngineHarness()
         defer { harness.cleanup() }
         try harness.addSession()
-        #expect(await harness.engine.tmuxName(of: "s-1") == SessionNaming.name(project: "demo", id: "s-1"))
-        #expect(await harness.engine.tmuxName(of: "nope") == nil)
-        let watcher = harness.engine.makePortWatcher()
+        #expect(await harness.engine.sessionName(of: "s-1") == SessionNaming.name(project: "demo", id: "s-1"))
+        #expect(await harness.engine.sessionName(of: "nope") == nil)
+        let commands = PortCommandRunner(ps: PortCommandRunner.ok(""), lsof: PortCommandRunner.ok(""))
+        let watcher = harness.engine.makePortWatcher(runner: commands)
         let live = SentPorts()
         await watcher.watch("s-1", client: UUID(), send: live.send)
         #expect(await live.waitFor(1))
         #expect(live.all == [.ports(sessionId: "s-1", ports: [])])
-        #expect(harness.runner.calls.contains { $0.first == "list-panes" })
+        #expect(harness.runner.calls.isEmpty)
+        #expect(commands.recorded.isEmpty)
         let gone = SentPorts()
         await watcher.watch("nope", client: UUID(), send: gone.send)
         #expect(await gone.waitFor(1))

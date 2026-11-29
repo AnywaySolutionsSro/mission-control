@@ -113,6 +113,8 @@ public actor HostEngine {
     var drive = DriveState()
     /// What the composer, the commands and the catalogs keep (`HostEngine+Compose`).
     var compose = ComposeState()
+    /// Terminal hand-offs under way, and what each terminal window ran (`HostEngine+Handoff`).
+    var handoffs = HandoffState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).
     let agentEnvironment: @Sendable () -> [String: String]
     /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).

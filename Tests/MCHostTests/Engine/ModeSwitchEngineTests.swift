@@ -1,10 +1,11 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
 /// Switching a session's permission mode over the drivers (spec §4.4, R3 as amended in §13).
-@Suite struct ModeSwitchEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct ModeSwitchEngineTests {
     private func remote(_ key: LaptopKey) -> ClientOutbox {
         let outbox = ClientOutbox()
         outbox.setPresence(.remote(key: key.raw))
@@ -22,6 +23,13 @@ import Testing
         #expect(refused == [.error(PresenceGate.Refusal.missing.message + " (session \(id))")])
         #expect(drivers.last?.calls.applied.isEmpty == true)
         #expect(try h.session(id)?.permissionMode == .rules)
+        // Mid-turn the restart waits for the turn to end: nothing changes.
+        #expect(try h.session(id)?.status == .working)
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .bypass))
+            == [.error(HostEngine.notBetweenTurns + " (session \(id))")])
+        #expect(drivers.launched.count == 1)
+        #expect(try h.session(id)?.permissionMode == .rules)
+        try h.store.upsert(try #require(try h.session(id)).with(status: .idle, lastActivity: h.clock.now))
         _ = await h.engine.handle(.setSessionMode(sessionId: id, mode: .bypass))
         #expect(h.recorder.specs.last?.mode == .bypass)
         #expect(h.recorder.specs.last?.conversation == .resume(id: conversation))
@@ -99,11 +107,93 @@ import Testing
         #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .plan)) == [.error("store failure (session \(id))")])
     }
 
+    @Test func aBypassRestartThatFailsKeepsTheMode() async throws {
+        let first = ComposeAgent()
+        first.applyFailures["mode"] = .unsupported("restart required")
+        let (h, _) = try await composeHarness([first])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        // The next launch finds no conversation it may hold.
+        try h.store.setConversation("not-a-conversation", sessionId: id)
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .bypass))
+            == [.error("The agent refused the request. (session \(id))")])
+        #expect(try h.session(id)?.permissionMode == .rules)
+    }
+
+    /// The switch is written onto the session as it is after the agent answered: a status
+    /// that changed meanwhile is kept, and a session ended meanwhile is not written back.
+    @Test func theSwitchKeepsWhatChangedWhileTheAgentAnswered() async throws {
+        let agent = ComposeAgent()
+        let (h, _) = try await composeHarness([agent])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let store = h.store
+        let clock = h.clock
+        agent.duringApply = {
+            if let session = try? store.sessions().first(where: { $0.id == id }) {
+                try? store.upsert(session.with(status: .waitingOnMe, lastActivity: clock.now))
+            }
+        }
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .plan)).isEmpty)
+        #expect(try h.session(id)?.status == .waitingOnMe)
+        #expect(try h.session(id)?.permissionMode == .plan)
+        agent.duringApply = { try? store.removeSession(id: id) }
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .rules)).isEmpty)
+        #expect(try h.session(id) == nil)
+    }
+
+    @Test func oneSwitchAtATimePerSession() async throws {
+        let agent = ComposeAgent()
+        let (h, _) = try await composeHarness([agent])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let engine = h.engine
+        let second = Mutex<[ServerMessage]?>(nil)
+        agent.duringApply = {
+            let reply = await engine.handle(.setSessionMode(sessionId: id, mode: .acceptEdits))
+            second.withLock { $0 = reply }
+        }
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .plan)).isEmpty)
+        #expect(second.withLock { $0 } == [.error(HostEngine.busyReason + " (session \(id))")])
+        #expect(try h.session(id)?.permissionMode == .plan)
+    }
+
+    /// A store that cannot say the session's mode, or its agent, asks a laptop for a proof.
+    @Test func aStoreFailureAsksForProof() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let laptop = LaptopKey()
+        try h.store.rawDatabase.execute("DROP TABLE sessions")
+        #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .plan), client: remote(laptop))
+            == [.error(PresenceGate.Refusal.missing.message + " (session \(id))")])
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: .context), client: remote(laptop))
+            == [.error(PresenceGate.Refusal.missing.message)])
+        #expect(drivers.last?.calls.performed.isEmpty == true)
+        #expect(drivers.last?.calls.applied.isEmpty == true)
+    }
+
     @Test func breadthOrdersTheModes() {
         #expect(PermissionMode.plan.isNarrower(than: .rules))
         #expect(PermissionMode.rules.isNarrower(than: .acceptEdits))
         #expect(PermissionMode.acceptEdits.isNarrower(than: .bypass))
         #expect(!PermissionMode.bypass.isNarrower(than: .plan))
         #expect(!PermissionMode.rules.isNarrower(than: .rules))
+    }
+}
+
+/// I2 re-review: "for this session" on a card that offered no session scope is allowed once,
+/// and the client that asked is told so.
+@Suite(.timeLimit(.minutes(1))) struct OnceOnlyScopeTests {
+    @Test func aSessionScopeThatWasNotOfferedIsAllowedOnceAndSaysSo() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let record = try await rig.ask(Asked.bash("npm test unit", id: "a", sessionScope: false))
+        let reply = await rig.engine.handle(.decide(id: record.id, verdict: .allow, message: nil, scope: .session))
+        #expect(reply == [.error(HostEngine.onceOnlyNotice)])
+        #expect(await eventually { rig.stub.calls.answers == [.allow(scope: .once, switchMode: nil)] })
+        #expect(HostErrorCode(hostText: HostEngine.onceOnlyNotice) == .unsupported)
+        #expect(HostEngine.scopeNotice(asked: .once, given: .allow(scope: .once, switchMode: nil)).isEmpty)
+        #expect(HostEngine.scopeNotice(asked: .session, given: .allow(scope: .session, switchMode: nil)).isEmpty)
     }
 }

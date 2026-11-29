@@ -4,6 +4,9 @@ public enum TmuxError: Error, Equatable, Sendable {
     case invalidSessionName(String)
     case invalidEnvironmentKey(String)
     case emptyCommand
+    /// A start folder that is not an absolute path, or holds `#`: tmux expands formats
+    /// (`#{…}`, `#(…)` runs a command) in the folder it is given.
+    case invalidDirectory
     case commandFailed(status: Int32, stderr: String)
     case undecodableOutput
     /// The pane did not show what a typed command needs to see first; nothing was typed.
@@ -79,6 +82,7 @@ public struct TmuxController: Sendable {
     public func start(name: String, cwd: URL, env: [String: String], command: [String]) async throws {
         try Self.validate(name: name)
         guard !command.isEmpty else { throw TmuxError.emptyCommand }
+        guard Self.isSafeDirectory(cwd.path) else { throw TmuxError.invalidDirectory }
         var args = await lockdown() + ["new-session", "-d", "-s", name, "-c", cwd.path]
         for (key, value) in env.sorted(by: { $0.key < $1.key }) {
             guard Self.isValidEnvironmentKey(key) else { throw TmuxError.invalidEnvironmentKey(key) }
@@ -333,6 +337,13 @@ public struct TmuxController: Sendable {
         guard !name.isEmpty, !name.hasPrefix("-"), name.utf8.allSatisfy({ isWordByte($0) || $0 == dash }) else {
             throw TmuxError.invalidSessionName(name)
         }
+    }
+
+    /// An absolute path without `#` and without control characters: tmux reads the folder of
+    /// `-c` as a format, where `#(…)` would run a command.
+    static func isSafeDirectory(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.contains("#")
+            && !path.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     /// `[A-Za-z_][A-Za-z0-9_]*`

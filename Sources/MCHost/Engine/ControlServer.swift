@@ -20,15 +20,15 @@ public final class ControlServer: Sendable {
     private let server: UnixSocketServer
 
     /// `health` serves `watchHealth`; without it the host answers that health is not available.
-    /// `ports` serves `watchPorts`; nil uses `engine.makePortWatcher()`. `relay` says which
+    /// `ports` serves `watchPorts`; without it the host answers that ports are not available
+    /// (the app passes `engine.makePortWatcher(runner:)`, which runs `ps` and `lsof`). `relay` says which
     /// connections may announce a device (`RelayPeerCheck`): by default none.
     public init(
         engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
         relay: RelayPeerCheck = .nobody, limits: Limits = Limits()
     ) throws {
-        let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine, health: health, ports: watcher, relay: relay, limits: limits)
+            await Self.serve(connection, engine: engine, health: health, ports: ports, relay: relay, limits: limits)
         }
     }
 

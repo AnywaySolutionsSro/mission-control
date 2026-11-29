@@ -39,6 +39,12 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
     /// interrupting its running turn or not: a proof for one never fits the other.
     case openInTerminal(sessionId: String, interrupt: Bool)
+    /// Opening the agent's sign-in in a terminal on the Studio ("Open Claude sign-in on the
+    /// Studio"): a terminal there that types into the Studio's own sign-in.
+    case signIn(agent: AgentKind)
+    /// Returning session `sessionId` from its terminal while the agent there still runs
+    /// ("Return to Octopod"): the return ends that agent.
+    case returnFromTerminal(sessionId: String)
     /// Running `command` on session `sessionId` (`ClientMessage.runCommand`), for a command
     /// that needs presence (`SessionCommand.needsPresence`). Bound to the whole command, its
     /// arguments too.
@@ -100,6 +106,8 @@ public enum PresenceStatement: Equatable, Sendable {
             ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
         case .command(let sessionId, let command):
             ["command", command.name.rawValue, Self.hash(sessionId), Self.hash(Self.canonical(command))]
+        case .signIn(let agent): ["sign-in", agent.rawValue]
+        case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)

@@ -18,9 +18,9 @@ struct HeartbeatProtocolTests {
     @Test func snapshotsAnnounceTheHostsFeatures() throws {
         let data = try LineCodec.encode(ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: [])))
         #expect(String(decoding: data, as: UTF8.self).contains(
-            #""features":["confirmsInput","linkAck","ping","structuredErrors","structuredSessions"]"#))
+            #""features":["confirmsInput","linkAck","ping","signInTerminal","structuredErrors","structuredSessions"]"#))
         #expect(HostFeature.announced(in: data) == HostFeature.current)
-        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput])
+        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal])
         // The field is ignored when decoding the event itself.
         #expect(try LineCodec.decode(ServerMessage.self, from: data) == .event(seq: 1, .snapshot(sessions: [], pending: [])))
     }

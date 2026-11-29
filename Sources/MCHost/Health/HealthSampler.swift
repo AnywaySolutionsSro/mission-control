@@ -1,14 +1,17 @@
 import Foundation
 import MCProtocol
 
-/// A session as the health sampler sees it: its id and its tmux session name.
+/// A session as the health sampler sees it: its id, its name and the processes its agent
+/// runs as (`HostEngine.rootPIDs(of:)`; none while it has no agent).
 public struct HealthSessionRef: Sendable, Hashable {
     public let id: String
     public let name: String
+    public let roots: [Int32]
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, roots: [Int32]) {
         self.id = id
         self.name = name
+        self.roots = roots
     }
 }
 
@@ -19,13 +22,8 @@ public struct HealthSampler: Sendable {
         public var vmStat = URL(fileURLWithPath: "/usr/bin/vm_stat")
         public var sysctl = URL(fileURLWithPath: "/usr/sbin/sysctl")
         public var ps = URL(fileURLWithPath: "/bin/ps")
-        public var tmux: URL
-        public var tmuxServer: String
 
-        public init(tmux: URL, tmuxServer: String) {
-            self.tmux = tmux
-            self.tmuxServer = tmuxServer
-        }
+        public init() {}
     }
 
     static let sysctlNames = ["hw.memsize", "hw.ncpu", "kern.boottime", "kern.memorystatus_vm_pressure_level"]
@@ -38,13 +36,14 @@ public struct HealthSampler: Sendable {
     let diskSpace: @Sendable () -> (free: UInt64, total: UInt64)?
     /// Codex's subscription windows as a Codex session last reported them (`HostEngine.codexLimits`).
     let codexLimits: @Sendable () async -> CodexLimits?
-    let sessions: @Sendable () async -> [HealthSessionRef]
+    /// Nil when the sessions could not be read.
+    let sessions: @Sendable () async -> [HealthSessionRef]?
 
     public init(
         runner: ProcessRunning,
         tools: Tools,
         home: String,
-        sessions: @escaping @Sendable () async -> [HealthSessionRef],
+        sessions: @escaping @Sendable () async -> [HealthSessionRef]?,
         clock: @escaping @Sendable () -> Date = { Date() },
         thermalState: @escaping @Sendable () -> Int = { ProcessInfo.processInfo.thermalState.rawValue },
         diskSpace: (@Sendable () -> (free: UInt64, total: UInt64)?)? = nil,
@@ -64,12 +63,9 @@ public struct HealthSampler: Sendable {
         let info = HealthParsers.systemInfo(sysctl: await output(tools.sysctl, Self.sysctlNames) ?? "")
         let memoryUsed = (await output(tools.vmStat, [])).flatMap(HealthParsers.memoryUsed(vmStat:))
         let rows = HealthParsers.processes(ps: await output(tools.ps, ["-axo", "pid=,ppid=,pcpu=,rss=,etime="]) ?? "")
-        let paneText = await output(tools.tmux, ["-L", tools.tmuxServer, "list-panes", "-a", "-F", "#{session_name} #{pane_pid}"])
-        let panes = HealthParsers.panes(tmux: paneText ?? "")
         let tree = ProcessLoadTree(rows)
-        let loads = await sessions().compactMap { session in
-            panes[session.name].flatMap { tree.load(roots: $0, sessionId: session.id, name: session.name) }
-        }
+        let refs = await sessions()
+        let loads = (refs ?? []).compactMap { tree.load(roots: $0.roots, sessionId: $0.id, name: $0.name) }
         let disk = diskSpace()
         return StudioHealth(
             sampledAt: now,
@@ -81,7 +77,7 @@ public struct HealthSampler: Sendable {
             diskTotalBytes: disk?.total,
             thermal: ThermalLevel(rawState: thermalState()),
             uptimeSeconds: info.bootTime.map { now.timeIntervalSince1970 - $0 },
-            tmuxSessionCount: paneText.map { _ in panes.count },
+            agentProcessCount: rows.isEmpty ? nil : refs.map { tree.running($0.flatMap(\.roots)) },
             sessions: loads,
             codex: await codexLimits()
         )

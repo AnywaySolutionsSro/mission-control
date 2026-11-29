@@ -26,6 +26,15 @@ public struct PaletteState: Equatable, Sendable {
     /// How many rows the palette lists before "N more".
     static let rowLimit = 50
 
+    /// The rows for `query`. Sessions and projects to go to are listed only once the user
+    /// types: an empty query lists the session's own commands.
+    static func ranked(_ index: PaletteIndex, query: String) -> RankedRows {
+        let typed = !query.isEmpty
+        return index.ranked(query: query, limit: rowLimit) { row in
+            typed || (row.section != CommandPalette.Section.sessions && row.section != CommandPalette.Section.projects)
+        }
+    }
+
     /// A row is highlighted once the user typed or moved: Return right after ⌘K has nothing
     /// to choose.
     public var showsHighlight: Bool {
@@ -37,7 +46,7 @@ public struct PaletteState: Equatable, Sendable {
         self.index = index
         self.returnTo = returnTo
         self.opening = opening
-        let ranked = index.ranked(query: "", limit: Self.rowLimit)
+        let ranked = Self.ranked(index, query: "")
         rows = ranked.rows
         hidden = ranked.hidden
     }
@@ -45,7 +54,7 @@ public struct PaletteState: Equatable, Sendable {
     /// The same palette ranked for `query`, highlight back on the first row.
     func querying(_ query: String) -> PaletteState {
         var next = self
-        let ranked = index.ranked(query: query, limit: Self.rowLimit)
+        let ranked = Self.ranked(index, query: query)
         next.query = query
         next.rows = ranked.rows
         next.hidden = ranked.hidden
@@ -89,9 +98,15 @@ extension AppModel {
         let index = CommandPalette.index(catalog: catalog, agent: session.agent)
         paletteIndexes[sessionId] = index
         if var state = palette, state.sessionId == sessionId {
-            state.index = index
+            state.index = paletteWithPlaces(for: sessionId)
             palette = state.querying(state.query)
         }
+    }
+
+    /// ⌘K's rows: the session's own, then the other sessions and the projects to go to.
+    func paletteWithPlaces(for sessionId: String) -> PaletteIndex {
+        PaletteIndex(rows: paletteIndex(for: sessionId).rows
+            + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId))
     }
 
     // MARK: Palette
@@ -110,7 +125,7 @@ extension AppModel {
         agentsView.open = nil
         raiseBackdrop(for: session.id)
         palette = PaletteState(
-            sessionId: session.id, index: paletteIndex(for: session.id), returnTo: returnTo,
+            sessionId: session.id, index: paletteWithPlaces(for: session.id), returnTo: returnTo,
             opening: commandBackdropGeneration)
         composerMenu = nil
         isComposerFocused = false

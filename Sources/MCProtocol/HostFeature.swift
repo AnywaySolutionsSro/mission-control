@@ -23,10 +23,15 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Sends `ServerMessage.failure` (a `HostError` with its subject and code) instead of
     /// `ServerMessage.error` to a client that announced `ClientFeature.structuredErrors`.
     case structuredErrors
+    /// Answers `ClientMessage.openSignInTerminal` with `ServerMessage.signInTerminal`: Claude
+    /// signs in in a terminal window on the Studio that the client shows.
+    case signInTerminal
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
-    public static let current: Set<HostFeature> = [.ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput]
+    public static let current: Set<HostFeature> = [
+        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal,
+    ]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.

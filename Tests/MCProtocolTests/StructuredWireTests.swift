@@ -186,6 +186,7 @@ struct StructuredWireTests {
             .searchFiles(sessionId: "s", query: "mod", requestId: Self.uuid),
             .openInTerminal(sessionId: "s", interrupt: true),
             .returnFromTerminal(sessionId: "s"),
+            .returnFromTerminal(sessionId: "s", proof: PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1, 2, 3]))),
             .cancelInput(sessionId: "s", clientId: Self.uuid),
         ]
         for message in messages {

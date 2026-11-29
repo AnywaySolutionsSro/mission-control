@@ -4,7 +4,7 @@ import Testing
 
 /// The wire additions of task I3: apps in the catalog, the statements a laptop signs for a
 /// command or a mode, the modes' breadth and an agent's unusable reason.
-@Suite struct ComposeWireTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposeWireTests {
     @Test func aCatalogCarriesAppsAndAnOlderOneHasNone() throws {
         let catalog = SessionCatalog(sessionId: "s", commands: [], agents: [], models: [], modes: [], mcp: [], apps: ["Linear"])
         let line = try LineCodec.encode(catalog)

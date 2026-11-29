@@ -137,7 +137,7 @@ A session often starts a dev server. Octopod finds the ports a session listens o
 
 `PortScanner` (`Sources/MCHost/Ports/PortScanner.swift`) finds one session's listeners:
 
-1. the session's tmux panes (`TmuxController.panePIDs`);
+1. the session's root processes, from a closure: `HostEngine.rootPIDs(of:)` (`Sources/MCHost/Engine/HostEngine+Processes.swift`), the transport's process for a driven session or the pane processes of a session open in a terminal;
 2. their process trees, from `/bin/ps` (`ProcessTree`);
 3. those processes' TCP listeners, from `/usr/sbin/lsof` (`ListenerParser`).
 
@@ -151,7 +151,7 @@ Each command is an argument array with a 5 s deadline and bounded output. The ap
 
 ### Watching
 
-`PortWatcher` (`Sources/MCHost/Ports/PortWatcher.swift`) is served per connection by `ControlServer`.
+`PortWatcher` (`Sources/MCHost/Ports/PortWatcher.swift`) is served per connection by `ControlServer`. `ControlServer` has no watcher of its own: `HostRuntime` passes `engine.makePortWatcher(runner: portRunner)`, and only the composition root (`Sources/Octopod/OctopodApp.swift`) makes that runner a real `SystemProcessRunner` (with `PortScanner.timeout` and `outputLimit`). Without one, `watchPorts` is answered "ports not available".
 
 - `watchPorts(sessionId:)` answers `ports(sessionId:ports:)` now and whenever they change.
 - A watched session is rescanned every 5 s (`PortWatcher.defaultInterval`), only while a client watches it.
@@ -167,7 +167,7 @@ Each command is an argument array with a 5 s deadline and bounded output. The ap
 1. The laptop listens on 127.0.0.1 only (`LoopbackListener`).
 2. For each accepted connection it starts `ssh … -- <host> forward <port>`, with the connection's socket as stdin and stdout.
 3. On the Studio, `mc-relay` sends `authorizeForward(port:)` on the control socket.
-4. `PortWatcher.authorize` answers `forwardAuthorized(port:address:)`. The address is `nil` unless a live session listens on that port right now. The scan it uses is at most 2 s old.
+4. `PortWatcher.authorize` answers `forwardAuthorized(port:address:)`. The address is `nil` unless a live session listens on that port right now (the scan it uses is at most 2 s old), or a Codex sign-in under way listens on its own callback port, by a fresh scan of that sign-in's process (see [agents-and-lifecycle.md](agents-and-lifecycle.md#signing-an-agent-in)).
 5. The relay connects to the Studio's loopback and carries the bytes (`RelayForward`). It holds its control connection open for the life of the forward. That connection is the host's lease.
 
 Limits: 32 leases on the host (`PortWatcher.maxForwards`), 8 forwards on the laptop, 32 connections per forward.
@@ -193,7 +193,7 @@ After a crash, `ssh -L` processes live on with launchd as their parent. At launc
 A session sometimes shows a sign-in page that waits on a localhost callback: MCP OAuth, `/login`, Codex. From the laptop, the browser must open there with `localhost:<port>` forwarded to the Studio.
 
 - `SignInLinks` (`Sources/MCProtocol/SignIn.swift`) accepts only an `https` page with no user or password, whose `redirect_uri` is plain `http` on a loopback host with an unprivileged port.
-- `HostEngine+SignIn.swift` looks for such links on the session's screen and in its latest messages. A link is kept only while the session listens on the callback's port.
+- `HostEngine+SignIn.swift` looks for such links in what the session's agent wrote lately: streamed text, assistant replies and tool calls' one-line summaries (never a tool's output), kept per session in a `RecentOutput` (`Sources/MCHost/Drive/RecentOutput.swift`, at most 64 KiB, of which the newest 16 KiB are read). Lines are read newest first; a link counts only when the session listens on its callback port, and at most 4 are kept, so links on other ports never crowd out the one that matters. See [security.md](security.md#input-from-an-agent-a-repository-or-the-network) for what is left open. No pane is read. A session open in a terminal shows its sign-in pages there.
 - `PortWatcher` reports them as `signInLinks(sessionId:links:)` to clients that watch the session's ports.
 - `SignInModel` (`Sources/MCUI/Model/SignIn/SignInModel.swift`) forwards the port and opens the page.
 

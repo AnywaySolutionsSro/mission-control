@@ -106,6 +106,7 @@ extension HostRuntime {
         return HostRuntime(
             paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer, home: NSHomeDirectory(),
             runner: SystemProcessRunner(), updateRunner: SystemProcessRunner(timeout: .seconds(600)),
+            portRunner: SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit),
             http: URLSessionPoster(), replies: URLSessionNtfyStream(), secrets: KeychainSecretStore(),
             loginItem: loginItem, loginPath: LoginShellPath.live(), keys: keys, powerAssertions: IOKitPowerAssertions(),
             bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log),

@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The subscriptions' windows as the drivers report them, and the sign-in they need.
-@Suite struct UsageEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct UsageEngineTests {
     private func window(_ percent: Double, minutes: Int, resets: Date? = nil, at now: Date) throws -> UsageWindow {
         try #require(UsageWindow(usedPercent: percent, resetsAt: resets, windowMinutes: minutes, observedAt: now))
     }
@@ -69,11 +69,11 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let limits = CodexLimits(primary: UsageWindow(usedPercent: 7, resetsAt: nil, windowMinutes: 300, observedAt: now), secondary: nil, planType: nil)
         let sampler = HealthSampler(
-            runner: NoProcessRunner(), tools: HealthSampler.Tools(tmux: URL(fileURLWithPath: "/t"), tmuxServer: "mc-fake"),
+            runner: NoProcessRunner(), tools: HealthSampler.Tools(),
             home: "/nowhere", sessions: { [] }, diskSpace: { nil }, codexLimits: { limits })
         #expect(await sampler.sample().codex == limits)
         let none = HealthSampler(
-            runner: NoProcessRunner(), tools: HealthSampler.Tools(tmux: URL(fileURLWithPath: "/t"), tmuxServer: "mc-fake"),
+            runner: NoProcessRunner(), tools: HealthSampler.Tools(),
             home: "/nowhere", sessions: { [] }, diskSpace: { nil })
         #expect(await none.sample().codex == nil)
     }

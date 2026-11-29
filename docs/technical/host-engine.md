@@ -16,6 +16,7 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `pending` | `PendingApprovals`: the requests live agents wait on |
 | `limits` | Each agent's subscription windows as a session last reported them |
 | `drive` | `DriveState`: launches under way, each session's `LiveTimeline`, pending flushes, restrictions |
+| `handoffs` | `HandoffState`: terminal hand-offs under way and the processes of each open terminal window ([session-engine-structured.md](session-engine-structured.md#terminal-hand-off)) |
 | `subscribers`, `lastSeq` | The event stream |
 | `remoteSubscribers` | Subscribers that came through `mc-relay` |
 | `config` | The `HostConfig` in use |
@@ -202,7 +203,7 @@ Errors come back as `error("could not start session")`. A reason is appended in 
 Three paths end in `remove(_:)`:
 
 - `retire` from a client: `stopAgent` stops the session's agent and waits for its last event, the session's pending decisions expire, then it is removed. Only a session without a structured drive has a tmux window to kill.
-- `reconcileSessions`: only for a session without a `drive`, which tmux no longer has. A driven session is never reconciled away.
+- `reconcileSessions`: only for a session without a `drive`, which tmux no longer has. A driven session is never reconciled away. The same call then reconciles terminal hand-offs (`reconcileTerminals`), which removes no session.
 
 `remove` clears the in-memory facts (`forgetDrive` among them), deletes the session's row, timeline, settings file, review start and attachments, and emits `sessionRemoved`. `GitService.sessionEnded` then settles its worktree.
 
@@ -210,7 +211,7 @@ Three paths end in `remove(_:)`:
 
 `maintain(every:)` runs until its task is cancelled. Every 5 s it:
 
-1. reconciles sessions without a `drive` with tmux;
+1. reconciles sessions without a `drive` with tmux, then terminal hand-offs (a terminal whose window is gone returns);
 2. checks stalled sessions without a `drive` (`checkStalledSessions`);
 3. runs the lifecycle tick (agent inventory, sign-in scan);
 4. sweeps attachments if due;

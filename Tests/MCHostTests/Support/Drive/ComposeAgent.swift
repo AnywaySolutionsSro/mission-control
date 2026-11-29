@@ -37,6 +37,8 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     var interruptFailure: AgentFailure?
     /// `apply` throws this for any change of the listed kind ("mode", "model", "effort").
     var applyFailures: [String: AgentFailure] = [:]
+    /// Runs while `apply` is under way: a test changes the world meanwhile.
+    var duringApply: (@Sendable () async -> Void)?
     var outputs: [SessionCommand.Name: CommandOutput] = [:]
     var performFailure: AgentFailure?
     var matches: [FileMatch] = []
@@ -82,6 +84,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
 
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         state.withLock { $0.applied.append(change) }
+        await duringApply?()
         let kind = switch change {
         case .mode: "mode"
         case .model: "model"
@@ -183,4 +186,11 @@ extension HostEngine {
 extension HostEngine {
     /// How many clients' searches the engine remembers.
     var searchClientCount: Int { compose.searches.count }
+}
+
+extension HostEngine {
+    /// Turns Codex fork on, as it will be once Z1 confirms the unload.
+    func enableCodexFork() {
+        compose.codexForkEnabled = true
+    }
 }
