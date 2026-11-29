@@ -42,7 +42,7 @@ struct ClaudeWireTests {
     @Test func theInitCarriesWhatTheSessionChecks() throws {
         let lines = try ClaudeFixtures.decoded("claude/lines-basic")
         guard case .systemInit(let initial) = try #require(lines[0]) else { Issue.record("not init"); return }
-        #expect(initial.sessionId == "c74b48ff-ab1b-4236-a168-2da670c81cb8")
+        #expect(initial.sessionId == "00000000-0000-4000-8000-000000000001")
         #expect(initial.model == "claude-haiku-5-5")
         #expect(initial.permissionMode == "default")
         #expect(initial.apiKeySource == "none")
@@ -57,7 +57,7 @@ struct ClaudeWireTests {
         #expect(lines[1] == .streamEvent(ClaudeStreamEvent(
             type: "content_block_delta", index: 0, delta: .text("started"), block: nil,
             messageId: "msg_011ChW1ZvRmCFaaezRP8toer", parentToolUseId: nil,
-            uuid: "b4971f96-60c3-4bd1-9492-4b2416d127d3")))
+            uuid: "00000000-0000-4000-8000-000000000004")))
         guard case .assistant(let assistant) = try #require(lines[2]),
               case .user(let user) = try #require(lines[3]),
               case .result(let result) = try #require(lines[4])
@@ -66,7 +66,7 @@ struct ClaudeWireTests {
         #expect(assistant.content == [.toolUse(id: "toolu_01UFcKH91DrHMTJFjmAy8L2K", name: "Bash", input: input)])
         #expect(assistant.messageId == "msg_011ChW1Ph4Zbk9sFJVLDvy2v")
         #expect(assistant.model == "claude-haiku-5-5")
-        #expect(assistant.uuid == "bb45fcbf-5bb7-45f8-b5ec-60530496919d")
+        #expect(assistant.uuid == "00000000-0000-4000-8000-000000000005")
         #expect(assistant.parentToolUseId == nil)
         #expect(user.content == [.toolResult(toolUseId: "toolu_01UFcKH91DrHMTJFjmAy8L2K", content: .string("hi"), isError: false)])
         #expect(user.toolUseResult?["stdout"] == .string("hi"))
@@ -92,7 +92,7 @@ struct ClaudeWireTests {
         guard case .controlRequest(let id, .canUseTool(let write)) = try #require(lines[0]) else {
             Issue.record("not a tool request"); return
         }
-        #expect(id == "f1201067-597e-4102-8aba-6d47d9e4f840")
+        #expect(id == "00000000-0000-4000-8000-000000000008")
         #expect(write.toolName == "Write")
         #expect(write.displayName == "Write")
         #expect(write.description == "a.txt")
@@ -106,7 +106,7 @@ struct ClaudeWireTests {
         else { Issue.record("not tool requests"); return }
         #expect(touch.blockedPath == "/tmp/octopod-fixture/work/b.txt")
         #expect(perl.decisionReason == "This command requires approval")
-        #expect(lines[4] == .controlCancel(id: "fd6401ae-27ff-4102-8494-bab6fbde4e1f"))
+        #expect(lines[4] == .controlCancel(id: "00000000-0000-4000-8000-000000000011"))
         #expect(lines[7] == .controlResponse(id: "req_baa0124c", .success(.object(["mode": .string("acceptEdits")]))))
         guard case .controlResponse(let failedId, .failure(let error)) = try #require(lines[8]) else {
             Issue.record("not an error"); return
@@ -315,7 +315,7 @@ struct ClaudeWireTests {
 
     @Test func anInitSkipsServersWithoutANameOrStatus() {
         let line = """
-            {"type":"system","subtype":"init","session_id":"c74b48ff-ab1b-4236-a168-2da670c81cb8","mcp_servers":[{"name":"a"},{"status":"x"},\
+            {"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","mcp_servers":[{"name":"a"},{"status":"x"},\
             {"name":"b","status":"connected"}]}
             """
         guard case .systemInit(let initial) = Self.decode(line) else { Issue.record("not init"); return }
