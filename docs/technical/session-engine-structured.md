@@ -449,7 +449,8 @@ in it is Octopod's own.
   `reloadSkills`, `addDirectory`, `memoryMode` and `unknown`. The driver does not check
   presence. `ClientMessage.runCommand` carries the proof, and the engine is to check it with
   this function before it calls `perform`. Nothing calls it yet.
-- `notAsText` is the set of names `send` refuses as a message's first word: `presenceText`
+- `notAsText` is the set of names `send` refuses as a message's first word, typed as the
+  name itself or as an alias the CLI lists for that built-in (`builtinName`): `presenceText`
   (`rewind`, `add-dir`, `reload-plugins`, `reload-skills`, `mcp`, `permissions`), every
   `terminalOnly` name and every `hidden` name. Typed as text they would go round the
   presence check or reach a command Octopod does not offer. `/compact`, `/clear` and the
