@@ -444,8 +444,9 @@ extension AppModel {
             return handled
         }
         switch intent {
-        case .moveNext: return scrollShortcuts(by: 1) || moveRewind(by: 1) || moved(by: 1)
-        case .movePrevious: return scrollShortcuts(by: -1) || moveRewind(by: -1) || moved(by: -1)
+        case .moveNext: return scrollShortcuts(by: 1) || moveAgentSelection(by: 1) || moveRewind(by: 1) || moved(by: 1)
+        case .movePrevious:
+            return scrollShortcuts(by: -1) || moveAgentSelection(by: -1) || moveRewind(by: -1) || moved(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
@@ -499,12 +500,12 @@ extension AppModel {
 
     /// What Escape closes, topmost first.
     enum Cancellable: Equatable {
-        case shortcuts, palette, commandArgument, mentionPicker, newSession, rename, composerMenu, bypass, rewind
+        case shortcuts, palette, commandArgument, agents, mentionPicker, newSession, rename, composerMenu, bypass, rewind
         case commandOutput, reply, endConfirmation, turnCursor, query, question, field, card, projectPage
     }
 
     /// The topmost thing Escape closes now: the shortcut overlay, the command palette or its
-    /// sheet, the `@` picker, New session, a rename, a composer menu, "Allow everything?", a
+    /// sheet, the Agents view (its "Stop all?" first), the `@` picker, New session, a rename, a composer menu, "Allow everything?", a
     /// rewind question, a command's answer card (with no field taking text), the reply, "End
     /// this session?", the turn cursor, the search, a question card (skipped), a text field
     /// (left), a focused card of the session (left for the composer), the project page.
@@ -512,6 +513,7 @@ extension AppModel {
         if focusState.showsShortcuts { return .shortcuts }
         if palette != nil { return .palette }
         if commandArgument != nil { return .commandArgument }
+        if agentsView.open != nil { return .agents }
         if mentionPicker != nil { return .mentionPicker }
         if isComposingSession { return .newSession }
         if renamingSessionId != nil { return .rename }
@@ -540,6 +542,7 @@ extension AppModel {
         case .shortcuts: closeShortcuts()
         case .palette: closePalette()
         case .commandArgument: cancelArgument()
+        case .agents: closeAgents()
         // The `@` picker closes; the composer keeps the keyboard.
         case .mentionPicker: _ = dismissMentionPicker()
         case .newSession: cancelNewSession()
