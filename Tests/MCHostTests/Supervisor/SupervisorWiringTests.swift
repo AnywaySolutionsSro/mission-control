@@ -69,7 +69,7 @@ import Testing
             projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: http,
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let engine = HostEngine(
-            store: harness.store, rules: RuleEngine(),
+            store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
             clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
@@ -178,7 +178,7 @@ import Testing
             self.harness = harness
             self.supervisor = supervisor
             engine = HostEngine(
-                store: harness.store, rules: RuleEngine(),
+                store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
                 clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)

@@ -67,6 +67,7 @@ final class ShellRig {
                 )
             },
             apiKeys: keys,
+            downloadRoot: root.paths.root.appendingPathComponent("downloads"),
             appEvents: appEvents,
             log: log,
             sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),

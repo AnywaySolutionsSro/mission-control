@@ -62,6 +62,8 @@ public struct AppEnvironment {
     public var removeUndoKey: @MainActor (Any) -> Void
     /// The app's SSH key setup; nil leaves it out (tests that do not exercise it).
     public var access: AccessEnvironment?
+    /// Where downloaded artifacts go: `Downloads/Octopod` in the user's home for the app.
+    public var downloadRoot: URL
 
     public init(
         store: RoleStore,
@@ -74,6 +76,7 @@ public struct AppEnvironment {
         activateApp: @escaping @MainActor () -> Void,
         makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime,
         apiKeys: any APIKeyStoring,
+        downloadRoot: URL,
         appEvents: NotificationCenter = .default,
         log: @escaping @MainActor (String) -> Void,
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
@@ -96,6 +99,7 @@ public struct AppEnvironment {
         access: AccessEnvironment? = nil
     ) {
         self.installUndoKey = installUndoKey
+        self.downloadRoot = downloadRoot
         self.removeUndoKey = removeUndoKey
         self.relaunchAgent = relaunchAgent
         self.sshControlDirectory = sshControlDirectory
@@ -266,6 +270,7 @@ public final class AppShell {
         self.environment = environment
         self.model = model
         model.useSessionDefaults(environment.sessionDefaults)
+        model.useDownloadRoot(environment.downloadRoot)
         let store = environment.store
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)

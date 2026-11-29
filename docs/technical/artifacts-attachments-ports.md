@@ -186,7 +186,7 @@ In every case the local end is a port that is free on both 127.0.0.1 and ::1 (`P
 
 ### Orphaned forwards
 
-After a crash, `ssh -L` processes live on with launchd as their parent. At launch, `OrphanedForwards` (`Sources/MCClient/Ports/OrphanedForwards.swift`) finds them and asks them to exit. A process counts as one of ours only when it belongs to this user, its parent is launchd, and its command line has the exact shape `PortForwardCommand` writes.
+After a crash, `ssh -L` processes live on with launchd as their parent. At launch, `OrphanedForwards` (`Sources/MCClient/Ports/OrphanedForwards.swift`) finds them and asks them to exit. `OrphanedForwards.sweep(listing:terminate:)` runs nothing itself: the composition root (`LiveSystem` in `Sources/Octopod/OctopodApp.swift`) gives it the `ps` listing and the SIGTERM, and tests give it a listing and a recorder. A process counts as one of ours only when it belongs to this user, its parent is launchd, and its command line has the exact shape `PortForwardCommand` writes.
 
 ## Sign-in links
 

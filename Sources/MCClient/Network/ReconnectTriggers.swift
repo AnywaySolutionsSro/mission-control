@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Network
 
 /// Why the link may have died unnoticed, so the client checks it now instead of waiting
 /// for the heartbeat or the backoff.
@@ -48,14 +47,16 @@ public struct ReconnectTriggerSources: Sendable {
         self.activity = activity
     }
 
-    /// The Mac's wake notifications, `NWPathMonitor`, and the app's activation.
-    public static func live(
-        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        appCenter: NotificationCenter = .default
+    /// Wake notifications from `workspaceCenter`, the app's activation from `appCenter`, and
+    /// the network paths of `paths`. The app passes the workspace's center, the default
+    /// center and `NWPathMonitor` (`Sources/Octopod/OctopodApp.swift`).
+    public static func observing(
+        workspaceCenter: NotificationCenter, appCenter: NotificationCenter,
+        paths: @escaping @Sendable () -> AsyncStream<NetworkPath>
     ) -> ReconnectTriggerSources {
         ReconnectTriggerSources(
             wakes: { notifications(workspaceCenter, [NSWorkspace.didWakeNotification: ()]) },
-            paths: pathUpdates,
+            paths: paths,
             activity: {
                 notifications(appCenter, [
                     NSApplication.didResignActiveNotification: AppActivity.resigned,
@@ -77,20 +78,6 @@ public struct ReconnectTriggerSources: Sendable {
         }
         let token = ObserverToken(center: center, observers: observers)
         continuation.onTermination = { _ in token.remove() }
-        return stream
-    }
-
-    /// Every path `NWPathMonitor` reports, the current one first.
-    static func pathUpdates() -> AsyncStream<NetworkPath> {
-        let (stream, continuation) = AsyncStream<NetworkPath>.makeStream()
-        let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { path in
-            continuation.yield(NetworkPath(
-                isSatisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name),
-                gateways: path.gateways.map(String.init(describing:))))
-        }
-        continuation.onTermination = { _ in monitor.cancel() }
-        monitor.start(queue: DispatchQueue(label: "octopod.path-monitor"))
         return stream
     }
 }

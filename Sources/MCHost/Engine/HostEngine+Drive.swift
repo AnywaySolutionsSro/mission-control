@@ -129,7 +129,12 @@ extension HostEngine {
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
         } catch {
             _ = await driver.stop()
-            forgetProcess(of: session.id)
+            if error == .refused(Self.alreadyRunningCode) {
+                // Another agent runs for the session: its process is the recorded one.
+                try? await recordProcess(of: session.id, transport: registry.transport(session.id))
+            } else {
+                forgetProcess(of: session.id)
+            }
             throw error
         }
         log("host: the agent of session \(session.id) runs (\(conversation.isNew ? "new conversation" : "resumed"))")

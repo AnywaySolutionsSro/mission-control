@@ -229,7 +229,7 @@ struct EngineHarness {
         let home = base.appendingPathComponent("home").path
         engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,

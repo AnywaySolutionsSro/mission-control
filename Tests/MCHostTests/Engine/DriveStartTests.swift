@@ -335,11 +335,14 @@ import Testing
         // stops its own and fails, and its pump handles nothing.
         let launch = Task { try await h.engine.ensureRunning(session) }
         #expect(await eventually { late.startEntered })
-        try await h.engine.plant(StubAgent(), for: session.id)
+        let winner = ProcessIdentity(pid: 4_242, pgid: 4_242, startedAt: Date(timeIntervalSince1970: 1_790_000_000))
+        try await h.engine.plant(StubAgent(), transport: NamedProcess(process: winner), for: session.id)
         late.greeting = [.turnStarted(id: "never-handled")]
         late.release()
         await #expect(throws: AgentFailure.refused(HostEngine.alreadyRunningCode)) { try await launch.value }
         #expect(late.calls.stops == 1)
+        // The agent that runs keeps its process on record: the refused launch forgets nothing.
+        #expect(try h.store.recordedProcesses().map(\.identity) == [winner])
         #expect(await h.status(session.id) == .idle)
         // The same when the conversation got a holder meanwhile.
         let taken = StubAgent()

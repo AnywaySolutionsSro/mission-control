@@ -45,6 +45,15 @@ import Testing
                 workingDirectory: URL(fileURLWithPath: realTemporaryDirectory())))
             #expect(throws: TransportFailure.spawnFailed(errno: EPERM)) { _ = try transport.start() }
             #expect(await transport.identity() == nil)
+            // The spawn under it refuses on its own (a check's runner calls it directly), and
+            // so does the broker's launcher.
+            let spec = TransportSpec(
+                executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["300"], environment: [:],
+                workingDirectory: URL(fileURLWithPath: realTemporaryDirectory()))
+            #expect(throws: TransportFailure.spawnFailed(errno: EPERM)) { _ = try Spawn.process(spec) }
+            let request = BrokerLaunchRequest(
+                executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["sleep", "300"], environment: [:])
+            #expect(await BrokerLauncher.run(request) == .failure(.spawnFailed(errno: EPERM)))
         }
         try await RealProcesses.$decided.withValue(false) {
             let result = try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/true"), [], stdin: nil)

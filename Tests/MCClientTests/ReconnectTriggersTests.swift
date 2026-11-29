@@ -96,10 +96,13 @@ final class ManualClock: Sendable {
         fake.wakes.continuation.yield()
     }
 
-    @Test func liveSourcesListenToTheirCenters() async {
+    @Test func theSourcesListenToTheirCentersAndPaths() async {
         let workspace = NotificationCenter()
         let app = NotificationCenter()
-        let sources = ReconnectTriggerSources.live(workspaceCenter: workspace, appCenter: app)
+        let given = NetworkPath(isSatisfied: true, interfaces: ["en0"])
+        let sources = ReconnectTriggerSources.observing(workspaceCenter: workspace, appCenter: app) {
+            AsyncStream { $0.yield(given); $0.finish() }
+        }
         var wakes = sources.wakes().makeAsyncIterator()
         var activity = sources.activity().makeAsyncIterator()
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
@@ -108,10 +111,8 @@ final class ManualClock: Sendable {
         app.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         #expect(await activity.next() == .resigned)
         #expect(await activity.next() == .became)
-        // The system's path monitor reports the current path first.
         var paths = sources.paths().makeAsyncIterator()
-        #expect(await paths.next() != nil)
-        _ = ReconnectTriggerSources.live()
+        #expect(await paths.next() == given)
     }
 
     @Test func aStreamThatEndsRemovesItsObservers() async {

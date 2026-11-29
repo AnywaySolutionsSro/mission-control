@@ -1,9 +1,11 @@
 import AppKit
 import Foundation
+import MCAccess
 import MCClient
 import MCHost
 import MCUI
 import MCUpdate
+import Network
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -139,22 +141,74 @@ extension AppEnvironment {
             activateApp: { NSApplication.shared.activate() },
             makeRuntime: makeRuntime,
             apiKeys: KeychainAPIKeyStore(backend: SystemKeychain()),
+            downloadRoot: ArtifactDownloader.defaultRoot(home: FileManager.default.homeDirectoryForCurrentUser),
             log: AppLog.notice,
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
             applyAppearance: { NSApplication.shared.appearance = $0.appearance },
             relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
             sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
-            sweepOrphanedForwards: { AppLog.notice(forwardsNotice(ended: OrphanedForwards.sweep())) },
-            reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
+            sweepOrphanedForwards: {
+                let ended = OrphanedForwards.sweep(listing: LiveSystem.processListing()) { _ = kill($0, SIGTERM) }
+                AppLog.notice(forwardsNotice(ended: ended))
+            },
+            reconnectTriggers: { ReconnectTriggers.events(from: LiveSystem.reconnectSources()) },
             offlineCache: .standard(),
             workspaceEvents: NSWorkspace.shared.notificationCenter,
-            observeActivity: { ActivityMonitor.install($0) },
+            observeActivity: { note in
+                ActivityMonitor.install(note) { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
+            },
             installUndoKey: { model in
                 UndoKeyMonitor.install(for: model) { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
             },
             removeUndoKey: { NSEvent.removeMonitor($0) },
-            access: .live()
+            access: LiveSystem.access()
+        )
+    }
+}
+
+/// The pieces of the live environment that read or signal the real system. They are here,
+/// and nowhere else, so that no test can run them (`LiveDefaultsTests`).
+enum LiveSystem {
+    /// This user's processes as `ps` lists them, or nil when `ps` cannot be run.
+    static func processListing() -> String? {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = OrphanedForwards.ps
+        process.arguments = OrphanedForwards.psArguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The Mac's wake notifications, `NWPathMonitor`, and the app's activation.
+    static func reconnectSources() -> ReconnectTriggerSources {
+        .observing(workspaceCenter: NSWorkspace.shared.notificationCenter, appCenter: .default, paths: pathUpdates)
+    }
+
+    /// Every path `NWPathMonitor` reports, the current one first.
+    static func pathUpdates() -> AsyncStream<NetworkPath> {
+        let (stream, continuation) = AsyncStream<NetworkPath>.makeStream()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            continuation.yield(NetworkPath(
+                isSatisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name),
+                gateways: path.gateways.map(String.init(describing:))))
+        }
+        continuation.onTermination = { _ in monitor.cancel() }
+        monitor.start(queue: DispatchQueue(label: "octopod.path-monitor"))
+        return stream
+    }
+
+    /// The app's own key folder, the real tools, the user's `~/.ssh` and the general pasteboard.
+    static func access() -> AccessEnvironment {
+        AccessEnvironment(
+            keyPaths: .standard(), runner: SystemProcessRunner(),
+            authorizedKeys: .standard(home: FileManager.default.homeDirectoryForCurrentUser), pasteboard: .general
         )
     }
 }

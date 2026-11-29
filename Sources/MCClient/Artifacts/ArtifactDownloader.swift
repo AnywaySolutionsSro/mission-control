@@ -87,10 +87,9 @@ public actor ArtifactDownloader {
         let timer: Task<Void, Never>
     }
 
-    /// `~/Downloads/Octopod`.
-    public static var defaultRoot: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Downloads", isDirectory: true)
+    /// `Downloads/Octopod` under `home`: the app passes the user's home.
+    public static func defaultRoot(home: URL) -> URL {
+        home.appendingPathComponent("Downloads", isDirectory: true)
             .appendingPathComponent("Octopod", isDirectory: true)
     }
 
@@ -106,7 +105,7 @@ public actor ArtifactDownloader {
     private var active: Set<String> = []
 
     public init(
-        root: URL = ArtifactDownloader.defaultRoot, timing: Timing = Timing(),
+        root: URL, timing: Timing = Timing(),
         extractor: any ArchiveExtracting = DittoExtractor(), send: @escaping Send
     ) {
         self.root = root

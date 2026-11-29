@@ -415,7 +415,8 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         for refusal in [ArtifactScope.Refusal.invalidPath, .outside, .sensitive, .notFound, .notServable, .tooLarge] {
             #expect(!ArtifactService.describe(refusal).isEmpty)
         }
-        let live = ArtifactService.Configuration.live()
+        let live = ArtifactService.Configuration.live(home: "/Users/tester")
+        #expect(live.home == "/Users/tester")
         #expect(live.tempRoot.lastPathComponent.hasPrefix("mc-artifacts-"))
         #expect(abs(live.clock().timeIntervalSinceNow) < 60)
     }

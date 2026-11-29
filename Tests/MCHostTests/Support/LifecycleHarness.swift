@@ -175,7 +175,7 @@ struct LifecycleHarness {
         self.recorder = recorder
         let agentHome = base.appendingPathComponent("agent-home").path
         engine = HostEngine(
-            store: store, rules: RuleEngine(),
+            store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
             dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: .none,

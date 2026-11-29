@@ -1569,7 +1569,7 @@ push API.
 5. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig` (for Codex also the one the agent inventory found), the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`, and `gitRoot`.
 6. The runtime makes the driver, and `start()` runs its handshake.
 7. `greeting` reads the driver's events up to its `ready`, which both drivers emit before `start()` returns. The conversation it reports must be a UUID that no other session holds, stored or live. This runs before the pump exists, so a refused agent never changes the session. A driver that ends without `ready` is refused.
-8. `recordProcess` stores the process identity. A process that cannot be recorded (its program cannot be read, or the store fails) fails the launch: after a host crash nothing could find it again.
+8. `recordProcess` stores the process identity. A process that cannot be recorded (its program cannot be read, or the store fails) fails the launch: after a host crash nothing could find it again. A failed launch forgets the record, except when it was refused because another agent already runs for the session: then that agent's process is recorded again.
 9. For a resumed conversation that is not in the timeline yet, `history()` seeds it (`TimelineService.seed`).
 10. `admit` runs again, and the session must still exist.
 11. `register` creates the pump and registers the driver with its launch number and its conversation, in one step. The pump handles the greeting first. A registry that refuses fails the launch, and the pump handles nothing.
