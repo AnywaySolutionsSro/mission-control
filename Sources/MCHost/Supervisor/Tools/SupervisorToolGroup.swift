@@ -19,13 +19,13 @@ struct SupervisorToolGroup: Sendable {
 /// their tools gets none of their guidance.
 extension SupervisorToolGroup {
     /// Goals and plans: reading the board and proposing a plan.
-    static let plan = SupervisorToolGroup(name: "plan", tools: [], guidance: "")
+    static let plan = PlanTools.group
 
     /// Session briefs and batches of them.
     static let delegation = DelegationTools.group(enabled: DelegationTools.isOffered)
 
     /// Note kinds, the global scope and retiring a note.
-    static let memory = SupervisorToolGroup(name: "memory", tools: [], guidance: "")
+    static let memory = MemoryTools.group
 
     /// What a session's checks say, what is ready to ship and what needs the user.
     static let follow = SupervisorToolGroup(name: "follow", tools: [], guidance: "")

@@ -102,11 +102,6 @@ struct HealthParserTests {
         #expect(HealthParsers.elapsedSeconds(Substring(text)) == nil)
     }
 
-    @Test func tmuxPanesGroupBySession() {
-        let panes = HealthParsers.panes(tmux: "mc-a 100\nmc-a 300\nmc-b 400\nbad\nmc-c 0\nmc-d x\nmc e 5")
-        #expect(panes == ["mc-a": [100, 300], "mc-b": [400]])
-    }
-
     @Test func linesAreBoundedInCountAndLength() {
         let long = String(repeating: "é", count: HealthParsers.maxLineBytes)
         let lines = HealthParsers.lines(long + "\nshort")

@@ -190,7 +190,7 @@ extension AppModel {
     func scrollShortcuts(by rows: Int) -> Bool {
         guard focusState.showsShortcuts else { return false }
         let longest = ShortcutOverlay.columns(ShortcutGroup.groups(of: activeShortcuts))
-            .map { $0.reduce(0) { $0 + $1.rows.count + 1 } }.max() ?? 0
+            .map { $0.reduce(0) { $0 + $1.rows.count + 1 } }.reduce(0, max)
         focusState.shortcutsScroll = min(max(focusState.shortcutsScroll + rows, 0), max(longest - 1, 0))
         return true
     }
@@ -203,9 +203,9 @@ extension AppModel {
 
     // MARK: Rewind by keys
 
-    /// The user's messages of `sessionId` that are held, oldest first.
-    private func userMessageIds(_ sessionId: String) -> [String] {
-        (timelines[sessionId]?.rows ?? []).compactMap { row in
+    /// The user's messages among `rows`, oldest first.
+    private static func userMessageIds(_ rows: [TimelineRow]) -> [String] {
+        rows.compactMap { row in
             if case .user(let id, _, _) = row { id } else { nil }
         }
     }
@@ -213,7 +213,8 @@ extension AppModel {
     /// Esc Esc: asks to rewind the conversation to the last user message. False when the
     /// session has none, or the question could not be asked (a turn runs, no link).
     private func openRewindByKeys() -> Bool {
-        guard isShowingSession, let session = selectedSession, let last = userMessageIds(session.id).last
+        guard isShowingSession, let session = selectedSession, let rows = timelines[session.id]?.rows,
+              let last = Self.userMessageIds(rows).last
         else { return false }
         rewindConversation(to: last, sessionId: session.id)
         guard isRewindQuestionShown, rewind?.itemId == last else { return false }
@@ -224,8 +225,10 @@ extension AppModel {
     /// ↑ / ↓ while Esc Esc's question shows: it moves to the user message before or after,
     /// stopping at both ends. False when no such question is open.
     func moveRewind(by offset: Int) -> Bool {
-        guard focusState.rewindByKeys, isRewindQuestionShown, let request = rewind else { return false }
-        let ids = userMessageIds(request.sessionId)
+        guard focusState.rewindByKeys, isRewindQuestionShown, let request = rewind,
+              let rows = timelines[request.sessionId]?.rows
+        else { return false }
+        let ids = Self.userMessageIds(rows)
         guard let index = ids.firstIndex(of: request.itemId) else { return true }
         let target = min(max(index + offset, 0), ids.count - 1)
         if target != index {

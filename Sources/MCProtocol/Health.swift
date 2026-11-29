@@ -146,7 +146,8 @@ public struct CodexLimits: Codable, Sendable, Hashable {
     }
 }
 
-/// What one session's processes use: its tmux pane process and everything under it.
+/// What one session's processes use: its root processes (its agent's, or its terminal's)
+/// and everything under them.
 public struct SessionLoad: Codable, Sendable, Hashable, Identifiable {
     public let sessionId: String
     public let name: String
@@ -154,7 +155,7 @@ public struct SessionLoad: Codable, Sendable, Hashable, Identifiable {
     public let cpuPercent: Double
     public let rssBytes: UInt64
     public let processCount: Int
-    /// How long the pane's process has run.
+    /// How long its longest-running root process has run.
     public let elapsedSeconds: Double?
 
     public var id: String { sessionId }
@@ -199,7 +200,12 @@ public struct StudioHealth: Codable, Sendable, Hashable {
     public let diskTotalBytes: UInt64?
     public let thermal: ThermalLevel
     public let uptimeSeconds: Double?
-    public let tmuxSessionCount: Int?
+    /// The agent processes the host runs for its sessions: each driven session's process and
+    /// each terminal session's pane processes. Nil when they could not be counted.
+    public let agentProcessCount: Int?
+    /// The count came from a host from before structured sessions (`tmuxSessionCount`): it
+    /// counts tmux sessions, not agent processes. Never sent.
+    public let countsTmuxSessions: Bool
     /// The busiest first, at most `HealthBounds.maxSessions`.
     public let sessions: [SessionLoad]
     public let codex: CodexLimits?
@@ -207,8 +213,8 @@ public struct StudioHealth: Codable, Sendable, Hashable {
     public init(
         sampledAt: Date, cpuPercent: Double? = nil, memoryUsedBytes: UInt64? = nil, memoryTotalBytes: UInt64? = nil,
         memoryPressure: MemoryPressure = .unknown, diskFreeBytes: UInt64? = nil, diskTotalBytes: UInt64? = nil,
-        thermal: ThermalLevel = .unknown, uptimeSeconds: Double? = nil, tmuxSessionCount: Int? = nil,
-        sessions: [SessionLoad] = [], codex: CodexLimits? = nil
+        thermal: ThermalLevel = .unknown, uptimeSeconds: Double? = nil, agentProcessCount: Int? = nil,
+        sessions: [SessionLoad] = [], codex: CodexLimits? = nil, countsTmuxSessions: Bool = false
     ) {
         self.sampledAt = sampledAt
         self.cpuPercent = HealthBounds.percent(cpuPercent)
@@ -219,7 +225,8 @@ public struct StudioHealth: Codable, Sendable, Hashable {
         self.diskFreeBytes = HealthBounds.bytes(diskFreeBytes).map { min($0, diskTotalBytes ?? $0) }
         self.thermal = thermal
         self.uptimeSeconds = HealthBounds.seconds(uptimeSeconds)
-        self.tmuxSessionCount = HealthBounds.count(tmuxSessionCount)
+        self.agentProcessCount = HealthBounds.count(agentProcessCount)
+        self.countsTmuxSessions = countsTmuxSessions && agentProcessCount != nil
         self.sessions = Array(sessions.sorted(by: Self.busier).prefix(HealthBounds.maxSessions))
         self.codex = codex
     }
@@ -230,11 +237,18 @@ public struct StudioHealth: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case sampledAt, cpuPercent, memoryUsedBytes, memoryTotalBytes, memoryPressure, diskFreeBytes, diskTotalBytes
-        case thermal, uptimeSeconds, tmuxSessionCount, sessions, codex
+        case thermal, uptimeSeconds, agentProcessCount, sessions, codex
+    }
+
+    /// What a host from before structured sessions sent instead of `agentProcessCount`.
+    private enum LegacyKeys: String, CodingKey {
+        case tmuxSessionCount
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let count = try container.decodeIfPresent(Int.self, forKey: .agentProcessCount)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Int.self, forKey: .tmuxSessionCount)
         self.init(
             sampledAt: try container.decode(Date.self, forKey: .sampledAt),
             cpuPercent: try container.decodeIfPresent(Double.self, forKey: .cpuPercent),
@@ -245,9 +259,10 @@ public struct StudioHealth: Codable, Sendable, Hashable {
             diskTotalBytes: try container.decodeIfPresent(UInt64.self, forKey: .diskTotalBytes),
             thermal: try container.decodeIfPresent(ThermalLevel.self, forKey: .thermal) ?? .unknown,
             uptimeSeconds: try container.decodeIfPresent(Double.self, forKey: .uptimeSeconds),
-            tmuxSessionCount: try container.decodeIfPresent(Int.self, forKey: .tmuxSessionCount),
+            agentProcessCount: count ?? legacy,
             sessions: try container.decodeIfPresent([SessionLoad].self, forKey: .sessions) ?? [],
-            codex: try? container.decodeIfPresent(CodexLimits.self, forKey: .codex)
+            codex: try? container.decodeIfPresent(CodexLimits.self, forKey: .codex),
+            countsTmuxSessions: count == nil
         )
     }
 }

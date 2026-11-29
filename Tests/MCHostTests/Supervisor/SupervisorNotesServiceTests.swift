@@ -85,9 +85,9 @@ import Testing
             #expect(await h.service.handle(.refreshProjectSummary(projectPath: h.path), client: nil) == [])
             await h.service.waitForRuns()
             let prompt = try #require(Self.userText(of: h.http.requests[0]))
-            #expect(prompt.hasPrefix(SupervisorPrompts.notesHeader))
+            #expect(prompt.hasPrefix(MemoryPrompt.header))
             #expect(prompt.contains("notes the user saved"))
-            #expect(Self.fenced(prompt, contains: "- Never propose touching Legacy/"))
+            #expect(Self.fenced(prompt, contains: "- fact: Never propose touching Legacy/"))
         }
     }
 
@@ -102,8 +102,8 @@ import Testing
             #expect(h.http.requests.count == 2)
             for request in h.http.requests {
                 let prompt = try #require(Self.userText(of: request))
-                #expect(prompt.hasPrefix(SupervisorPrompts.notesHeader))
-                #expect(Self.fenced(prompt, contains: "- Never propose touching Legacy/"))
+                #expect(prompt.hasPrefix(MemoryPrompt.header))
+                #expect(Self.fenced(prompt, contains: "- fact: Never propose touching Legacy/"))
             }
         }
     }

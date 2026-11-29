@@ -22,7 +22,7 @@ extension ClientMessage {
              .pinArtifact(let id, _), .unpinArtifact(let id, _), .readArtifactChunk(let id, _, _, _),
              .prepareArtifactDownload(let id, _), .beginAttachment(_, let id, _, _, _), .answerTrustPrompt(let id, _, _),
              .runCommand(let id, _, _), .setSessionMode(let id, _, _), .searchFiles(let id, _, _),
-             .openInTerminal(let id, _, _), .returnFromTerminal(let id), .cancelInput(let id, _),
+             .openInTerminal(let id, _, _), .returnFromTerminal(let id, _), .cancelInput(let id, _),
              .gitStatus(.session(let id)), .previewGitAction(.session(let id), _):
             id
         default:
@@ -57,7 +57,8 @@ extension ClientMessage {
             id
         case .runCommand(_, let command, _):
             command.name.rawValue
-        case .beginLogin(let agent), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+             .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue
         default:
@@ -79,6 +80,7 @@ public enum RequestName {
     public static let listConversations = "listConversations"
     public static let beginLogin = "beginLogin"
     public static let submitLoginCode = "submitLoginCode"
+    public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"

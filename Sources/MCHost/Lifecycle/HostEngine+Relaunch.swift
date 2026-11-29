@@ -241,6 +241,8 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
+        // Everything `body` does is typed into, or read from, a pane.
+        if let reason = Self.paneRefusal(for: session) { return [.error(reason)] }
         guard isSettled(session) else { return [.error("session is busy")] }
         guard session.status == .idle else { return [.error(Self.notIdleReason)] }
         // Flagged as needing the user (a screen nobody recognised, a trust question, a

@@ -82,7 +82,9 @@ All tables are `STRICT`.
 | `supervisor_ideas_heads` | Per project, the HEAD its last successful ideas run saw (`SupervisorStore.recordIdeasHead`) |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
-| `supervisor_notes` | The notes the user saved per project (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes) |
+| `supervisor_goals` | The board's goals: title, project, status, Follow, created time, revision (`BoardStore`, `Sources/MCHost/Supervisor/Board/`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#the-store) |
+| `supervisor_steps` | The steps of each goal's plan: position, title, note, workflow, dependencies (step ids), manual status, linked session (`BoardStore`). Made on first use |
+| `supervisor_notes` | The notes the user saved per project, and the global ones (`project_path` empty) (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes). The memory columns `kind`, `scope`, `reason`, `source_message` and `confirmed_at` are added on first use by `ALTER TABLE … ADD COLUMN` when `PRAGMA table_info` lacks them, see [supervisor.md](supervisor.md#kinds-scopes-and-dates-in-the-store) |
 | `supervisor_grants` | Standing grants the user gave (`GrantStore`, `Sources/MCHost/Supervisor/Grants/`). Not a numbered migration: made on first use. Nothing writes it yet, see [supervisor.md](supervisor.md#grants) |
 | `supervisor_grant_uses` | The time of each use of a grant, which a message rate counts |
 | `supervisor_audit` | The grants' audit trail: given, used (proposal id and payload hash), revoked, expired (`AuditStore`). Not a numbered migration: made on first use |

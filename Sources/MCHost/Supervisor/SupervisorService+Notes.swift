@@ -1,24 +1,19 @@
 import Foundation
 import MCProtocol
 
-/// The notes the user saved for a project, shown on its page and given to every run of it
-/// (`SupervisorPrompts.withNotes`). Kept by `SupervisorNotesStore` in the host's store.
+/// The notes the user saved for a project, shown on its page. Kept by `SupervisorNotesStore`
+/// in the host's store; runs read them with their kinds and dates through `memoryPart` and
+/// `memoryNotes` (`SupervisorService+Runs.swift`).
 extension SupervisorService {
     /// The project's notes for its page, oldest first. None when the store cannot be read
-    /// (logged): the page still opens. A run reads them with `storedNotes` instead.
+    /// (logged): the page still opens.
     func notes(projectPath: String) -> [SupervisorNote] {
         do {
-            return try storedNotes(projectPath: projectPath)
+            return try SupervisorNotesStore(store: sessions).notes(projectPath: projectPath)
         } catch {
             log("supervisor: cannot read the notes: \(error)")
             return []
         }
-    }
-
-    /// The project's notes, oldest first; throws when the store cannot be read, so a run
-    /// fails rather than going ahead without the user's notes.
-    func storedNotes(projectPath: String) throws -> [SupervisorNote] {
-        try SupervisorNotesStore(store: sessions).notes(projectPath: projectPath)
     }
 
     /// Saves a note for a listed project. On success nothing is returned and every client on

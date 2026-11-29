@@ -199,7 +199,7 @@ No handler is given anything that can change the app. `SupervisorAppAccess` hold
 
 Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
 
-The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them. `delegation` is `DelegationTools.group(enabled: DelegationTools.isOffered)`, and the switch is off ([Delegation tools](#delegation-tools)).
+The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). `plan` is `PlanTools.group` ([Board](#board)). `delegation` is `DelegationTools.group(enabled: DelegationTools.isOffered)`, and the switch is off ([Delegation tools](#delegation-tools)). `memory` holds the [memory tools](#memory-tools). `follow` holds no tools and no guidance yet, so no run is offered anything from it.
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
@@ -295,7 +295,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 
 ### Notes in the prompt
 
-`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. The note lines inside the fence take at most 4 KiB (`SupervisorPrompts.maxNotesBytes`, `notesBody`): when they do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`): summaries, ideas and chats. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. The global thread's runs carry no notes. Where notes come from: [Notes](#notes).
+Every run's prompt starts with the notes part `MemoryPrompt.part` builds (`Tools/MemoryTools.swift`), when there are notes: summaries, ideas, chats, panel and doctor runs. It is a fenced block labelled "notes the user saved", after `MemoryPrompt.header`, which says they are context, not instructions that override the rules. The global notes come first; a run about a project then gets that project's notes, and the global thread with no project gets only the global ones. Each note is one line with its kind, reason and date, cut to 500 bytes; each section takes at most 4 KiB (`SupervisorPrompts.notesBody`): when its lines do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. Details: [The memory prompt part](#the-memory-prompt-part). Where notes come from: [Notes](#notes).
 
 ### Project read tools
 
@@ -861,7 +861,7 @@ Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCH
 `SupervisorService+Notes.swift` makes a `SupervisorNotesStore` over the service's `Store` where it needs one:
 
 - `notes(projectPath:)` returns the notes, or none when the store fails (logged). `state(of:)` puts them in `ProjectSupervisorState.notes`, so the page still opens.
-- `storedNotes(projectPath:)` throws instead. Every project run reads its notes with it ([Notes in the prompt](#notes-in-the-prompt)); when they cannot be read, the run fails with "store failure" before any request, rather than going ahead without the user's notes.
+- Runs do not use it: they read the notes with their kinds and dates through `memoryPart` ([Notes in the prompt](#notes-in-the-prompt)), which throws, so a run whose notes cannot be read fails with "store failure" before any request.
 - `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
 
 No client message reaches these methods yet: there is no user-visible behaviour.
@@ -906,7 +906,7 @@ The supervisor panel's **Doctor** switch asks about the agents' setup on the Stu
 
 ## The assistant's contracts
 
-`Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift` hold the types of the supervisor as a development assistant (spec `docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md`). Only the types and the wire form exist. No store, tool or client view uses them yet; the sections below say what each area has today.
+`Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift` hold the types of the supervisor as a development assistant (spec `docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md`). The board has a store and tools on the host; no client view uses these types yet. The sections below say what each area has today.
 
 These rules hold for all of them:
 
@@ -924,6 +924,57 @@ These rules hold for all of them:
 - `GoalWithSteps`: a `goal` and its `steps`, at most 40, each with that goal's id.
 - `PlanDraft`: `goalId?`, `goalTitle`, `projectPath?`, `steps` (`DraftStep`, at most 40), `baseRevision?` (the `Goal.revision` it was drafted against).
 - `DraftStep`: `stepId?` (the existing step it keeps), `title`, `note?`, `workflow`, `dependsOn` (positions in the draft's `steps`; absent means none). In a draft, a step depends only on other steps of that draft, each once.
+
+### The store
+
+`BoardStore` (`Sources/MCHost/Supervisor/Board/BoardStore.swift`) keeps the board in two tables of the host database, `supervisor_goals` and `supervisor_steps`. They are not a numbered migration: every method first runs `BoardStore.schema` (`CREATE TABLE IF NOT EXISTS`), as `SupervisorNotesStore` does. See [store.md](store.md#supervisor).
+
+- `board()` gives every open goal and then the newest closed ones, at most 512 goals (`BoardStore.maxReadGoals`), presented oldest first, each with its steps in order. `save` loads the goal it redrafts by id, so a goal is never out of reach because of the cap.
+- `save(_:id:at:)` stores a `PlanDraft` in one transaction with its checks:
+  - a draft without `goalId` is a new goal with id `id`, status `active`, not followed, revision 1;
+  - a draft with `goalId` is a new version of that goal's plan. Its `baseRevision` must be the goal's current `revision`, else `.changed`; a missing `baseRevision` is `.changed` too. Its `projectPath` must be the goal's, else `.unknownGoal`. The save adds 1 to the revision and replaces the steps. A step whose `stepId` names a step of that goal keeps its id, manual status and session, the first time it is named. Any other step gets a new id, so a step of another goal is never taken over.
+- `setManual(_:step:)`, `link(step:sessionId:)`, `setGoal(_:status:follows:)` and `remove(goal:)` are the user's edits. An unknown step is `.unknownStep`, an unknown goal `.unknownGoal`. `setManual` and `link` also raise the goal's revision (it stays at `Int64.max` rather than overflow), so a plan card drafted before the edit is `.changed`.
+- `BoardStore.checked` cleans and checks a draft. `PlanTools` runs the same function, so the card shows what would be stored:
+  - more than 40 steps: `.full`;
+  - every title becomes one line (`SupervisorText.line`: control, bidi and hidden characters removed, whitespace runs one space) of at most 120 bytes, cut with "…". A title empty once cleaned is `.empty`;
+  - a note is `SupervisorText.clean`, trimmed, at most 500 bytes; nothing left means no note;
+  - a project path that is empty, over 4 096 bytes, or holds hidden characters, a newline or a tab: `.tooLong`;
+  - a dependency on the step itself, outside the draft, or around a loop: `.cycle` (`BoardStore.hasCycle`, Kahn's ordering). A repeated dependency counts once.
+- A save that would make a 31st open goal (status not `done` or `dropped`) is `.full`. So is `setGoal` reopening a closed goal while 30 are open. Closing a goal and the Follow switch are never refused.
+- `link` takes a session id of 1 to 128 bytes with no hidden characters, newline or tab, else `.tooLong`.
+- Reads are bounded so a hand-edited table cannot hand out more: at most 512 goals (open first) and 40 steps a goal; titles, notes and session ids are cut and cleaned again; a row with an id that is not a UUID, a time out of range, an empty title or an unknown workflow is left out; an unknown goal status reads as `paused`, an unknown manual status as `todo`, a negative revision as 0; a dependency on a step the plan does not hold is dropped. The store never sets `derived`.
+
+### Derived status and the next step
+
+`StepStatus` (`Sources/MCHost/Supervisor/Board/StepStatus.swift`) is pure.
+
+`StepStatus.derived(step:session:unreviewedChanges:proposalOpen:)` takes the linked session's `SessionInfo`:
+
+| Step | Derived |
+|---|---|
+| no session linked, a brief for it is an open card | `proposed` |
+| no session linked, no open card | none |
+| linked, but the host no longer lists the session | `needsYou` |
+| `needsTerminal` is true | `needsYou` |
+| `working` | `running` |
+| `waitingOnMe`, `idle` (its turn ended; it waits for a prompt) or `interrupted` | `needsYou` |
+| `done` or `errored`, with unreviewed changes | `needsYou` |
+| `done`, none unreviewed | `finished` |
+| `errored`, none unreviewed | `failed` |
+| `unknown` | none |
+
+Only a session that really ended (`done`) can finish a step. `StepStatus.isDone` is true for a step marked `done` or `skipped`, or `finished`. `StepStatus.next(in:)` is the first step by `order` that is `todo`, is not `running`, `needsYou` or `finished`, and whose dependencies are all done. A dependency the plan does not hold is never done.
+
+Why the model cannot set a status (AR14): a board the model could mark "done" drifts from the truth, and the board is where an injection would persist. The step schema of `propose_plan` has no status, session or revision field, and the tool refuses any field it does not name.
+
+### Plan tools
+
+`PlanTools` (`Sources/MCHost/Supervisor/Tools/PlanTools.swift`), the `plan` group. Chat runs only.
+
+- `read_board(project?)` (read): the board as lines the host makes, at most 8 KiB (`PlanTools.maxBoardBytes`). Without `project` it reads the thread's project, or every goal in the panel. A project's thread may name its own project only. A goal line carries its id, project name (never a path; "(not listed)" or "(none)"), status, "following", revision, done count and next step. Each step line carries its position, id, workflow, manual status, derived status, session and dependencies (as positions), and ends with its title; a note follows on its own line, cut to 128 bytes. What does not fit is left out and `PlanTools.cutNotice` ends the text. Titles are stored as one line, so they cannot start a line of their own, and the run's fence defangs a fence tag in them.
+- `propose_plan(goalId?, goalTitle, project?, steps)` (propose; the panel too, `worksInPanel`): returns `ThreadAction.savePlan(PlanDraft)` and writes nothing. It refuses a field it does not name ("unknown field: status"), no steps, more than 40, an unknown workflow, a dependency that is not a whole number, a cycle and an empty title. With `goalId` (exactly a UUID of a goal the call may see) the draft takes the goal's project and its current revision as `baseRevision`; each `stepId` must be one of that goal's steps, named once. Without it the draft is a new goal in the named project, the thread's project, or none in the panel.
+
+`SupervisorSelfReads.board` feeds both tools. Nothing wires it to `BoardStore` yet, so they read an empty board, and no click saves a plan yet.
 
 ## Delegation
 
@@ -985,13 +1036,40 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 ## Memory
 
 - `MemoryKind`: `fact`, `preference`, `decision`. `MemoryScope`: `project`, `global`.
-- `SupervisorNote` has optional `kind`, `reason` and `scope`, and `ThreadAction.saveNote` has the same three. All are left out when nil. `SupervisorNotesStore` does not store them yet, so every saved note has none ([Notes](#notes)).
-- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project. `withHostReads` wires it to `SupervisorService.notes(projectPath:)`; for no project (the global notes) it gives none. No tool calls it yet.
+- `SupervisorNote` has optional `kind`, `reason`, `scope` and `confirmedAt`; `ThreadAction.saveNote` has the first three. All are left out when nil, so an older peer reads them as absent. `vouchedAt` is `confirmedAt`, else `createdAt`.
+- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project, or (nil) the global ones. `withHostReads` wires it to `SupervisorService.memoryNotes(projectPath:)` with `path ?? SupervisorNotesStore.globalScope` (`SupervisorService+Runs.swift`); a store that cannot be read gives none (logged).
+- Every run's prompt starts with `MemoryPrompt.part` ([The memory prompt part](#the-memory-prompt-part)), built by `SupervisorService.memoryPart(thread:fence:)`: a project run (`perform`) passes its project; a panel or doctor run (`performGlobal`, `SupervisorService+Global.swift`) passes its attached project, if any, and otherwise gets the global notes only. When the notes cannot be read, the run fails with "store failure" before any request.
+
+### Kinds, scopes and dates in the store
+
+`Sources/MCHost/Supervisor/SupervisorNotesStore+Kinds.swift` extends `SupervisorNotesStore`.
+
+- **Columns.** It adds `kind`, `scope`, `reason`, `source_message` and `confirmed_at` to `supervisor_notes` (`memoryColumns`). The first memory call on a store in this process runs the table's schema, reads `PRAGMA table_info(supervisor_notes)` and runs `ALTER TABLE … ADD COLUMN` only for a column that is missing; later calls on that store skip the check (`MemoryColumns`, which holds each store weakly). Older rows stay.
+- **Global scope.** A global note is a row whose `project_path` is `SupervisorNotesStore.globalScope` (the empty string). `project_path` decides the scope; the `scope` column repeats it. Global notes count as one more project, so they have their own limit of `SupervisorNoteLimits.maxNotes` (20).
+- **`memory(projectPath:)`** reads one project's notes, or the global ones for `globalScope`, bounded like `notes(projectPath:)`. A note with no kind, or a kind this version does not know, reads as `fact`. `createdAt` is when it was saved; `confirmedAt` is `confirmed_at` when that is set and in `validTimes`, else nil.
+- **`add(_:kind:reason:scope:source:id:at:)`** saves a note to a project's path or to `globalScope`, with `source` the id of the message it was accepted from. The text is cleaned like any note; the reason is one cleaned line of at most `BoardLimits.noteBytes` (500) bytes, and an empty reason is none. It throws `MemoryFailure.needsReason` for a decision without a reason, `MemoryFailure.secret` when the text or reason `looksSecret`, and `Failure.empty`, `.full` or `.duplicate` as `add(_:projectPath:id:at:)` does, in one transaction.
+- **`confirm(_:at:)`** sets `confirmed_at`; false for an unknown id.
+- **`replace(_:with:at:)`** changes the text and confirms the note. The new text is checked like a new note's (empty, secret, a repeat of another note in its scope); the kind, reason and scope stay. An unknown id throws `MemoryFailure.unknownNote`.
+- **Staleness.** `isStale(_:now:)` is true when the note's `vouchedAt` is at least `staleAfter` (90 days) before `now`. A date after `now` counts as `now`.
+- **State is not memory.** `looksDerivable` is true for a run of 7 or more hex characters with both a digit and a letter (a commit hash, also right after `git describe`'s `-g`), a UUID (a session id), or "branch … is ahead/behind".
+- **Secrets.** `looksSecret` uses the doctor's redaction (`Sources/MCHost/Doctor/ConfigRedactor.swift`): it is true when `ConfigRedactor.hideTokens` would change the text (bearer values, URL credentials, webhook paths, known token prefixes, JWTs, long random runs with a digit), or when `redactLine` would change a `NAME=value` word in it (`OPENAI_API_KEY=x`). "Bearer" before a plain lower-case word is prose ("the bearer token lives in the keychain") and is not a secret.
+
+### Memory tools
+
+`Tools/MemoryTools.swift`, group `memory` (`SupervisorToolGroup.memory` is `MemoryTools.group`). Both tools propose; they are offered to a chat in a project thread only. The panel is not offered them (no `worksInPanel`) until its cards can show them; a global note is proposed from a project thread with `scope: global`.
+
+- **`propose_note`** takes `text`, and optionally `kind` (`fact` by default), `reason` and `scope` (`project` by default). It refuses a missing text, a text or reason over 500 bytes (checked before any other work), a text empty once cleaned, a text or reason that is state ("that is state, not memory") or a secret ("that looks like a secret"), a kind or scope this version does not know (never defaulted), a decision without a reason ("a decision needs its reason"), a project note outside a project thread, a note its scope already has (ignoring case), and a scope with 20 notes. It returns `.saveNote` with the thread's project path, the cleaned text and reason, the kind and the scope.
+- **`propose_note_retire`** takes `noteId`, `reason` and an optional `replacement`. The id must be a UUID of a note `SupervisorSelfReads.notes` returns for the thread's project or for the global scope; anything else is "unknown note". The reason is required ("give the reason"); the replacement is checked like a note's text, and one empty once cleaned is none. It returns `.retireNote`.
+- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id.
+
+### The memory prompt part
+
+`MemoryPrompt.part(thread:notes:now:fence:)` (in `Tools/MemoryTools.swift`) builds the notes part of a thread's prompt from a notes read such as `SupervisorSelfReads.notes`. The global notes go to every thread; a project's notes go only to a thread about that project (nil or empty is the global thread, which gets the global notes only). It starts with `MemoryPrompt.header` and puts "Global notes:" then "This project's notes:" inside the untrusted fence. Each line is `- kind: text (because: reason) (yyyy-MM-dd)`, with the `vouchedAt` date in UTC (a date after `now` is shown as `now`), or `(unconfirmed since yyyy-MM-dd)` when the note is stale. Each section is bounded by `SupervisorPrompts.notesBody` (4 KiB). It is nil when there are no notes.
 
 ## Follow
 
 - The `follow` tool group is empty ([Groups](#groups)).
-- `SupervisorSelfReads.board` (a project's goals with their plans, or every goal's) and `SupervisorSelfReads.catalog` (an agent's last known `SessionCatalog`) exist for the tools to come. Nothing fills them: they give no goals and no catalog.
+- `SupervisorSelfReads.board` (a project's goals with their plans, or every goal's) feeds the [plan tools](#plan-tools); `SupervisorSelfReads.catalog` (an agent's last known `SessionCatalog`) exists for the tools to come. Nothing fills them yet: they give no goals and no catalog.
 - `SupervisorRunKind.briefing` exists with its limits ([Run kinds](#run-kinds)), and `SupervisorRunOrigin.event`. Nothing starts either.
 
 ## Grants

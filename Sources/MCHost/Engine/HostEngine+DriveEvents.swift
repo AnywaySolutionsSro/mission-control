@@ -34,6 +34,7 @@ extension HostEngine {
         case .item, .textDelta:
             // Nothing of the session's row changes: a streamed delta never reads the store.
             guard drive.driven.contains(sessionId) else { return }
+            noteOutput(event, of: sessionId)
             return await feedTimeline(event, of: sessionId)
         case .exited:
             // Asked before the row is read: the answer may take a suspension, and nothing
