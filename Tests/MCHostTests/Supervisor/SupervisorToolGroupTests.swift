@@ -25,9 +25,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // The v1 groups hold the v1 tools; of the new groups only projects holds tools yet.
+        // The v1 groups hold the v1 tools; of the new groups only git and projects hold tools yet.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
-        #expect(filled.map(\.name) == ["project", "app", "proposals", "housekeeping", "projects"])
+        #expect(filled.map(\.name) == ["project", "app", "proposals", "housekeeping", "git", "projects"])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
@@ -51,9 +51,10 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         }
     }
 
-    @Test func gitStatusReachesGitHubAndTheRestCostNothing() {
+    @Test func gitStatusReachesGitHubTheGitToolsStartGitAndTheRestCostNothing() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus])
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name))
+        #expect(GitReadTools.all.allSatisfy { if case .subprocess = $0.cost { true } else { false } })
         if case .external? = SupervisorTools.registry.tool(named: ProjectReadTools.gitStatus)?.cost {} else {
             Issue.record("git_status should cost a GitHub read")
         }
@@ -61,11 +62,11 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func thePromptPartsAreTheOfferedToolsAndTheirGroupsGuidance() {
         let summary = SupervisorTools.registry.promptParts(in: fullContext(.summary))
-        #expect(summary.tools == ["read_file", "list_dir", "search", "project_tree", "find_files"])
-        #expect(summary.guidance == [ProjectReadTools.group.guidance, ProjectNavTools.group.guidance])
+        #expect(summary.tools == ["read_file", "list_dir", "search", "git_log", "project_tree", "find_files"])
+        #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance, ProjectNavTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance) + [ProjectNavTools.group.guidance])
+        #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance))
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

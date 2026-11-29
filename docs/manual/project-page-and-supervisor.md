@@ -131,12 +131,28 @@ What it can look at today:
 
 | Where you ask | What it can look at |
 |---|---|
-| **Summary** (Refresh) | The project's files: read a file, list a folder, search for text |
-| **Ideas** | The project's files, as for a summary |
-| **Thread** | The project's files and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, and the Mac Studio's disk |
+| **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
+| **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, and the Mac Studio's disk |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, the project you are looking at when one is attached, and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+
+### Git history
+
+In a project, the supervisor can read what is committed:
+
+- the list of commits of a branch, or of one file;
+- one commit: who made it, when, its message, and which files it touched with how many lines;
+- what the current branch changed since it left another branch;
+- the local branches, newest first;
+- the worktrees that have a branch checked out, and which session works in each (Thread only).
+
+It sees file content one file at a time: the changes one commit or one branch made to that file. For a whole commit or a whole branch it sees file names and line counts only.
+
+It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
+
+One answer reads git at most 24 times.
 
 Its limits:
 

@@ -58,6 +58,11 @@ struct HostEngineGitTests {
             #expect(Array(start[4...5]) == ["-c", path])
             #expect(try r.git(["branch", "--show-current"], in: path) == "mc/" + session.id.prefix(8) + "-fix-the-bug")
             #expect(await r.h.engine.checkoutRoot(of: session).path == path)
+            // The supervisor's worktree list names the session by this directory.
+            let engine = r.h.engine
+            #expect(await engine.supervisorSessionDirectory(sessionId: session.id) == path)
+            #expect(await SupervisorAppAccess.reading { engine }.sessionDirectory(session.id) == path)
+            #expect(await engine.supervisorSessionDirectory(sessionId: "no-such-session") == nil)
             // The review shows the worktree's changes, not the project's.
             #expect(await r.h.engine.reviewRoot(of: session).path == path)
             try "draft".write(toFile: path + "/review-me.txt", atomically: true, encoding: .utf8)
