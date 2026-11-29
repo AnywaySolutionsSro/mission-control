@@ -220,3 +220,46 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+
+## Suggestions
+
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store and the schedule.
+
+### Model
+
+`Suggestion` (`Sources/MCProtocol/Suggestions.swift`) is one item.
+
+- Its id is `"<kind>:<subject>"`, for example `brewFormula:ripgrep` (`Suggestion.id(kind:subject:)`).
+- `facts` is what a dismissal is tied to, for example `14.1.0->14.1.1`.
+- `Urgency` is ordered `info < soon < urgent`.
+- `Action` is what the card's button does: `runUpdate(command:)`, `copyCommand`, `updateAgent`, `openSoftwareUpdate`, `reviewCleanup`, `openDoctor(prompt:)`, `openIdea` or `none`. On the wire it is a flat object with a `type`, for example `{"type":"runUpdate","command":[…]}`.
+- Decoding is lenient, so a newer host never breaks a client:
+  - an unknown kind reads as `unknown`;
+  - an unknown urgency reads as `info`;
+  - an unknown action type, or a known type with a malformed payload, reads as `none`. An action is never guessed.
+
+### Store
+
+A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/MCHost/Initiative/SuggestionFact.swift`). `SuggestionStore` (`Sources/MCHost/Initiative/SuggestionStore.swift`) keeps them in two tables of the host store:
+
+- `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed and a snooze time.
+- `supervisor_suggestion_mutes`: the mutes. An empty subject mutes the whole kind.
+
+Every method creates the two tables in place (`CREATE TABLE IF NOT EXISTS`). They are not a migration, because the migration list belongs to the structured-sessions plan (task I1) and this keeps the two plans out of one file.
+
+- `replace(kind:with:now:)` takes a check's whole result for one kind:
+  - A fact already reported keeps its first-seen date.
+  - When the facts change, any dismissal of the item ends.
+  - An item the check no longer reports is removed. It is kept, hidden, only while it carries a dismissal or an unexpired snooze, so an item that drops out of one check and comes back does not nag again.
+- `visible(now:projectPath:)` shows reported items that are not dismissed for their current facts, not snoozed and not muted. When a project is given, it shows only that project's items. The order is urgent, then soon, then the oldest, at most `maxShown` (50), with a count of the rest.
+- `dismiss` and `snooze(_:until:)` return false for an item no check reports.
+- `mute` and `unmute` take a kind and a subject; a nil or empty subject means the whole kind. `mutes()` lists them for Settings.
+
+### Schedule
+
+`CheckSchedule` (`Sources/MCHost/Initiative/CheckSchedule.swift`) keeps, in memory, when each check is next due.
+
+- Every check is due once at the start, then after its own interval.
+- `due(at:)` lists the checks that have waited longest first.
+- A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
+- An interval that is not a positive, finite number is dropped.
