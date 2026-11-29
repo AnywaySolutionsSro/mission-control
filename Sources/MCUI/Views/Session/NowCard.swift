@@ -18,12 +18,16 @@ struct NowCard: View {
     var contextUsed: Double?
     let canInterrupt: Bool
     let onInterrupt: () -> Void
+    /// Stops one background task; nil leaves Stop out.
+    let onStopTask: ((String) -> Void)?
     @State private var backgroundExpanded: Bool
 
     init(
         now: NowModel, session: SessionRowModel, modelName: String? = nil, contextUsed: Double? = nil,
-        canInterrupt: Bool, onInterrupt: @escaping () -> Void, backgroundExpanded: Bool = false
+        canInterrupt: Bool, onInterrupt: @escaping () -> Void, onStopTask: ((String) -> Void)? = nil,
+        backgroundExpanded: Bool = false
     ) {
+        self.onStopTask = onStopTask
         self.now = now
         self.session = session
         self.modelName = modelName
@@ -42,7 +46,7 @@ struct NowCard: View {
             if session.showsBackground {
                 BackgroundWorkView(
                     tasks: session.backgroundTasks, agent: session.agent,
-                    isExpanded: backgroundExpanded, onToggle: toggleBackground
+                    isExpanded: backgroundExpanded, onToggle: toggleBackground, onStop: onStopTask
                 )
                 .padding(.leading, Self.indicatorSize + Metrics.lg)
             }

@@ -223,7 +223,7 @@ struct CodexMethodTests {
             (.skillsList(cwd: "/ws"), ["cwds": ["/ws"]]), (.hooksList(cwd: "/ws"), ["cwds": ["/ws"]]),
             (.mcpServerStatusList, [:]), (.mcpServerOauthLogin(name: "zoo", threadId: "t"), ["name": "zoo", "threadId": "t"]),
             (.mcpServerReload, .null), (.accountRateLimitsRead, .null),
-            (.configRead(cwd: "/ws"), ["cwd": "/ws", "includeLayers": false]),
+            (.configRead(cwd: "/ws"), ["cwd": "/ws", "includeLayers": true]),
             (.fuzzyFileSearch(query: "q", roots: ["/ws"]), ["query": "q", "roots": ["/ws"]]),
             (.queueList(threadId: "t"), ["threadId": "t"]),
             (.queueDelete(threadId: "t", id: "q1"), ["threadId": "t", "queuedSubmissionId": "q1"]),

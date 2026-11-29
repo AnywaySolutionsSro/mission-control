@@ -98,11 +98,10 @@ struct TimelineWatchTests {
     @Test func theTerminalPaneAndOtherAreasStopWatching() throws {
         let model = makeModel()
         model.openLiveView(sessionId: "s-7f3a")
-        model.toggleSessionPane()
-        #expect(model.sessionPane == .terminal)
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
-        model.toggleSessionPane()
-        #expect(model.sessionPane == .conversation)
+        #expect(model.watchTarget == nil)
+        model.handToTerminal(.structured)
         #expect(!model.showsLiveTerminal)
         model.show(.inbox)
         model.show(.sessions)
@@ -195,8 +194,8 @@ struct TimelineWatchTests {
         let model = makeModel()
         model.openLiveView(sessionId: "s-7f3a")
         model.apply(.error("timeline not available"))
-        model.sessionPane = .terminal
-        model.sessionPane = .conversation
+        model.handToTerminal()
+        model.handToTerminal(.structured)
         #expect(model.selectedTimeline?.state == .loading)
     }
 

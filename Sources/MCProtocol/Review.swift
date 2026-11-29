@@ -155,11 +155,15 @@ public struct FileDiff: Codable, Sendable, Hashable {
     public let tooLarge: Bool
     /// Why the diff is not shown ("sensitive file", "unknown file"), if it is not.
     public let refusal: String?
+    /// What the host left out of a diff it does show, in a sentence for the reader; nil when
+    /// nothing was left out (and from an older host).
+    public let note: String?
 
     public init(
         sessionId: String, path: String, base: ReviewBase, hunks: [DiffHunk], binary: Bool = false,
-        tooLarge: Bool = false, refusal: String? = nil
+        tooLarge: Bool = false, refusal: String? = nil, note: String? = nil
     ) {
+        self.note = note
         self.sessionId = sessionId
         self.path = path
         self.base = base

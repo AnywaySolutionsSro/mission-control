@@ -25,6 +25,8 @@ struct SupervisorTask: Sendable {
     var allowsProposals = true
     /// Whether the reply may carry a proposal the panel shows (a clean-up).
     var allowsPanelProposals = false
+    /// Whether the run is one project's own, not the panel's (`ToolContext.isProjectThread`).
+    var isProjectThread = false
     /// The app as the host knew it when the run started, for the app's read tools.
     var projects: [ProjectInfo] = []
     var sessions: [SessionInfo] = []
@@ -40,7 +42,7 @@ struct SupervisorTask: Sendable {
     var toolContext: ToolContext {
         ToolContext(
             kind: kind, files: files, projectPath: projectPath, ideas: ideas, allowsProposals: allowsProposals,
-            allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app,
+            isProjectThread: isProjectThread, allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app,
             git: git, project: project, reads: reads, home: home)
     }
 }

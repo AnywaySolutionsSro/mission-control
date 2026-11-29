@@ -57,6 +57,13 @@ struct ClaudeSessionTests {
         #expect(catalog?.modes == [.rules, .acceptEdits, .plan, .bypass])
     }
 
+    @Test func aModelWithoutAUsableNameIsShownByItsId() {
+        let raw = #"{"commands":[],"agents":[],"models":[{"value":"sonnet"},{"value":"haiku","displayName":"\u001b[0m"}]}"#
+        let reply = ClaudeInitializeReply.decode(Data(raw.utf8))
+        let catalog = reply.map { ClaudeSession.catalog(sessionId: "s1", reply: $0, launched: .rules) }
+        #expect(catalog?.models.map(\.label) == ["sonnet", "haiku"])
+    }
+
     @Test func anApiKeyStopsTheSessionBeforeATurn() async throws {
         let (session, transport) = H.make("claude/api-key")
         await #expect(throws: AgentFailure.apiKeyInUse) { try await session.start() }

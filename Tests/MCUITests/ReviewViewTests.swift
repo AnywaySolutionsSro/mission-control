@@ -26,6 +26,22 @@ struct ReviewViewTests {
         #expect(model.review == nil)
     }
 
+    @Test func theDiffPaneSaysWhatTheHostLeftOut() {
+        #expect(ReviewDiffPane.notice(review) == nil)
+        model.apply(.fileDiff(ReviewFixtures.diff(note: "Changes to other\u{202E} files\nare not shown.")))
+        // The host's sentence, drawn as inert text on one line.
+        let notice = ReviewDiffPane.notice(review)
+        #expect(notice?.contains("\u{202E}") == false && notice?.contains("\n") == false)
+        #expect(notice?.hasPrefix("Changes to other") == true)
+        // It stands beside the diff, not in its place.
+        #expect(ReviewDiffPane.note(review) == nil)
+        model.apply(.fileDiff(ReviewFixtures.diff(hunks: [], note: "Left out.")))
+        #expect(ReviewDiffPane.notice(review) == "Left out." && ReviewDiffPane.note(review) == "No changes to show.")
+        // Another file's diff starts without it.
+        review.select(path: ReviewFixtures.files[1].path)
+        #expect(ReviewDiffPane.notice(review) == nil)
+    }
+
     @Test func headerBaseAndSubtitle() {
         let header = ReviewHeader(review: review, onClose: {})
         #expect(header.getBase() == .head)

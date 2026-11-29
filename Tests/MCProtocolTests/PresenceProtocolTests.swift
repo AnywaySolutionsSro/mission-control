@@ -17,8 +17,13 @@ struct PresenceProtocolTests {
             .approve(id: id, detailHash: PresenceStatement.hash("git push --force")),
             .start(projectPath: "/p", mode: .bypass), .start(projectPath: "/p", mode: .acceptEdits),
             .start(projectPath: "/q", mode: .bypass), .trust(sessionId: "s-1"), .trust(sessionId: "s-2"),
+            .openInTerminal(sessionId: "s-1", interrupt: false), .openInTerminal(sessionId: "s-2", interrupt: false),
+            .openInTerminal(sessionId: "s-1", interrupt: true),
         ].map { $0.message(signedAt: at) }
         #expect(Set(messages).count == messages.count)
+        // Opening a terminal never signs the same bytes as trusting the folder.
+        #expect(String(decoding: PresenceStatement.openInTerminal(sessionId: "s-1", interrupt: true).message(signedAt: at), as: UTF8.self)
+            == "mc-presence-1|terminal|interrupt|\(PresenceStatement.hash("s-1"))|1800000000")
         #expect(approve.message(signedAt: at) != approve.message(signedAt: at.addingTimeInterval(1)))
         let record = DecisionRecord(
             id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,

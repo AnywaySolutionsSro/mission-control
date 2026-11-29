@@ -109,7 +109,7 @@ extension SupervisorService {
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
-                ideas: ideas, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
+                ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },

@@ -1,11 +1,6 @@
 import Foundation
 import MCProtocol
 
-/// What the open session shows: its conversation, or its raw terminal.
-public enum SessionPane: String, CaseIterable, Sendable {
-    case conversation, terminal
-}
-
 /// The session view's model: which timeline is watched, the host's answers, the composer.
 extension AppModel {
     /// Timelines kept in memory, the watched one included (least recently watched go first).
@@ -51,10 +46,11 @@ extension AppModel {
     // MARK: Watching
 
     /// The one session whose timeline should stream: the selected, live session, while the
-    /// sessions area shows its conversation (no project page over it) and the host is connected.
+    /// sessions area shows its conversation (no project page over it, and not handed to a
+    /// terminal) and the host is connected.
     var watchTarget: String? {
-        guard connection == .connected, isShowingSession, sessionPane == .conversation,
-              let id = selection.sessionId, sessions.contains(where: { $0.id == id }) else { return nil }
+        guard connection == .connected, isShowingSession,
+              let id = selection.sessionId, let session = liveSession(id), session.drive != .terminal else { return nil }
         return id
     }
 
@@ -182,11 +178,5 @@ extension AppModel {
               let store = timelines[session.id], case .unavailable = store.state else { return }
         store.state = .loading
         onSend(.watchTimeline(sessionId: session.id, after: nil))
-    }
-
-    // MARK: Pane
-
-    public func toggleSessionPane() {
-        sessionPane = sessionPane == .conversation ? .terminal : .conversation
     }
 }

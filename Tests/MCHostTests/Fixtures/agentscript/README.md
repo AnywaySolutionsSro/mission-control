@@ -129,8 +129,16 @@ To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir
 | `claude/cancelled-prompt.agentscript` | claude 2.1.332 | The CLI withdraws a permission prompt. |
 | `claude/api-key.agentscript`, `old-version.agentscript`, `crash.agentscript` | hand-written | An `initialize` reply without a subscription; one from CLI 2.0.9; the process killed while a request waits. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |
+| `codex/handshake-trusted.agentscript` | not recorded | The same start in a folder Codex trusts: `config/read` names `/tmp/octopod-scripted` as trusted, and the thread is loaded `workspace-write`. Use the default `${CWD}` with it. |
+| `codex/handshake-reads.agentscript` | not recorded | What follows either start: `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list`. |
+| `codex/turn.agentscript`, `steer`, `steer-idle`, `interrupt`, `crash` | not recorded | One turn each, after a start: a streamed answer; a steer; a steer answered "no active turn"; an interrupt; the process dying with a command running and an approval open. |
+| `codex/approval-accept.agentscript`, `approval-decline`, `user-input`, `elicitation`, `untrusted` | not recorded | Server requests and the client's answers: commands (with and without the session offered), `request_user_input` with a secret, a form and an MCP tool approval, a patch in a read-only turn. |
+| `codex/api-key.agentscript`, `wrong-version` | not recorded | Starts that must fail: an API-key account, and Codex 0.180.0. |
 | `claude/journal-idle.journal` | from `turn.agentscript` | The whole turn, with the host's `initialize` and message as `out` records. The session is idle at the end. |
 | `claude/journal-mid-turn.journal` | from `turn.agentscript` | Ends after two streamed pieces. Holds a `set_model` request (`octopod_2`) and its answer. |
 | `claude/journal-exited.journal` | from `turn.agentscript` | Ends mid-turn with an exit entry (killed by signal 9). |
 | `claude/journal-open-approval.journal` | from `permission-allow.agentscript` | Ends at the `can_use_tool` request `f1`, unanswered. |
 | `claude/journal-answered-approval.journal` | from `permission-allow.agentscript` | The same, then the host's allow and the tool's result. |
+
+The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
+first line says so. A test joins them: a start, then `handshake-reads`, then one turn.

@@ -141,14 +141,23 @@ public struct ArtifactScope: Sendable {
     // MARK: - Reading
 
     public enum ReadError: Error, Equatable, Sendable {
-        /// The file is gone, or changed identity or type since it was checked.
+        /// The file is gone, changed identity or type since it was checked, or could not be read.
         case changed
     }
 
     /// Up to `length` bytes of a checked file from `offset`, and whether the end was
     /// reached. Opened without following a final symlink and re-identified by device and
-    /// inode, so a swap after the check is refused.
+    /// inode, so a swap after the check is refused. A read that fails is refused too: it is
+    /// never an empty file.
     public static func read(_ path: String, identity: Identity, offset: Int64, length: Int) throws(ReadError) -> (Data, eof: Bool) {
+        try read(path, identity: identity, offset: offset, length: length, reading: pread)
+    }
+
+    /// `read(_:identity:offset:length:)` with the system's `pread` replaced (tests: a failure).
+    static func read(
+        _ path: String, identity: Identity, offset: Int64, length: Int,
+        reading: (Int32, UnsafeMutableRawPointer?, Int, off_t) -> Int
+    ) throws(ReadError) -> (Data, eof: Bool) {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw .changed }
         defer { close(fd) }
@@ -160,7 +169,8 @@ public struct ArtifactScope: Sendable {
         let count = Int(max(0, min(Int64(length), size - offset)))
         var buffer = Data(count: count)
         // A file shrunk since fstat reads short: what was read is sent, and that is the end.
-        let got = max(0, buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, count, off_t(offset)) })
+        let got = buffer.withUnsafeMutableBytes { reading(fd, $0.baseAddress, count, off_t(offset)) }
+        guard got >= 0 else { throw .changed }
         return (buffer.prefix(got), got < count || offset + Int64(got) >= size)
     }
 }

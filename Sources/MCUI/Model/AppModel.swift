@@ -115,15 +115,20 @@ public final class AppModel {
 
     /// Conversations of recently watched sessions, at most `timelineCacheSize`.
     public internal(set) var timelines: [String: TimelineStore] = [:]
-    /// The open session shows its conversation or its raw terminal.
-    public var sessionPane: SessionPane = .conversation {
-        didSet {
-            if sessionPane == .terminal {
-                isComposerFocused = false
-            }
-            syncWatch()
-        }
-    }
+    /// "Interrupt and open in a terminal?" waiting for its yes (`AppModel+Handoff`).
+    public internal(set) var terminalAsk: TerminalAsk?
+    /// Opens and returns sent and not yet seen in the session's drive, by session id.
+    public internal(set) var terminalFlights: [String: HandoffFlight] = [:]
+    /// The sessions in a terminal at the last host event: a session leaving it is noticed.
+    @ObservationIgnored var terminalSessions: Set<String> = []
+    /// The open panel and each panel's last content (`AppModel+Handoff`).
+    public internal(set) var panels = SessionPanels()
+    /// A rewind of files or of the conversation while its dry run or its yes is awaited
+    /// (`AppModel+Rewind`).
+    public internal(set) var rewind: RewindRequest?
+    /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
+    /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
+    var owedDryRuns: [String: Date] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -283,11 +288,11 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
-    /// A session's live terminal is on screen (its pane is `.terminal`). Plain keys then
-    /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
-    /// (menu commands) still work. In the conversation pane the keys stay the app's.
+    /// The shown session's conversation is open in a terminal (`SessionInfo.drive`), which is
+    /// on screen. Plain keys then belong to the terminal, so the window's shortcut focus steps
+    /// aside; ⌘-shortcuts (menu commands, ⌘T back) still work.
     public var showsLiveTerminal: Bool {
-        isShowingSession && selectedSession != nil && sessionPane == .terminal
+        isShowingSession && selectedSession.map { isInTerminal($0.id) } == true
     }
 
     /// A text input has the keyboard: the session composer, or a field that reports its
@@ -392,6 +397,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
+            commandsFailed()
             revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
@@ -401,6 +407,7 @@ public final class AppModel {
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
+            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -452,8 +459,10 @@ public final class AppModel {
             applyCatalog(catalog)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .fileMatches, .commandOutput:
-            // The `@` picker and the command output view read these (later tasks).
+        case .commandOutput(let sessionId, let command, let output):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .fileMatches:
+            // The `@` picker reads these (a later task).
             return
         }
     }
@@ -521,6 +530,7 @@ public final class AppModel {
         }
         agents.keepLifecycles(of: Set(sessions.map(\.id)))
         reconcileTimelines()
+        reconcileHandoff()
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
@@ -539,6 +549,7 @@ public final class AppModel {
             }
         } else {
             linkLost()
+            handoffLinkLost()
             housekeepingLinkLost()
             linkReset()
         }
@@ -668,6 +679,7 @@ public final class AppModel {
     public func tick() {
         now = clock()
         expireModeChanges()
+        expireCommands()
         pruneQueue()
         rebuildAttention()
     }
