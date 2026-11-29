@@ -680,9 +680,16 @@ id, with `scrollTargetLayout`) keeps the row in view where it is; rows loaded ab
 ("Show earlier") move the offset with no animation.
 
 `JumpToLatestPill` (`Sources/MCUI/Views/Session/JumpToLatestPill.swift`) shows "↓ Latest" or
-"↓ N new" while the list does not follow. A click, End or ⌘↓ (`JumpToLatestPill.keys`) scrolls
-to the newest row and calls `onJumpToLatest`. The keys are the pill's own button shortcuts, so
-they work only while it is shown.
+"↓ N new" while the list does not follow. A click scrolls to the newest row and calls
+`onJumpToLatest`.
+
+End and ⌘↓ are `KeyIntent.jumpToLatest`, two `.list` rows of `ShortcutCatalog`
+(`jump-to-latest`, `jump-to-latest-command`). `KeyRouter` gives them only with focus on
+`.conversation`; on the sidebar or a card they mean nothing, and in the composer they are text
+keys, so they keep moving the caret. `ShortcutCatalog.active` lists them only for the
+conversation. `AppModel.jumpToLatestByKey` (`AppModel+SessionView.swift`) re-arms the
+follower; `ConversationList.followingChanged` then scrolls to the bottom, unless the user's
+own scroll re-armed it (`scrollsOnRearm`).
 
 ### Motion
 
@@ -696,9 +703,9 @@ gets a new target carries on from where it is, so a second change redirects the 
 | `cardArrive` | 0.25 s | fade, rise 8 pt | approval, plan and form cards, queued rows |
 | `cardResolve` | 0.2 s | fade, scale 0.97 | a card leaving once answered |
 | `paletteOpen` | 0.16 s | fade, scale 0.98 from the top | palette, argument sheet (`CommandMotion`) |
-| `completionOpen` | 0.16 s | fade, scale 0.98 from the bottom | `MentionPickerView` |
+| `completionOpen` | 0.16 s | fade, scale 0.98 from the bottom | `MentionPickerView`, `SlashSuggestionList` |
 | `sessionSwitch` | 0.16 s | fade in; the old view goes at once | `SessionView` |
-| `banner` | 0.25 s | fade, drop 8 pt | `SessionBanners`, `TerminalHandoffBar`, `OpenInTerminalConfirmBar` |
+| `banner` | 0.25 s | fade, drop 8 pt | `SessionBanners` (keyed by `SessionBanner.id`, one per kind), `TerminalHandoffBar`, `OpenInTerminalConfirmBar` |
 | `jumpPill` | 0.2 s | fade, scale 0.9 from the bottom | `JumpToLatestPill` |
 
 - `Motion.transition(_:reduceMotion:)` builds the transition from `transitionKind` and

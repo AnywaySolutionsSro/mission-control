@@ -18,14 +18,11 @@ struct MotionSnapshotTests {
         assertAppearances(of: pills, size: CGSize(width: 320, height: 160), named: "jump-to-latest")
     }
 
-    @Test func thePillJumpsWithEndOrCommandDown() {
+    @Test func aClickOnThePillJumps() {
         var jumps = 0
         let pill = JumpToLatestPill(unseenCount: 2, onJump: { jumps += 1 })
         pill.onJump()
         #expect(jumps == 1)
-        #expect(JumpToLatestPill.keys == [
-            KeyboardShortcut(.end, modifiers: []), KeyboardShortcut(.downArrow, modifiers: .command),
-        ])
     }
 
     @Test func paletteUnderReduceMotion() {

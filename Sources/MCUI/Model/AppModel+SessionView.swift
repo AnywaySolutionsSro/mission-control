@@ -206,8 +206,17 @@ extension AppModel {
         case .endSession: endSessionKey()
         case .renameSession: renameShown()
         case .openPalette: togglePalette()
+        case .jumpToLatest: jumpToLatestByKey()
         default: nil
         }
+    }
+
+    /// End or ⌘↓ on the conversation (the router gives it nowhere else): back to its newest
+    /// row. False with focus anywhere else.
+    func jumpToLatestByKey() -> Bool {
+        guard case .conversation(let id) = focus.current, id == selection.sessionId else { return false }
+        conversationJumpedToLatest(in: id)
+        return true
     }
 
     /// Interrupts the open session when it has something to interrupt.

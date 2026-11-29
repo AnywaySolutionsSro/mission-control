@@ -19,6 +19,11 @@ struct ShortcutCatalogTests {
         }
     }
 
+    /// Where `shortcut` works: Jump to latest is the conversation's alone among the lists.
+    func sampleFocus(_ shortcut: Shortcut) -> FocusTarget {
+        shortcut.intent == .jumpToLatest ? .conversation(sessionId: "a") : sampleFocus(shortcut.scope)
+    }
+
     /// The context in which `shortcut`'s key does what its row says.
     func enabling(_ shortcut: Shortcut) -> KeyContext {
         KeyContext(
@@ -36,7 +41,7 @@ struct ShortcutCatalogTests {
             // The press before the last one of a double press did nothing, just now.
             let lastEscape = shortcut.taps > 1 ? now - 0.1 : nil
             let routed = KeyRouter.intent(
-                for: shortcut.keys, focus: sampleFocus(shortcut.scope), context: enabling(shortcut),
+                for: shortcut.keys, focus: sampleFocus(shortcut), context: enabling(shortcut),
                 lastEscapeAt: lastEscape, now: now)
             #expect(routed == shortcut.intent, "\(shortcut.id)")
         }

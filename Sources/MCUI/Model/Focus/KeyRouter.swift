@@ -66,9 +66,9 @@ public enum KeyRouter {
         case .composer:
             return composer(key, context: context, completionOpen: context.completionOpen)
         case .approval(let id):
-            return approval(key, id: id, context: context) ?? ShortcutCatalog.intent(for: key, in: [.list])
+            return approval(key, id: id, context: context) ?? list(key, focus: focus)
         case .conversation, .sidebar:
-            return ShortcutCatalog.intent(for: key, in: [.list])
+            return list(key, focus: focus)
         }
     }
 
@@ -107,6 +107,13 @@ public enum KeyRouter {
         default:
             return intent
         }
+    }
+
+    /// A list's key. Jump to latest is the conversation's alone: on a card or the sidebar
+    /// End and ⌘↓ mean nothing.
+    private static func list(_ key: KeyInput, focus: FocusTarget) -> KeyIntent? {
+        let intent = ShortcutCatalog.intent(for: key, in: [.list])
+        return intent == .jumpToLatest && !ShortcutCatalog.isConversation(focus) ? nil : intent
     }
 
     /// `y`, `n` and `a`, only on the card the decision keys act on. `a` where the session

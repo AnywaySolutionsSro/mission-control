@@ -79,6 +79,7 @@ struct ConversationList: View {
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
         .onChange(of: pending.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
+        .onChange(of: follow.isFollowing, followingChanged)
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
                 JumpToLatestPill(unseenCount: follow.unseenCount, onJump: jumpToLatest)
@@ -169,6 +170,18 @@ struct ConversationList: View {
         if TailFollowLogic.isUserDriven(phase) {
             follow.onUserScroll(nearBottom)
         }
+    }
+
+    /// Following again by a key (End, ⌘↓) or a send, not by the user's own scroll: back to
+    /// the newest row. A scroll that came to rest near the bottom is left where it is.
+    func followingChanged(_ old: Bool, _ new: Bool) {
+        if Self.scrollsOnRearm(isFollowing: new, phase: phase) {
+            position.scrollTo(edge: .bottom)
+        }
+    }
+
+    static func scrollsOnRearm(isFollowing: Bool, phase: ScrollPhase) -> Bool {
+        isFollowing && !TailFollowLogic.isUserDriven(phase)
     }
 
     /// A row arrived or the last strip grew: stay at the bottom while following.

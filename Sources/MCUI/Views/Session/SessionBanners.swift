@@ -5,7 +5,7 @@ import SwiftUI
 /// Something about the open session the user should know before typing, shown above its
 /// conversation (spec §8). Banners take no keyboard focus and never move the conversation's
 /// scroll position: each action has its own key or menu row too.
-enum SessionBanner: Equatable {
+enum SessionBanner: Equatable, Identifiable {
     /// Codex doesn't trust the folder: it reads only and asks before every change (spec §7.3).
     case untrustedFolder
     /// MCP servers that need a sign-in, by name (sanitized, at most `maxServers`).
@@ -20,6 +20,20 @@ enum SessionBanner: Equatable {
     case usageLimit(resetsAt: Date?)
 
     static let maxServers = 8
+
+    /// Which banner this is, whatever it carries: a banner that only updates (another
+    /// server, a later reset) stays in place; one that replaces another arrives with its
+    /// motion. `banners(for:)` lists each kind at most once.
+    var id: String {
+        switch self {
+        case .untrustedFolder: "untrusted-folder"
+        case .mcpNeedsAuth: "mcp-needs-auth"
+        case .loginRequired: "login-required"
+        case .interrupted: "interrupted"
+        case .unsupportedVersion: "unsupported-version"
+        case .usageLimit: "usage-limit"
+        }
+    }
 
     /// The banners for `session`, in the order they show. `agent` is the host's inventory
     /// row for the session's agent (an installed agent it cannot use has an unsupported
@@ -143,7 +157,7 @@ struct SessionBanners: View {
 
     var body: some View {
         VStack(spacing: Metrics.sm) {
-            ForEach(Array(banners.enumerated()), id: \.offset) { _, banner in
+            ForEach(banners) { banner in
                 SessionBannerRow(
                     banner: banner, agentName: AgentBadge.style(for: agent).label, now: now,
                     button: actions.button(for: banner))
