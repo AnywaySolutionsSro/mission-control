@@ -306,10 +306,16 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
     public let busy: Bool
     /// The notes the user saved for this project, oldest first. Absent from older hosts.
     public let notes: [SupervisorNote]
+    /// The project's suggestions feed (its ideas and problems), in feed order, at most
+    /// `maxSuggestions`. Absent from older hosts.
+    public let suggestions: [Suggestion]
+
+    /// The most suggestions a state carries; more are left out.
+    public static let maxSuggestions = 50
 
     public init(
         projectPath: String, summary: ProjectSummary?, ideas: [SupervisorIdea], thread: [ThreadMessage], busy: Bool,
-        notes: [SupervisorNote] = []
+        notes: [SupervisorNote] = [], suggestions: [Suggestion] = []
     ) {
         self.projectPath = projectPath
         self.summary = summary
@@ -317,14 +323,15 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
         self.thread = thread
         self.busy = busy
         self.notes = notes
+        self.suggestions = Array(suggestions.prefix(Self.maxSuggestions))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projectPath, summary, ideas, thread, busy, notes
+        case projectPath, summary, ideas, thread, busy, notes, suggestions
     }
 
-    /// Tolerant of the notes: absent (an older host) or not a list, they read as none; one
-    /// malformed note is left out and the rest are kept.
+    /// Tolerant of the notes and the suggestions: absent (an older host) or not a list, they
+    /// read as none; one malformed element is left out and the rest are kept.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectPath = try container.decode(String.self, forKey: .projectPath)
@@ -332,20 +339,25 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
         ideas = try container.decode([SupervisorIdea].self, forKey: .ideas)
         thread = try container.decode([ThreadMessage].self, forKey: .thread)
         busy = try container.decode(Bool.self, forKey: .busy)
-        notes = Self.decodeNotes(from: container)
+        notes = Self.decodeList(SupervisorNote.self, .notes, from: container)
+        suggestions = Array(Self.decodeList(Suggestion.self, .suggestions, from: container).prefix(Self.maxSuggestions))
     }
 
-    private static func decodeNotes(from container: KeyedDecodingContainer<CodingKeys>) -> [SupervisorNote] {
-        guard var list = try? container.nestedUnkeyedContainer(forKey: .notes) else { return [] }
-        var notes: [SupervisorNote] = []
+    /// The list under `key`: none when it is absent or not a list; a malformed element is left
+    /// out and the rest kept.
+    private static func decodeList<Element: Decodable>(
+        _ type: Element.Type, _ key: CodingKeys, from container: KeyedDecodingContainer<CodingKeys>
+    ) -> [Element] {
+        guard var list = try? container.nestedUnkeyedContainer(forKey: key) else { return [] }
+        var elements: [Element] = []
         while !list.isAtEnd {
-            if let note = try? list.decode(SupervisorNote.self) {
-                notes.append(note)
+            if let element = try? list.decode(Element.self) {
+                elements.append(element)
             } else {
                 // Steps over the malformed one: any JSON value decodes as a `JSONValue`.
                 _ = try? list.decode(JSONValue.self)
             }
         }
-        return notes
+        return elements
     }
 }
