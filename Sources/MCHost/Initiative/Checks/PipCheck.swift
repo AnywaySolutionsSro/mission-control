@@ -2,10 +2,10 @@ import Foundation
 import MCProtocol
 
 /// Outdated pip packages in the user's site (spec §17.1):
-/// `python3 -m pip list --user --outdated --format=json`, daily. An **Update** runs
-/// `python3 -m pip install --user --upgrade <name>==<version>`.
+/// `python3 -E -m pip list --user --outdated --format=json` (`PYTHON*` variables ignored), daily. An **Update** runs
+/// `python3 -E -m pip install --user --upgrade <name>==<version>`.
 struct PipCheck: InitiativeCheck {
-    static let arguments = ["-m", "pip", "list", "--user", "--outdated", "--format=json"]
+    static let arguments = ["-E", "-m", "pip", "list", "--user", "--outdated", "--format=json"]
 
     let id = "pip"
     let kinds: [Suggestion.Kind] = [.pipUser]
@@ -13,7 +13,7 @@ struct PipCheck: InitiativeCheck {
 
     /// The one command an update runs, after `python3`.
     static func upgrade(_ name: String, _ version: String) -> [String] {
-        ["-m", "pip", "install", "--user", "--upgrade", "\(name)==\(version)"]
+        ["-E", "-m", "pip", "install", "--user", "--upgrade", "\(name)==\(version)"]
     }
 
     func run(_ runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult {
