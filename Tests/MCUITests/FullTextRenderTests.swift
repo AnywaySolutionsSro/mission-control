@@ -299,6 +299,36 @@ struct CardTextLayoutTests {
         #expect(store.verdicts.count <= CardLayoutStore.capacity)
     }
 
+    /// "Too slow" says how busy the machine was, not what the text is: it stands for
+    /// `slowRetry`, then the text is measured again. What the text is stays kept.
+    @Test func aTooSlowVerdictIsMeasuredAgainAfterItsRetry() async {
+        let calls = CallCounter()
+        let clock = TestInstant()
+        let store = CardLayoutStore(width: 100, measure: { _, _ in
+            calls.increment()
+            return calls.count == 1 ? .tooSlow : .fits
+        }, now: { clock.now })
+        #expect(store.measureNow("slow") == .tooSlow)
+        #expect(store.verdicts.isEmpty)
+        clock.advance(CardLayoutStore.slowRetry - .milliseconds(1))
+        #expect(store.verdict(for: "slow") == .tooSlow)
+        #expect(calls.count == 1)
+        clock.advance(.milliseconds(1))
+        #expect(store.verdict(for: "slow") == .pending)
+        await store.settle()
+        #expect(store.verdict(for: "slow") == .fits)
+        clock.advance(.seconds(3_600))
+        #expect(store.verdict(for: "slow") == .fits)
+        #expect(calls.count == 2 && store.slowUntil.isEmpty)
+
+        // Slow texts are bounded like the rest.
+        let slow = CardLayoutStore(width: 100, measure: { _, _ in .tooSlow }, now: { clock.now })
+        for n in 0...CardLayoutStore.capacity {
+            slow.measureNow("text \(n)")
+        }
+        #expect(slow.slowUntil.count < 10 && slow.verdicts.isEmpty)
+    }
+
     /// The narrowest window still gives the supervisor column, the panel and the dock room
     /// for the narrowest card, so a card is never laid out narrower than it is measured.
     @Test func everySurfaceHasRoomForTheNarrowestCard() {
@@ -324,5 +354,20 @@ final class CallCounter: @unchecked Sendable {
 
     func increment() {
         lock.withLock { value += 1 }
+    }
+}
+
+/// A clock that moves only when told.
+final class TestInstant: @unchecked Sendable {
+    // Guarded by `lock`.
+    private var value = ContinuousClock.now
+    private let lock = NSLock()
+
+    var now: ContinuousClock.Instant {
+        lock.withLock { value }
+    }
+
+    func advance(_ by: Duration) {
+        lock.withLock { value += by }
     }
 }
