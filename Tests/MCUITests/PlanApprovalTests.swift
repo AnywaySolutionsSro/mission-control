@@ -79,7 +79,11 @@ enum ApprovalCardFixtures {
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         model.show(area)
-        if area == .sessions { model.select(session: session) }
+        if area == .sessions {
+            model.select(session: session)
+            // A session opens on its composer; ⌘↩ moves the keyboard to its waiting card.
+            model.jumpToApproval()
+        }
         return model
     }
 }
@@ -268,7 +272,6 @@ struct PlanApprovalTests {
     @Test func theApproveKeyFocusesAPlanAndNeverApprovesIt() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
         model.notePlanShown(id: Fixtures.id(1))
-        #expect(model.selection.decisionId == nil)
         #expect(model.perform(.approvalAllow))
         #expect(model.selection.decisionId == Fixtures.id(1))
         #expect(model.performApproval(.allowForSession))

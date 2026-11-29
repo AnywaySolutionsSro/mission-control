@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The command palette (⌘K) over the open session: a field, then the session's commands in
 /// sections (Octopod, Commands, Skills, Agents). ↑/↓ move, Return chooses, Escape, a click
-/// outside or the field losing the keyboard closes it; Tab stays in it. Each row says what
+/// outside or the field losing the keyboard closes it; Tab stays in it. No row is highlighted
+/// until the user types or moves. Each row says what
 /// it does; a row that changes the user's settings says so, and one that needs a terminal
 /// is marked. When more rows match than are shown, the list says how many.
 struct CommandPaletteView: View {
@@ -60,7 +61,9 @@ struct CommandPaletteView: View {
                             if Self.startsSection(at: index, in: state.rows) {
                                 PaletteSectionHeader(title: row.section)
                             }
-                            PaletteRowView(row: row, index: index, isHighlighted: index == state.selection, onChoose: actions.choose)
+                            PaletteRowView(
+                                row: row, index: index, isHighlighted: state.showsHighlight && index == state.selection,
+                                onChoose: actions.choose)
                                 .id(row.id)
                         }
                     }
@@ -98,7 +101,9 @@ struct PaletteActions {
         move = model.movePaletteSelection
         choose = { model.choosePaletteRow(at: $0) }
         chooseHighlighted = { model.choosePaletteRow() }
-        close = model.closePalette
+        // Closing by the field (Escape, or losing the keyboard) closes this opening only.
+        let opening = model.palette?.opening
+        close = { model.closePalette(opening: opening) }
     }
 }
 

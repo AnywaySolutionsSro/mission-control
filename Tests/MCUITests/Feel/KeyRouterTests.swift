@@ -15,12 +15,13 @@ struct KeyRouterTests {
         _ input: KeyInput, focus: FocusTarget, turnRunning: Bool = false, draftIsEmpty: Bool = true,
         caretOnFirstLine: Bool = true, caretOnLastLine: Bool = true, caretAtEnd: Bool = true,
         completionOpen: Bool = false, pendingApproval: UUID? = nil, offersSessionScope: Bool = false,
-        canCancel: Bool = false, lastEscapeAt: Date? = nil
+        canCancel: Bool = false, confirmsCard: Bool = false, lastEscapeAt: Date? = nil
     ) -> KeyIntent? {
         let context = KeyContext(
             turnRunning: turnRunning, draftIsEmpty: draftIsEmpty, caretOnFirstLine: caretOnFirstLine,
             caretOnLastLine: caretOnLastLine, caretAtEnd: caretAtEnd, completionOpen: completionOpen,
-            pendingApproval: pendingApproval, offersSessionScope: offersSessionScope, canCancel: canCancel)
+            pendingApproval: pendingApproval, offersSessionScope: offersSessionScope, canCancel: canCancel,
+            confirmsCard: confirmsCard)
         return KeyRouter.intent(for: input, focus: focus, context: context, lastEscapeAt: lastEscapeAt, now: now)
     }
 
@@ -140,9 +141,40 @@ struct KeyRouterTests {
         #expect(intent(.character("z"), focus: conversation) == nil)
     }
 
+    /// Return confirms on a card only once `y` put the keyboard on its Approve button.
+    @Test func returnConfirmsOnlyAnArmedCard() {
+        #expect(intent(.return, focus: .approval(id), pendingApproval: id, confirmsCard: true) == .confirm)
+        #expect(intent(.return, focus: .approval(id), pendingApproval: id, confirmsCard: false) == .openLiveView)
+        let stale = UUID(uuidString: "00000000-0000-0000-0000-000000000099")!
+        #expect(intent(.return, focus: .approval(stale), pendingApproval: id, confirmsCard: true) == .openLiveView)
+        #expect(intent(.return, focus: composer, pendingApproval: id, confirmsCard: true) == nil)
+    }
+
+    @Test func theShortcutOverlayScrollsAndTheBypassBarConfirms() {
+        let overlay = FocusTarget.transient(.shortcuts)
+        #expect(intent(.up, focus: overlay) == .movePrevious)
+        #expect(intent(.down, focus: overlay) == .moveNext)
+        #expect(intent(.pageUp, focus: overlay) == .pagePrevious)
+        #expect(intent(.pageDown, focus: overlay) == .pageNext)
+        #expect(intent(.return, focus: overlay) == nil)
+        let bar = FocusTarget.transient(.sheet(FocusSheet.bypass))
+        #expect(intent(.return, focus: bar) == .confirm)
+        #expect(intent(.escape, focus: bar) == .cancel)
+        #expect(intent(.tab, focus: bar) == .focusComposer)
+        #expect(intent(.backtab, focus: bar) == .cycleMode)
+        #expect(intent(.up, focus: bar) == nil)
+        #expect(intent(.pageDown, focus: .transient(.rewind)) == nil)
+        // A field keeps every key but Escape.
+        #expect(intent(.return, focus: .transient(.sheet(FocusSheet.field))) == nil)
+        #expect(intent(.escape, focus: .transient(.sheet(FocusSheet.field))) == .cancel)
+        #expect(KeyInput.pageUp.display == "⇞" && KeyInput.pageDown.display == "⇟")
+        #expect(!KeyInput.pageUp.isPrintable)
+    }
+
     @Test func aTransientTakesOnlyEscapeAndRewindItsOwnKeys() {
         #expect(intent(.character("j"), focus: .transient(.palette)) == nil)
         #expect(intent(.return, focus: .transient(.panel(.mcp))) == nil)
+        #expect(intent(.up, focus: .transient(.palette)) == nil)
         #expect(intent(.up, focus: .transient(.rewind)) == .movePrevious)
         #expect(intent(.down, focus: .transient(.rewind)) == .moveNext)
         #expect(intent(.return, focus: .transient(.rewind)) == .confirm)
@@ -176,6 +208,8 @@ struct KeyRouterTests {
         ]
         for focus in everywhere {
             #expect(intent(KeyInput(key: "k", modifiers: .command), focus: focus) == .openPalette)
+            #expect(intent(KeyInput(key: "l", modifiers: .command), focus: focus) == .focusComposer)
+            #expect(intent(KeyInput(key: "L", modifiers: [.command, .shift]), focus: focus) == .focusConversation)
             #expect(intent(KeyInput(key: ".", modifiers: .command), focus: focus) == .interrupt)
             #expect(intent(KeyInput(key: "/", modifiers: .command), focus: focus) == .showShortcuts)
             #expect(intent(KeyInput(key: KeyInput.return.key, modifiers: .command), focus: focus) == .jumpToApproval)
@@ -242,6 +276,7 @@ struct KeyRouterTests {
         #expect(KeyInput(EditorCommand.up) == .up)
         #expect(KeyInput(EditorCommand.down) == .down)
         #expect(KeyInput(EditorCommand.submit) == .return)
+        #expect(KeyInput(EditorCommand.right) == .right)
         #expect(KeyInput(EditorCommand.newline) == nil)
     }
 }

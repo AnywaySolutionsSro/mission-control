@@ -110,6 +110,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("t")
             Button("Message Session", action: actions.focusComposer)
                 .keyboardShortcut("l")
+            Button("Go to Conversation", action: actions.focusConversation)
+                .keyboardShortcut("l", modifiers: [.shift, .command])
             Button("Interrupt", action: actions.interrupt)
                 .keyboardShortcut(".")
             Button("Rename Session…", action: actions.renameSession)
@@ -123,6 +125,16 @@ public struct AppCommands: Commands {
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
             Button("Go to What Needs You", action: actions.jumpToApproval)
                 .keyboardShortcut(.return)
+            Menu("Go to Session") {
+                Button("Next Session (Alternate)", action: actions.nextSession)
+                    .keyboardShortcut("]")
+                Button("Previous Session (Alternate)", action: actions.previousSession)
+                    .keyboardShortcut("[")
+                ForEach(0..<KeyIntent.sessionKeys, id: \.self) { index in
+                    Button("Session \(index + 1)", action: actions.session(index))
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.option, .command])
+                }
+            }
             Divider()
             Button("Restart Session (Apply Update)", action: actions.restartSession)
                 .disabled(!actions.canRestartSession)
@@ -188,7 +200,23 @@ struct CommandActions {
     func showDashboard() { perform(.showArea(.dashboard)) }
     func nextSession() { perform(.nextSession) }
     func previousSession() { perform(.previousSession) }
-    func jumpToApproval() { perform(.jumpToApproval) }
+    /// ⌘↩ from the menu. While the New session panel is up the key is the panel's (Start
+    /// session): it goes there, never to an approval behind the panel.
+    func jumpToApproval() {
+        guard isRunning, !shell.lock.isLocked else { return }
+        if shell.model.isComposingSession {
+            _ = shell.model.handle(KeyInput(key: KeyInput.return.key, modifiers: .command))
+        } else {
+            perform(.jumpToApproval)
+        }
+    }
+
+    func focusConversation() { perform(.focusConversation) }
+
+    func session(_ index: Int) -> () -> Void {
+        { perform(.session(index)) }
+    }
+
     func showShortcuts() { perform(.showShortcuts) }
 
     /// The shown session runs an older build than the one installed, and is idle.

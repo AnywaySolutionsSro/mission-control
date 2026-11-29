@@ -37,6 +37,8 @@ public struct KeyInput: Hashable, Sendable {
     public static let down = KeyInput(key: KeyEquivalent.downArrow.character, modifiers: [])
     public static let right = KeyInput(key: KeyEquivalent.rightArrow.character, modifiers: [])
     public static let end = KeyInput(key: KeyEquivalent.end.character, modifiers: [])
+    public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
+    public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
 
     /// A plain character key.
     public static func character(_ key: Character) -> KeyInput {
@@ -87,6 +89,8 @@ public struct KeyInput: Hashable, Sendable {
         KeyEquivalent.downArrow.character: "↓",
         KeyEquivalent.rightArrow.character: "→",
         KeyEquivalent.end.character: "End",
+        KeyEquivalent.pageUp.character: "⇞",
+        KeyEquivalent.pageDown.character: "⇟",
     ]
 
     static func name(of key: Character) -> String {
@@ -107,9 +111,13 @@ public enum KeyIntent: Hashable, Sendable {
     /// Return on a transient that asks (Rewind).
     case confirm
     case showArea(AppArea)
-    /// The session view: the composer or the conversation (⌘L), the terminal hand-off (⌘T),
+    /// The session view: the composer (⌘L), the terminal hand-off (⌘T),
     /// interrupt (⌘., or Escape with nothing to close), end the session (⌘E, twice).
     case focusComposer, toggleTerminal, interrupt, endSession
+    /// ⌘⇧L: the conversation takes the keyboard.
+    case focusConversation
+    /// Page Up / Page Down in the shortcut overlay.
+    case pagePrevious, pageNext
     /// The project page of the selected card's or session's project (`p`).
     case openProject
     /// Opens or closes the supervisor panel (`⌘J`), in every area.
@@ -155,7 +163,7 @@ public enum KeyIntent: Hashable, Sendable {
     /// Every action a user can ask for by key. Each has a row in `ShortcutCatalog`.
     public static let userActions: [KeyIntent] = [
         .moveNext, .movePrevious, .reply, .openLiveView, .newSession, .focusSearch, .cancel, .confirm,
-        .focusComposer, .toggleTerminal, .interrupt, .endSession, .openProject, .toggleSupervisor,
+        .focusComposer, .focusConversation, .pagePrevious, .pageNext, .toggleTerminal, .interrupt, .endSession, .openProject, .toggleSupervisor,
         .toggleSupervisorDoctor,
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,

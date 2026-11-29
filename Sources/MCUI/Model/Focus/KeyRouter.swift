@@ -19,12 +19,16 @@ public struct KeyContext: Equatable, Sendable {
     /// Something Escape closes is open in the session (a reply, a confirmation, a menu, the
     /// turn cursor, a search, a question).
     public let canCancel: Bool
+    /// Return confirms on the focused card (a plan whose Approve button has the keyboard).
+    public let confirmsCard: Bool
 
     public init(
         turnRunning: Bool = false, draftIsEmpty: Bool = true, caretOnFirstLine: Bool = true,
         caretOnLastLine: Bool = true, caretAtEnd: Bool = true, completionOpen: Bool = false,
-        pendingApproval: UUID? = nil, offersSessionScope: Bool = false, canCancel: Bool = false
+        pendingApproval: UUID? = nil, offersSessionScope: Bool = false, canCancel: Bool = false,
+        confirmsCard: Bool = false
     ) {
+        self.confirmsCard = confirmsCard
         self.turnRunning = turnRunning
         self.draftIsEmpty = draftIsEmpty
         self.caretOnFirstLine = caretOnFirstLine
@@ -59,9 +63,14 @@ public enum KeyRouter {
         switch focus {
         case .transient(.completion):
             return composer(key, context: context, completionOpen: true)
-        case .transient(.rewind):
-            return ShortcutCatalog.intent(for: key, in: [.transient])
-        case .transient, .terminal:
+        case .transient(let transient):
+            // Tab on "Allow everything?" goes back to the composer; ⇧⇥ moves past it.
+            if transient == .sheet(FocusSheet.bypass), key == .tab { return .focusComposer }
+            if transient == .sheet(FocusSheet.bypass), key == .backtab { return .cycleMode }
+            guard let intent = ShortcutCatalog.intent(for: key, in: [.transient]),
+                  ShortcutCatalog.transientIntents(of: transient).contains(intent) else { return nil }
+            return intent
+        case .terminal:
             return nil
         case .composer:
             return composer(key, context: context, completionOpen: context.completionOpen)
@@ -119,6 +128,7 @@ public enum KeyRouter {
     /// `y`, `n` and `a`, only on the card the decision keys act on. `a` where the session
     /// scope is not offered is nothing: it never becomes a plain allow.
     private static func approval(_ key: KeyInput, id: UUID, context: KeyContext) -> KeyIntent? {
+        if key == .return, context.pendingApproval == id, context.confirmsCard { return .confirm }
         guard context.pendingApproval == id,
               let intent = ShortcutCatalog.intent(for: key, in: [.approvalCard]) else { return nil }
         if intent == .approvalAllowForSession, !context.offersSessionScope { return nil }

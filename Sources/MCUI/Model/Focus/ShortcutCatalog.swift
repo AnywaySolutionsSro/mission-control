@@ -69,7 +69,10 @@ public enum ShortcutCatalog {
 
     static let session: [Shortcut] = [
         Shortcut("palette", command("k"), "Command palette", .openPalette, .session),
-        Shortcut("focus-composer", command("l"), "Composer or conversation", .focusComposer, .session),
+        Shortcut("focus-composer", command("l"), "Message the session", .focusComposer, .session),
+        Shortcut(
+            "focus-conversation", KeyInput(key: "l", modifiers: [.command, .shift]), "Conversation",
+            .focusConversation, .session),
         Shortcut("terminal", command("t"), "Open in terminal or return", .toggleTerminal, .session),
         Shortcut("interrupt", command("."), "Interrupt", .interrupt, .session),
         Shortcut("end-session", command("e"), "End session (twice)", .endSession, .session),
@@ -120,10 +123,23 @@ public enum ShortcutCatalog {
 
     static let transient: [Shortcut] = [
         Shortcut("close", .escape, "Close", .cancel, .transient),
-        Shortcut("rewind-earlier", .up, "Rewind: an earlier message", .movePrevious, .transient),
-        Shortcut("rewind-later", .down, "Rewind: a later message", .moveNext, .transient),
-        Shortcut("rewind-confirm", .return, "Rewind: confirm", .confirm, .transient),
+        Shortcut("transient-up", .up, "Up, or an earlier message", .movePrevious, .transient),
+        Shortcut("transient-down", .down, "Down, or a later message", .moveNext, .transient),
+        Shortcut("transient-confirm", .return, "Confirm", .confirm, .transient),
+        Shortcut("transient-page-up", .pageUp, "Page up", .pagePrevious, .transient),
+        Shortcut("transient-page-down", .pageDown, "Page down", .pageNext, .transient),
     ]
+
+    /// What each transient's keys do, beyond none: Escape closes every one; Rewind picks and
+    /// confirms; "Allow everything?" confirms; the shortcut overlay scrolls.
+    static func transientIntents(of transient: FocusTarget.Transient) -> Set<KeyIntent> {
+        switch transient {
+        case .rewind: [.cancel, .movePrevious, .moveNext, .confirm]
+        case .sheet(FocusSheet.bypass): [.cancel, .confirm]
+        case .shortcuts: [.cancel, .movePrevious, .moveNext, .pagePrevious, .pageNext]
+        default: [.cancel]
+        }
+    }
 
     /// What typing does in the composer. These are text, not shortcuts: the editor handles
     /// them, and the overlay lists them beside the composer's keys.
@@ -190,8 +206,8 @@ public enum ShortcutCatalog {
         return all.filter { shortcut in
             guard scopes.contains(shortcut.scope) else { return false }
             switch (shortcut.scope, focus) {
-            case (.transient, .transient(.rewind)): return true
-            case (.transient, _): return shortcut.intent == .cancel
+            case (.transient, .transient(let transient)):
+                return transientIntents(of: transient).contains(shortcut.intent)
             case (.composer, .conversation): return shortcut.keys == .escape
             case (.list, _) where shortcut.intent == .jumpToLatest: return isConversation(focus)
             default: return true

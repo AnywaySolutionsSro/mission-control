@@ -65,7 +65,11 @@ struct QuestionCardModelTests {
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         model.show(area)
-        if area == .sessions { model.select(session: QuestionUIFixtures.session) }
+        if area == .sessions {
+            model.select(session: QuestionUIFixtures.session)
+            // A session opens on its composer; ⌘↩ moves the keyboard to its waiting card.
+            model.jumpToApproval()
+        }
         return model
     }
 

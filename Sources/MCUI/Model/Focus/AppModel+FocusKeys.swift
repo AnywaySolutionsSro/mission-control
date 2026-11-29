@@ -10,35 +10,29 @@ extension AppModel {
     var keyContext: KeyContext {
         let session = isShowingSession ? selectedSession : nil
         let draft = session.map { composerDraft(for: $0.id) } ?? ""
-        let caret = caretEdges(in: draft, sessionId: session?.id)
+        let edge = focusClock.caretEdge
+        let atEnd = session.map { isComposerCaretAtEnd(in: $0.id) } ?? true
         let card = decidableCard.flatMap { $0.question == nil ? $0.id : nil }
         return KeyContext(
             turnRunning: session?.canInterrupt == true, draftIsEmpty: draft.allSatisfy(\.isWhitespace),
-            caretOnFirstLine: caret.first, caretOnLastLine: caret.last, caretAtEnd: caret.end,
+            caretOnFirstLine: edge == .previous, caretOnLastLine: edge == .next, caretAtEnd: atEnd,
             completionOpen: mentionPicker != nil, pendingApproval: card,
-            offersSessionScope: card.map(offersSessionScope) ?? false, canCancel: cancellable != nil)
+            offersSessionScope: card.map(offersSessionScope) ?? false, canCancel: cancellable != nil,
+            confirmsCard: card != nil && focusState.armedPlan == card)
     }
 
-    /// Whether the caret is on the draft's first line, on its last, and at its end. A caret
-    /// never reported is at the end; a selection, or a report about another text, is on no
-    /// edge.
-    private func caretEdges(in draft: String, sessionId: String?) -> (first: Bool, last: Bool, end: Bool) {
-        guard let known = focusClock.caret, known.sessionId == sessionId else {
-            return (!draft.contains { $0.isNewline }, true, true)
-        }
-        let text = draft.utf16
-        guard known.text == draft, let offset = known.offset, (0...text.count).contains(offset) else {
-            return (false, false, false)
-        }
-        let split = text.index(text.startIndex, offsetBy: offset)
-        let newline: (UInt16) -> Bool = { $0 == 0x0A || $0 == 0x0D }
-        return (!text[..<split].contains(where: newline), !text[split...].contains(where: newline), offset == text.count)
-    }
-
-    /// A key of the session composer, after its own lists had it: Escape, Tab, ⇧⇥ and the
-    /// arrows go through the router. Escape, Tab and ⇧⇥ never leave the composer, whatever
-    /// they did; an arrow the router has no use for moves the caret.
+    /// A key of the session composer, after its own lists had it: Escape, Tab, ⇧⇥, → and
+    /// Return go through the router. Escape, Tab and ⇧⇥ never leave the composer, whatever
+    /// they did. ↑ and ↓ in the composer are left to the editor: it checks the caret's line as
+    /// laid out and then asks `recallByKey`. While something is open over the composer (Esc
+    /// Esc's rewind) the arrows are routed at once.
     func composerKey(_ command: EditorCommand) -> Bool {
+        if command == .up || command == .down, !focus.current.isTransient {
+            return false
+        }
+        if command == .next, focusBypassBar() {
+            return true
+        }
         guard let input = KeyInput(command) else { return false }
         // The editor has the keyboard, whatever its report (it follows a moment later).
         if !isComposerFocused, !focus.current.isTransient {
@@ -52,9 +46,13 @@ extension AppModel {
     func performFocusIntent(_ intent: KeyIntent) -> Bool? {
         switch intent {
         case .openRewind: openRewindByKeys()
-        case .confirm: confirmRewindByKeys()
+        case .confirm: confirmByKey()
+        case .focusConversation: focusConversationByKey()
+        case .pagePrevious: scrollShortcuts(by: -Self.shortcutsPage)
+        case .pageNext: scrollShortcuts(by: Self.shortcutsPage)
         case .cycleMode: cycleShownMode()
-        case .historyPrevious, .historyNext: recallPrompt(intent)
+        case .historyPrevious: recallShownPrompt(.previous)
+        case .historyNext: recallShownPrompt(.next)
         case .acceptCompletion: mentionKey(.next)
         case .approvalAllow: approveByKey(.allow)
         case .approvalDeny: approveByKey(.deny)
@@ -64,10 +62,29 @@ extension AppModel {
         }
     }
 
-    /// ↑ / ↓ at the composer's edge. The prompt history is the composer's own (`PromptHistory`);
-    /// until it takes the key here, the arrow moves the caret.
-    private func recallPrompt(_ intent: KeyIntent) -> Bool {
-        false
+    /// ↑ on the first line or ↓ on the last, as the editor laid the text out: the key goes
+    /// through the router with that edge, so nothing is recalled while a completion or
+    /// anything else is open over the composer. False: the arrow moves the caret.
+    public func recallByKey(_ step: PromptRecall, in sessionId: String) -> Bool {
+        reconcileFocus()
+        guard focus.current == .composer(sessionId: sessionId) else { return false }
+        focusClock.caretEdge = step
+        defer { focusClock.caretEdge = nil }
+        return handle(step == .previous ? .up : .down)
+    }
+
+    /// The router's `.historyPrevious` / `.historyNext`: the shown session's prompt history.
+    private func recallShownPrompt(_ step: PromptRecall) -> Bool {
+        guard isShowingSession, let id = selectedSession?.id else { return false }
+        return recallPrompt(step, in: id)
+    }
+
+    /// The caret of `sessionId`'s composer is at the end of its draft, with nothing selected.
+    /// A caret never reported is at the end; a report about another text is not.
+    public func isComposerCaretAtEnd(in sessionId: String) -> Bool {
+        guard let known = focusClock.caret, known.sessionId == sessionId else { return true }
+        let draft = composerDraft(for: sessionId)
+        return known.text == draft && known.offset == draft.utf16.count
     }
 
     /// ⇧⇥: the next permission mode, when the session has modes to cycle. Always taken: the
@@ -81,14 +98,62 @@ extension AppModel {
     }
 
     /// `y`, `n` or `a`, never while a text input has the keyboard. A plan or a form is never
-    /// allowed by a key: `y` and `a` move the keyboard to its card, and nothing is sent.
+    /// allowed by one key: `y` and `a` move the keyboard to its card, and nothing is sent. On a
+    /// plan that may be approved, shown in its session, `y` puts the keyboard on its Approve
+    /// button (`armedPlan`, taking the card's focus request); Return then approves.
     private func approveByKey(_ intent: ApprovalIntent) -> Bool {
         guard !isTextInputFocused, let card = decidableCard, card.question == nil else { return false }
         if intent != .deny, requiresTheCard(card.id) {
             focusCard(id: card.id)
+            if intent == .allow, isShowingSession, planCard(for: card.id) != nil, canApprove(id: card.id),
+               takeCardFocus(id: card.id) {
+                focusState.armedPlan = card.id
+            }
             return true
         }
         return performApproval(intent)
+    }
+
+    /// `y` put the keyboard on this plan's Approve button.
+    public func isPlanArmed(_ id: UUID) -> Bool {
+        focusState.armedPlan == id
+    }
+
+    /// Return on what asks: the armed plan is approved (in the mode the session has),
+    /// "Allow everything?" is confirmed (with an empty composer), Esc Esc's rewind is sent. Each is checked again by
+    /// the action it calls. False when nothing asks.
+    private func confirmByKey() -> Bool {
+        if let plan = focusState.armedPlan, decidableCard?.id == plan, focus.current == .approval(plan) {
+            focusState.armedPlan = nil
+            approvePlan(id: plan, acceptingEdits: false)
+            return true
+        }
+        if focusState.bypassFocused, let sessionId = pendingBypassConfirmation {
+            // Only with the bar really focused and nothing in the composer: a Return that
+            // follows text is never a yes. It is taken either way, so it sends nothing.
+            if isBypassBarFocused, composerDraft(for: sessionId).allSatisfy(\.isWhitespace) {
+                confirmBypass()
+            }
+            return true
+        }
+        return confirmRewindByKeys()
+    }
+
+    // MARK: Allow everything?
+
+    /// Tab in the composer while "Allow everything?" asks: the keyboard goes to the bar
+    /// (Return confirms, Escape keeps the mode, Tab or ⌘L goes back). False when no bar is
+    /// shown for the session on screen, or it has the keyboard already.
+    private func focusBypassBar() -> Bool {
+        guard let shown = focusSessionId, pendingBypassConfirmation == shown, !focusState.bypassFocused,
+              focus.current == .composer(sessionId: shown) else { return false }
+        focusState.bypassFocused = true
+        reconcileFocus()
+        return true
+    }
+
+    public var isBypassBarFocused: Bool {
+        focusState.bypassFocused && focus.current == .transient(.sheet(FocusSheet.bypass))
     }
 
     // MARK: Shortcut overlay
@@ -102,6 +167,7 @@ extension AppModel {
             return true
         }
         focusState.showsShortcuts = true
+        focusState.shortcutsScroll = 0
         reconcileFocus()
         if isComposerFocused {
             isComposerFocused = false
@@ -114,6 +180,19 @@ extension AppModel {
         guard focusState.showsShortcuts else { return }
         focusState.showsShortcuts = false
         reconcileFocus()
+    }
+
+    /// How many rows Page Up and Page Down scroll the overlay.
+    static let shortcutsPage = 8
+
+    /// ↑ / ↓ and the Page keys scroll the overlay, row by row, within what it lists. False
+    /// while it is closed.
+    func scrollShortcuts(by rows: Int) -> Bool {
+        guard focusState.showsShortcuts else { return false }
+        let longest = ShortcutOverlay.columns(ShortcutGroup.groups(of: activeShortcuts))
+            .map { $0.reduce(0) { $0 + $1.rows.count + 1 } }.max() ?? 0
+        focusState.shortcutsScroll = min(max(focusState.shortcutsScroll + rows, 0), max(longest - 1, 0))
+        return true
     }
 
     /// What the overlay lists: every shortcut that works where focus was when it opened.
@@ -156,8 +235,10 @@ extension AppModel {
     }
 
     /// Return on Esc Esc's question: the rewind is sent (`confirmRewind` checks it again).
+    /// Only with an empty composer: a Return typed after text is that text's.
     private func confirmRewindByKeys() -> Bool {
-        guard focusState.rewindByKeys, isRewindQuestionShown else { return false }
+        guard focusState.rewindByKeys, isRewindQuestionShown, let request = rewind,
+              composerDraft(for: request.sessionId).allSatisfy(\.isWhitespace) else { return false }
         confirmRewind()
         return true
     }
@@ -174,6 +255,7 @@ extension KeyInput {
         case .up: self = .up
         case .down: self = .down
         case .submit: self = .return
+        case .right: self = .right
         case .newline: return nil
         }
     }

@@ -65,10 +65,11 @@ struct KeyMapTests {
 @MainActor
 struct KeyboardTests {
     let sent = SentMessages()
+    let clock = TestClock()
 
     func makeModel() -> AppModel {
-        let sent = sent
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let (sent, clock) = (sent, clock)
+        let model = AppModel(now: Fixtures.now, clock: { clock.date })
         model.onSend = { sent.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
@@ -91,6 +92,43 @@ struct KeyboardTests {
         #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
     }
 
+    /// A key decision moves the selection to the next card, whose keys then settle: the same
+    /// key pressed twice (or held) never decides two cards. On Home too.
+    @Test func afterAKeyDecisionTheNextInboxCardsKeysSettle() {
+        for area in [AppArea.inbox, .home] {
+            let sent = SentMessages()
+            let model = makeModel()
+            model.show(area)
+            model.onSend = { if case .decide = $0 { sent.record($0) } }
+            #expect(press(model, "y"))
+            #expect(model.focus.current == .sidebar || model.focus.current.isApprovalCard)
+            #expect(model.isSettling)
+            for key in "yan" {
+                #expect(!press(model, key))
+            }
+            #expect(sent.all.count == 1)
+            #expect(!model.isReplying)
+            clock.advance(AppModel.settleDuration + 0.1)
+            #expect(!model.isSettling)
+            #expect(press(model, "y"))
+            #expect(sent.all.count == 2)
+        }
+    }
+
+    /// Moving the selection yourself, or deciding by a click, settles nothing.
+    @Test func movingTheSelectionOrAClickDoesNotSettle() {
+        let clicked = makeModel()
+        clicked.onSend = { _ in }
+        clicked.decide(id: Fixtures.id(1), verdict: .allow)
+        #expect(clicked.focus.current == .approval(Fixtures.id(2)))
+        #expect(!clicked.isSettling)
+        let model = makeModel()
+        #expect(press(model, "j"))
+        #expect(!model.isSettling)
+        #expect(press(model, "y"))
+        #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
+    }
+
     /// `n` opens the note field and Return denies: two keys, with or without a note.
     @Test func nThenReturnDeniesAndRReplies() {
         let model = makeModel()
@@ -100,6 +138,7 @@ struct KeyboardTests {
         model.submitReply()
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
         #expect(!model.isReplying)
+        clock.advance(AppModel.settleDuration + 0.1)
         #expect(press(model, "r"))
         #expect(model.isReplying)
         model.replyDraft = "  use a branch  "
@@ -144,7 +183,10 @@ struct KeyboardTests {
         let model = makeModel()
         #expect(press(model, "o"))
         #expect(model.selection == InboxSelection(area: .sessions, decisionId: Fixtures.id(1), sessionId: "s-7f3a"))
-        // In the conversation pane the keys stay the app's.
+        // The session opens on its composer, where `o` is text; on the conversation it is the
+        // app's key.
+        #expect(!press(model, "o"))
+        #expect(model.perform(.focusConversation))
         #expect(press(model, "o"))
         // With the live terminal showing, plain keys belong to the session.
         model.handToTerminal()

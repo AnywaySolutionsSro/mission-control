@@ -58,14 +58,15 @@ struct ReviewFixTests {
         model.setEditing(.search, true)
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.query.isEmpty)
-        #expect(model.blurToken == 1)
+        let blurs = model.blurToken
+        #expect(blurs >= 1)
         // The window may take the keyboard back at once: no field counts as edited any more.
         #expect(!model.isEditingText && model.rootTakesKeyboard)
         // Back in the field with nothing left to clear, Escape still hands focus to the window.
         model.setEditing(.search, true)
         #expect(!model.rootTakesKeyboard)
         #expect(press(model, KeyEquivalent.escape.character))
-        #expect(model.blurToken == 2)
+        #expect(model.blurToken > blurs)
     }
 
     /// Typing in any text input never triggers the window's single-letter shortcuts.

@@ -117,6 +117,64 @@ struct ComposerKeyTests {
         #expect(model.isComposerFocused)
     }
 
+    /// Typing closes the question, so its Return never lands on a draft; and Return confirms
+    /// only with an empty composer.
+    @Test func typingClosesTheRewindQuestion() {
+        let model = makeModel()
+        _ = model.composerKey(.cancel)
+        clock.advance(0.2)
+        _ = model.composerKey(.cancel)
+        #expect(model.focus.current == .transient(.rewind))
+        model.typed("w", in: Self.idle)
+        #expect(model.rewind == nil)
+        #expect(model.focus.current == .composer(sessionId: Self.idle))
+        // Return is the editor's again: it sends the draft, never a rewind.
+        #expect(!model.composerKey(.submit))
+        #expect(commands.isEmpty)
+        // A draft that got there without typing (a paste the model set) blocks the confirm too.
+        model.setComposerDraft("", for: Self.idle)
+        clock.advance(5)
+        _ = model.composerKey(.cancel)
+        clock.advance(0.2)
+        _ = model.composerKey(.cancel)
+        #expect(model.focus.current == .transient(.rewind))
+        model.setComposerDraft("pasted", for: Self.idle)
+        #expect(!model.composerKey(.submit))
+        #expect(commands.isEmpty)
+        // Typing in another session's composer (a late report) closes nothing here.
+        model.typed("x", in: Self.working)
+        #expect(model.rewind != nil)
+    }
+
+    /// A held Escape closes or interrupts once: its repeats never reach the router, so they
+    /// cannot count as Esc Esc.
+    @Test func aRepeatingEscapeIsIgnored() {
+        let model = makeModel()
+        var offered: [EditorCommand] = []
+        let coordinator = ComposerEditorCoordinator(parent: ComposerEditor(
+            text: .constant(""), isFocused: .constant(true), onSubmit: {},
+            onCommand: { command in
+                offered.append(command)
+                return model.composerKey(command)
+            }))
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        #expect(coordinator.perform(escape, shift: false))
+        coordinator.textView.keyIsRepeat = true
+        clock.advance(0.2)
+        #expect(coordinator.perform(escape, shift: false))
+        #expect(coordinator.perform(escape, shift: false))
+        coordinator.textView.keyIsRepeat = false
+        #expect(offered == [.cancel])
+        #expect(model.rewind == nil)
+        // The palette's field ignores a repeating Escape too.
+        var closed = 0
+        let actions = PaletteFieldActions(onChange: { _ in }, onSubmit: {}, onCancel: { closed += 1 }, onMove: { _ in }, onEnd: {})
+        #expect(PaletteKeys.perform(escape, actions: actions, isEmpty: true, isRepeat: true))
+        #expect(closed == 0)
+        #expect(PaletteKeys.perform(escape, actions: actions, isEmpty: true, isRepeat: false))
+        #expect(closed == 1)
+    }
+
     @Test func escapeCancelsTheRewindQuestion() {
         let model = makeModel()
         _ = model.composerKey(.cancel)
@@ -208,6 +266,109 @@ struct ComposerKeyTests {
         #expect(!model.perform(.cycleMode))
     }
 
+    /// Tab moves the keyboard to "Allow everything?"; there Return confirms.
+    @Test func tabThenReturnConfirmsAllowEverything() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(!model.isBypassBarFocused)
+        // Return in the composer still sends the draft: it never confirms from there.
+        #expect(!model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation != nil)
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.bypass)))
+        #expect(BypassConfirmBar.key(.confirm, focused: true) == "↩")
+        #expect(BypassConfirmBar.key(.cancel, focused: true) == "esc")
+        #expect(BypassConfirmBar.key(.confirm, focused: false) == nil)
+        // Tab again goes back to the composer; the question stays.
+        #expect(model.composerKey(.next))
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(model.pendingBypassConfirmation != nil)
+        #expect(model.composerKey(.next))
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(sent.all.contains { if case .setSessionMode(_, .bypass, _) = $0 { true } else { false } })
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(!model.isBypassBarFocused)
+    }
+
+    /// Typing after Tab takes the keyboard back to the composer: the Return that follows is
+    /// the draft's, never a yes.
+    @Test func typingAfterTabLeavesTheBarAndReturnConfirmsNothing() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        model.typed("r", in: ModeCycleTests.id)
+        #expect(!model.focusState.bypassFocused)
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        // Return is the editor's again (it sends the draft); the question still asks.
+        #expect(!model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(sent.all.allSatisfy { if case .setSessionMode = $0 { false } else { true } })
+        // Typing in another session's composer leaves a focused bar alone.
+        model.setComposerDraft("", for: ModeCycleTests.id)
+        #expect(model.composerKey(.next))
+        model.typed("x", in: Self.idle)
+        #expect(model.isBypassBarFocused)
+    }
+
+    /// A draft already in the composer before Tab: Return on the bar sends nothing and
+    /// confirms nothing.
+    @Test func returnOnTheBarWithADraftSendsAndConfirmsNothing() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        model.setComposerDraft("rm -rf build", for: ModeCycleTests.id)
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        // Taken (so the editor does not send), and no mode is switched.
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(model.composerDraft == "rm -rf build")
+        #expect(sent.all.allSatisfy { message in
+            switch message {
+            case .setSessionMode, .sendText: false
+            default: true
+            }
+        })
+        // With the draft gone, Return on the still-focused bar confirms.
+        model.setComposerDraft("", for: ModeCycleTests.id)
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(sent.all.contains { if case .setSessionMode(_, .bypass, _) = $0 { true } else { false } })
+    }
+
+    @Test func escapeOrShiftTabOnTheFocusedBarKeepsOrMovesPastTheMode() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.composerKey(.cancel))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(sent.all.allSatisfy { if case .setSessionMode = $0 { false } else { true } })
+        // ⇧⇥ on the focused bar moves past the question, as from the composer.
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        #expect(model.composerKey(.previous))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(!model.isBypassBarFocused)
+        // Switching sessions drops it.
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        model.switchToSession(Self.idle)
+        #expect(!model.focusState.bypassFocused)
+        #expect(!model.perform(.confirm))
+    }
+
     @Test func escapeDismissesAllowEverythingBeforeAnythingElse() {
         let model = makeModel(showing: ModeCycleTests.id)
         model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
@@ -220,13 +381,57 @@ struct ComposerKeyTests {
         #expect(interrupts.isEmpty)
     }
 
-    @Test func theArrowsMoveTheCaretUntilThePromptHistoryTakesThem() {
+    /// ↑ / ↓ reach the prompt history through the router, once the editor has found the
+    /// caret on the first or last line as laid out.
+    @Test func theArrowsRecallPromptsOnlyFromTheEdgeTheEditorReports() {
         let model = makeModel()
+        // Before the editor checks the caret's line the key is not taken: no recall.
         #expect(!model.composerKey(.up))
-        #expect(!model.composerKey(.down))
+        #expect(!model.handle(.up))
+        #expect(model.composerDraft.isEmpty)
+        model.setComposerDraft("unsent", for: Self.idle)
+        #expect(model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft == "Now fix the worst page")
+        #expect(model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft == "Run the crawl")
+        // Nothing older: the arrow moves the caret.
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        #expect(model.recallByKey(.next, in: Self.idle))
+        #expect(model.recallByKey(.next, in: Self.idle))
+        #expect(model.composerDraft == "unsent")
+        #expect(!model.recallByKey(.next, in: Self.idle))
+        // The edge is only the routed key's: nothing is left set.
+        #expect(!model.keyContext.caretOnFirstLine && !model.keyContext.caretOnLastLine)
         #expect(!model.composerKey(.newline))
         // Return with nothing to confirm is the editor's: it sends.
         #expect(!model.composerKey(.submit))
+    }
+
+    @Test func nothingIsRecalledWhileSomethingElseHasTheKeyboard() {
+        let model = makeModel()
+        // Another session's editor (a late report) recalls nothing here.
+        #expect(!model.recallByKey(.previous, in: Self.working))
+        #expect(model.handle(KeyInput(key: "k", modifiers: .command)))
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        model.closePalette()
+        #expect(model.perform(.focusConversation))
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft.isEmpty)
+        model.show(.decided)
+        #expect(!model.perform(.historyPrevious))
+        #expect(!model.perform(.historyNext))
+    }
+
+    /// U7's rule: while the `@` picker is open the arrows are the picker's.
+    @Test func noRecallWhileTheMentionPickerIsOpen() {
+        let model = MentionModelTests().makeModel()
+        let id = MentionModelTests.id
+        model.apply(.timeline(sessionId: id, items: Self.conversation, reset: true))
+        model.setComposerDraft("ask @pla", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla", caret: 8)
+        #expect(model.mentionPicker != nil)
+        #expect(!model.recallByKey(.previous, in: id))
+        #expect(model.composerDraft(for: id) == "ask @pla")
     }
 
     @Test func tabAcceptsTheHighlightedMention() {
@@ -246,44 +451,52 @@ struct ComposerKeyTests {
 
     // MARK: The caret
 
-    @Test func theRouterKnowsWhichEdgeTheCaretIsOn() {
+    @Test func theRouterKnowsWhenTheCaretIsAtTheEnd() {
         let model = makeModel()
-        let text = "one\ntwo\nthree"
+        let text = "one\ntwo"
         model.setComposerDraft(text, for: Self.idle)
-        // Never reported: at the end, so not on the first line of three.
+        // Never reported: at the end.
         #expect(model.keyContext.caretAtEnd)
-        #expect(model.keyContext.caretOnLastLine)
-        #expect(!model.keyContext.caretOnFirstLine)
         model.noteComposerCaret(sessionId: Self.idle, text: text, caret: 2)
-        #expect(model.keyContext.caretOnFirstLine)
-        #expect(!model.keyContext.caretOnLastLine)
         #expect(!model.keyContext.caretAtEnd)
-        model.noteComposerCaret(sessionId: Self.idle, text: text, caret: 5)
-        #expect(!model.keyContext.caretOnFirstLine)
-        #expect(!model.keyContext.caretOnLastLine)
         model.noteComposerCaret(sessionId: Self.idle, text: text, caret: text.utf16.count)
-        #expect(model.keyContext.caretOnLastLine)
         #expect(model.keyContext.caretAtEnd)
         #expect(!model.keyContext.draftIsEmpty)
-    }
-
-    @Test func aSelectionAStaleReportOrABadOffsetIsOnNoEdge() {
-        let model = makeModel()
-        model.setComposerDraft("one", for: Self.idle)
+        // A selection, an offset past the text, or a report about another text is not the end.
         for caret in [nil, 99, -1] as [Int?] {
-            model.noteComposerCaret(sessionId: Self.idle, text: "one", caret: caret)
-            #expect(!model.keyContext.caretOnFirstLine)
-            #expect(!model.keyContext.caretAtEnd)
+            model.noteComposerCaret(sessionId: Self.idle, text: text, caret: caret)
+            #expect(!model.isComposerCaretAtEnd(in: Self.idle))
         }
-        model.noteComposerCaret(sessionId: Self.idle, text: "another text", caret: 1)
-        #expect(!model.keyContext.caretOnLastLine)
+        model.noteComposerCaret(sessionId: Self.idle, text: "another text", caret: 12)
+        #expect(!model.keyContext.caretAtEnd)
         // Another session's caret says nothing about this one.
-        model.noteComposerCaret(sessionId: Self.working, text: "one", caret: 0)
+        model.noteComposerCaret(sessionId: Self.working, text: text, caret: 0)
         #expect(model.keyContext.caretAtEnd)
         // An emoji is two UTF-16 units: the end is after both.
         model.setComposerDraft("🙂", for: Self.idle)
         model.noteComposerCaret(sessionId: Self.idle, text: "🙂", caret: 2)
+        #expect(model.isComposerCaretAtEnd(in: Self.idle))
+        model.show(.decided)
         #expect(model.keyContext.caretAtEnd)
+    }
+
+    @Test func rightAtTheEndAcceptsTheHighlightedMention() {
+        let model = MentionModelTests().makeModel()
+        let id = MentionModelTests.id
+        model.setComposerDraft("ask @pla now", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla now", caret: 8)
+        model.noteComposerCaret(sessionId: id, text: "ask @pla now", caret: 8)
+        #expect(model.mentionPicker != nil)
+        // Mid-text → moves the caret.
+        #expect(!model.composerKey(.right))
+        #expect(model.composerDraft(for: id) == "ask @pla now")
+        model.setComposerDraft("ask @pla", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla", caret: 8)
+        model.noteComposerCaret(sessionId: id, text: "ask @pla", caret: 8)
+        #expect(model.composerKey(.right))
+        #expect(model.composerDraft(for: id).hasPrefix("ask @planner"))
+        // With no list open → is the caret's.
+        #expect(!model.composerKey(.right))
     }
 
     // MARK: The composer view
@@ -309,6 +522,22 @@ struct ComposerKeyTests {
         box.text = "/co"
         #expect(composer().handleKey(.down))
         #expect(offered == [.cancel, .up])
+        // → accepts from the `/` list only with the caret at the end of the text.
+        box.text = "/co"
+        func withCaret(atEnd: Bool) -> Composer {
+            Composer(
+                text: Binding(get: { box.text }, set: { box.text = $0 }),
+                isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+                agent: .claude, permissionMode: .rules, caretAtEnd: { atEnd }, onSend: {})
+        }
+        #expect(!withCaret(atEnd: false).handleKey(.right))
+        #expect(!composer().handleKey(.right))
+        #expect(box.text == "/co")
+        #expect(withCaret(atEnd: true).handleKey(.right))
+        #expect(box.text.hasPrefix("/co") && box.text.count > 3)
+        box.text = "plain"
+        #expect(!withCaret(atEnd: true).handleKey(.right))
+        #expect(!composer(disabledReason: Composer.disconnected).handleKey(.right))
         // A composer that is off offers nothing: ⇧⇥ is still swallowed, the rest falls through.
         box.text = ""
         #expect(composer(disabledReason: Composer.disconnected).handleKey(.previous))

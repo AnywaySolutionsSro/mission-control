@@ -64,15 +64,20 @@ public struct FocusCoordinator: Equatable, Sendable {
         return next
     }
 
-    /// `transient` closes, with everything opened over it. Focus returns to what it took
-    /// focus from, or to the composer when `exists` says that target is gone. One that is
-    /// not open changes nothing.
+    /// `transient` closes. When it had focus, focus returns to what it took it from, or to
+    /// the composer when `exists` says that target is gone. When another is open over it,
+    /// that one keeps focus and will return it where this one would have. One that is not
+    /// open changes nothing.
     public func closing(_ transient: FocusTarget.Transient, exists: (FocusTarget) -> Bool) -> FocusCoordinator {
         guard let index = opened.firstIndex(where: { $0.transient == transient }) else { return self }
         var next = self
         let origin = opened[index].from
-        next.opened.removeSubrange(index...)
-        next.current = exists(origin) ? origin : fallback
+        next.opened.remove(at: index)
+        if index < next.opened.count {
+            next.opened[index] = Opened(transient: next.opened[index].transient, from: origin)
+        } else {
+            next.current = exists(origin) ? origin : fallback
+        }
         return next
     }
 
@@ -136,14 +141,26 @@ public struct FocusCoordinator: Equatable, Sendable {
     }
 
     /// The approval `id` was decided or went away. A focused card gives focus back to what
-    /// it took it from, or to the composer when that is gone (rule 2); one remembered under
-    /// an open transient is forgotten the same way when the transient closes.
-    public func approvalResolved(_ id: UUID, exists: (FocusTarget) -> Bool) -> FocusCoordinator {
-        guard current == .approval(id) else { return self }
+    /// it took it from, or to the composer when that is gone (rule 2). With `next`, the card
+    /// that waited behind it, focus goes to that card instead, and what the first one took
+    /// focus from is kept for the last. A card that has focus under an open transient (its
+    /// note field) is replaced the same way, so the transient returns focus there.
+    public func approvalResolved(
+        _ id: UUID, next following: UUID? = nil, exists: (FocusTarget) -> Bool
+    ) -> FocusCoordinator {
+        let card = FocusTarget.approval(id)
+        guard current == card || opened.contains(where: { $0.from == card }) else { return self }
         var next = self
         let origin = cardOrigin ?? fallback
-        next.cardOrigin = nil
-        next.current = origin != .approval(id) && exists(origin) ? origin : fallback
+        let back = origin != card && exists(origin) ? origin : fallback
+        let target = following.map(FocusTarget.approval) ?? back
+        if following == nil {
+            next.cardOrigin = nil
+        }
+        if current == card {
+            next.current = target
+        }
+        next.opened = opened.map { $0.from == card ? Opened(transient: $0.transient, from: target) : $0 }
         return next
     }
 
