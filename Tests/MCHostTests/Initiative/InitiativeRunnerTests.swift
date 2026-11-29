@@ -352,9 +352,9 @@ enum InitiativeFacts {
         #expect(await CleanupReviewInitiative(report: { nil }).run(CheckRunner(""), tools: tools) == .notInstalled)
     }
 
-    @Test func theStandardChecksAreThePackageSystemAndDiskOnes() {
+    @Test func theStandardChecksAreThePackageSystemDiskAndAgentOnes() {
         let checks = InitiativeSetup.standardChecks(app: SupervisorAppAccess(), macOSRunner: CheckRunner(""))
-        #expect(checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
+        #expect(checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup", "agents", "environment"])
         #expect(Set(checks.map(\.id)).count == checks.count)
         #expect(InitiativeSetup.tickInterval == .seconds(300))
     }

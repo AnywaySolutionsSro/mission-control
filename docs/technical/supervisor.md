@@ -1234,7 +1234,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The messages that open the whole feed or act on an item (G6), the UI (G7) and the environment and agent-CLI checks (G8) come in later tasks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The environment and agent-CLI checks are part of the loop. The messages that open the whole feed or act on an item (G6) and the UI (G7) come in later tasks.
 
 ### Model
 
@@ -1345,12 +1345,32 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
   - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
   - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.
 
+### Checks: agent CLIs and environment
+
+Two checks read what the host already knows; neither runs a process.
+
+- **Agent CLIs** (`AgentCliCheck.facts(_:supportedCodexMinor:)`, `Sources/MCHost/Initiative/Checks/AgentCliCheck.swift`). The input is the agent inventory (`SupervisorAppAccess.agents`, `HostEngine.supervisorAgents()`), never a package manager. Only the first status of each agent is read.
+  - Each version (`version`, `latestVersion`) must pass `PackageVersion.parse` and hold an `N.N.N` (`AgentVersion.parse`), or the agent's item is dropped. An item needs `installed`; an update needs `updateAvailable == true` and a latest version above the installed one.
+  - Claude: one `agentUpdate`, subject `claude`, "Update Claude Code 2.1.332 → 2.1.340", action `updateAgent(.claude)`, urgency `info`, facts `2.1.332->2.1.340`.
+  - Codex, against `CodexVersionGate.supported` (`"0.172"`; one that is not `N.N` gives no Codex item at all):
+    - an installed version of another minor (older or newer) is `agentUnsupported`, subject `codex`, urgency `soon`, action `none`, title "Codex 0.180 is not supported by this Octopod", facts `installed 0.180.0`;
+    - an update inside the minor is `agentUpdate` with `updateAgent(.codex)`;
+    - an update beyond the minor is the same warning about the offered version ("… do not update yet", facts `latest 0.180.2`) and no update. When the installed version is already warned about, that one warning stands.
+  - `AgentCliInitiative` (`agents`, hourly, `every`) replaces both kinds. An empty inventory (before its first probe) fails the run, so the last items stay.
+- **Environment** (`EnvironmentCheck`, `Sources/MCHost/Initiative/Checks/EnvironmentCheck.swift`). `facts(_:mcp:projectPath:)` turns one check-up (`AgentSetupReport`, the doctor's `agent_setup`, see [Reading the agents' setup](#reading-the-agents-setup)) and a list of `McpServerInfo` into `environment` items.
+  - Each `AgentSetupReport.Problem` is one item. The title is the host's per code (`titles`); an unknown code reads as `other` (`otherTitle`). The detail is the problem's text, one clean line of at most 600 bytes with tokens hidden (`ConfigRedactor.hideTokens`). Urgency `info` for an unknown hook event and a key set twice, `soon` otherwise.
+  - Each MCP server in `needsAuth` is one item ("MCP server github needs sign-in") and each in `failed` another ("MCP server sentry failed"), urgency `soon`; the same name and state once. Names are shown as `DoctorReadTools.shownName` shows them (bare when plain, else quoted). A withheld or blank name drops the item and is counted (`factsCounting`). At most 64 servers per scope (`maxServers`).
+  - **Action.** `openDoctor(prompt:)` with a prompt the host wrote for that kind of problem (`problemPrompts`, `otherPrompt`, `needsAuthPrompt`, `failedPrompt`). No text of a config, a problem or a server name reaches the prompt.
+  - **Subjects.** `<scope>:<code>:<digest>` for a problem and `<scope>:mcp-<state>:<digest>` for a server. The scope is `studio`, or `p` and the digest of the project's path. The digest is the first 16 hex digits of a SHA-256 (`digest`) of the code and text, or the server's name. A suggestion's id is global (`kind:subject`), so the scope keeps one project's dismissal or snooze from hiding another project's item; the subject stays within 256 bytes.
+  - **Facts.** The problem's code, or the server's state.
+  - `EnvironmentInitiative` (`environment`, every 6 hours) runs `AgentSetupCheck` for the Studio (no project; items with `projectPath` nil), then for each listed project, each path once, at most 64 (`maxProjects`), with `AgentConfigRoots.resolved`. A project's problem that the Studio's check-up also finds is left to the Studio's item. The project's items carry its path exactly as the host lists it. The MCP servers are those the project's running sessions (working, waiting or idle; at most 64, `maxSessions`) report through `SupervisorAppAccess.sessionState`. A project that cannot be resolved is skipped. With no home folder the check is `notInstalled`; a project or session list that cannot be read fails the run. All projects go into one `replace` of the kind.
+
 ### Initiative loop
 
 `SupervisorService` runs the checks on a loop of its own (ruling R42; `Sources/MCHost/Supervisor/SupervisorService+Initiative.swift`). They need no API key and spend nothing: no check reaches the Anthropic API, and the budget does not apply to them.
 
 - **Who runs them.** Only a service given an `initiativeFolder` runs checks. `HostRuntime` passes `<host folder>/initiative` when `runsInitiative` is set: the windowed app (`HostRuntime.standard`, in `Sources/Octopod/OctopodApp.swift`) always, a `--host-only` run unless `MC_INITIATIVE=off` (`LaunchOptions.runsInitiative`; `scripts/e2e.sh` sets it, so e2e never runs brew, npm, pnpm, pip or softwareupdate). Every other `HostRuntime`, and every test, runs none.
-- **Setup.** `InitiativeSetup` (`Sources/MCHost/Initiative/InitiativeSetup.swift`) holds the checks, the runner, the `ToolLocator`, the loop's `sleep` and the checks' `ProcessGroups`. `InitiativeSetup.standard(app:folder:…)` makes the folder ready (`CheckEnvironment.prepare`) and lists `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative` and `CleanupReviewInitiative` (`standardChecks`). A folder that cannot be made ready is logged and no check runs. The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
+- **Setup.** `InitiativeSetup` (`Sources/MCHost/Initiative/InitiativeSetup.swift`) holds the checks, the runner, the `ToolLocator`, the loop's `sleep` and the checks' `ProcessGroups`. `InitiativeSetup.standard(app:folder:…)` makes the folder ready (`CheckEnvironment.prepare`) and lists `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative`, `CleanupReviewInitiative`, `AgentCliInitiative` and `EnvironmentInitiative` (`standardChecks`). The environment check reads what `EnvironmentSources` names: the public `init` passes `EnvironmentSources.stored(home:projects:store:)`, the service's own `home`, `projects` and stored sessions. A folder that cannot be made ready is logged and no check runs. The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
 - **The loop.** It starts in `init` (`InitiativeLoop`, a task held outside the actor) and calls `initiativeTick()` after each `sleep`: 5 minutes in the app (`InitiativeSetup.tickInterval`). The task holds the service weakly. `deinit` and `stopInitiative()` (called by `HostRuntime.stop()`) cancel it and kill every check process still running. Tests call `initiativeTick()` directly.
 - **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then, when the Studio is quiet, starts a scheduled ideas run if one is due (`runScheduledIdeasIfDue`, see [Scheduled ideas](#scheduled-ideas)), then pushes the feeds that changed. Scheduled ideas are never forced: they wait for a quiet tick.
 - **Which check.** `InitiativeRunner` (`Sources/MCHost/Initiative/InitiativeRunner.swift`) takes the longest-waiting due check (`CheckSchedule.due(at:)`), one per call.
@@ -1388,7 +1408,7 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 - An unreadable store, mutes included, gives an empty feed and logs `supervisor: cannot read the suggestions: …`.
 - `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
 - After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
-- Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
+- Project items are matched by their exact `projectPath`. The environment check gives the project's path exactly as the host lists it (`ProjectInfo.path`).
 
 ### Scheduled ideas
 

@@ -18,9 +18,11 @@ struct InitiativeSetup: Sendable {
 
     /// The app's checks. Each runs in `folder` (made empty, mode 0700) with the fixed
     /// `CheckEnvironment`, in its own process group, within `CheckLimits` (`softwareupdate`:
-    /// 180 s). Nil, logged, when the folder cannot be made ready: then nothing runs.
+    /// 180 s). The environment check reads what `sources` names. Nil, logged, when the folder
+    /// cannot be made ready: then nothing runs.
     static func standard(
-        app: SupervisorAppAccess, folder: URL, home: String = NSHomeDirectory(), user: String = NSUserName(),
+        app: SupervisorAppAccess, folder: URL, sources: EnvironmentSources = .none, home: String = NSHomeDirectory(),
+        user: String = NSUserName(),
         temporary: String = NSTemporaryDirectory(), host: [String: String] = ProcessInfo.processInfo.environment,
         log: (String) -> Void
     ) -> InitiativeSetup? {
@@ -38,15 +40,20 @@ struct InitiativeSetup: Sendable {
                 groups: groups)
         }
         return InitiativeSetup(
-            checks: standardChecks(app: app, macOSRunner: runner(.seconds(MacOSUpdateCheck.timeout))),
+            checks: standardChecks(app: app, macOSRunner: runner(.seconds(MacOSUpdateCheck.timeout)), sources: sources),
             runner: runner(CheckLimits.timeout), tools: ToolLocator(), sleep: { try? await Task.sleep(for: tickInterval) },
             groups: groups)
     }
 
-    /// The package checks, then macOS updates, disk pressure and clean-up to review.
-    static func standardChecks(app: SupervisorAppAccess, macOSRunner: any ProcessRunning) -> [any InitiativeCheck] {
+    /// The package checks, then macOS updates, disk pressure, clean-up to review, the agents'
+    /// CLIs and the environment.
+    static func standardChecks(
+        app: SupervisorAppAccess, macOSRunner: any ProcessRunning, sources: EnvironmentSources = .none
+    ) -> [any InitiativeCheck] {
         [BrewCheck(), NpmCheck(), PnpmCheck(), PipCheck(), MacOSUpdateInitiative(runner: macOSRunner),
-         DiskPressureInitiative(volume: app.volume), CleanupReviewInitiative(report: app.housekeepingReport)]
+         DiskPressureInitiative(volume: app.volume), CleanupReviewInitiative(report: app.housekeepingReport),
+         AgentCliInitiative(agents: app.agents),
+         EnvironmentInitiative(sources: sources, agents: app.agents, sessionState: app.sessionState)]
     }
 }
 
