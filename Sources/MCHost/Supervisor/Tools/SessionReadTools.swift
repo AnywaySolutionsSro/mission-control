@@ -30,8 +30,9 @@ public struct SupervisorSessionState: Sendable, Equatable {
 /// already holds; nothing here sends a session input or changes it.
 ///
 /// Every line is made by the host. The values in it (names, models, commands, notices) were
-/// written by agents or CLIs: each is cleaned to one line and bounded, an item that names a
-/// credential is withheld (`SupervisorContext.isSecretRelated(text:)`), and the agent fences
+/// written by agents or CLIs: each is cleaned to one line and bounded, the free text of a
+/// line comes after the host's own fields and is quoted where it could pass for one, an item
+/// that looks like it holds a credential is withheld (`touchesSecrets`), and the agent fences
 /// the whole answer as untrusted.
 enum SessionReadTools {
     static let sessionState = "session_state"
@@ -40,8 +41,10 @@ enum SessionReadTools {
 
     /// Items `session_activity` lists at most, and the bytes of its answer.
     static let maxActivity = 40, maxActivityBytes = 12 << 10
-    /// Bytes of a `session_state` or `agent_status` answer.
+    /// Bytes of a `session_state` answer.
     static let maxStateBytes = 4 << 10
+    /// Bytes of an `agent_status` answer.
+    static let maxAgentsBytes = 1 << 10
     /// Bytes kept of one name (a session, a tool, a server, a model, an id).
     static let maxNameBytes = 120
     /// Bytes kept of one command, summary, notice or reason.
@@ -92,14 +95,14 @@ enum SessionReadTools {
 
     // MARK: - State
 
-    /// The session's state as host lines, at most `maxStateBytes`: name, status, agent and
-    /// drive; mode, model, effort, context and cost; then, each only when there is one, the
-    /// restriction, an ended sign-in, background tasks, MCP servers, listed models and
-    /// waiting approvals.
+    /// The session's state as host lines, at most `maxStateBytes`: status, agent, drive and
+    /// the quoted name; mode, model, effort, context and cost; then, each only when there is
+    /// one, the restriction, an ended sign-in, background tasks, MCP servers, listed models
+    /// and waiting approvals. Agent-written values are quoted (`quoted`).
     static func describe(_ state: SupervisorSessionState) -> String {
         let session = state.session
         var lines = [
-            [line(session.displayName), session.status.rawValue, session.agent.rawValue, words(session.drive)].joined(separator: " · "),
+            [session.status.rawValue, session.agent.rawValue, words(session.drive), quoted(session.displayName)].joined(separator: " · "),
             settings(state),
         ]
         if session.restriction == .untrustedFolder { lines.append("untrusted folder: read-only") }
@@ -108,26 +111,27 @@ enum SessionReadTools {
             lines.append("background: " + tasks.prefix(maxListed).map(describe).joined(separator: "; "))
         }
         if !state.mcp.isEmpty {
-            lines.append("mcp: " + state.mcp.prefix(maxListed).map { line($0.name) + " " + words($0.state) }.joined(separator: ", "))
+            lines.append("mcp: " + state.mcp.prefix(maxListed).map { quoted($0.name) + " " + words($0.state) }.joined(separator: ", "))
         }
-        if !state.models.isEmpty { lines.append("models: " + state.models.prefix(maxListed).map(line).joined(separator: ", ")) }
+        if !state.models.isEmpty { lines.append("models: " + state.models.prefix(maxListed).map { quoted($0) }.joined(separator: ", ")) }
         if state.pendingApprovals > 0 { lines.append("pending approvals: \(state.pendingApprovals)") }
         return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: maxStateBytes)
     }
 
-    /// `mode: rules · model: sonnet · effort high · context 62% · cost $1.20`.
+    /// `mode: rules · model: "sonnet" · effort "high" · context 62% · cost $1.20`.
     private static func settings(_ state: SupervisorSessionState) -> String {
         let session = state.session
-        let effort = state.effort.map { ["effort " + line($0)] } ?? []
-        return (["mode: " + session.permissionMode.rawValue, "model: " + (session.model.map(line) ?? "default")] + effort + [
-            "context " + (session.contextUsedPercent.map { String(format: "%.0f%%", $0) } ?? "unknown"),
-            "cost " + (session.costUSD.map { String(format: "$%.2f", $0) } ?? "unknown"),
-        ]).joined(separator: " · ")
+        let model: String = session.model.map { quoted($0) } ?? "default"
+        let effort: [String] = state.effort.map { ["effort " + quoted($0)] } ?? []
+        let context: String = session.contextUsedPercent.map { String(format: "%.0f%%", $0) } ?? "unknown"
+        let cost: String = session.costUSD.map { String(format: "$%.2f", $0) } ?? "unknown"
+        let parts: [String] = ["mode: " + session.permissionMode.rawValue, "model: " + model] + effort + ["context " + context, "cost " + cost]
+        return parts.joined(separator: " · ")
     }
 
     private static func describe(_ task: BackgroundTaskInfo) -> String {
-        let summary = SupervisorContext.isSecretRelated(text: task.summary) ? withheld : summaryLine(task.summary)
-        return line(task.id) + " " + task.kind.rawValue + " " + summary
+        let summary = touchesSecrets(task.summary) ? withheld : quoted(task.summary, maxBytes: maxSummaryBytes)
+        return task.kind.rawValue + " " + quoted(task.id) + " " + summary
     }
 
     private static func words(_ drive: SessionDrive?) -> String {
@@ -186,7 +190,7 @@ enum SessionReadTools {
         let time = String(format: "%02d:%02d", calendar.component(.hour, from: item.at), calendar.component(.minute, from: item.at))
         switch item.kind {
         case .toolCall(let call):
-            guard !SupervisorContext.isSecretRelated(text: call.name + "\n" + call.summary + "\n" + (call.filePath ?? "")) else {
+            guard !touchesSecrets(call.name + "\n" + call.summary + "\n" + (call.filePath ?? "")) else {
                 return time + " tool " + withheld
             }
             let status = switch call.status {
@@ -196,7 +200,7 @@ enum SessionReadTools {
             }
             return time + " tool " + line(call.name) + " · " + summaryLine(call.summary) + status
         case .notice(let text):
-            return time + " notice " + (SupervisorContext.isSecretRelated(text: text) ? withheld : summaryLine(text))
+            return time + " notice " + (touchesSecrets(text) ? withheld : summaryLine(text))
         case .userMessage, .assistantText, .plan, .unknown:
             return nil
         }
@@ -216,7 +220,23 @@ enum SessionReadTools {
             if let signedIn = status.loggedIn { parts.append(signedIn ? "signed in" : "not signed in") }
             return parts.joined(separator: " · ")
         }
-        return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: maxStateBytes)
+        return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: maxAgentsBytes)
+    }
+
+    // MARK: - Secrets
+
+    /// Whether `raw` looks like it holds a credential, read as it is and as it would be shown
+    /// (cleaned to one line, so a hidden or private-use scalar cannot split a word):
+    /// `SupervisorContext.isSecretRelated(text:)` (the words and shapes the approvals use), or
+    /// the doctor's redaction would hide part of it (`ConfigRedactor.redactLine`: secret
+    /// names and flags, password options of database tools, URL credentials, token shapes,
+    /// long random runs). Fails towards withholding: a long hash reads as a secret too.
+    static func touchesSecrets(_ raw: String) -> Bool {
+        [raw, SupervisorText.line(raw, maxBytes: ConfigRedactor.maxLineBytes)].contains { text in
+            let cut = SupervisorText.bounded(text, maxBytes: ConfigRedactor.maxLineBytes)
+            return SupervisorContext.isSecretRelated(text: text) || ConfigRedactor.redactLine(cut) != cut
+                || ConfigRedactor.hideTokens(cut) != cut
+        }
     }
 
     // MARK: - Text
@@ -227,5 +247,13 @@ enum SessionReadTools {
 
     private static func summaryLine(_ text: String) -> String {
         SupervisorText.line(text, maxBytes: maxSummaryBytes)
+    }
+
+    /// `text` as one clean line in double quotes, with `\` and `"` escaped, so a separator
+    /// inside it (` · `, `, `, `; `) cannot pass for the host's own.
+    static func quoted(_ text: String, maxBytes: Int = maxNameBytes) -> String {
+        let escaped = SupervisorText.line(text, maxBytes: maxBytes)
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"" + escaped + "\""
     }
 }

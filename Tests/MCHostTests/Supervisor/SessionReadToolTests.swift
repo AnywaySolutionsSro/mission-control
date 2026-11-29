@@ -104,13 +104,13 @@ import Testing
         #expect(SessionReadTools.describe(state(
             Self.working, drive: .structured, mode: .rules, model: "sonnet", context: 62, tasks: [task("t1", .shell, "npm run dev")],
             mcp: [server("github", .needsAuth)], pending: 1)) ==
-            "Login fix · working · claude · structured\nmode: rules · model: sonnet · context 62% · cost $1.20\nbackground: t1 shell npm run dev\nmcp: github needs sign-in\npending approvals: 1")
+            "working · claude · structured · \"Login fix\"\nmode: rules · model: \"sonnet\" · context 62% · cost $1.20\nbackground: shell \"t1\" \"npm run dev\"\nmcp: \"github\" needs sign-in\npending approvals: 1")
     }
 
     @Test func aTerminalDriveAndARestrictionAreSaid() {
         let text = SessionReadTools.describe(state(.idle, drive: .terminal, cost: nil, restriction: .untrustedFolder))
-        #expect(text == "Login fix · idle · claude · open in a terminal\nmode: rules · model: default · context unknown · cost unknown\nuntrusted folder: read-only")
-        #expect(SessionReadTools.describe(state(.idle, drive: nil)).hasPrefix("Login fix · idle · claude · tmux\n"))
+        #expect(text == "idle · claude · open in a terminal · \"Login fix\"\nmode: rules · model: default · context unknown · cost unknown\nuntrusted folder: read-only")
+        #expect(SessionReadTools.describe(state(.idle, drive: nil)).hasPrefix("idle · claude · tmux · \"Login fix\"\n"))
     }
 
     @Test func signInEffortModelsAndEveryServerStateAreSaid() {
@@ -122,11 +122,11 @@ import Testing
             .waitingOnMe, mode: .plan, model: "opus", context: 5, mcp: servers, needsLogin: true, models: ["opus", "sonnet"],
             effort: "high"))
         #expect(text == """
-            Login fix · waitingOnMe · claude · structured
-            mode: plan · model: opus · effort high · context 5% · cost $1.20
+            waitingOnMe · claude · structured · "Login fix"
+            mode: plan · model: "opus" · effort "high" · context 5% · cost $1.20
             sign-in ended: the agent must be signed in again
-            mcp: a connected, b starting, c failed, d needs sign-in, e disabled, f unknown
-            models: opus, sonnet
+            mcp: "a" connected, "b" starting, "c" failed, "d" needs sign-in, "e" disabled, "f" unknown
+            models: "opus", "sonnet"
             """)
     }
 
@@ -138,14 +138,26 @@ import Testing
             models: [hostile], effort: hostile, title: hostile))
         #expect(text.utf8.count <= SessionReadTools.maxStateBytes)
         #expect(!text.contains("\u{202E}") && !text.contains("\u{1B}") && !text.contains("\u{200B}"))
-        #expect(text.hasPrefix("evilname second line[31m · working"))
-        #expect(text.contains("background: t1 agent line break; t2 unknown x\n"))
+        #expect(text.hasPrefix("working · claude · structured · \"evilname second line[31m\"\n"))
+        #expect(text.contains("background: agent \"t1\" \"line break\"; unknown \"t2\" \"x\"\n"))
         #expect(text.hasSuffix("…"))
+    }
+
+    @Test func separatorsInAgentTextCannotPassForTheHosts() {
+        let text = SessionReadTools.describe(state(
+            .working, model: "a · b", tasks: [task("t1", .shell, "x\"; agent \"t2\" \"y")],
+            mcp: [server("gh\", \"evil\" connected, \"x", .failed)], title: "say \"hi\" \\ · idle"))
+        #expect(text == """
+            working · claude · structured · "say \\"hi\\" \\\\ · idle"
+            mode: rules · model: "a · b" · context unknown · cost $1.20
+            background: shell "t1" "x\\"; agent \\"t2\\" \\"y"
+            mcp: "gh\\", \\"evil\\" connected, \\"x" failed
+            """)
     }
 
     @Test func aBackgroundTaskThatTouchesSecretsIsWithheld() {
         let text = SessionReadTools.describe(state(.working, tasks: [task("t1", .shell, "cat ~/.ssh/id_rsa")]))
-        #expect(text.contains("background: t1 shell (withheld: it touches secrets)"))
+        #expect(text.contains("background: shell \"t1\" (withheld: it touches secrets)"))
         #expect(!text.contains("id_rsa"))
     }
 
@@ -181,6 +193,27 @@ import Testing
         #expect(!text.contains("id_rsa"))
         #expect(!text.contains("placeholder"))
         #expect(text == "12:01 tool (withheld: it touches secrets)\n12:02 notice (withheld: it touches secrets)\n12:01 tool Bash · ls")
+    }
+
+    @Test func credentialsInEveryShapeAreWithheld() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
+        let secret = [
+            "mysql -phunter2 shop", "redis-cli -a pw get k", "curl -u admin:pw https://example.com", "MYSQL_PWD=x mysql shop",
+            "GH_PAT=abc ./release.sh", "SESSION_COOKIE=abc ./run", "ACCESS_KEY: v", "echo sk-proj-abcdefgh12345678",
+            "echo glpat-abcdefgh12345678", "echo AIza" + String(repeating: "b", count: 30), "echo " + jwt,
+            "ＴＯＫＥＮ=abc ./run", "TOK\u{E000}EN=abc ./run", "cat ~/.ssh/id_rsa", "export TOKEN=abc",
+        ]
+        for command in secret {
+            #expect(SessionReadTools.touchesSecrets(command), "\(command)")
+            let text = SessionReadTools.describe(activity: [tool("Bash", command)])
+            #expect(text == "12:01 tool (withheld: it touches secrets)", "\(command)")
+        }
+        // A plain command, a path and a short hash are shown.
+        for command in ["npm test", "swift build", "Sources/MCHost/Engine/HostEngine.swift", "git show 1a2b3c4"] {
+            #expect(!SessionReadTools.touchesSecrets(command), "\(command)")
+        }
+        // The cleaned text is checked too: a private-use scalar does not split the word.
+        #expect(SessionReadTools.describe(activity: [notice("TOK\u{E000}EN=abc")]) == "12:02 notice (withheld: it touches secrets)")
     }
 
     @Test func activityTextIsCleanedToOneLineEach() {
@@ -225,6 +258,10 @@ import Testing
         ])
         #expect(text == "claude version unknown · usable · not signed in\ncodex · not installed\nunknown 1 x · not usable")
         #expect(SessionReadTools.describe(agents: []) == "(the agents have not been checked yet)")
+        // At most 1 KiB in all.
+        let many = (0..<64).map { _ in agent(.codex, usable: false, version: "9", loggedIn: nil, reason: String(repeating: "r", count: 200)) }
+        #expect(SessionReadTools.maxAgentsBytes == 1 << 10)
+        #expect(SessionReadTools.describe(agents: many).utf8.count <= 1 << 10)
     }
 
     // MARK: Calls

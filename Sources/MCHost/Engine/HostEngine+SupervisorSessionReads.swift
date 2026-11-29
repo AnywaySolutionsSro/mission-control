@@ -19,13 +19,14 @@ extension HostEngine {
     }
 
     /// The session's latest tool calls and notices, oldest first, at most `limit` (and at most
-    /// `SessionReadTools.maxActivity`). Only a timeline the engine already holds is read: a
-    /// session whose conversation was never fed or loaded in this run has none, and no
-    /// transcript is opened for it here.
+    /// `SessionReadTools.maxActivity`). Only a timeline `TimelineService` already holds is read
+    /// (`heldItems`): a session whose conversation was never fed or opened in this run has
+    /// none, and no transcript is located for it here. A held timeline that tails a transcript
+    /// (a session a client opened) reads that transcript's new lines first.
     public func supervisorSessionActivity(sessionId: String, limit: Int) async -> [TimelineItem] {
         let count = min(limit, SessionReadTools.maxActivity)
-        guard count > 0, let timeline, await timeline.itemCount(sessionId) != nil,
-              let session = (try? session(sessionId)) ?? nil else { return [] }
-        return Array(await timeline.items(of: session).filter(SessionReadTools.isActivity).suffix(count))
+        guard count > 0, let timeline, ((try? session(sessionId)) ?? nil) != nil,
+              let items = await timeline.heldItems(sessionId) else { return [] }
+        return Array(items.filter(SessionReadTools.isActivity).suffix(count))
     }
 }

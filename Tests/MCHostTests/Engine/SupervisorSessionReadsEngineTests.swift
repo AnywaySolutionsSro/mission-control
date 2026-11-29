@@ -32,7 +32,6 @@ import Testing
         #expect(await h.engine.supervisorSessionActivity(sessionId: cold, limit: 40).isEmpty)
         #expect(h.recorder.specs.isEmpty)
         #expect(h.transport == nil)
-        #expect(h.transport?.written.isEmpty ?? true)
         #expect(await h.status(cold) == .idle)
     }
 
