@@ -1,7 +1,9 @@
 # Keyboard shortcuts
 
+Press ⌘/ anywhere, or `?` on a list, for the **Keyboard shortcuts** overlay. It lists every shortcut that works where the keyboard is at that moment. Escape, ⌘/ or a click outside closes it.
+
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
-⌘N, ⌘F and ⌘0–⌘4 also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
+⌘N, ⌘F, ⌘0–⌘4 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
 
 ## Anywhere
 
@@ -15,12 +17,16 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘4 | Dashboard |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
-| ⇧⌘J | Turn the supervisor's Doctor mode on or off (opens the panel) |
+| ⇧⌘J | Turn the supervisor's Doctor mode on or off |
+| ⌃Tab / ⌃⇧Tab (or ⌘] / ⌘[) | Next / previous session, in the sidebar's order |
+| ⌥⌘1 … ⌥⌘9 | The first to ninth session in the sidebar's order |
+| ⌘Return | Go to what needs you: the open session's oldest approval, or the next session that waits |
+| ⌘/ | Keyboard shortcuts |
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
 | ⌘Z | Undo, while a toast offers **Undo** (a removed project source or a dismissed idea) and no text field has the keyboard |
-| Escape | Close or cancel the front thing (search, reply, panel, project page) |
+| Escape | Close or cancel the front thing (the overlay, the palette, a sheet, search, reply, a rewind question, the project page) |
 
 ## Cards (Inbox and Home) and lists
 
@@ -28,11 +34,27 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | `j` / ↓ | Next card or session |
 | `k` / ↑ | Previous card or session |
-| `a` | Approve the selected card |
-| `d` | Deny the selected card |
+| `y` | Approve the selected card |
+| `a` | Approve for this session, only when the card offers it |
+| `n`, then Return | Deny: `n` opens the note field, Return sends, with or without a note |
 | `r` | Reply: deny with a message |
 | `o` or Return | Open the card's session |
 | `p` | Open the project page of the selected card or session |
+| `?` | Keyboard shortcuts |
+
+## Approval card in a session
+
+These work while the card has the keyboard (it shows the focus ring and the keys on its buttons). ⌘Return moves the keyboard to it.
+
+| Keys | Does |
+|---|---|
+| `y` | Approve |
+| `a` | Approve for this session, only when offered |
+| `n`, then Return | Deny, with or without a note |
+| `r` | Reply: deny with a message |
+| Escape | Back to the composer |
+
+`y` and `a` never approve a plan or a form: they move the keyboard to its card.
 
 ## Question cards
 
@@ -46,22 +68,26 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 
 | Keys | Does |
 |---|---|
-| ⌘L | Type in the composer |
+| ⌘L | Move the keyboard to the composer; pressed there, to the conversation |
 | ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T (after a moment) is the yes. Nothing while a sheet is open |
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
 | ⌘K | Open or close the command palette |
-| ⌘] / ⌘[ | Next / previous session in the project |
-| ⌃Tab | Next session that needs you |
+
+On the conversation, `j` and `k` move through the turns and `o` or Return opens or folds a tool strip. Any other letter goes into the composer.
 
 ## The composer
 
 | Keys | Does |
 |---|---|
-| Return | Send |
+| Return | Send, also while the agent works |
 | Shift-Return or Option-Return | New line |
 | Control-Return | New line |
+| Escape | Close what is open (a list, a menu, a question bar). With nothing open, interrupt a working agent. Otherwise nothing: the keyboard stays |
+| Escape, Escape | Within half a second, idle and with an empty composer: ask to rewind to your last message. ↑ ↓ pick a message, Return confirms, Escape cancels |
+| ⇧Tab | Next permission mode |
+| Tab | Accept the highlighted completion. It never leaves the composer |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
 | `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |
 | ⌘V | Paste text, or a screenshot as an attachment |

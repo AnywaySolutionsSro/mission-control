@@ -112,6 +112,11 @@ struct ShortcutCatalogTests {
         }
     }
 
+    @MainActor @Test func theInboxLegendNamesTheCatalogsKeys() {
+        #expect(KeyLegend.entries.map(\.keys) == ["j k", "y", "n", "r"])
+        #expect(KeyLegend.entries.map(\.label) == ["move", "approve", "deny", "reply"])
+    }
+
     // MARK: Overlay
 
     @Test func theOverlayListsExactlyTheActiveShortcutsGroupedByScope() {

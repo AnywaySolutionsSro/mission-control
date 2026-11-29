@@ -23,6 +23,8 @@ struct SessionViewTests {
                 model.apply(.timeline(sessionId: id, items: items, reset: true))
             }
         }
+        // The session opens with its composer focused; these tests drive the conversation.
+        model.isComposerFocused = false
         return model
     }
 
@@ -111,13 +113,16 @@ struct SessionViewTests {
         #expect(terminal.selection.sessionId != "s-9b10")
     }
 
-    @Test func escapeClearsTheCursorAndNeverInterrupts() {
+    /// Escape closes first: the cursor goes, and nothing is interrupted. With nothing left to
+    /// close, the next one interrupts the running turn (spec §8a.3).
+    @Test func escapeClearsTheCursorBeforeItInterrupts() {
         let model = makeModel()
         #expect(press(model, "k"))
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.turnCursorId == nil)
-        #expect(!press(model, KeyEquivalent.escape.character))
         #expect(!sent.all.contains(.interrupt(sessionId: "s-9b10")))
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(sent.all.contains(.interrupt(sessionId: "s-9b10")))
     }
 
     // MARK: Follow-tail

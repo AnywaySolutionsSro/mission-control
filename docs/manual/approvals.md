@@ -59,12 +59,26 @@ Its buttons:
 
 | Button | Key | What it does |
 |---|---|---|
-| **Approve** | `a` | Lets the request run. |
-| **Deny** | `d` | Refuses it. |
-| **Reply** | `r` | Refuses it with a message telling the agent what to do instead. Type in the field, which names the session's agent (**Tell Claude what to do instead**, **Tell Codex what to do instead**), then Return to send or Escape to cancel. |
+| **Approve** | `y` | Lets the request run. |
+| **Approve for this session** | `a` | Lets it run, and every like request for the rest of the session. Only when the agent offered it; otherwise `a` does nothing. |
+| **Deny** | `n`, then Return | `n` opens the note field. Return refuses the request, with the note if you typed one. Escape cancels. |
+| **Reply** | `r` | The same field as `n`: type what the agent should do instead (**Tell Claude what to do instead**, **Tell Codex what to do instead**), then Return to send or Escape to cancel. |
 | **Open live view** | `o` or Return | Opens the session. |
 
-The keys act on the selected card in the Inbox or on Home, and on the front card of the open session.
+The keys act on the card that has the keyboard:
+
+- in the Inbox and on Home, the selected card;
+- in the open session, the front card while it shows the blue focus ring and the keys on its buttons.
+
+### When a card arrives in the session
+
+- **You are not typing** (the composer is empty and has not changed for 1.5 seconds): the card takes the keyboard. `y`, `n` and `a` work at once.
+- **You are typing, or the composer holds unsent text**: the keyboard stays in the composer and nothing you type reaches the card. The card shows **⌘↩ to review** above it. Press ⌘Return to move the keyboard to the card.
+- After you decide, the keyboard goes back where it was. If another approval waits behind, it takes the keyboard next.
+- Escape on a focused card moves the keyboard back to the composer. It never interrupts the agent.
+- ⌘Return from any other area opens the next session that needs you, with the keyboard on its card.
+
+VoiceOver announces a new approval. While you type, it waits for speech in progress to finish.
 
 ### Nothing is approved unseen
 
@@ -179,11 +193,10 @@ buttons:
 
 ### Keys
 
-`a` never approves a plan or a form: it moves you to the card instead, and a form's first field
-takes the keyboard unless you are typing in the composer or another field. A card never takes
-the keyboard on its own while you type. With the keyboard update, `y` approves a plan you are
-looking at in its session, once it has been shown in full; it never submits a form. The `y`,
-`n` and `a` keys for focused cards come with that update.
+`y` and `a` never approve a plan or a form: they move you to the card instead, and a form's
+first field takes the keyboard. Approve a plan with its **Approve** button, and send a form
+with its own button. `n` opens the note field on a plan, as on any card. A card never takes
+the keyboard while you type.
 
 ### Secret answers
 

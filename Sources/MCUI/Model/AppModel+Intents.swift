@@ -179,6 +179,10 @@ extension AppModel {
             // Typing anywhere withdraws a card's request for the keyboard.
             cardFocusRequest = nil
             editingFields.insert(input)
+            // The field has the keyboard, so the composer does not (its own report follows).
+            if isComposerFocused {
+                isComposerFocused = false
+            }
         } else {
             editingFields.remove(input)
         }

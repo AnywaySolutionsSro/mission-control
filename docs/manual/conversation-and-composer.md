@@ -21,7 +21,9 @@ When the host can't read this agent's conversation, the view says "Conversation 
 
 ## Sending a message
 
-Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or press ⌘L to jump to it.
+Type in the composer (**Ask, steer, or type / for a command**) at the bottom. It has the keyboard when you open a session. ⌘L moves the keyboard to the conversation (for `j` and `k`) and back. A letter typed while the conversation has the keyboard goes into the composer, unless it is one of the conversation's keys.
+
+Escape in the composer closes what is open; otherwise it interrupts a working agent; otherwise it does nothing, and the keyboard stays. Escape twice within half a second, with the agent idle and the composer empty, asks to rewind the conversation to your last message: ↑ and ↓ pick an earlier or later message, Return confirms, Escape cancels. Tab never leaves the composer.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
 - Until the conversation shows your message, it stays dimmed under the conversation, with one line saying what became of it:
