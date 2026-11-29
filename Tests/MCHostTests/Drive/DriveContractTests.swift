@@ -235,6 +235,24 @@ struct StructuredMessagesHostTests {
         }
     }
 
+    /// A command this host cannot read (a newer client's) is refused as unsupported.
+    @Test(arguments: [SessionCommand.unknown, .review(.unknown)])
+    func aCommandThisHostCannotReadIsUnsupported(_ command: SessionCommand) async throws {
+        try await withHarness { h in
+            #expect(await h.engine.handle(.runCommand(sessionId: "s-1", command: command)) == [.error("unsupported command")])
+        }
+    }
+
+    /// A mention of a kind this host does not know is dropped; the message is still sent.
+    @Test func aMessageWithAnUnknownMentionIsStillSent() async throws {
+        try await withHarness { h in
+            let session = try h.addSession()
+            let mentions = [Mention(kind: .unknown, name: "x", path: nil)]
+            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "hello", mentions: mentions)).isEmpty)
+            #expect(h.runner.calls.first == ["send-keys", "-t", "=\(session.name):", "-l", "--", "hello"])
+        }
+    }
+
     /// The tmux engine has no plan flag for Codex: a plan session asks as the rules do.
     @Test func planModeAsksInTheTmuxEngine() {
         #expect(ClaudeCommand.permissionModeValue(for: .plan) == "plan")

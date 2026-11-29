@@ -1,0 +1,132 @@
+# The project page and the supervisor
+
+## The project page
+
+Each project has a page with its sessions, git state, a summary, ideas and a chat thread with the supervisor.
+
+**Open it** in any of these ways:
+
+- click the project in the sidebar's **Projects** list, or on Home's **Projects** card;
+- press `p` on a selected card (Inbox or Home) or session (Sessions);
+- press **Project…** in a session's Git panel.
+
+**Leave it** with **Back** or Escape. You return to the area you were in.
+
+![A project page](../../Tests/MCUITests/__Snapshots__/ProjectPageViewTests/populated.project-light.png)
+
+The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y**, **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
+
+The left column holds:
+
+- **Logo**: see [The project logo](#the-project-logo).
+- **Git**: the project's branch and pull request (see [Git, worktrees and change review](git-and-review.md)). For a folder without git: "Not a git repository: the Git panel, Review changes and separate worktrees need one."
+- **Sessions**: the project's sessions. **Open** watches one live. Each row also has **Review changes (N)**, the artifacts button and the ports chip.
+- **Summary**: the supervisor's summary of the project, with "As of COMMIT · 5m ago". **Refresh** asks for a new one.
+
+The right column holds the supervisor's **Ideas** and the **Thread**.
+
+## What the supervisor is
+
+The supervisor is an assistant that reads your projects and suggests what to do next. It only ever proposes: you start every session and confirm every action.
+
+- It runs on the Studio and is paid from an **Anthropic API key** with a monthly cap. Work sessions never use that key; they use the agents' own sign-in on the Studio.
+- It uses smaller models: one for summaries, another for ideas and chat.
+- It can read the project (files inside it, git status and history, its sessions and their conversations, decisions, usage, disk and leftover information). It can't read secret-looking files or `.git`, and it can't change anything.
+- Until it is set up, every supervisor area says **The supervisor isn’t set up** with **Set up in Settings**.
+
+### Set it up (on the Studio)
+
+In **Settings › Supervisor**:
+
+1. Turn on **Run the supervisor**.
+2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
+3. Under **Monthly limits**, set:
+   - **Monthly cap**: the API credit for one billing period (at most $200);
+   - **Warn at** (80 % of the cap unless you change it): "Past this, only work you ask for runs.";
+   - **Hard stop at** (95 % unless you change it): "Past this, nothing runs until the next period.";
+   - **Billing day**: the day of the month your credit resets. The supervisor stays **Not configured** until you pick one.
+4. Also set a matching spend limit in the Anthropic Console as a backstop.
+
+**This period** shows what was spent so far ("$X of $Y"), the period's dates and the state. Costs are estimates.
+
+| State | Meaning |
+|---|---|
+| **Active** | Below the warning line. |
+| **Limited** | Past **Warn at**. |
+| **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
+| **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
+
+A request that could push spending past the hard stop is refused.
+
+To remove the key, press **Remove Key…**, then **Remove**. The supervisor stops until you store a new one.
+
+On the laptop, Settings › Supervisor says the supervisor is configured on the Studio.
+
+![Settings › Supervisor](../../Tests/MCUITests/__Snapshots__/SupervisorSettingsTests/configured.settings-supervisor-configured-light.png)
+
+## Summary
+
+The supervisor writes a short summary of each project. **Refresh** on the project page asks for a new one; this spends a little API credit. With no summary yet: "No summary yet. Refresh asks the supervisor for one."
+
+## Ideas
+
+**Ask for ideas** (in the Thread) makes the supervisor read the project and suggest a few. Each idea shows:
+
+- its kind: **Idea**, **Recommendation**, **Opinion** or **Question**;
+- **Business logic** when the supervisor thinks it needs a business decision from you;
+- its state, once it has one: **Accepted**, **Discussing** or **Snoozed**;
+- the prompt a new session would start with.
+
+Its buttons:
+
+- **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
+- **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
+- **Dismiss**: removes the idea at once.
+
+## Thread
+
+The Thread is a chat with the supervisor about this project: "Ask the supervisor anything about this project, or Discuss an idea." Type in **Ask the supervisor about this project…** and press **Send** (Return). A message can be 16 KB at most.
+
+When the supervisor is stopped for the month, the composer says so and sends nothing.
+
+### Proposal cards
+
+The supervisor can't act, but it can propose. A proposal appears in the Thread as a card, and nothing happens until you click.
+
+| Card | What you can do |
+|---|---|
+| **Proposed session** | **Start session** opens the start picker. **Dismiss** means it is never started. |
+| **Proposed message** | **Send to session** sends the text to that session, as if you typed it there. It then reads **Sent**. |
+| **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
+| **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
+
+A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
+
+![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
+
+### The start picker
+
+**Start session** on an idea or proposal opens a picker in place:
+
+1. Optionally type a **Name** (it defaults to the idea's title).
+2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`) or **Allow everything** (`3`). Picking starts the session at once.
+
+Escape closes the picker without starting anything.
+
+## The supervisor panel
+
+The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. Ask it about whatever you are looking at: an approval, a session, your decisions. It only ever advises.
+
+- **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
+- Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
+- A command that touches secrets is never sent to the supervisor.
+
+![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
+
+## The project logo
+
+The **Logo** card sets the image shown wherever the project appears:
+
+- **Find a logo** looks through the project for images that could be its logo. Pick one to set it.
+- **Choose file…** uses a PNG, JPEG, SVG or ICNS file of 1 MB at most.
+- **Remove** goes back to the generated monogram.

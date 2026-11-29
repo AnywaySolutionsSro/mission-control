@@ -128,11 +128,34 @@ public struct FormPrompt: Codable, Sendable, Hashable {
         self.fields = fields
         self.url = url
     }
+
+    /// False when a required field is of a kind this version cannot show: the user could
+    /// not fill it in, so the form can only be declined. An optional one is left out.
+    public var canBeAccepted: Bool {
+        !fields.contains { $0.required && $0.kind == .unknown }
+    }
 }
 
 public struct FormField: Codable, Sendable, Hashable {
     public enum Kind: Codable, Sendable, Hashable {
         case text, number, boolean, choice([String])
+        /// A kind from a newer host: the field is shown as unsupported and never filled in.
+        case unknown
+
+        /// The synthesized shape, read by hand, so that a kind this version cannot read is
+        /// `.unknown` and the rest of the form still arrives. Only a value that is not an
+        /// object is refused.
+        public init(from decoder: any Decoder) throws {
+            switch try WireCase.name(in: decoder) {
+            case "text": self = .text
+            case "number": self = .number
+            case "boolean": self = .boolean
+            case "choice":
+                let options = try? WireCase.fields(of: "choice", in: decoder).decode([String].self, forKey: WireKey.value)
+                self = options.map(Kind.choice) ?? .unknown
+            default: self = .unknown
+            }
+        }
     }
 
     /// The name the answer is sent under (`decide`'s `form` key).
