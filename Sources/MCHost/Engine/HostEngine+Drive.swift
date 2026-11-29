@@ -85,8 +85,10 @@ extension HostEngine {
 
     private func spawn(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
         guard !drive.stopping else { throw .refused(Self.stoppingCode) }
-        // I4 adds the terminal's side of the invariant (tmux has no window for the session).
         guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
+        // The terminal's side of the invariant: no hand-off under way, and the store, read
+        // now, does not say the session is in a terminal.
+        try refuseWhileInTerminal(session)
         guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
         if let draining = drive.draining.removeValue(forKey: session.id) { await draining.value }
         let conversation = try launchConversation(of: session)

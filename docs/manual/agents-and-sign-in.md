@@ -27,6 +27,8 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 
 Octopod never offers Claude's API-billing sign-in (`--console`).
 
+**Claude, in a terminal:** the Studio can run Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, where you can see it and type. It is shown like a session's terminal, on the Studio and on the laptop (the laptop's line needs **Live terminal view**). Sign in there: open the page it shows, sign in, and paste the code the page shows back into the window. Octopod types nothing into the window and reads nothing from it. Opening it again while it is open shows the same sign-in; it is not started over. It needs tmux on the Studio.
+
 **Codex:**
 
 1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The link is the ChatGPT sign-in page that Codex gives Octopod; it is valid for 10 minutes.

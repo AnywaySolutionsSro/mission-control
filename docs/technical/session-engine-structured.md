@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** The host starts, resumes, recovers and stops sessions through the drivers ([Engine integration](#engine-integration)). Not wired yet: approvals (every request is declined), the composer's messages after the first prompt, commands, mode switches, the terminal hand-off and the broker. This page describes each part as its code lands.
+> **Being built.** The host starts, resumes, recovers and stops sessions through the drivers ([Engine integration](#engine-integration)). Not wired yet: approvals (every request is declined), the composer's messages after the first prompt, commands, mode switches and the broker. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -1536,6 +1536,7 @@ push API.
 | `HostEngine+Drive.swift` | `ensureRunning`, `launchSpec`, conversation checks, `stopAgent`, `DriveState` |
 | `HostEngine+DriveEvents.swift` | `handle(_:from:)`: what each `AgentEvent` changes |
 | `HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
+| `TerminalHandoff.swift`, `HostEngine+Handoff.swift` | The terminal hand-off ([below](#terminal-hand-off)) |
 | `OrphanReaper.swift` | Killing the agents a dead host left behind ([resilience.md](resilience.md#orphaned-agents)) |
 | `Sources/MCHost/Drive/AgentRuntime+Live.swift` | `AgentRuntime.live` and `AgentRuntime.unavailable` |
 
@@ -1550,7 +1551,7 @@ push API.
 `ensureRunning(_:)` returns the session's live driver. A session without one gets one (spec R6):
 
 1. A launch that is already under way for the session is awaited (`DriveState.starting`). There is one spawn, however many callers.
-2. The launch is refused while the host quits, for a session whose `drive` is `terminal`, and for a session whose broker was lost.
+2. The launch is refused while the host quits, for a session whose `drive` is `terminal`, while a hand-off of the session is under way or the stored drive, read at that moment, is `terminal` (`refuseWhileInTerminal`), and for a session whose broker was lost. Starting an agent never asks tmux.
 3. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it.
 4. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig`, the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, and the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`.
 5. The runtime makes the driver, and `start()` runs its handshake.
@@ -1617,8 +1618,64 @@ What `stop()` returns is never used. Only `exited` says how a process ended.
 - `stopAgent(of:)` waits for a launch under way, removes the driver from the registry, stops it and waits until its pump has handled the last event. `retire` and a rolled-back start use it.
 - `shutdownSessions(within:)` stops every agent when the host quits. See [resilience.md](resilience.md#what-the-engine-does-when-the-host-stops).
 
+### Terminal hand-off
+
+A session is driven by its structured agent or by a terminal, never both (spec §6.9). `SessionInfo.drive` says which, and it is stored. The terminal is a window of the app's tmux server, named like the session (`SessionInfo.name`), running the agent's own TUI on the session's conversation. The host types nothing into it and reads nothing from it.
+
+`TerminalHandoff` (`Sources/MCHost/Engine/TerminalHandoff.swift`) is the tmux side. It keeps no state and asks tmux each time.
+
+| Call | What it does |
+|---|---|
+| `command(for:conversationId:)` | `ClaudeLaunch.terminalResume` (`claude --resume <id> --permission-mode <mode>`) or `CodexLaunch.terminalResume` (`codex resume -- <threadId>`). The id must be a UUID and the executable an absolute path without control characters. Otherwise `noConversation` or `agentMissing` |
+| `hasWindow(_:)`, `isOpen(_:)` | Whether `tmux list-sessions` names the session. When tmux cannot answer, `hasWindow` throws `tmux("list")` and `isOpen` is true |
+| `open(_:conversationId:cwd:env:isDriven:)` | Refused with `stillDriven` when the caller says the session has a live agent, and with `alreadyOpen` when tmux has the window. Then `TmuxController.start`. A window that fails to start is killed |
+| `processes(of:)` | The window's pane processes as `ProcessIdentity` (pid, group, start time), read through the engine's `OrphanReaper.Probe`. At most 8 |
+| `close(_:processes:)` | `kill-session`, then `list-sessions` until the window is gone, then the probe until the processes are gone. Each wait is 40 polls, 50 ms apart. A process that outlives its window gets `SIGKILL` to its group, only if it is the same process (pid and start time) and leads that group. A window that stays throws `tmux("still open")`; a process that stays throws `tmux("still running")` |
+
+`HandoffFailure.tmux` carries one of these fixed words, never tmux's output.
+
+`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HostEngine.handoffs`) holds the hand-offs under way (`flights`) and the processes of each open window (`processes`, in memory only).
+
+**Open** (`ClientMessage.openInTerminal`):
+
+1. The session id is bounded (1 to 128 bytes). From a laptop the request needs a presence proof for `PresenceStatement.openInTerminal(sessionId:interrupt:)`, checked by `PresenceGate` ([presence-and-phone.md](presence-and-phone.md)).
+2. `handOff` reads the session and gives it a flight. A repeat while a flight to the same drive is under way, or for a session already in a terminal, answers nothing and changes nothing. A request for the other direction during a flight is refused. A session without a `drive` is refused.
+3. Checks that need no stop come first: a `working` or `waitingOnMe` session needs `interrupt: true`; the session must have a stored conversation that only it holds; the agent's executable must exist; tmux must have no window; `launchSpec` must give a folder.
+4. `stopForTerminal` stops the agent with `stop()`, never `detach()`, and waits for its pump to end. The stop counts as seen only when `exited` was handled (the driver left the registry), `DriveState.unreachable` does not name the session and, for a `DurableSession`, `brokerFailure()` is nil. What `stop()` returns is not used. A launch under way and a driver that is draining (`DriveState.draining`) are awaited first.
+5. An agent not seen to exit opens no window. The session becomes `interrupted` and unreachable, as in `lostContact`.
+6. The session becomes `idle`. A turn that was interrupted closes with the notice "The turn was interrupted to open the conversation in a terminal."
+7. `drive: terminal` is stored, not yet announced. From here `refuseWhileInTerminal` refuses every launch, also after a host that dies now.
+8. `TerminalHandoff.open` runs with the registry's answer as `isDriven`, in the launch record's folder, with only `PATH` in its environment. `TmuxController` removes API-key variables from the window's command as for every window.
+9. The session is stored `idle` and announced with `drive: terminal`. If the window did not start, the session ended meanwhile, or the store fails, the window is closed and `drive: structured` is stored again. If that write fails too, the session reads as in a terminal without a window, and the reconcile tick returns it.
+
+Only the hand-off needs tmux. When tmux cannot run, open and return are refused ("the terminal did not answer") and the agent is left as it was; sessions start and run without it.
+
+**Return** (`ClientMessage.returnFromTerminal`): `TerminalHandoff.close` with the processes remembered at the open (after a host restart, those read from the window). Only then is the session stored and announced with `drive: structured` and `idle`. The session leaves `DriveState.driven`, so its next launch seeds the timeline from the agent's history (`seedHistory`). No agent is started by the return: it starts on the next input.
+
+**The reconcile tick** (`reconcileTerminals`, called by `reconcileSessions` every 5 s):
+
+- A session in a terminal whose window tmux no longer lists returns, through the same code as Return. tmux is asked again first.
+- A session with `drive: structured` whose name tmux lists gets that window closed (`settleStray`). No hand-off leaves such a window, because an open stores `terminal` before it starts one.
+
+**Refusals** are `ServerMessage.error` with fixed text (`HandoffRefusal`): "the session is working", "the session has no conversation yet; send a message first", "the agent is not installed", "a terminal is already open for this session", "the agent was not seen to stop", "the agent is still running", "the terminal did not answer", "the terminal's agent is still running", "another hand-off of this session is under way", "this session is not driven by Octopod", "the session ended", "the session's launch record could not be read", and the shared "unknown session" and "store failure". The connection adds the request and session as the error's subject (`ServerMessage.answering`).
+
+`retire` of a session in a terminal kills its window (`HostEngine+Sessions.swift`).
+
+**Sign-in in a terminal** (spec §6.7, §9.3). `HostEngine.openSignInTerminal(_:)` starts Claude's own sign-in, `claude auth login`, in the window `login-claude` and returns that name. `signInTerminalIsOpen(_:)` says whether the window is there (nil when tmux cannot say), and `closeSignInTerminal(_:)` closes it as a session's window is closed.
+
+- The window is on the sessions' tmux server, not on `LoginCoordinator`'s private one (`mission-control-login`). A client's terminal attaches only to the sessions' server: on the Studio directly, from a laptop through `mc-relay`, whose attach accepts a name of `[a-z0-9-]{1,64}`.
+- A call while the window is open returns the name and restarts nothing.
+- Only Claude: any other agent is refused ("the agent is not installed"), as is a Claude without an absolute executable path. Codex signs in through its protocol.
+- The window gets `BROWSER=/usr/bin/true` and the login shell's `PATH`, and runs in the host's data folder. The host types nothing into it and reads nothing from it.
+- The reconcile tick ignores it: it is no session's window.
+- No client message calls these yet. They are the host calls for the sign-in sheet's button.
+
+Not done here: a Codex fork that is still loaded read-only in the process that made it is not unloaded before the fork's own session opens in a terminal. `CodexMethod` has no unload request.
+
 ### Tests
 
+- `Tests/MCHostTests/Engine/TerminalHandoffTests.swift`: the commands, the window, closing and the processes, over a fake tmux (`HandoffTmux`) and a process table (`FakeProcesses`).
+- `Tests/MCHostTests/Engine/HandoffEngineTests.swift`: open, proof of exit, return, the tick and the launch guard, with `HandoffAgent` drivers. No tmux, agent or terminal app runs.
 - `Tests/MCHostTests/Engine/DriveEngineTests.swift`: starting, the pump, exits, ending and quitting.
 - `Tests/MCHostTests/Engine/DriveRecoveryTests.swift`: the start after a restart, resume, the reaper's wiring.
 - `Tests/MCHostTests/Engine/SessionRegistryTests.swift`, `OrphanReaperTests.swift`.
