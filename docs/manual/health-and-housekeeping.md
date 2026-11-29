@@ -58,7 +58,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 | What | When | How |
 |---|---|---|
-| A worktree Octopod made for a session | the session ended, no session uses it, it hasn't changed in a day, nothing in it is uncommitted or untracked (whatever your git config shows or hides), no file in it is marked for git to skip, and its commits are in another branch (and pushed, when the project has a remote) | through git; the branch is deleted only when merged. Files git ignores in the worktree go with it |
+| A worktree Octopod made for a session | the session ended, no session uses it, it hasn't changed in a day, nothing in it is uncommitted or untracked (whatever your git config shows or hides, in a repository of any size), no file in it is marked for git to skip, and its commits are in another branch (and pushed, when the project has a remote) | through git; the branch is deleted only when merged. Files git ignores in the worktree go with it |
 | A build folder in such a worktree | git ignores it, the worktree hasn't changed in a day | **deleted for good** (a build makes it again) |
 | A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week | to the Trash |
 | A scratchpad of a session Octopod ran | nothing in it changed for a week, no session runs in its project | to the Trash |

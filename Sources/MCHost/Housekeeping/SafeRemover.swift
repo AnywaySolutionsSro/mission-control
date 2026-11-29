@@ -138,16 +138,19 @@ enum SafeRemover {
                 continue
             }
             guard depth < walk.maxDepth else { throw .failed(errno: ENAMETOOLONG) }
-            // A folder of the user's that cannot be opened is opened up first (the name itself, never a link's target).
-            if info.st_uid == getuid(), info.st_mode & S_IRWXU != S_IRWXU {
+            var folder = openat(descriptor, name, directoryFlags)
+            // One of the user's on this volume that may not be read is opened up by its name
+            // (never a link's target), only to be opened; anything else is done on the descriptor.
+            if folder < 0, errno == EACCES, info.st_dev == device, info.st_uid == getuid() {
                 _ = fchmodat(descriptor, name, (info.st_mode & 0o7777) | S_IRWXU, AT_SYMLINK_NOFOLLOW)
+                folder = openat(descriptor, name, directoryFlags)
             }
-            let folder = openat(descriptor, name, directoryFlags)
             guard folder >= 0 else { throw .failed(errno: errno) }
             guard walk.device(text(name), identity(ofOpen: folder).device) == device else {
                 close(folder)
                 throw .failed(errno: EXDEV)
             }
+            unlock(folder)
             try empty(folder, on: device, depth: depth + 1, walk)
             guard unlinkat(descriptor, name, AT_REMOVEDIR) == 0 else { throw .failed(errno: errno) }
         }

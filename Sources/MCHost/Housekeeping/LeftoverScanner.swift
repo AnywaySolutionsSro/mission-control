@@ -46,9 +46,13 @@ struct LeftoverScanner: Sendable {
     static let excludedNote = "under a folder housekeeping is told never to touch"
     static let linkNote = "a link, or reached through one: never followed"
     static let unknownSessionsNote = "the sessions could not be read: nothing is removed"
-    /// Passed to git wherever it decides whether a worktree is clean: untracked files count,
-    /// whatever the repository's or the user's config says.
-    static let countUntracked = ["-c", "status.showUntrackedFiles=all"]
+    /// Passed to git wherever it decides whether a worktree is clean, whatever the
+    /// repository's or the user's config says: untracked files count, and a file is
+    /// compared by its change time and every other stat field (with `core.trustctime=false`
+    /// an edit of the same size with its modification time put back would not show).
+    static let cleanOptions = [
+        "-c", "status.showUntrackedFiles=all", "-c", "core.trustctime=true", "-c", "core.checkStat=default",
+    ]
 
     let git: GitRunner
     let scope: DiskScope
@@ -73,6 +77,8 @@ struct LeftoverScanner: Sendable {
     let sessionsKnown: Bool
     /// The kinds of app cache looked for (`OwnedCaches.table`; replaced in tests).
     let cacheKinds: [OwnedCaches.Kind]
+    /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
+    var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
     init(
         git: GitRunner, scope: DiskScope, liveDirectories: [String], now: Date, deadline: Date,
@@ -167,11 +173,13 @@ struct LeftoverScanner: Sendable {
         let outside = outOfBounds(worktree.path, under: isAppMade ? scope.appSupport : nil)
             ?? (isInExclusion(project) ? Self.excludedNote : nil)
         let remote = await remote(of: worktree, in: project)
+        let merged = await mergedInto(worktree, in: project)
+        // (Asked last: the less time between this answer and a removal, the less can change.)
+        let isClean = await isClean(worktree.path)
         let facts = WorktreeFacts(
             isAppMade: isAppMade, sessionEnded: sessionEnded, isLive: isLive(worktree.path), isLocked: worktree.isLocked,
             inScope: outside == nil, quietForADay: quietTime(of: worktree.path) >= Self.quietTime,
-            isClean: await isClean(worktree.path), mergedInto: await mergedInto(worktree, in: project),
-            hasRemote: remote.exists, isOnRemote: remote.hasHead)
+            isClean: isClean, mergedInto: merged, hasRemote: remote.exists, isOnRemote: remote.hasHead)
         let item = self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
         return Leftover.found(item, project: project, branch: worktree.branch)
     }
@@ -191,24 +199,18 @@ struct LeftoverScanner: Sendable {
     /// No uncommitted change, no untracked file that git does not ignore, and no file whose
     /// changes git was told not to look at.
     ///
-    /// - `status.showUntrackedFiles=no` in a config would hide untracked files: it is overridden.
+    /// - A config could hide untracked files or same-size edits from `git status`: it is
+    ///   overridden (`cleanOptions`).
     /// - A file marked assume-unchanged or skip-worktree can hold edits no status shows:
-    ///   any such file (`git ls-files -v`: a lower-case tag, or `S`) makes the worktree not clean.
-    /// - A listing git cannot give, or one over the runner's output limit, reads as not clean.
+    ///   any such file makes the worktree not clean (`HiddenChangeScan`, a streamed
+    ///   `git ls-files -v -z`).
+    /// - Whatever git cannot answer reads as not clean.
     private func isClean(_ path: String) async -> Bool {
-        let status = try? await git.git(Self.countUntracked + ["status", "--porcelain", "--untracked-files=all"], in: path)
-        guard status?.status == 0, status?.stdout.isEmpty == true else { return false }
-        let listed = try? await git.git(["ls-files", "-v"], in: path)
-        guard listed?.status == 0, let text = listed?.stdoutText else { return false }
-        return !Self.hidesChanges(text)
-    }
-
-    /// Whether `git ls-files -v` output (`<tag> <path>` per line) names a file git does not
-    /// check for changes: a lower-case tag (assume-unchanged) or `S` (skip-worktree).
-    static func hidesChanges(_ listing: String) -> Bool {
-        listing.split(separator: "\n").contains { line in
-            line.unicodeScalars.first.map { $0 == "S" || !("A"..."Z").contains($0) } == true
-        }
+        let status = try? await git.git(Self.cleanOptions + ["status", "--porcelain", "--untracked-files=all"], in: path)
+        guard status?.status == 0, status?.stdout.isEmpty == true,
+              let listing = try? git.gitArguments(["ls-files", "-v", "-z"], in: path)
+        else { return false }
+        return await showsNoHiddenChange(GitTools.env, listing)
     }
 
     static let mainBranches = ["main", "master", "develop"]

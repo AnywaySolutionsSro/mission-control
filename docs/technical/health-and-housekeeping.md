@@ -131,9 +131,11 @@ On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent f
 
 **Clean** (`LeftoverScanner.isClean`) means all of:
 
-- `git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all` prints nothing. The option overrides a `status.showUntrackedFiles=no` in the repository's or the user's config, which would hide untracked files from both `git status` and `git worktree remove`;
-- `git ls-files -v` lists no file with a lower-case tag (assume-unchanged) or `S` (skip-worktree): edits in such a file show in no status;
-- git answered both. A listing over the reader's output limit (1 MiB) reads as not clean.
+- `git status --porcelain --untracked-files=all` prints nothing, run with `LeftoverScanner.cleanOptions`: `-c status.showUntrackedFiles=all -c core.trustctime=true -c core.checkStat=default`. They override what the repository's or the user's config could hide from both `git status` and `git worktree remove`: untracked files (`status.showUntrackedFiles=no`), and an edit of the same size with its modification time put back (`core.trustctime=false`, `core.checkStat=minimal`);
+- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened `git ls-files -v -z` and reads it as a stream, keeping none of it, so a repository of any size is checked. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
+- git answered both. The listing counts as clean only when it ended without a hit and git exited with 0. A timeout (60 s), more than 256 MiB of output, or a git that cannot be started reads as not clean.
+
+`isClean` is asked last of a worktree's facts, so the least time passes between that answer and a removal. Git compares change times by the second: an edit made in the same second as the last index refresh, with its size and modification time kept, is not seen.
 
 The engine builds the scanner from what it knows at that moment (`HostEngine.currentScanner`): where every stored session works, the registry's ended worktrees (`appWorktrees`), its other worktrees (`openWorktrees`: the app's, `never`, "its session has not ended") and the stored session ids. When the store cannot be read, the scanner is told the sessions are unknown (`sessionsKnown`), and every item is `never` ("the sessions could not be read"). Exclusions are not passed yet (a later task adds the setting).
 
@@ -188,7 +190,7 @@ A path counts by where it really is. Symlinks are resolved first. `DiskMeter` me
 
 **What is chosen** (`HostEngine.inOrder`). An item that lies inside another chosen item is dropped: git takes a worktree whole, and deleting a build folder in it first would change the worktree's date and make it fail its own check. Its size is counted once, in the item that holds it. Items go in this order: Trash, permanent, git.
 
-**The log comes first.** Before anything is removed, the engine proves that `CleanupLog` can be written (an append of nothing). If it cannot, nothing is removed: a scheduled run has only scanned, and a click gets each item back with "the cleanup log cannot be written". Each removal is appended to the log as it completes. If an append fails, that removal is the last of the run.
+**The log comes first.** Before anything is removed, the engine proves that `CleanupLog` can be written (an append of nothing). If it cannot, nothing is removed: a scheduled run has only scanned, and a click gets each item back with "the cleanup log cannot be written". Each removal is appended to the log as it completes. If an append fails, that removal is the last of the run, and the host's log names it: its class, its outcome, a short hash of its path (`HostEngine.pathHash`) and the path. The host's log keeps paths readable (see [resilience.md](resilience.md#logging)).
 
 **Classified again.** `LeftoverCleaner.remove` trusts nothing from the scan. For each item, at its turn:
 
@@ -202,7 +204,7 @@ A session that started between the scan and the removal therefore keeps its chec
 
 | `CleanupClass.removal` | How |
 |---|---|
-| `git` | `git -c status.showUntrackedFiles=all worktree remove`, then `git branch -d`, through `GitRunner` (so with `GitHardening`'s options); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
+| `git` | `git worktree remove` with `LeftoverScanner.cleanOptions`, then `git branch -d`, through `GitRunner` (so with `GitHardening`'s options); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
 | `trash` | the identity is checked once more, then `FileManager.trashItem(at:resultingItemURL:)`; the resulting URL is kept as the record's `trashPath` |
 | `permanent` | `SafeRemover.removeTree`, inside the class's root (`LeftoverCleaner.root`): the app's `worktrees` folder for `appBuildFolder`, the kind's own folder for `appCache`. A folder anywhere else is refused, even if a classifier wrongly called it the app's |
 
@@ -215,7 +217,7 @@ A `needsReview` item, which only a click removes, goes through git when it is a 
 - removes what is in it relative to open descriptors (`openat` with `O_NOFOLLOW`, `unlinkat`), so a name swapped during the walk leads nowhere else. It does not use `fts`, which walks by path;
 - unlinks a link and never follows it; a hard-linked file loses only the name inside the tree;
 - does not enter a folder on another device (a volume mounted inside): the walk stops with `EXDEV`;
-- gives the user's own rights back to a folder in the tree that the user owns but may not read or change (`fchmod`, or `fchmodat` with `AT_SYMLINK_NOFOLLOW`), as a read-only module cache needs. A folder outside the tree is never changed;
+- gives the user's own rights back to a folder in the tree that the user owns but may not read or change, as a read-only module cache needs. It does so on the open descriptor (`fchmod`), after the device check. Only a folder that cannot be opened at all is opened up by name first (`fchmodat` with `AT_SYMLINK_NOFOLLOW`), and only when it is on the tree's device. A folder outside the tree is never changed;
 - goes at most 64 folders deep. One descriptor is open per level, and a process may hold 256 by default;
 - stops at the first thing it cannot remove. What it removed before stays removed, and the failure is reported.
 
@@ -233,7 +235,14 @@ A failure to remove is not a record: it is in `HousekeepingResult.failed` and in
 
 - `HousekeepingReport.recentCleanups`: the newest 50 records of the log. `needsReviewBytes`: the size of every `needsReview` item found, listed or not. Both are absent from older hosts and read as empty and 0.
 - `HousekeepingResult.trashedBytes`: the part of `freedBytes` that went to the Trash, which frees nothing until the Trash is emptied. 0 from older hosts.
+- `HousekeepingResult.cleanedCount` and `failedCount`: how many items were removed and left. `cleaned` and `failed` list at most 100 each. From an older host the counts are the lists' lengths; a count is never read as less than its list.
 - `CleanupRecord.Outcome` reads an outcome it does not know as `unknown`.
+
+**Always one wire line.** A folder name can be long and made of characters JSON writes as six bytes each. `HousekeepingWire` (`Sources/MCHost/Housekeeping/HousekeepingWire.swift`) keeps what is sent under the 1 MiB line (`LineCodec.maxLineBytes`):
+
+- an item whose path is over 1 024 bytes is sent with the path cut and marked "…". Its `id` is cut with it, so it names no leftover and a click cannot pick it; it is sent as not safe, with the note "its path is too long to act on from here". The host's own runs use the whole path;
+- a result's cleaned paths are cut to 256 bytes and its "path: why not" lines to 384;
+- the host measures the report's JSON and cuts it down until it is at most 512 KiB: first the log's records, then the items, halved each time. A report that lost anything has `isComplete` false.
 
 ### The supervisor's view
 

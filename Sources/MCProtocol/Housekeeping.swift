@@ -123,15 +123,24 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
     /// Done by a scheduled run, not by a click.
     public let automatic: Bool
     public let freedBytes: Int64
-    /// Paths removed.
+    /// Paths removed: the first ones only when there were many (`cleanedCount` says how many).
     public let cleaned: [String]
-    /// `path: why not`, one per item that was left alone.
+    /// `path: why not`, per item that was left alone: the first ones only when there were
+    /// many (`failedCount`).
     public let failed: [String]
+    /// How many items were removed, and how many left alone. From an older host: as many as listed.
+    public let cleanedCount: Int
+    public let failedCount: Int
     /// The part of `freedBytes` that went to the Trash: it takes space until the Trash is
     /// emptied. 0 from older hosts.
     public let trashedBytes: Int64
 
-    public init(at: Date, automatic: Bool, freedBytes: Int64, cleaned: [String], failed: [String], trashedBytes: Int64 = 0) {
+    public init(
+        at: Date, automatic: Bool, freedBytes: Int64, cleaned: [String], failed: [String], trashedBytes: Int64 = 0,
+        cleanedCount: Int? = nil, failedCount: Int? = nil
+    ) {
+        self.cleanedCount = max(cleanedCount ?? 0, cleaned.count)
+        self.failedCount = max(failedCount ?? 0, failed.count)
         self.at = at
         self.automatic = automatic
         self.freedBytes = freedBytes
@@ -148,6 +157,9 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
         cleaned = try container.decode([String].self, forKey: .cleaned)
         failed = try container.decode([String].self, forKey: .failed)
         trashedBytes = try container.decodeIfPresent(Int64.self, forKey: .trashedBytes) ?? 0
+        // (Never fewer than are listed, whatever a peer says.)
+        cleanedCount = max(try container.decodeIfPresent(Int.self, forKey: .cleanedCount) ?? 0, cleaned.count)
+        failedCount = max(try container.decodeIfPresent(Int.self, forKey: .failedCount) ?? 0, failed.count)
     }
 }
 

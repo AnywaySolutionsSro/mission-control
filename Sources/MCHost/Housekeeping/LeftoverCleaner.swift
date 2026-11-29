@@ -140,9 +140,9 @@ struct LeftoverCleaner: Sendable {
         }
     }
 
-    /// Git decides once more, with untracked files counted whatever a config says.
+    /// Git decides once more, with the same options the clean check uses.
     private func removeWorktree(_ leftover: Leftover) async -> Verdict {
-        let remove = LeftoverScanner.countUntracked + GitCommands.worktreeRemove(path: leftover.item.path)
+        let remove = LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: leftover.item.path)
         let removed = try? await git.git(remove, in: leftover.project)
         guard removed?.status == 0 else { return .left(Self.gitRefused) }
         if let branch = leftover.branch {

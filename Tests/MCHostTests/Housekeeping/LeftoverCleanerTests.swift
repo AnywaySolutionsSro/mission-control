@@ -209,14 +209,6 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: previews) == ["here"])
     }
 
-    /// A git whose `ls-files` fails; everything else runs.
-    struct NoListing: ProcessRunning {
-        func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
-            if args.contains("ls-files") { return ProcessResult(status: 128, stdout: Data(), stderr: Data()) }
-            return try await SystemProcessRunner().run(executable, args, stdin: stdin)
-        }
-    }
-
     /// Records what git is asked, and answers that it worked.
     final class RecordingGit: ProcessRunning, @unchecked Sendable {
         let calls = Mutex<[[String]]>([])
@@ -255,27 +247,55 @@ import Testing
         }
         #expect(item(found, clean)?.cleanupClass == "needsReview")
         // Git itself, asked the way the cleaner asks, refuses the worktree with the untracked file.
-        let asked = try await f.runner.git(LeftoverScanner.countUntracked + GitCommands.worktreeRemove(path: untracked), in: f.repo)
+        let asked = try await f.runner.git(LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: untracked), in: f.repo)
         #expect(asked.status != 0 && FileManager.default.fileExists(atPath: untracked + "/notes.txt"))
         // And that is how the cleaner asks.
         let recorder = RecordingGit()
         let cleaner = LeftoverCleaner(git: GitRunner(runner: recorder, tools: GitTools(git: GitFixture.git, gh: nil)), trash: { _ in nil }) { scanner }
         #expect(await cleaner.remove(try #require(found.first { $0.item.path == clean })) == .removed(.removedByGit, trashPath: nil))
         let removal = try #require(recorder.calls.withLock { $0 }.first { $0.contains("remove") })
-        #expect(removal.suffix(5) == ["-c", "status.showUntrackedFiles=all", "worktree", "remove", clean])
+        #expect(removal.suffix(9) == [
+            "-c", "status.showUntrackedFiles=all", "-c", "core.trustctime=true", "-c", "core.checkStat=default", "worktree", "remove", clean,
+        ])
 
-        // A git that cannot list the files it skips leaves the worktree not clean.
-        let unlisted = LeftoverScanner(
-            git: GitRunner(runner: NoListing(), tools: GitTools(git: GitFixture.git, gh: nil)), scope: f.scope(), liveDirectories: [],
-            now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture)
+        // A listing that does not come back clean leaves the worktree not clean, and it is
+        // asked for with the hardened git, in that worktree.
+        let listed = Mutex<[[String]]>([])
+        var unlisted = f.scanner()
+        unlisted.showsNoHiddenChange = { executable, arguments in
+            listed.withLock { $0.append([executable.path] + arguments) }
+            return false
+        }
         let blind = await unlisted.scan(projects: [f.repo]).found
         #expect(item(blind, clean)?.cleanupClass == "never" && item(blind, clean)?.note == "has uncommitted or untracked changes")
+        let listing = try #require(listed.withLock { $0 }.first { $0.contains(clean) })
+        #expect(listing.prefix(3) == ["/usr/bin/env", "-C", clean] && listing.suffix(3) == ["ls-files", "-v", "-z"])
+        #expect(listing.contains("core.hooksPath=/dev/null") && listing.contains("GIT_OPTIONAL_LOCKS=0"))
+    }
 
-        // The listing: any file git does not check makes a worktree not clean.
-        #expect(!LeftoverScanner.hidesChanges("H README.md\nH src/a.swift\n") && !LeftoverScanner.hidesChanges(""))
-        for listing in ["h README.md", "H a\nS b\n", "H a\ns b", "? odd", " a"] {
-            #expect(LeftoverScanner.hidesChanges(listing), "\(listing)")
-        }
+    @Test func anEditOfTheSameSizeWithItsDateRestoredIsNotClean() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        let tree = try f.addWorktree("retimed")
+        // The repository tells git not to trust change times.
+        try f.fixture.git(["config", "core.trustctime", "false"])
+        let file = tree + "/README.md"
+        let old = Date().addingTimeInterval(-3_600)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file)
+        try f.fixture.git(["update-index", "--refresh"], in: tree)
+        // (Git compares change times by the second: the edit is made in a later one.)
+        let second = Int(Date().timeIntervalSince1970)
+        while Int(Date().timeIntervalSince1970) == second { try await Task.sleep(for: .milliseconds(20)) }
+        // Same size, modification time put back: only the change time tells.
+        let before = try Data(contentsOf: URL(fileURLWithPath: file))
+        try Data(String(repeating: "x", count: before.count).utf8).write(to: URL(fileURLWithPath: file))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file)
+        #expect(try f.fixture.git(["status", "--porcelain"], in: tree).isEmpty)
+        let found = await f.scanner().scan(projects: [f.repo]).found
+        #expect(item(found, tree)?.cleanupClass == "never" && item(found, tree)?.note == "has uncommitted or untracked changes")
+        // Git, asked the way the cleaner asks, refuses to remove it.
+        let asked = try await f.runner.git(LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: tree), in: f.repo)
+        #expect(asked.status != 0 && FileManager.default.fileExists(atPath: file))
     }
 
     @Test func withoutKnowingTheSessionsNothingIsRemovable() async throws {

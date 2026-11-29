@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MCProtocol
 
@@ -116,11 +117,11 @@ extension HostEngine {
         }.value
         let volume = housekeeping.volume(home)
         let review = found.filter { $0.cleanupClass == .needsReview }.reduce(Int64(0)) { $0 + $1.item.bytes }
-        let report = HousekeepingReport(
+        let report = HousekeepingWire.fitted(HousekeepingReport(
             scannedAt: clock(), volumeTotalBytes: volume?.total, volumeFreeBytes: volume?.free,
-            items: Array(found.map(\.item).prefix(HousekeepingReport.maxItems)), totals: totals, isComplete: complete,
+            items: found.prefix(HousekeepingReport.maxItems).map { HousekeepingWire.item($0.item) }, totals: totals, isComplete: complete,
             lastCleanup: housekeeping.lastCleanup, recentCleanups: Array(cleanups().prefix(Self.reportedCleanups)),
-            needsReviewBytes: review)
+            needsReviewBytes: review))
         housekeeping.report = report
         broadcast(.housekeeping(report))
         return (report, found + caches)
@@ -184,9 +185,18 @@ extension HostEngine {
                 trashPath: trashPath, note: item.note, automatic: automatic)], now: clock())
             return true
         } catch {
-            log("host: the cleanup log could not be written, housekeeping stops: \(error)")
+            // The one removal the cleanup log does not hold is named here instead: its class, a
+            // short hash of its path, and the path (the host's log keeps paths readable).
+            log("host: the cleanup log could not be written, housekeeping stops: \(error). Removed and not logged: "
+                + "\(leftover.cleanupClass.rawValue) (\(outcome.rawValue)) \(Self.pathHash(item.path)) "
+                + SupervisorText.line(item.path, maxBytes: Self.loggedPathBytes))
             return false
         }
+    }
+
+    /// The first 12 hex digits of the SHA-256 of a path: enough to tell two removals apart.
+    static func pathHash(_ path: String) -> String {
+        String(SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
     }
 
     /// The registry forgets the worktree git just removed, as `GitService` does when it
@@ -202,25 +212,21 @@ extension HostEngine {
     /// What a clean-up did, for the clients and the host's log. An automatic run that
     /// removed nothing does not replace the last clean-up the user is shown.
     private func summary(_ done: [(Leftover, LeftoverCleaner.Verdict)], automatic: Bool) -> HousekeepingResult {
-        var cleaned: [HousekeepingItem] = []
-        var trashed: Int64 = 0
-        var failed: [String] = []
+        var cleaned: [(path: String, bytes: Int64, trashed: Bool)] = []
+        var failed: [(path: String, problem: String)] = []
         for (leftover, verdict) in done {
             switch verdict {
             case .left(let problem):
-                failed.append(leftover.item.path + ": " + problem)
+                failed.append((leftover.item.path, problem))
                 // (A path is whatever an agent named a folder: one bounded line of it in the log.)
                 log("host: housekeeping left " + SupervisorText.line(leftover.item.path + ": " + problem, maxBytes: Self.loggedPathBytes))
             case .removed(let outcome, _):
-                cleaned.append(leftover.item)
-                trashed += outcome == .trashed ? leftover.item.bytes : 0
+                cleaned.append((leftover.item.path, leftover.item.bytes, outcome == .trashed))
             }
         }
-        let freed = cleaned.reduce(Int64(0)) { $0 + $1.bytes }
-        let result = HousekeepingResult(
-            at: clock(), automatic: automatic, freedBytes: freed, cleaned: cleaned.map(\.path), failed: failed, trashedBytes: trashed)
+        let result = HousekeepingWire.result(at: clock(), automatic: automatic, cleaned: cleaned, failed: failed)
         if !automatic || !cleaned.isEmpty { housekeeping.lastCleanup = result }
-        log("host: housekeeping removed \(cleaned.count) leftovers (\(HousekeepingFormat.bytes(freed))), left \(failed.count)")
+        log("host: housekeeping removed \(cleaned.count) leftovers (\(HousekeepingFormat.bytes(result.freedBytes))), left \(failed.count)")
         return result
     }
 
@@ -268,7 +274,7 @@ extension HostEngine {
     private func runHousekeeping(priority: TaskPriority) async {
         if config.housekeeping?.cleansAutomatically == true {
             let result = await cleanUp(automatic: true, priority: priority) { $0.isAutomatic }
-            if !result.cleaned.isEmpty {
+            if result.cleanedCount > 0 {
                 await scanLeftovers(priority: priority)
                 broadcast(.housekeepingResult(result))
             }

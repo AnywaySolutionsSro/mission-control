@@ -54,11 +54,25 @@ import Testing
         old["lastCleanup"] = try JSONDecoder().decode(JSONValue.self, from: try JSONEncoder().encode(Self.result))
         if case .object(var last)? = old["lastCleanup"] {
             last["trashedBytes"] = nil
+            last["cleanedCount"] = nil
+            last["failedCount"] = nil
             old["lastCleanup"] = .object(last)
         }
         let older = try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(old))
         #expect(older.recentCleanups.isEmpty && older.needsReviewBytes == 0)
         #expect(older.lastCleanup == Self.result && older.lastCleanup?.trashedBytes == 0)
+        // Counts: as many as listed unless the host says there were more; never fewer.
+        #expect(Self.result.cleanedCount == 1 && Self.result.failedCount == 1)
+        let many = HousekeepingResult(
+            at: Date(timeIntervalSince1970: 1), automatic: true, freedBytes: 9, cleaned: ["/a"], failed: [], cleanedCount: 8_000, failedCount: 12)
+        let readMany = try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(many))
+        #expect(readMany == many && readMany.cleanedCount == 8_000 && readMany.failedCount == 12)
+        var lying = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(Self.result))
+        lying["cleanedCount"] = .number(0)
+        lying["failedCount"] = .number(-4)
+        let corrected = try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(lying))
+        #expect(corrected.cleanedCount == 1 && corrected.failedCount == 1)
+        #expect(HousekeepingResult(at: Date(), automatic: false, freedBytes: 0, cleaned: ["/a"], failed: [], cleanedCount: 0).cleanedCount == 1)
         // An outcome a newer host invents is read, as unknown.
         var object = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(record))
         object["outcome"] = .string("archived")

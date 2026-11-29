@@ -109,7 +109,7 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 | `Attachments/` | `AttachmentService`, `AttachmentImage`, `AttachmentFiles` |
 | `Ports/` | `PortWatcher`, `PortScanner`, `ListenerParser`, `ProcessTree` |
 | `Health/` | `HealthMonitor`, `HealthSampler`, `HealthParsers`, `CodexLimitsReader` |
-| `Housekeeping/` | `LeftoverScanner`, `CleanupClass`, `HousekeepingSchedule`, `LeftoverCleaner`, `SafeRemover`, `CleanupLog`, `OwnedCaches`, `LoadProbe`, `DiskScope` |
+| `Housekeeping/` | `LeftoverScanner`, `CleanupClass`, `HousekeepingSchedule`, `LeftoverCleaner`, `SafeRemover`, `HiddenChangeScan`, `HousekeepingWire`, `CleanupLog`, `OwnedCaches`, `LoadProbe`, `DiskScope` |
 | `Notify/` | `NtfyNotifier`, `NtfyConfig`, `NtfySubscriber`, `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope`, `KeychainSecretStore` |
 | `Attention/` | `AttentionPush`, `PushGate` |
 | `Logos/` | `LogoFinder`, `LogoRasterizer`, `ProjectLogoStore` |
