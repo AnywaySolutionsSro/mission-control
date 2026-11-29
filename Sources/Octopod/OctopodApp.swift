@@ -106,6 +106,8 @@ extension HostRuntime {
         return HostRuntime(
             paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer, home: NSHomeDirectory(),
             runner: SystemProcessRunner(), updateRunner: SystemProcessRunner(timeout: .seconds(600)),
+            // This Mac's git, located once: every part of the host runs it.
+            git: GitTools.locate(lookup: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16)),
             http: URLSessionPoster(), replies: URLSessionNtfyStream(), secrets: KeychainSecretStore(),
             loginItem: loginItem, loginPath: LoginShellPath.live(), keys: keys, powerAssertions: IOKitPowerAssertions(),
             bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log),

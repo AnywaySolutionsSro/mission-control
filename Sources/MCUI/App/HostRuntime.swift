@@ -28,6 +28,7 @@ public final class HostRuntime {
     private let home: String
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
+    private let git: GitTools
     private let http: any HTTPPosting
     private let replies: any NtfyStreaming
     private let secrets: any PhoneSecretStoring
@@ -63,7 +64,8 @@ public final class HostRuntime {
     /// unless asked, so no test or e2e run starts them.
     ///
     /// Nothing here has a default that reaches the real system: the tmux server, the home,
-    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the process runners, git (`GitTools`, which the engine, its reviews and artifacts,
+    /// and the supervisor all run), the network, the Keychain, the login shell, power assertions,
     /// the agent runtime and the process probe are all named by the caller. The app's own
     /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
@@ -73,6 +75,7 @@ public final class HostRuntime {
         home: String,
         runner: any ProcessRunning,
         updateRunner: any ProcessRunning,
+        git: GitTools,
         http: any HTTPPosting,
         replies: any NtfyStreaming,
         secrets: any PhoneSecretStoring,
@@ -99,6 +102,7 @@ public final class HostRuntime {
         self.home = home
         self.runner = runner
         self.updateRunner = updateRunner
+        self.git = git
         self.http = http
         self.replies = replies
         self.secrets = secrets
@@ -268,6 +272,7 @@ public final class HostRuntime {
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
             app: .reading { link.engine },
             runner: runner,
+            git: git,
             log: log,
             initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
             // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
@@ -291,6 +296,7 @@ public final class HostRuntime {
             sessionPath: searchPath,
             timeline: .agents(home: home, log: log),
             supervisor: supervisor,
+            gitTools: git,
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),

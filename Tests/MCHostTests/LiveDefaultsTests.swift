@@ -5,15 +5,16 @@ import Testing
 /// place, and no test can reach it by leaving an argument out.
 ///
 /// - `Sources/`: the app's tmux server, real process runners, the live agent runtime, the
-///   system's process probe, the login shell, the Keychain and the user's home are named
+///   system's process probe, the login shell, the Keychain, this Mac's git
+///   (`GitTools.locate`) and the user's home are named
 ///   only in the files listed here. `Sources/Octopod/OctopodApp.swift` is the composition
 ///   root. The other entries are default arguments that were there before this rule: each
 ///   is listed by file, so a new one fails the test, and so does a stale entry.
 /// - `Tests/`: nothing names the app's live environment or its live pieces (`liveOnly`: tests
 ///   give the shell an `AppEnvironment` of fakes), installs an event monitor without
 ///   naming it, sweeps forwards without a listing, calls the app's factory, launches a
-///   headless host without naming its factory, or builds a host or a tmux controller
-///   without naming its runner and its tmux server.
+///   headless host without naming its factory, builds a host or a tmux controller
+///   without naming its runner and its tmux server, or locates git on the real disk.
 @Suite struct LiveDefaultsTests {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -26,13 +27,13 @@ import Testing
         "Probe.live": [compositionRoot],
         "LoginShellPath.live()": [compositionRoot],
         "KeychainSecretStore()": [compositionRoot],
+        "GitTools.locate(": [compositionRoot],
         "homeDirectoryForCurrentUser": [compositionRoot],
         "SystemProcessRunner(": [
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
             "Sources/MCAccess/AppKeyStore.swift", "Sources/MCAccess/HostKeyPinner.swift",
-            "Sources/MCHost/Artifacts/ArtifactService.swift", "Sources/MCHost/Git/GitInstall.swift",
-            "Sources/MCHost/Git/GitService.swift", "Sources/MCHost/Ports/HostEngine+Ports.swift",
+            "Sources/MCHost/Artifacts/ArtifactService.swift", "Sources/MCHost/Git/GitService.swift", "Sources/MCHost/Ports/HostEngine+Ports.swift",
             "Sources/MCHost/Process/LoginShellPath.swift", "Sources/MCHost/Review/ChangeReview.swift",
             "Sources/MCHost/Supervisor/SupervisorService.swift",
         ],
@@ -112,6 +113,9 @@ import Testing
             }
             for call in Self.calls(of: "OrphanedForwards.sweep", in: file.code) {
                 #expect(call.contains("listing:"), "\(file.path) sweeps the real process list")
+            }
+            for call in Self.calls(of: "GitTools.locate", in: file.code) {
+                #expect(call.contains("isExecutable:"), "\(file.path) locates git on the real disk: \(call.prefix(120))")
             }
             #expect(!file.code.contains("HostRuntime.standard("), "\(file.path) calls the app's own host factory")
             #expect(!file.code.contains("HostRuntime.headless("), "\(file.path) calls the app's own host factory")

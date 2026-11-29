@@ -21,6 +21,8 @@ struct ProjectContext: Equatable, Sendable {
 /// shell, and no program the repository's own config or attributes name).
 struct ProjectContextGatherer: Sendable {
     let runner: any ProcessRunning
+    /// The host's git (`GitTools`), which `runner` runs.
+    let tools: GitTools
 
     func gather(repo: URL, sessions: [SessionInfo], timeline: [String]) async -> ProjectContext {
         var context = ProjectContext()
@@ -42,7 +44,7 @@ struct ProjectContextGatherer: Sendable {
 
     /// The output lines of a successful git command; none on any failure.
     private func git(_ repo: URL, _ command: [String]) async -> [String] {
-        let git = HardenedGit(runner: runner, git: GitTools.located.git)
+        let git = HardenedGit(runner: runner, tools: tools)
         guard let result = try? await git.run(command, in: repo.path), result.status == 0 else { return [] }
         return String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").map(String.init)
     }
