@@ -16,6 +16,7 @@ import Testing
 ///   headless host without naming its factory, builds a host or a tmux controller
 ///   without naming its runner and its tmux server, or locates git on the real disk
 ///   (`locate(lookup:` on any receiver without `isExecutable:`).
+/// - Both: no code changes the process's environment (`setenv`, `unsetenv`, `putenv`).
 @Suite struct LiveDefaultsTests {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -134,6 +135,40 @@ import Testing
                         "\(file.path) builds a \(name) without naming its runner and its tmux server: \(call.prefix(120))")
                 }
             }
+        }
+    }
+
+    /// Whether `code` calls something that changes this process's environment. A name that
+    /// only ends a longer one, or that a string starts with (`"setenv(`), does not count.
+    static func changesEnvironment(_ code: String) -> Bool {
+        ["setenv(", "unsetenv(", "putenv("].contains { name in
+            code.ranges(of: name).contains { range in
+                let before = code[..<range.lowerBound].last
+                return !(before.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "\"" || $0 == "'" } ?? false)
+            }
+        }
+    }
+
+    /// No code changes the process's own environment. A child started without an explicit
+    /// environment (Foundation's `Process`, as in `GitFixture.run`) is handed `environ`
+    /// itself, and `setenv`/`unsetenv` on another thread may free or move it while
+    /// `posix_spawn` copies it: the spawn then fails with EFAULT ("Bad address"). Tests run
+    /// in parallel in one process, so one test's `setenv` broke another's git (FLK8).
+    @Test func noCodeChangesTheProcessEnvironment() throws {
+        let files = try Self.swiftFiles(under: "Sources") + Self.swiftFiles(under: "Tests")
+            .filter { !$0.path.hasSuffix("/LiveDefaultsTests.swift") }
+        #expect(files.count > 200)
+        for file in files {
+            #expect(!Self.changesEnvironment(file.code), "\(file.path) changes the process environment")
+        }
+    }
+
+    @Test func theEnvironmentScanReadsCallsNotMentions() {
+        for call in ["setenv(\"A\", \"1\", 1)", "x; unsetenv(name)", "Darwin.setenv(a, b, 1)", "putenv(p)"] {
+            #expect(Self.changesEnvironment(call), "\(call)")
+        }
+        for mention in ["\"setenv('API_TOKEN', 'X', 1)\"", "mySetenv(a)", "x.unsetenvFoo(1)", "my_putenv(p)"] {
+            #expect(!Self.changesEnvironment(mention), "\(mention)")
         }
     }
 
