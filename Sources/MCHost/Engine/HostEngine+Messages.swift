@@ -58,8 +58,9 @@ extension HostEngine {
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
-        case .runHookTest(let messageId, _):
+        case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
+            if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
             return await supervisor.runHookTest(messageId, with: await hookTestRunner(), client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
@@ -120,17 +121,13 @@ extension HostEngine {
     }
 
     /// What runs a doctor's hook test: the engine's hook process runner, a new folder under
-    /// the system's temporary folder, and the agents' environment as a session gets it.
+    /// the host's `HostPaths.hookTestsDir`, and the agents' environment as a session gets it.
     func hookTestRunner() async -> HookTestRunner {
-        HookTestRunner(
+        let parent = paths.hookTestsDir
+        return HookTestRunner(
             runner: hookProcesses,
-            makeDirectory: { try HookTestRunner.newFolder(in: FileManager.default.temporaryDirectory) },
+            makeDirectory: { try HookTestRunner.newFolder(in: parent) },
             environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()))
-    }
-
-    /// Tests stand in a hook process runner.
-    func useHookProcesses(_ runner: any HookProcessRunning) {
-        hookProcesses = runner
     }
 
     /// The answer to a structured-session message this engine cannot serve yet.

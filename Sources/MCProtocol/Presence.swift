@@ -54,9 +54,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
     /// Running the hook test that thread message `messageId` proposes: the user's own hook,
-    /// run on the Studio as the user. The host keeps the test with the message, so the id
-    /// names exactly one command and sample.
-    case hookTest(messageId: UUID)
+    /// run on the Studio as the user. `detailHash` binds what the card showed (see
+    /// `hookTest(messageId:agent:event:source:command:sample:projectFile:)`); the host builds
+    /// it again from the test it stored, so a proof for other content never fits.
+    case hookTest(messageId: UUID, detailHash: String)
 
     static let version = "mc-presence-1"
 
@@ -80,6 +81,15 @@ public enum PresenceStatement: Equatable, Sendable {
             signed += [extrasMark, wide, switchMode?.rawValue ?? "", form.map(formHash) ?? ""].joined(separator: "\u{0}")
         }
         return .approve(id: record.id, detailHash: hash(signed))
+    }
+
+    /// The statement for a hook test: the message id and the SHA-256 of the agent, event,
+    /// source file, shown command, sample and whether it is a project's file, each after a NUL.
+    public static func hookTest(
+        messageId: UUID, agent: AgentKind, event: String, source: String, command: String, sample: String, projectFile: Bool
+    ) -> PresenceStatement {
+        let fields = [agent.rawValue, event, source, command, sample, projectFile ? "project" : "user"]
+        return .hookTest(messageId: messageId, detailHash: hash(fields.joined(separator: "\u{0}")))
     }
 
     /// Starts the extras of an approval: two control bytes no detail or note is shown with.
@@ -113,7 +123,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
-        case .hookTest(let messageId): ["hook-test", messageId.uuidString.lowercased()]
+        case .hookTest(let messageId, let detailHash): ["hook-test", messageId.uuidString.lowercased(), detailHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

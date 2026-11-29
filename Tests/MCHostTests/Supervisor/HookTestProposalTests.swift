@@ -63,7 +63,7 @@ import Testing
                 sample: HookReplyShape.defaultSample(agent: .codex, event: "PostToolUse"))))
             // A command of the model's has nowhere to go: the schema takes none, and extra fields change nothing.
             let extra = await propose(h, ["agent": "codex", "event": "PostToolUse", "hook": 0, "command": "rm -rf ~"])
-            guard case .success(.hookTest(_, _, let command, _, _)) = extra else { Issue.record("should propose"); return }
+            guard case .success(.hookTest(_, _, let command, _, _, _)) = extra else { Issue.record("should propose"); return }
             #expect(command == "node ~/.codex/hooks/a.js")
             // A sample of its own is re-written compact, keys in order.
             #expect(await propose(h, ["agent": "codex", "event": "PostToolUse", "hook": 0, "sample": #"{ "b": 1, "a": "x/y" }"#])
@@ -75,25 +75,88 @@ import Testing
         }
     }
 
-    @Test func aProjectsHookNamesItsFileUnderTheProject() async throws {
-        try await withDoctor { h, _ in
-            let settings = h.project.root.appendingPathComponent(".claude")
-            try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
-            try Data(#"{"hooks": {"Stop": [{"hooks": [{"command": "./check.sh"}]}]}}"#.utf8).write(to: settings.appendingPathComponent("settings.json"))
-            let result = await DoctorProposalTools.propose(
-                .object(["agent": "claude", "event": "Stop", "hook": 0]), context(h, project: true))
-            guard case .success(.hookTest(.claude, "Stop", "./check.sh", let source, _)) = result else {
+    /// Writes the project's Claude settings with one Stop hook, and (when `trusted`) Claude's
+    /// trust flag for the project in the home's `~/.claude.json`.
+    func projectHook(_ h: ServiceHarness, trusted: Bool?, command: String = "./check.sh") throws {
+        let settings = h.project.root.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try Data(#"{"hooks": {"Stop": [{"hooks": [{"command": "\#(command)"}]}]}}"#.utf8).write(to: settings.appendingPathComponent("settings.json"))
+        let real = try #require(ProjectFiles.realPath(h.project.root.path))
+        let flag = trusted.map { #"{"hasTrustDialogAccepted": \#($0)}"# } ?? "{}"
+        try Data(#"{"projects": {"\#(real)": \#(flag)}}"#.utf8).write(to: h.home.appendingPathComponent(".claude.json"))
+    }
+
+    @Test func aProjectsHookIsTestedOnlyWhenTheAgentTrustsTheProject() async throws {
+        try await withDoctor { h, folder in
+            for trust in [false, nil] as [Bool?] {
+                try projectHook(h, trusted: trust)
+                #expect(await DoctorProposalTools.propose(.object(["agent": "claude", "event": "Stop", "hook": 0]), context(h, project: true))
+                    == .failure(DoctorProposalTools.untrusted))
+            }
+            try projectHook(h, trusted: true)
+            let result = await DoctorProposalTools.propose(.object(["agent": "claude", "event": "Stop", "hook": 0]), context(h, project: true))
+            guard case .success(.hookTest(.claude, "Stop", "./check.sh", let source, _, true)) = result else {
                 Issue.record("should propose: \(result)")
                 return
             }
-            #expect(source.hasSuffix("/.claude/settings.json") && !source.hasPrefix("~"))
-            #expect(DoctorProposalTools.place(
-                agent: .claude, event: "Stop", command: "./check.sh", source: source, home: h.home.path, projects: [h.path])
-                == .project(h.path))
-            #expect(DoctorProposalTools.place(
-                agent: .claude, event: "Stop", command: "./check.sh", source: source, home: h.home.path, projects: []) == nil)
-            #expect(DoctorProposalTools.place(
-                agent: .claude, event: "Stop", command: "./check.sh", source: source, home: "", projects: [h.path]) == nil)
+            #expect(source.hasSuffix("/.claude/settings.json") && !source.hasPrefix("~/.claude/settings.json"))
+            func resolve(_ projects: [String], home: String? = nil) -> Result<DoctorProposalTools.Resolved, ToolRefusal> {
+                DoctorProposalTools.resolve(
+                    agent: .claude, event: "Stop", shown: "./check.sh", source: source, projectFile: true, home: home ?? h.home.path,
+                    projects: projects)
+            }
+            #expect(resolve([h.path]) == .success(.init(command: "./check.sh", project: h.path)))
+            #expect(resolve([]) == .failure(DoctorProposalTools.changed))
+            #expect(resolve([h.path], home: "") == .failure(DoctorReadTools.noHome))
+            // A user-scope proposal never reaches a project's file with the same name.
+            #expect(DoctorProposalTools.resolve(
+                agent: .claude, event: "Stop", shown: "./check.sh", source: source, projectFile: false, home: h.home.path,
+                projects: [h.path]) == .failure(DoctorProposalTools.changed))
+            // The click: trust taken back since the proposal refuses it.
+            h.http.enqueue(.reply(Responses.toolUse(DoctorProposalTools.proposeHookTest, ["agent": "claude", "event": "Stop", "hook": 0])))
+            #expect(await h.sendGlobal("why?", SupervisorContext(area: .doctor, projectPath: h.path, excerpt: "")) == [])
+            await h.service.waitForRuns()
+            let message = try #require(try SupervisorStore(store: h.store).globalThread().last)
+            try projectHook(h, trusted: false)
+            let processes = FakeHookProcesses()
+            #expect(await click(h, message.id, processes, folder) == [.error(DoctorProposalTools.untrusted.reason)])
+            try projectHook(h, trusted: true)
+            h.http.enqueue(.reply(Responses.text("Read.")))
+            #expect(await click(h, message.id, processes, folder) == [])
+            #expect(processes.calls.map(\.args) == [["-c", "./check.sh"]])
+        }
+    }
+
+    @Test func aSecretInTheCommandIsStoredRedactedAndTheRealCommandRuns() async throws {
+        let hooks = #"{"hooks": {"Stop": [{"hooks": [{"command": "API_TOKEN=FAKEINLINE node ~/.codex/hooks/b.js"}]}]}}"#
+        try await withDoctor(hooks: hooks) { h, folder in
+            let message = try await proposed(h, ["agent": "codex", "event": "Stop", "hook": 0])
+            guard case .hookTest(_, _, let command, _, _, false)? = message.action else { Issue.record("should propose"); return }
+            #expect(command == ConfigRedactor.redact("API_TOKEN=FAKEINLINE node ~/.codex/hooks/b.js"))
+            #expect(command.contains(ConfigRedactor.redacted))
+            expectNoSecret(command)
+            let processes = FakeHookProcesses()
+            h.http.enqueue(.reply(Responses.text("Read.")))
+            #expect(await click(h, message.id, processes, folder) == [])
+            #expect(processes.calls.first?.args == ["-c", "API_TOKEN=FAKEINLINE node ~/.codex/hooks/b.js"])
+            let thread = try SupervisorStore(store: h.store).globalThread()
+            thread.forEach { expectNoSecret($0.body) }
+            expectNoSecret(try #require(h.http.requests.last).text)
+        }
+    }
+
+    @Test func twoHooksThatReadTheSameOnceRedactedAreNeverTested() async throws {
+        let one = #"{"hooks": {"Stop": [{"hooks": [{"command": "API_TOKEN=FAKEONE x"}]}]}}"#
+        let twins = #"{"hooks": {"Stop": [{"hooks": [{"command": "API_TOKEN=FAKEONE x"}, {"command": "API_TOKEN=FAKETWO x"}]}]}}"#
+        try await withDoctor(hooks: twins) { h, _ in
+            #expect(await propose(h, ["agent": "codex", "event": "Stop", "hook": 0]) == .failure(DoctorProposalTools.ambiguous))
+        }
+        try await withDoctor(hooks: one) { h, folder in
+            let message = try await proposed(h, ["agent": "codex", "event": "Stop", "hook": 0])
+            try writeHooks(twins, in: h)
+            let processes = FakeHookProcesses()
+            #expect(await click(h, message.id, processes, folder) == [.error(DoctorProposalTools.ambiguous.reason)])
+            #expect(processes.calls.isEmpty)
         }
     }
 
@@ -115,6 +178,14 @@ import Testing
                 (with(["sample": .object([:])]), DoctorProposalTools.badSample.reason),
                 (with(["sample": .string(#"{"a": ""# + String(repeating: "x", count: 4 << 10) + #""}"#)]), DoctorProposalTools.badSample.reason),
                 (with(["sample": .string("{\"a\": \"\u{202E}x\"}")]), DoctorProposalTools.badSample.reason),
+                // Paths only under /tmp: nothing of the home, nothing that climbs.
+                (with(["sample": #"{"cwd": "/Users/someone/code"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": ["~/notes"]}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": {"b": "$HOME/x"}}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "/tmp/../etc/passwd"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "../x"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": ".."}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "/tmpfoo"}"#]), DoctorProposalTools.badSample.reason),
             ]
             for (input, reason) in cases {
                 #expect(await propose(h, input) == .failure(ToolRefusal(reason)), "\(input)")
@@ -123,6 +194,9 @@ import Testing
             #expect(await propose(h, with(["sample": #"{"a": "\u001b[31m"}"#])) == .success(.hookTest(
                 agent: .codex, event: "PostToolUse", command: "node ~/.codex/hooks/a.js", source: "~/.codex/hooks.json",
                 sample: #"{"a":"\u001b[31m"}"#)))
+            for fine in [#"{"cwd": "/tmp", "f": "/tmp/a.txt", "g": "/private/tmp/b", "n": 3, "t": true, "z": null, "r": "rel/x"}"#] {
+                guard case .success = await propose(h, with(["sample": .string(fine)])) else { Issue.record("should take \(fine)"); return }
+            }
             var homeless = context(h)
             homeless.home = ""
             #expect(await DoctorProposalTools.propose(.object(base), homeless) == .failure(DoctorReadTools.noHome))
@@ -158,8 +232,23 @@ import Testing
         let odd = #"{"hookTest":{"agent":"gemini","event":"Stop","command":"c","source":"s","sample":"{}"}}"#
         #expect(try JSONDecoder().decode(ThreadAction.self, from: Data(odd.utf8)) == .hookTest(
             agent: .unknown, event: "Stop", command: "c", source: "s", sample: "{}"))
-        #expect(PresenceStatement.hookTest(messageId: Self.messageId).message(signedAt: Date(timeIntervalSince1970: 7))
-            == Data("mc-presence-1|hook-test|\(Self.messageId.uuidString.lowercased())|7".utf8))
+        let project = ThreadAction.hookTest(agent: .claude, event: "Stop", command: "c", source: "/p/.claude/settings.json", sample: "{}", projectFile: true)
+        let projectData = try JSONEncoder().encode(project)
+        #expect(String(decoding: projectData, as: UTF8.self).contains(#""projectFile":true"#))
+        #expect(!String(decoding: data, as: UTF8.self).contains("projectFile"))
+        #expect(try JSONDecoder().decode(ThreadAction.self, from: projectData) == project)
+        // The proof signs the content: another command, sample, file or scope is another statement.
+        func statement(command: String = "c", sample: String = "{}", source: String = "s", projectFile: Bool = false) -> PresenceStatement {
+            .hookTest(messageId: Self.messageId, agent: .codex, event: "Stop", source: source, command: command, sample: sample, projectFile: projectFile)
+        }
+        let base = statement()
+        for other in [statement(command: "d"), statement(sample: "{ }"), statement(source: "t"), statement(projectFile: true)] {
+            #expect(other != base)
+        }
+        let hash = PresenceStatement.hash(["codex", "Stop", "s", "c", "{}", "user"].joined(separator: "\u{0}"))
+        #expect(base == .hookTest(messageId: Self.messageId, detailHash: hash))
+        #expect(base.message(signedAt: Date(timeIntervalSince1970: 7))
+            == Data("mc-presence-1|hook-test|\(Self.messageId.uuidString.lowercased())|\(hash)|7".utf8))
     }
 
     @Test func itRunsInAnEmptyFolderWithTheSampleOnStdinAndAScrubbedEnvironment() async throws {
@@ -171,7 +260,7 @@ import Testing
             let sample = HookReplyShape.defaultSample(agent: .codex, event: "PostToolUse")
             #expect(seen.call.executable.path == "/bin/sh")
             #expect(seen.call.args == ["-c", "node ~/.codex/hooks/a.js"])
-            #expect(seen.call.stdin == Data(sample.utf8))
+            #expect(seen.call.stdin == HookTestRunner.stdin(sample, in: seen.call.cwd))
             #expect(seen.call.environment["ANTHROPIC_API_KEY"] == nil && seen.call.environment["OPENAI_API_KEY"] == nil)
             #expect(seen.folder == [])
             #expect(!FileManager.default.fileExists(atPath: seen.call.cwd.path))
@@ -255,6 +344,10 @@ import Testing
             #expect(request.text.contains("source: the hook test's result"))
             #expect(request.json.toolNames.contains(DoctorProposalTools.proposeHookTest))
             #expect(await recorder.waitFor { $0.compactMap(\.threadValue).contains { $0.id == result.id } })
+            // Subscribers heard the proposal again, marked as run, before the result.
+            let heard = recorder.messages.compactMap(\.threadValue)
+            let marked = try #require(heard.firstIndex { $0.id == message.id && $0.started != nil })
+            #expect(marked < (heard.firstIndex { $0.id == result.id } ?? -1))
         }
     }
 
@@ -309,7 +402,7 @@ import Testing
         let spec = SupervisorService.HookTestSpec(agent: .codex, event: "Stop", command: "c", source: "~/.codex/hooks.json", sample: "{}")
         let body = SupervisorService.resultBody(result, of: spec)
         #expect(body.utf8.count <= SupervisorService.maxThreadMessageBytes)
-        #expect(body.contains("killed after 10 s (timed out)") && body.hasSuffix("```"))
+        #expect(body.contains("killed after \(HookTestLimits.timeoutSeconds) s (timed out)") && body.hasSuffix("```"))
         let none = HookTestRunner.Result(status: nil, timedOut: false, seconds: 0, stdout: "", stderr: "", verdict: "v")
         #expect(SupervisorService.resultBody(none, of: spec).contains("did not run\nVerdict: v\n\nstdout:\n(nothing)\n\nstderr:\n(nothing)"))
         #expect(SupervisorService.block("a\n") == "```\na\n```")
@@ -327,30 +420,43 @@ import Testing
             let message = try await tests.proposed(h)
             let harness = try EngineHarness()
             defer { harness.cleanup() }
+            let processes = FakeHookProcesses()
             let engine = HostEngine(
                 store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-                clock: { harness.clock.now }, supervisor: h.service, git: .none(hostRoot: harness.paths.root), review: .none,
+                clock: { harness.clock.now }, supervisor: h.service, gitTools: .none, hookProcesses: processes, git: .none(hostRoot: harness.paths.root), review: .none,
                 agentEnvironment: { ["PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "never-passed-on"] })
-            let processes = FakeHookProcesses()
-            await engine.useHookProcesses(processes)
             let laptop = LaptopKey()
             let client = ClientOutbox()
             client.setFeatures(ClientFeature.current)
             client.setPresence(.remote(key: laptop.raw))
             #expect(await engine.handle(.runHookTest(messageId: message.id), client: client) == [.error(PresenceGate.Refusal.missing.message)])
-            let other = try laptop.proof(.hookTest(messageId: UUID()), at: harness.clock.now)
-            #expect(await engine.handle(.runHookTest(messageId: message.id, proof: other), client: client)
-                == [.error(PresenceGate.Refusal.invalid.message)])
+            guard case .hookTest(let agent, let event, let command, let source, let sample, let projectFile)? = message.action else {
+                Issue.record("should propose")
+                return
+            }
+            func statement(command shown: String = command, id: UUID = message.id) -> PresenceStatement {
+                .hookTest(messageId: id, agent: agent, event: event, source: source, command: shown, sample: sample, projectFile: projectFile)
+            }
+            // A proof for another message, or for other content than the host stored, fits nothing.
+            for wrong in [statement(id: UUID()), statement(command: "rm -rf ~"), .hookTest(messageId: message.id, detailHash: "")] {
+                let other = try laptop.proof(wrong, at: harness.clock.now)
+                #expect(await engine.handle(.runHookTest(messageId: message.id, proof: other), client: client)
+                    == [.error(PresenceGate.Refusal.invalid.message)])
+            }
+            // A message that holds no test: no proof fits it.
+            let unknown = UUID()
+            #expect(await engine.handle(.runHookTest(messageId: unknown, proof: try laptop.proof(statement(id: unknown), at: harness.clock.now)),
+                                        client: client) == [.error(PresenceGate.Refusal.invalid.message)])
             #expect(processes.calls.isEmpty)
             h.http.enqueue(.reply(Responses.text("Read it.")))
-            let proof = try laptop.proof(.hookTest(messageId: message.id), at: harness.clock.now)
+            let proof = try laptop.proof(statement(), at: harness.clock.now)
             #expect(await engine.handle(.runHookTest(messageId: message.id, proof: proof), client: client) == [])
             await h.service.waitForRuns()
             let call = try #require(processes.calls.first)
             #expect(call.environment == ["PATH": "/usr/bin:/bin"])
-            #expect(call.cwd.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+            #expect(call.cwd.deletingLastPathComponent().path == harness.paths.hookTestsDir.path)
             #expect(!FileManager.default.fileExists(atPath: call.cwd.path))
             // The Studio's own window needs none; the test already ran.
             #expect(await engine.handle(.runHookTest(messageId: message.id), client: nil) == [.error(SupervisorService.hookTestRan)])

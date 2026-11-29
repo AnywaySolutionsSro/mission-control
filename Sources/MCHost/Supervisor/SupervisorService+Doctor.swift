@@ -12,60 +12,79 @@ import MCProtocol
 extension SupervisorService {
     static let unknownHookTest = "unknown hook test"
     static let hookTestRan = "this test already ran"
-    static let hookChanged = "the hook changed since this was proposed"
+    static let hookChanged = DoctorProposalTools.changed.reason
     /// The label of the host's result message: it marks a continuation of the diagnosis.
     static let hookTestLabel = "Hook test"
 
     /// Runs the hook test that global message `messageId` proposes with `tests`. Answers with
-    /// a refusal, or nothing: the result reaches the panel's subscribers as a thread message.
+    /// a refusal, or nothing: the proposal comes back to the panel's subscribers marked as
+    /// run (`started`), then the result as a thread message.
     func runHookTest(_ messageId: UUID, with tests: HookTestRunner, client: ClientOutbox?) async -> [ServerMessage] {
         let listed = await listedProjects()
         // From the lookup to the record of the run nothing suspends: a second click finds it ran.
-        let test: (spec: HookTestSpec, place: DoctorProposalTools.Place)
+        let test: (message: ThreadMessage, spec: HookTestSpec, hook: DoctorProposalTools.Resolved)
         switch hookTest(messageId, projects: listed) {
         case .success(let found): test = found
         case .failure(let refusal): return [.error(refusal.reason)]
         }
+        let start = ProposalStart(sessionId: "", at: clock())
         do {
-            try ledger.recordStart(messageId, kind: .message, projectPath: Self.globalKey, sessionId: "", at: clock())
+            try ledger.recordStart(messageId, kind: .message, projectPath: Self.globalKey, sessionId: start.sessionId, at: start.at)
         } catch {
             return [.error(HostErrorText.storeFailure)]
         }
+        broadcast(.threadMessage(test.message.with(started: start)), to: Self.globalKey)
         let spec = test.spec
-        let result = await tests.run(command: spec.command, sample: spec.sample, agent: spec.agent, event: spec.event)
-        let project: ProjectInfo? = if case .project(let path) = test.place { listed.first { $0.path == path } } else { nil }
+        let result = await tests.run(command: test.hook.command, sample: spec.sample, agent: spec.agent, event: spec.event)
+        let project = test.hook.project.flatMap { path in listed.first { $0.path == path } }
         return await post(result, of: spec, project: project, client: client)
     }
 
-    /// What a hook test message proposes.
+    /// What a hook test message proposes: its command as shown (redacted).
     struct HookTestSpec: Equatable, Sendable {
         let agent: AgentKind
         let event: String
         let command: String
         let source: String
         let sample: String
+        var projectFile = false
     }
 
-    /// The test of `messageId` and where its hook is configured, or why it cannot run.
+    /// The hook test global message `messageId` proposes, if it is one.
+    private func storedHookTest(_ messageId: UUID) throws -> (message: ThreadMessage, spec: HookTestSpec)? {
+        guard let message = try ledger.globalThread().first(where: { $0.id == messageId }), message.role == .supervisor,
+              case .hookTest(let agent, let event, let command, let source, let sample, let projectFile)? = message.action
+        else { return nil }
+        return (message, HookTestSpec(agent: agent, event: event, command: command, source: source, sample: sample, projectFile: projectFile))
+    }
+
+    /// What a laptop's proof for running `messageId`'s hook test must sign: the content the
+    /// host stored with the message. Nil when the message proposes no hook test (or cannot be read).
+    func hookTestStatement(_ messageId: UUID) -> PresenceStatement? {
+        guard let spec = (try? storedHookTest(messageId))??.spec else { return nil }
+        return .hookTest(
+            messageId: messageId, agent: spec.agent, event: spec.event, source: spec.source, command: spec.command,
+            sample: spec.sample, projectFile: spec.projectFile)
+    }
+
+    /// The test of `messageId` and its hook as the config has it now, or why it cannot run.
     private func hookTest(_ messageId: UUID, projects: [ProjectInfo])
-        -> Result<(spec: HookTestSpec, place: DoctorProposalTools.Place), ToolRefusal>
+        -> Result<(message: ThreadMessage, spec: HookTestSpec, hook: DoctorProposalTools.Resolved), ToolRefusal>
     {
-        let thread: [ThreadMessage]
+        let stored: (message: ThreadMessage, spec: HookTestSpec)?
         let starts: [UUID: ProposalStart]
         do {
-            thread = try ledger.globalThread()
+            stored = try storedHookTest(messageId)
             starts = try ledger.starts(projectPath: Self.globalKey)
         } catch {
             return .failure(ToolRefusal(HostErrorText.storeFailure))
         }
-        guard let message = thread.first(where: { $0.id == messageId }), message.role == .supervisor,
-              case .hookTest(let agent, let event, let command, let source, let sample)? = message.action
-        else { return .failure(ToolRefusal(Self.unknownHookTest)) }
+        guard let (message, spec) = stored else { return .failure(ToolRefusal(Self.unknownHookTest)) }
         guard starts[messageId] == nil else { return .failure(ToolRefusal(Self.hookTestRan)) }
-        guard let place = DoctorProposalTools.place(
-            agent: agent, event: event, command: command, source: source, home: home, projects: projects.map(\.path))
-        else { return .failure(ToolRefusal(Self.hookChanged)) }
-        return .success((HookTestSpec(agent: agent, event: event, command: command, source: source, sample: sample), place))
+        return DoctorProposalTools.resolve(
+            agent: spec.agent, event: spec.event, shown: spec.command, source: spec.source, projectFile: spec.projectFile,
+            home: home, projects: projects.map(\.path)
+        ).map { (message, spec, $0) }
     }
 
     /// Posts the result and, unless the diagnosis has continued `maxDoctorContinuations`
@@ -120,7 +139,7 @@ extension SupervisorService {
 
     /// "exit 0 · 0.42 s", "killed after 10 s", or that it did not start.
     static func ending(_ result: HookTestRunner.Result) -> String {
-        if result.timedOut { return "killed after 10 s (timed out)" }
+        if result.timedOut { return "killed after \(HookTestLimits.timeoutSeconds) s (timed out)" }
         guard let status = result.status else { return "did not run" }
         return "exit \(status) · " + String(format: "%.2f s", result.seconds)
     }

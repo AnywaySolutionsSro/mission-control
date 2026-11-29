@@ -10,7 +10,7 @@ import MCProtocol
 enum HookReplyShape {
     /// The field every hook input carries and no reply does.
     static let inputMarker = "hook_event_name"
-    static let notFinished = "It did not finish within 10 seconds, so it was killed."
+    static let notFinished = "It did not finish within \(HookTestLimits.timeoutSeconds) seconds, so it was killed."
     static let notStarted = "It did not start, so there is no reply to judge."
     static let unknownAgent = "The host knows no reply shape for this agent."
 

@@ -78,13 +78,21 @@ struct HookTestFolder {
         let call = seen.call
         #expect(call.executable.path == "/bin/sh")
         #expect(call.args == ["-c", Self.command])
-        #expect(call.stdin == Data(Self.sample.utf8))
+        // The sample as the card showed it, with its cwd set to the run folder.
+        guard case .object(var expected) = try JSONDecoder().decode(JSONValue.self, from: Data(Self.sample.utf8)) else {
+            Issue.record("the sample is an object")
+            return
+        }
+        expected["cwd"] = .string(call.cwd.path)
+        #expect(try JSONDecoder().decode(JSONValue.self, from: call.stdin) == .object(expected))
         #expect(call.environment == ["HOME": "/Users/someone", "PATH": "/usr/bin:/bin"])
         #expect(call.environment["ANTHROPIC_API_KEY"] == nil)
         #expect(seen.folder == [])
         #expect(call.cwd.deletingLastPathComponent().path == folder.base.path)
         #expect(!FileManager.default.fileExists(atPath: call.cwd.path))
         #expect(seen.timeout == .seconds(10) && seen.maxOutputBytes == 64 << 10)
+        // A folder written without its closing slash is taken as it is.
+        #expect(HookTestRunner.stdin("{}", in: URL(fileURLWithPath: "/tmp/run", isDirectory: false)) == Data(#"{"cwd":"/tmp/run"}"#.utf8))
     }
 
     @Test func aHookThatNeverEndsIsKilledAtTenSeconds() async throws {
@@ -128,6 +136,18 @@ struct HookTestFolder {
         #expect(result.seconds >= 0 && result.seconds < 5)
         #expect(HookTestRunner.seconds(.milliseconds(1_234)) == 1.23)
         #expect(HookTestRunner.seconds(.seconds(10)) == 10)
+    }
+
+    @Test func aSampleThatIsNotAnObjectNeverRuns() async throws {
+        let folder = try HookTestFolder()
+        defer { folder.cleanup() }
+        let processes = FakeHookProcesses()
+        for sample in ["{", "[1]", ""] {
+            let result = await folder.runner(processes).run(command: "x", sample: sample, agent: .codex, event: "Stop")
+            #expect(result.verdict == HookTestRunner.badSample && result.status == nil)
+        }
+        #expect(processes.calls.isEmpty)
+        #expect((try FileManager.default.contentsOfDirectory(atPath: folder.base.path)).isEmpty)
     }
 
     @Test func aHookThatDidNotStartSaysSo() async throws {
@@ -174,7 +194,14 @@ struct HookTestFolder {
         #expect(HookTestRunner.isEmptyFolder(one))
         let mode = try #require(try FileManager.default.attributesOfItem(atPath: one.path)[.posixPermissions] as? Int)
         #expect(mode == 0o700)
-        #expect(throws: (any Error).self) { try HookTestRunner.newFolder(in: folder.base.appendingPathComponent("missing")) }
+        // A missing parent is made, private; a parent that is a file is refused.
+        let nested = try HookTestRunner.newFolder(in: folder.base.appendingPathComponent("made/here"))
+        #expect(HookTestRunner.isEmptyFolder(nested))
+        let parentMode = try #require(try FileManager.default.attributesOfItem(atPath: folder.base.appendingPathComponent("made/here").path)[.posixPermissions] as? Int)
+        #expect(parentMode == 0o700)
+        let file = folder.base.appendingPathComponent("file")
+        try Data().write(to: file)
+        #expect(throws: (any Error).self) { try HookTestRunner.newFolder(in: file) }
     }
 }
 
@@ -245,6 +272,22 @@ struct HookTestFolder {
             call("true", in: folder.base, executable: folder.base.appendingPathComponent("no-shell").path),
             timeout: .seconds(5), maxOutputBytes: 1000)
         #expect(output == HookProcessOutput(status: nil, timedOut: false, stdout: Data(), stderr: Data()))
+    }
+
+    /// A descendant that leaves the group and keeps the pipe open is not waited for: its
+    /// reader stops after the grace period and closes the pipe.
+    @Test func aPipeHeldOutsideTheGroupIsClosedAfterTheGrace() async throws {
+        let folder = try HookTestFolder()
+        defer { folder.cleanup() }
+        let script = "/usr/bin/perl -e 'use POSIX qw(setsid); exit 0 if fork; setsid(); open(my $f, \">\", \"child\"); print $f $$; close $f; sleep 20' & sleep 0.3; echo done"
+        let started = ContinuousClock.now
+        let output = await SpawnedHookProcess().run(call(script, in: folder.base), timeout: .seconds(15), maxOutputBytes: 1024)
+        let elapsed = ContinuousClock.now - started
+        #expect(output.status == 0 && String(decoding: output.stdout, as: UTF8.self) == "done\n")
+        #expect(elapsed < .seconds(10))
+        let child = Int32(try String(contentsOf: folder.base.appendingPathComponent("child"), encoding: .utf8)) ?? 0
+        #expect(child > 0)
+        if child > 0 { kill(child, SIGKILL) }
     }
 
     /// A sample larger than the pipe takes at once is cut, never waited on.

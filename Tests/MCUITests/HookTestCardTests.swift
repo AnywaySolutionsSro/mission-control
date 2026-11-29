@@ -13,9 +13,12 @@ enum HookTestFixtures {
     /// A sample longer than a collapsed card shows.
     static let longSample = #"{"a":""# + String(repeating: "x ", count: 400) + #""}"#
 
-    static func action(sample: String = sample, command: String = command) -> ThreadAction {
-        .hookTest(agent: .codex, event: "PostToolUse", command: command, source: source, sample: sample)
+    static func action(sample: String = sample, command: String = command, projectFile: Bool = false) -> ThreadAction {
+        .hookTest(agent: .codex, event: "PostToolUse", command: command, source: source, sample: sample, projectFile: projectFile)
     }
+
+    /// A command as the host stores it with a secret redacted, on two lines.
+    static let redacted = "API_TOKEN=‹redacted›\nnode ~/.codex/hooks/a.js"
 
     static func message(_ n: Int, _ action: ThreadAction, started: ProposalStart? = nil) -> ThreadMessage {
         ThreadMessage(
@@ -66,6 +69,10 @@ struct HookTestCardTests {
         #expect(HookTestProposalModel(.hookTest(agent: .codex, event: "Stop", command: "c", source: "~/a\u{1B}", sample: "{}"), ran: false) == nil)
         #expect(HookTestProposalModel(.unknown, ran: false) == nil)
         #expect(ActionProposals(F.action(), projectPath: ThreadMessage.globalThread).hookTest != nil)
+        // The redaction marker and a second line are shown as they are, and can run.
+        let redacted = try #require(HookTestProposalModel(F.action(command: F.redacted, projectFile: true), ran: false))
+        #expect(redacted.intact && redacted.command == F.redacted && redacted.projectFile)
+        #expect(HookTestProposalModel(F.action(command: ""), ran: false)?.intact == false)
         #expect(ActionProposals(F.action(), projectPath: ThreadMessage.globalThread, started: true).hookTest?.ran == true)
     }
 
@@ -83,8 +90,14 @@ struct HookTestCardTests {
         #expect(await eventually { runs.count == 1 })
         guard case .runHookTest(let id, let proof)? = runs.first else { Issue.record("should send"); return }
         #expect(id == Fixtures.id(501) && proof != nil)
-        #expect(signer.signed == [.hookTest(messageId: Fixtures.id(501))])
-        #expect(model.hasRunHookTest(messageId: id, proposal: proposal))
+        // The proof signs what the card showed.
+        #expect(signer.signed == [.hookTest(
+            messageId: Fixtures.id(501), agent: .codex, event: "PostToolUse", source: F.source, command: F.command, sample: F.sample,
+            projectFile: false)])
+        #expect(signer.signed == [proposal.statement(messageId: id)])
+        // It waits for the host: only the host's `started` says it ran.
+        #expect(model.isRunningHookTest(id) && !proposal.ran)
+        #expect(!model.canRunHookTest(messageId: id, proposal: proposal))
     }
 
     @Test func aSecondClickRunsNothing() throws {
@@ -107,7 +120,28 @@ struct HookTestCardTests {
         model.runHookTest(messageId: Fixtures.id(501), proposal: proposal)
         #expect(await eventually { signer.signed.count == 1 })
         #expect(runs.isEmpty)
-        #expect(!model.hasRunHookTest(messageId: Fixtures.id(501), proposal: proposal))
+        #expect(!model.isRunningHookTest(Fixtures.id(501)))
+    }
+
+    @Test func aRefusalLetsTheCardRunAgainAndTheHostsMarkSaysItRan() throws {
+        let model = panel([F.message(1, F.action())])
+        let proposal = try proposal(model, 1)
+        model.runHookTest(messageId: Fixtures.id(501), proposal: proposal)
+        #expect(model.isRunningHookTest(Fixtures.id(501)))
+        let subject = ClientMessage.runHookTest(messageId: Fixtures.id(501)).errorSubject
+        #expect(subject.request == RequestName.runHookTest && subject.itemId == Fixtures.id(501).uuidString)
+        model.apply(.failure(HostError(.failed, message: "the hook changed since this was proposed", subject: subject)))
+        #expect(!model.isRunningHookTest(Fixtures.id(501)))
+        #expect(model.canRunHookTest(messageId: Fixtures.id(501), proposal: proposal))
+        // An older host's error names nothing: every waiting test is freed.
+        model.runHookTest(messageId: Fixtures.id(501), proposal: proposal)
+        model.apply(.error("this test already ran"))
+        #expect(!model.isRunningHookTest(Fixtures.id(501)))
+        // The host sends the message again with `started`: it keeps its place and reads as run.
+        let before = model.supervisorPanel.thread.map(\.id)
+        model.apply(.threadMessage(F.message(1, F.action(), started: ProposalStart(sessionId: "", at: Fixtures.now))))
+        #expect(model.supervisorPanel.thread.map(\.id) == before)
+        #expect(try self.proposal(model, 1).ran)
     }
 
     @Test func nothingRunsOfflineOrForAnAlteredText() throws {
@@ -149,8 +183,11 @@ struct HookTestCardSnapshotTests {
             F.message(1, F.action()),
             F.message(2, F.action(sample: F.longSample)),
             F.message(3, F.action(), started: ProposalStart(sessionId: "", at: Fixtures.now)),
+            F.message(4, F.action(command: F.redacted, projectFile: true)),
         ]
         let model = Models.supervisorPanel(thread: messages)
+        // The last one was sent and waits for the host.
+        model.supervisorPanel.hookTestsRunning.insert(Fixtures.id(504))
         let view = Canvas(alignment: .top) {
             VStack(spacing: 12) {
                 ForEach(model.supervisorPanel.thread) { message in
@@ -159,6 +196,6 @@ struct HookTestCardSnapshotTests {
             }
             .frame(width: 420)
         }
-        assertAppearances(of: view, size: CGSize(width: 480, height: 1_480), named: "hook-test-cards")
+        assertAppearances(of: view, size: CGSize(width: 480, height: 2_080), named: "hook-test-cards")
     }
 }
