@@ -153,7 +153,7 @@ struct SuggestionsFocusTests {
         #expect(model.suggestions.rows.count == 2, "nothing more to bring back")
     }
 
-    @Test func anUnansweredUpdateIsLetGo() async {
+    @Test(.timeLimit(.minutes(15))) func anUnansweredUpdateIsLetGo() async {
         let clock = Clock()
         let store = SuggestionsStore()
         store.clock = { clock.now }

@@ -306,7 +306,7 @@ struct SuggestionsStoreTests {
         #expect(SuggestionRowModel(S.rg).muteKindTitle == "Don’t suggest any Homebrew updates")
     }
 
-    @Test func aCaskRowOffersCopyAndAMacOSRowOpensSoftwareUpdate() async throws {
+    @Test(.timeLimit(.minutes(15))) func aCaskRowOffersCopyAndAMacOSRowOpensSoftwareUpdate() async throws {
         let signer = FakePresenceSigner()
         let model = makeModel(signer: signer)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("octopod-tests-\(UUID().uuidString)"))
