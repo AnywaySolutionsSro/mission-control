@@ -56,7 +56,8 @@ enum SupervisorPrompts {
                 "submit_ideas once: kind, title (one line, at most \(IdeaSchema.maxTitleCharacters) characters), " +
                 "rationale (Markdown, at most 4 KiB), proposedPrompt (the first prompt of a new session that would " +
                 "carry the idea out, or null) and businessLogic (true when a business decision is involved)."
-        case .chat:
+        // A doctor run has its own system prompt (`doctorSystem`).
+        case .chat, .doctor:
             "Reply to the user's latest message in the project thread, in concise Markdown."
         }
     }

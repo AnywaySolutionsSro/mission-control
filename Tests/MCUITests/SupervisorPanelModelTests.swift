@@ -275,6 +275,62 @@ struct SupervisorPanelModelTests {
         #expect(sent.all.count == count)
     }
 
+    @Test func theSwitchSendsTheOrdinaryMessageWithTheDoctorArea() {
+        let model = model()
+        model.show(.dashboard)
+        #expect(!model.supervisorPanel.isDoctor)
+        model.setSupervisorDoctor(true)
+        #expect(model.supervisorPanel.isDoctor)
+        // The doctor asks no questions about the screen.
+        #expect(model.supervisorQuickActions.isEmpty)
+        model.supervisorPanel.draft = "why do my codex hooks fail"
+        model.sendSupervisorMessage()
+        #expect(sentToSupervisor == [.sendSupervisorMessage(text: "why do my codex hooks fail", context: SupervisorContext(area: .doctor, excerpt: ""))])
+        model.apply(.error("x"))
+
+        // On a session, its project goes with the question so the doctor can read its files; nothing else does.
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        let project = model.panelContextProject
+        #expect(project != nil)
+        // A quick action is about the screen: the doctor sends none.
+        model.sendSupervisorQuickAction(.sessionDoing)
+        #expect(sentToSupervisor.count == 1)
+        model.supervisorPanel.draft = "and here?"
+        model.sendSupervisorMessage()
+        #expect(sent.all.last == .sendSupervisorMessage(
+            text: "and here?", context: SupervisorContext(area: .doctor, projectPath: project?.path, excerpt: "")))
+        model.apply(.error("x"))
+
+        // Off again: messages carry what is on screen, as before.
+        model.setSupervisorDoctor(false)
+        #expect(!model.supervisorPanel.isDoctor && model.supervisorQuickActions == [.sessionDoing, .sessionProgress])
+        model.supervisorPanel.draft = "what now?"
+        model.sendSupervisorMessage()
+        #expect(sent.all.last == .sendSupervisorMessage(
+            text: "what now?", context: model.supervisorContext(for: .session("s-9b10"))))
+    }
+
+    /// What was sent to the supervisor, other requests left out.
+    var sentToSupervisor: [ClientMessage] {
+        sent.all.filter { if case .sendSupervisorMessage = $0 { true } else { false } }
+    }
+
+    @Test func theDoctorSaysWhatItLooksAtAndWhatItCosts() {
+        let model = model()
+        model.show(.dashboard)
+        #expect(SupervisorDoctorNote.text(project: nil) == "Doctor: Claude Code and Codex setup on the Studio. At most $1.50 a question.")
+        #expect(SupervisorDoctorNote.text(project: "atelier")
+            == "Doctor: Claude Code and Codex setup on the Studio, and atelier. At most $1.50 a question.")
+        #expect(SupervisorDoctorNote.text(project: "at\u{202E}elier\u{1B}[2J")
+            == "Doctor: Claude Code and Codex setup on the Studio, and atelier. At most $1.50 a question.")
+        model.apply(.supervisorThread([]))
+        model.setSupervisorDoctor(true)
+        #expect(SupervisorPanelThread.placeholder(model.supervisorPanel).contains("hooks, MCP servers"))
+        model.setSupervisorDoctor(false)
+        #expect(SupervisorPanelThread.placeholder(model.supervisorPanel).contains("approval"))
+    }
+
     @Test func theHostsThreadIsAppliedSanitized() {
         let model = model()
         let panel = model.supervisorPanel

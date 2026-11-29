@@ -21,7 +21,8 @@ enum GitReadTools {
             + "shown. File content is shown one path at a time.")
 
     private static let path = SupervisorTool.string("One file, relative to the project root. A name listed in quotes cannot be passed")
-    private static let everyKind = Set(SupervisorRunKind.allCases)
+    /// Every kind but the doctor, which reads no git (spec §15.1).
+    private static let everyKind: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
 
     static let all: [SupervisorTool] = [
         tool(

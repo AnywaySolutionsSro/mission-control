@@ -4,11 +4,16 @@ import MCProtocol
 /// The global thread: the supervisor panel every area shows, tied to no project. Each user
 /// message may carry what the user is looking at (`SupervisorContext`), re-checked here.
 /// Same budget, model (Sonnet, as `.chat`), per-run cap and refusals as a project thread;
-/// one global run at a time. Subscribers are kept under `ThreadMessage.globalThread`.
+/// one global run at a time. A message whose checked context has area `.doctor` (the panel's
+/// "Doctor" switch) runs as a `.doctor` run instead, with that kind's limits, prompt and tools.
+/// Subscribers are kept under `ThreadMessage.globalThread`.
 extension SupervisorService {
     static let globalKey = ThreadMessage.globalThread
     /// Resolved decisions looked up (besides the pending ones) to re-check a context's decision.
     static let contextDecisionLookup = 200
+    /// Follow-up doctor runs one diagnosis may start after diagnostics the user ran (spec §15.1,
+    /// §15.3), so one diagnosis is at most 1 + 3 doctor runs.
+    static let maxDoctorContinuations = 3
 
     func handleGlobal(_ message: ClientMessage, client: ClientOutbox?) async -> [ServerMessage] {
         switch message {
@@ -69,7 +74,7 @@ extension SupervisorService {
         broadcast(.threadMessage(message), to: Self.globalKey)
         let turn = GlobalTurn(
             message: message, context: checked.context, project: checked.project, earlier: earlier,
-            sessions: running, decisions: decisions)
+            sessions: running, decisions: decisions, kind: checked.context?.area == .doctor ? .doctor : .chat)
         return launchGlobal(turn, client: client)
     }
 
@@ -83,6 +88,8 @@ extension SupervisorService {
         /// Every session and the recent decisions, as the host knew them when the message came.
         let sessions: [SessionInfo]
         let decisions: [DecisionRecord]
+        /// `.doctor` for a message sent from the panel's Doctor mode, else `.chat`.
+        let kind: SupervisorRunKind
 
         var projectSessions: [SessionInfo] {
             sessions.filter { $0.projectPath == project?.path }
@@ -91,7 +98,7 @@ extension SupervisorService {
 
     private func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
         let run = SupervisorStore.Run(
-            id: UUID(), projectPath: Self.globalKey, kind: .chat, origin: .onDemand, startedAt: clock())
+            id: UUID(), projectPath: Self.globalKey, kind: turn.kind, origin: .onDemand, startedAt: clock())
         do {
             try ledger.begin(run)
         } catch {
@@ -123,14 +130,15 @@ extension SupervisorService {
         let prompt = SupervisorPrompts.global(
             turn.message, context: turn.context, thread: turn.earlier, projects: listed,
             project: await projectPart(turn, readable: files != nil), fence: fence)
-        // The panel shows only the clean-up card: nothing else may be proposed from it.
+        // The panel shows only the cards made for it (`worksInPanel`): nothing else may be proposed from it.
         let parts = SupervisorTools.registry.promptParts(
-            in: ToolContext(kind: .chat, files: files, allowsProposals: false, allowsPanelProposals: true))
-        let system = SupervisorPrompts.globalSystem(
-            fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
+            in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))
+        let system = turn.kind == .doctor
+            ? SupervisorPrompts.doctorSystem(fence: fence, tools: parts.tools, guidance: parts.guidance)
+            : SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
         let task = withHostReads(
             SupervisorTask(
-                kind: .chat, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
+                kind: turn.kind, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
                 allowsProposals: false, allowsPanelProposals: true, projects: listed, sessions: turn.sessions,
                 decisions: turn.decisions, app: app),
             projects: listed)

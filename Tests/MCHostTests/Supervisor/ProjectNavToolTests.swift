@@ -29,8 +29,9 @@ import Testing
             #expect(tool.inputSchema["additionalProperties"] == .bool(false))
         }
         #expect(ProjectNavTools.all.map(\.needsProject) == [true, true, false, false])
-        let everyKind = Set(SupervisorRunKind.allCases)
-        #expect(ProjectNavTools.all.map(\.kinds) == [everyKind, everyKind, [.chat], [.chat]])
+        let projectKinds: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
+        #expect(ProjectNavTools.projectKinds == projectKinds)
+        #expect(ProjectNavTools.all.map(\.kinds) == [projectKinds, projectKinds, [.chat], [.chat]])
     }
 
     @Test func crossProjectToolsAreChatOnlyAndWorkInThePanel() throws {

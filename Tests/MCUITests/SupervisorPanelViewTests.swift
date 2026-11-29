@@ -57,6 +57,11 @@ struct SupervisorPanelActionTests {
 
     @Test func headerTabAndChipButtons() {
         let model = opened()
+        SupervisorDoctorSwitch(model: model).setDoctor(true)
+        #expect(model.supervisorPanel.isDoctor)
+        #expect(SupervisorPanelComposer.placeholder(model) == "Ask the doctor about your agents' setup…")
+        SupervisorDoctorSwitch(model: model).setDoctor(false)
+        #expect(!model.supervisorPanel.isDoctor)
         SupervisorPanelHeader(model: model).close()
         #expect(!model.supervisorPanel.isOpen)
         SupervisorEdgeTab(model: model).open()
@@ -144,6 +149,13 @@ struct SupervisorPanelSnapshotTests {
     @Test func notConfigured() {
         let model = Models.supervisorPanel(budget: ProjectFixtures.budget(.notConfigured))
         assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "panel-not-configured")
+    }
+
+    /// In Doctor mode over the Dashboard, with an empty thread.
+    @Test func inDoctorMode() {
+        let model = Models.supervisorPanel(thread: []) { $0.show(.dashboard) }
+        model.setSupervisorDoctor(true)
+        assertAppearances(of: Self.window(model), size: SnapshotSize.window, named: "panel-doctor")
     }
 
     /// Over Decided for you with the context removed and an empty thread.

@@ -148,6 +148,18 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
+### Doctor
+
+Turn on **Doctor**, beside **Looking at: …**, to ask why Claude Code or Codex misbehaves on the Studio: hooks that fail, MCP servers, settings, skills, sign-in.
+
+- The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
+- Nothing on screen is sent with your question. When you are on a project or one of its sessions, the doctor may read that project's files.
+- The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
+- Ready-made questions are hidden while Doctor is on.
+- Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
+
+![The supervisor panel in Doctor mode](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/inDoctorMode.panel-doctor-light.png)
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -159,6 +171,7 @@ What it can look at today:
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
 | **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
+| **Doctor** (in the panel) | Your projects and sessions, and the files of the project you are on, when there is one |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.

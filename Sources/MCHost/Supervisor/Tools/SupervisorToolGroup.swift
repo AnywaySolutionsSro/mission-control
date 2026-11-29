@@ -22,7 +22,7 @@ extension SupervisorTools {
         ProjectReadTools.group, AppReadTools.group, ProposalTools.group, HousekeepingTools.group,
         GitReadTools.group, ProjectNavTools.group, ReviewReadTools.group, SelfReadTools.group, GitProposalTools.group,
         NoteTools.group, SessionReadTools.group, SessionControlTools.group, DecisionReviewTools.group,
-        StudioReadTools.group,
+        StudioReadTools.group, DoctorReadTools.group, DoctorProposalTools.group,
     ]
 
     /// Bytes the tool definitions offered to one run may total (`submit_ideas` aside). Every
@@ -32,6 +32,7 @@ extension SupervisorTools {
         case .summary: 4 << 10
         case .ideas: 8 << 10
         case .chat: 20 << 10
+        case .doctor: 12 << 10
         }
     }
 

@@ -57,8 +57,9 @@ struct SupervisorEdgeTab: View {
     }
 }
 
-/// Header and budget, what the next message is about, the global thread, quick actions and
-/// the composer. Until the supervisor is set up it says where to do that instead. Docked on
+/// Header and budget, what the next message is about beside the "Doctor" switch, the global
+/// thread, quick actions and the composer. In Doctor mode a note on what the doctor looks at
+/// and costs replaces what the next message is about. Until the supervisor is set up it says where to do that instead. Docked on
 /// Home it has no close button and sits flat beside the content instead of floating over it.
 struct SupervisorPanel: View {
     let model: AppModel
@@ -71,7 +72,14 @@ struct SupervisorPanel: View {
             if model.supervisorPanelBudget?.state == .notConfigured {
                 SupervisorPanelNotConfigured()
             } else {
-                SupervisorContextChip(model: model, panel: panel)
+                HStack(spacing: Metrics.sm) {
+                    if panel.isDoctor {
+                        SupervisorDoctorNote(project: model.panelContextProject?.name)
+                    } else {
+                        SupervisorContextChip(model: model, panel: panel)
+                    }
+                    SupervisorDoctorSwitch(model: model)
+                }
                 SupervisorPanelThread(model: model, panel: panel)
                 SupervisorQuickActions(model: model)
                 SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
@@ -125,6 +133,56 @@ struct SupervisorPanelHeader: View {
 
     func close() {
         model.closeSupervisorPanel()
+    }
+}
+
+/// The "Doctor" switch: on, messages go to the doctor (`AppModel.setSupervisorDoctor`).
+struct SupervisorDoctorSwitch: View {
+    let model: AppModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.supervisorPanel.isDoctor }, set: setDoctor)) {
+            Text("Doctor")
+                .font(Typography.small.weight(.semibold))
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize()
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .fixedSize()
+        .help(SupervisorDoctorNote.help)
+    }
+
+    func setDoctor(_ isOn: Bool) {
+        model.setSupervisorDoctor(isOn)
+    }
+}
+
+/// In Doctor mode, in place of the context chip: what the doctor looks at, and the most one
+/// question may cost (`SupervisorRunKind.doctor`'s cap on the host).
+struct SupervisorDoctorNote: View {
+    static let help = "Doctor: ask why Claude Code or Codex misbehaves on the Studio. At most $1.50 a question."
+
+    let project: String?
+
+    var body: some View {
+        Label {
+            Text(verbatim: Self.text(project: project))
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "stethoscope")
+        }
+        .font(Typography.small.weight(.semibold))
+        .foregroundStyle(Palette.accent)
+        .padding(.horizontal, Metrics.sm + 2)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
+    }
+
+    static func text(project: String?) -> String {
+        let scope = project.map { ", and " + SupervisorText.line($0, maxLength: SupervisorText.Limits.title) } ?? ""
+        return "Doctor: Claude Code and Codex setup on the Studio\(scope). At most $1.50 a question."
     }
 }
 
@@ -249,9 +307,10 @@ struct SupervisorPanelThread: View {
     }
 
     static func placeholder(_ panel: SupervisorPanelStore) -> String {
-        panel.hasLoaded
-            ? "Ask about anything on screen: an approval, a session, your decisions. The supervisor only ever advises."
-            : "Loading the supervisor’s thread…"
+        guard panel.hasLoaded else { return "Loading the supervisor’s thread…" }
+        return panel.isDoctor
+            ? "Ask why an agent misbehaves: hooks, MCP servers, settings, sign-in. The doctor reads and advises; it changes nothing."
+            : "Ask about anything on screen: an approval, a session, your decisions. The supervisor only ever advises."
     }
 }
 

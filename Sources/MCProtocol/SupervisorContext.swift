@@ -11,6 +11,10 @@ import Foundation
 public struct SupervisorContext: Codable, Sendable, Hashable {
     public enum Area: String, Codable, Sendable, Hashable, CaseIterable {
         case inbox, sessions, decided, dashboard, project
+        /// The panel's "Doctor" switch: the question is about the agents' setup, and the host
+        /// answers it as a doctor run. A host from before it reads it as `unknown` and answers
+        /// as a normal chat.
+        case doctor
         /// An area from a newer peer: the host attaches no context for it.
         case unknown
 
@@ -25,6 +29,7 @@ public struct SupervisorContext: Codable, Sendable, Hashable {
             case .decided: "Decided for you"
             case .dashboard: "Dashboard"
             case .project: "Project"
+            case .doctor: "Doctor"
             case .unknown: "Elsewhere"
             }
         }

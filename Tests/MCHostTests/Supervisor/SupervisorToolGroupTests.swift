@@ -22,7 +22,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func theGroupsAreTheV1OnesThenTheNewOnesInOrder() {
         #expect(SupervisorTools.groups.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "notes",
-            "sessions", "sessionControl", "decisionReview", "studio",
+            "sessions", "sessionControl", "decisionReview", "studio", "doctor", "doctorProposal",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
@@ -43,6 +43,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.definitionBudget(.summary) == 4 << 10)
         #expect(SupervisorTools.definitionBudget(.ideas) == 8 << 10)
         #expect(SupervisorTools.definitionBudget(.chat) == 20 << 10)
+        #expect(SupervisorTools.definitionBudget(.doctor) == 12 << 10)
         for kind in SupervisorRunKind.allCases {
             let tools = SupervisorTools.registry.offered(in: fullContext(kind))
             #expect(!tools.isEmpty)
