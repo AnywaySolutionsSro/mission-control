@@ -42,6 +42,8 @@ struct ClaudeEventMapper: Sendable {
     static let hookWarning = "hook-failed"
     static let subscriptionKeySource = "none"
     static let interruptedSubtype = "error_during_execution"
+    /// The highest number `skipped` moves the notice counter to.
+    static let maxSkipped = 1 << 53
 
     /// Octopod's id for the session this mapper belongs to.
     let sessionId: String
@@ -86,6 +88,15 @@ struct ClaudeEventMapper: Sendable {
     mutating func readyAnnounced(model announced: String?) {
         isReady = true
         model = announced.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
+    }
+
+    /// Lines are missing before the next one: at most `count` of them (a gap in a journal,
+    /// on restore). A delta that names no message then belongs to none until the next
+    /// `message_start`, and the next notice row is numbered above `count`, so its id is not
+    /// one that a row made from a missing line had.
+    mutating func skipped(upTo count: Int) {
+        streamingMessage = nil
+        notices = max(notices, min(count, Self.maxSkipped))
     }
 
     /// The events one line means, in order. Nothing follows `processEnded`.

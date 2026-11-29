@@ -9,6 +9,12 @@ struct OpenRequest: Sendable {
     let suggestions: [JSONValue]
 }
 
+/// A "no" that waits to be written, and the id of the request it answers.
+struct OwedRefusal: Sendable {
+    let id: String
+    let message: ClaudeOutbound
+}
+
 /// The CLI's requests and their answers (spec §5, §7.1).
 ///
 /// An answer goes out only for a request the live process sent and that is still open, and
@@ -56,15 +62,21 @@ extension ClaudeSession {
         // stopped by the first write that times out; the bound on the queue only keeps a
         // flood from growing it meanwhile.
         guard refusals.count < Self.maxQueuedRefusals else { return unresponsive() }
-        refusals.append(Self.refusal(of: request, id: id))
-        guard !isRefusing else { return }
+        refusals.append(OwedRefusal(id: id, message: Self.refusal(of: request, id: id)))
+        // While a journal is folded nothing is written: the refusal may be further on in it.
+        if !restoring { refuse() }
+    }
+
+    /// Writes the refusals that wait, unless a task already does.
+    func refuse() {
+        guard !isRefusing, !refusals.isEmpty else { return }
         isRefusing = true
         Task { await self.writeRefusals() }
     }
 
     private func writeRefusals() async {
         while !refusals.isEmpty {
-            try? await write(refusals.removeFirst())
+            try? await write(refusals.removeFirst().message)
         }
         isRefusing = false
     }

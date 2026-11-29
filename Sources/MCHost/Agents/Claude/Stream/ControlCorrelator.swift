@@ -12,6 +12,8 @@ struct ControlCorrelator {
 
     static let maxPending = 64
     static let idPrefix = "octopod_"
+    /// The highest number `reserve` moves the counter to: a journal's numbers end there.
+    static let maxReserved: UInt64 = 1 << 53
 
     private struct Pending {
         /// The request's subtype, for `timedOut` and the log: never its content.
@@ -34,6 +36,18 @@ struct ControlCorrelator {
     mutating func next() -> String {
         counter &+= 1
         return Self.idPrefix + String(counter)
+    }
+
+    /// An earlier driver of the same process used `id` (it is in the journal): `next()` does
+    /// not return it again. An id that is not of `next()`'s shape changes nothing.
+    mutating func reserve(_ id: String) {
+        guard id.hasPrefix(Self.idPrefix), let number = UInt64(id.dropFirst(Self.idPrefix.count)) else { return }
+        reserve(through: number)
+    }
+
+    /// `next()` returns no id numbered `number` or below, up to `maxReserved`.
+    mutating func reserve(through number: UInt64) {
+        counter = max(counter, min(number, Self.maxReserved))
     }
 
     /// Opens request `id`. False when `maxPending` are open already: nothing is kept.

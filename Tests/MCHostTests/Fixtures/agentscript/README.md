@@ -96,6 +96,25 @@ Before a fixture is committed:
 It fails on an `@`, the real home, `/Users/`, `/home/` or `/var/folders` paths, a `.local`
 host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholder.
 
+## `.journal` fixtures
+
+A `.journal` file is a session broker's journal as it is on disk
+(`docs/technical/session-broker.md`): JSON Lines, one entry per line, numbered from 1.
+
+| Entry | Meaning |
+|---|---|
+| `{"seq":N,"dir":"in","at":MS,"line":"<Base64>"}` | A line the agent wrote. |
+| `{"seq":N,"dir":"out","at":MS,"id":"<uuid>","line":"<Base64>"}` | A line the host wrote to the agent, with its write id. |
+| `{"seq":N,"at":MS,"dropped":BYTES}` | A line of the agent that was too long to keep. |
+| `{"seq":N,"at":MS,"exit":{…}}` | How the agent ended. It is the last entry. |
+
+`at` is milliseconds since 1970. A line is Base64, so the scans of this folder cannot read
+it: `ClaudeRestoreEdgeTests.theJournalFixturesNameNoPersonalData` decodes every line and
+applies the same patterns. The redaction rules below apply to the decoded lines. Write ids
+are placeholder uuids. The fake agent does not replay these files.
+
+To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir"), base64.b64decode(r.get("line","")).decode()) for r in map(json.loads, open(sys.argv[1]))]' <file>`.
+
 ## Fixtures
 
 | File | Recorded | Notes |
@@ -110,3 +129,8 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | `claude/cancelled-prompt.agentscript` | claude 2.1.332 | The CLI withdraws a permission prompt. |
 | `claude/api-key.agentscript`, `old-version.agentscript`, `crash.agentscript` | hand-written | An `initialize` reply without a subscription; one from CLI 2.0.9; the process killed while a request waits. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |
+| `claude/journal-idle.journal` | from `turn.agentscript` | The whole turn, with the host's `initialize` and message as `out` records. The session is idle at the end. |
+| `claude/journal-mid-turn.journal` | from `turn.agentscript` | Ends after two streamed pieces. Holds a `set_model` request (`octopod_2`) and its answer. |
+| `claude/journal-exited.journal` | from `turn.agentscript` | Ends mid-turn with an exit entry (killed by signal 9). |
+| `claude/journal-open-approval.journal` | from `permission-allow.agentscript` | Ends at the `can_use_tool` request `f1`, unanswered. |
+| `claude/journal-answered-approval.journal` | from `permission-allow.agentscript` | The same, then the host's allow and the tool's result. |

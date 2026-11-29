@@ -16,6 +16,8 @@ import MCProtocol
 /// - **Writes and `stop()`** are bounded in real time too (`writeTimeout`, `stopWait`): a
 ///   process that stopped reading its input cannot hold a call or the shutdown.
 /// - **Bounded.** Events wait in an `AgentEventQueue`; while it is full no line is read.
+/// - **Restore.** Over a transport that attached to a process that was already running,
+///   `start()` sends no `initialize`: it folds the journal (`ClaudeSession+Restore.swift`).
 ///
 /// Every line of the process is untrusted. Logs name ids, counts and codes, never its text.
 public actor ClaudeSession: AgentSession {
@@ -82,16 +84,21 @@ public actor ClaudeSession: AgentSession {
     /// A write did not return in time: no later write is tried.
     var inputStuck = false
     /// Refusals waiting to be written, oldest first, and whether a task is writing them.
-    var refusals: [ClaudeOutbound] = []
+    var refusals: [OwedRefusal] = []
     var isRefusing = false
     /// The id of the `initialize` request: only its answer is the handshake's.
     var handshakeId: String?
-    private var sawInit = false
+    /// A journal is being folded: nothing is written, and its records are the past.
+    var restoring = false
+    /// A `system/init` was read, or may be among the lines a journal no longer holds.
+    var sawInit = false
     /// Why the `initialize` reply was not accepted.
-    private var handshakeRefusal: AgentFailure?
+    var handshakeRefusal: AgentFailure?
     private var exit: AgentExit?
     private var pump: Task<Void, Never>?
     private var stopping: Task<AgentExit, Never>?
+    /// The one shutdown has begun.
+    var isStopping: Bool { stopping != nil }
     private var counts: [String: Int] = [:]
 
     /// `clock` is what request deadlines are measured on: it must move (a real clock, or one
@@ -140,8 +147,11 @@ public actor ClaudeSession: AgentSession {
     // MARK: Start
 
     /// Spawns the process and completes the handshake, then emits `ready` (not for a fork,
-    /// whose conversation id only its first `system/init` names) and `catalog`. On any
-    /// failure the process is stopped before this throws.
+    /// whose conversation id only its first `system/init` names) and `catalog`. A transport
+    /// that attached to a process that was already running is asked for its replay first:
+    /// the session is then restored from it, no `initialize` is sent, and the live stream is
+    /// read only after the last record. On any failure the process is stopped before this
+    /// throws.
     public func start() async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
@@ -153,15 +163,26 @@ public actor ClaudeSession: AgentSession {
             ended(Self.lostExit)
             throw .launchFailed("spawn")
         }
-        pump = Task { await self.run(lines) }
         do {
-            try await handshake()
+            if let replay = try await journaled() {
+                try fold(replay)
+                // A process the journal says has exited writes nothing more.
+                if phase == .running { pump = Task { await self.run(lines) } }
+            } else {
+                pump = Task { await self.run(lines) }
+                try await handshake()
+            }
         } catch {
-            if error == .apiKeyInUse { failure = error }
-            note("handshake failed: \(Self.code(of: error))")
-            await halt(interruptFirst: false, grace: .zero)
+            await refuseStart(error)
             throw error
         }
+    }
+
+    /// A start that failed: the process is stopped before the failure is thrown.
+    func refuseStart(_ error: AgentFailure) async {
+        if error == .apiKeyInUse { failure = error }
+        note("handshake failed: \(Self.code(of: error))")
+        await halt(interruptFirst: false, grace: .zero)
     }
 
     /// An `initialize` reply that passed every check.
@@ -261,11 +282,12 @@ public actor ClaudeSession: AgentSession {
         ended(Self.lostExit)
     }
 
-    private func received(_ data: Data) {
+    /// One line of the process. `time` is when a journal took it; a live line has the clock's.
+    func received(_ data: Data, at time: Date? = nil) {
         guard let inbound = ClaudeInbound.decode(data) else { return count("undecodable") }
         // A session stopped for cause shows nothing more of its process.
         guard failure == nil else { return }
-        let now = clock()
+        let now = time ?? clock()
         switch inbound {
         case .controlResponse(let id, let result): answered(id, result)
         case .controlRequest(let id, let request): asked(id, request, at: now)
@@ -292,7 +314,8 @@ public actor ClaudeSession: AgentSession {
         case .success(let value): .success(value)
         case .failure(let error): .failure(.refused(error.code ?? "error"))
         }
-        if !correlator.resolve(id, reply) { count("unexpected-response") }
+        // In a journal every answer is one an earlier host waited for: none is unexpected.
+        if !correlator.resolve(id, reply), !restoring { count("unexpected-response") }
     }
 
     /// A line Octopod does not read. A `control_request` among them is one the CLI waits on
@@ -378,7 +401,7 @@ public actor ClaudeSession: AgentSession {
     /// The process is gone: every waiter fails, every open request is withdrawn, and `exited`
     /// is the last event. The first exit reported stands.
     @discardableResult
-    private func ended(_ reported: AgentExit) -> AgentExit {
+    func ended(_ reported: AgentExit) -> AgentExit {
         if let exit { return exit }
         let cleaned = AgentExit(
             status: reported.status, signal: reported.signal, reason: reported.reason,
