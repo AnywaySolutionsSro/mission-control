@@ -124,6 +124,8 @@ Press **End session**, or ⌘E. It asks **End this session?** ("Press ⌘E again
 
 Ending stops the agent and closes the session on the Studio. Its attachments are deleted. A separate worktree is removed if it holds no work, and kept otherwise (see [When the session ends](git-and-review.md#when-the-session-ends)). The conversation stays to read, marked **Ended**.
 
+If Octopod cannot make sure the agent has stopped (it lost contact with it), the session is not ended: it shows **Interrupted**, with the note "Octopod could not make sure the agent stopped, so the session was kept. Try again later.", and keeps its worktree. End it again later.
+
 ## Resume a conversation
 
 Every session's conversation is saved by the agent, so you can carry on later in a new session.

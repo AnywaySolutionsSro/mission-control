@@ -829,11 +829,19 @@ given to another program does not match.
 `HostEngine` reaches brokers through `AgentRuntime.broker`, a `BrokerRuntime`
 (`Sources/MCHost/Drive/AgentRuntime+Broker.swift`). `BrokerRuntime.live` makes a
 `BrokerTransport` per session (`launch` with `BrokerArguments` and the agent's ephemeral
-prefixes, or `attach`), scans with `BrokerScanner`, sends `SIGTERM` only to a broker that still
-is the process its `meta.json` names (`BrokerScanner.isRunning`), and deletes a session's
-folder only when it is a private folder of this user. The app builds it with
-`AgentRuntime.brokered`; `HostRuntime.prepared` installs the program first and falls back to
-agents of the app's own when it cannot.
+prefixes, or `attach`), scans all of `agents` (`scan`) or one session's folder only
+(`scanSession`, `BrokerScanner.scan(sessionId:)`: no other broker is probed), sends `SIGTERM`
+only to a broker that still is the process its `meta.json` names, and deletes a session's
+folder only when both it and `agents` are private folders of this user, not links. What reads
+and signals the system (`isRunning`, `signal`) is passed in: only the composition root
+(`Sources/Octopod/OctopodApp.swift`) names `BrokerRuntime.live` and the real calls
+(`LiveDefaultsTests`). `keepAwake` is the user's Keep Awake setting when the app starts; each
+broker is launched with it (`--keep-awake`).
+
+`HostRuntime.prepared` installs the program before the engine is built. When it is missing or
+cannot be installed, `BrokerRuntime.launches` is false: a launch runs the agent as the app's
+own process, while running brokers are still scanned, attached, drained and their agents
+reaped. Nothing that runs under a broker is killed because the install failed.
 
 ### Launch, attach and the replay gate
 
@@ -849,12 +857,19 @@ agents of the app's own when it cannot.
   and a request is kept in `DriveState.replayed` instead of being asked.
 - When the gate ends, `settleRestore` (`HostEngine+Approvals.swift`) meets each kept request
   that the driver still has open (`openRequests`, not `answeredRequests`) with its stored
-  decision, found by the agent's request id and digest (`DecisionRequestLink`, never
-  `DecisionRecord.requestId`): a pending one is held again under the same record; a resolved
+  decision, found by the agent's request id and digest and the agent process that asked
+  (`DecisionRequestLink.agent`, from `BrokerTransport.identity()` when the request was
+  asked; never `DecisionRecord.requestId`): request ids restart in every process, so a link of
+  another process matches nothing and the request gets a fresh, quiet card. A pending one is
+  held again under the same record (one that cannot be held is denied); a resolved
   one gets its answer written once (`redelivery`: never more than `ApprovalBroker.answer`
   gives with no scope, form or mode switch; a secret answer, a form and an expired record
   are a "no"); a request with none is asked anew without a push. Every other pending
-  decision the session had expires (`closedOnRestoreReason`).
+  decision the session had expires (`closedOnRestoreReason`). The gate stays shut while this
+  runs; a request that comes meanwhile is asked as a live one when it is done.
+- Replayed sign-in states (`authRequired`, a replayed `ready`) change no lifecycle flag.
+- The start-up waits for each re-attached session's restore to be settled, at most
+  `DriveState.settleLimit` (30 s); a slower one goes on settling after the start.
 
 ### Failures and ends
 
@@ -871,7 +886,12 @@ agents of the app's own when it cannot.
   broker's folder once nothing holds it (`removeFolderWhenFree`); a new broker for the
   session waits for that.
 - **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`
-  (`confirmStopped`); otherwise the folder is kept from housekeeping.
+  (`confirmStopped`); the folder is deleted only after that. A cold session's broker is
+  attached and stopped (`stopColdAgent`, `stopBroker` in `HostEngine+BrokerEnds.swift`).
+  Unproven: the session stays, unreachable, with its row and checkout.
+- **A reaped agent** (`reapAgent`) counts as gone only once no process has its identity, polled
+  until `drainLimit`; until then the session stays unreachable and its folder stays. A dead
+  broker's agent is reaped at start even when its session is not stored.
 - **After a turn ends**, `checkpointIfAtRest` asks the driver to cut the journal
   (`DurableSession.checkpoint`, which refuses while anything is open or untaken). The drivers
   pin their own handshake.

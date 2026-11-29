@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** The host starts, resumes, recovers and stops sessions through the drivers ([Engine integration](#engine-integration)). Not wired yet: approvals (every request is declined), the composer's messages after the first prompt, commands, mode switches and the broker. This page describes each part as its code lands.
+> **Being built.** The host starts, resumes, recovers and stops sessions through the drivers ([Engine integration](#engine-integration)), answers approvals over the protocol, and runs each agent under its broker, which the next start re-attaches ([session-broker.md](session-broker.md#the-engines-side)). Not wired yet: the composer's messages after the first prompt, commands and mode switches. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -1664,15 +1664,15 @@ Each registered driver has a launch number (`SessionRegistry.generation(of:)`), 
 
 **Crash loops (spec §6.6).** `noteCrash` counts crashes per session. Three within 60 s (`HostEngine.crashLimit`, `crashWindow`) make `ensureRunning` refuse the session, so nothing starts its agent by itself. `resumeInterrupted`, the user's own Resume, clears the count and tries again.
 
-**A lost broker is not a crash.** When the driver's transport is a `DurableTransport` whose `failure()` is set, `lostContact` handles the exit instead: the stream's end then says nothing about the agent, which may still run. The check runs before the session's row is read, so nothing read before its suspension is stored after it. The session becomes `interrupted` with a notice, and it is kept in `DriveState.unreachable`, so `ensureRunning` starts nothing for it. Nothing clears that yet; the broker scan will. No runtime hands out a durable transport today.
+**A lost broker is not a crash.** When the driver's transport is a `DurableTransport` whose `failure()` is set, `lostContact` handles the exit instead: the stream's end then says nothing about the agent, which may still run. The check runs before the session's row is read, so nothing read before its suspension is stored after it. The session becomes `interrupted` with a notice, and it is kept in `DriveState.unreachable`, so `ensureRunning` starts nothing for it until a look at that session's broker (`recheckBroker`, `HostEngine+Durability.swift`) says otherwise: a broker that runs is attached, a dead one's agent is reaped by identity and its journal collected. Events that end without `exited` are the same loss (`eventsEnded`). The app's runtime hands out `BrokerTransport`s (`AgentRuntime.brokered(by:)`).
 
 What `stop()` returns is never used. Only `exited` says how a process ended.
 
 ### Stopping
 
-- `stopAgent(of:)` waits for a launch under way, removes the driver from the registry, parks its pump in `DriveState.draining`, stops it and waits until the pump has handled the last event. `retire` and a rolled-back start use it.
+- `stopAgent(of:)` waits for a launch under way, removes the driver from the registry, parks its pump in `DriveState.draining`, stops it and waits until the pump has handled the last event. It returns whether the stop is proven: a durable transport reports no `failure()` afterwards. A session with no driver whose broker an earlier run left is attached and stopped (`stopColdAgent`). `retire` and a rolled-back start use it; when the stop is not proven, the session, its row and its checkout stay, unreachable, and `retire` answers `agent not stopped`.
 - `retire` marks the session as ending first, so no launch can begin for it while it is being stopped and removed.
-- `shutdownSessions(within:)` stops every agent when the host quits. See [resilience.md](resilience.md#what-the-engine-does-when-the-host-stops).
+- `shutdownSessions(within:)` lets go of every agent when the host quits: an agent under a broker is detached and runs on. See [resilience.md](resilience.md#what-the-engine-does-when-the-host-stops).
 
 ### Terminal hand-off
 
