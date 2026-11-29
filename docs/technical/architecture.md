@@ -66,6 +66,8 @@ Both sockets are Unix sockets with mode 0600. `UnixSocketServer` (`Sources/MCSoc
 - `AppModel` (`Sources/MCUI/Model/AppModel.swift` and its extensions) holds what the window shows. It applies `ServerMessage`s and sends `ClientMessage`s.
 - Views are in `Sources/MCUI/Views/`. They format what the model holds.
 
+The menu bar extra's label is `MenuBarLabel` (`Sources/MCUI/App/AppScenes.swift`): the octopus mark as a template image, `BrandMark.menuBarImage`, made once by `BrandMark.templateImage()` (`Sources/MCUI/Theme/BrandMark+Template.swift`), followed by `AppModel.waitingCount` when it is above zero. A `MenuBarExtra` label renders images and text, not SwiftUI shapes, so the image is drawn from `BrandMark`'s own paths into a 16-point `NSImage` with `isTemplate` set. macOS then tints it for light and dark menu bars and for the highlighted item. The drawing handler is `@Sendable`, because AppKit may draw the image off the main thread.
+
 All text from the host is sanitised when the model takes it in (`TextSanitizer`), with the display limits in `AppModel.Limits`.
 
 ## The laptop's link
