@@ -82,16 +82,16 @@ import Testing
 
     // MARK: The group
 
-    @Test func theGroupOffersItsThreeReadToolsToChats() throws {
+    @Test func theGroupOffersItsThreeReadToolsToChatsAndTheDoctor() throws {
         #expect(SessionReadTools.group.name == "sessions")
         #expect(SessionReadTools.group.tools.map(\.name) == ["session_state", "session_activity", "agent_status"])
         #expect(SessionReadTools.group.guidance == "Use session_state and session_activity to see what a session is doing now.")
         for tool in SessionReadTools.group.tools {
-            #expect(tool.isReadOnly && tool.kinds == [.chat] && !tool.needsProject)
+            #expect(tool.isReadOnly && tool.kinds == [.chat, .doctor] && !tool.needsProject)
             if case .none = tool.cost {} else { Issue.record("\(tool.name) should cost nothing") }
             // The panel is offered them too: it allows no proposals.
             #expect(tool.isOffered(in: ToolContext(kind: .chat)))
-            #expect(!tool.isOffered(in: ToolContext(kind: .doctor)) && !tool.isOffered(in: ToolContext(kind: .summary)))
+            #expect(tool.isOffered(in: ToolContext(kind: .doctor)) && !tool.isOffered(in: ToolContext(kind: .summary)))
         }
         #expect(SessionReadTools.maxActivity == 40)
         #expect(SessionReadTools.maxActivityBytes == 12 << 10)

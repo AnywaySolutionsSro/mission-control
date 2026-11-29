@@ -13,7 +13,11 @@ enum DoctorReadTools {
     static let mcpConfig = "mcp_config"
     static let checkAgentConfig = "check_agent_config"
 
-    static let maxSetupBytes = AgentSetupCheck.maxBytes
+    /// Bytes of `agent_setup`'s live part; its whole answer is the check-up's bytes and these.
+    static let maxLiveBytes = 2 << 10
+    static let maxSetupBytes = AgentSetupCheck.maxBytes + maxLiveBytes
+    /// Sessions whose live state `agent_setup` reads at most.
+    static let maxLiveSessions = SessionReadTools.maxListed
     static let maxConfigBytes = 16 << 10
     static let maxHooksBytes = 12 << 10
     static let maxMcpBytes = 8 << 10
@@ -37,7 +41,8 @@ enum DoctorReadTools {
         tool(
             agentSetup,
             "The host's check-up of Claude Code and Codex on the Studio: CLI versions, sign-in, the project's folder trust, "
-                + "each config file (present, size, valid), counts of hooks and MCP servers, and the problems the host sees itself.",
+                + "each config file (present, size, valid), counts of hooks and MCP servers, the problems the host sees itself, "
+                + "and the sessions' live MCP states and ended sign-ins.",
             SupervisorTool.schema(["project": SupervisorTool.string("A listed project's name; default: the attached project")])
         ) { input, roots, context in
             var roots = roots
@@ -50,7 +55,8 @@ enum DoctorReadTools {
                 }
             }
             let report = AgentSetupCheck.run(roots: roots, agents: await context.app.agents())
-            return .success(SupervisorText.clean(report.lines.joined(separator: "\n"), maxBytes: maxSetupBytes))
+            let setup = SupervisorText.clean(report.lines.joined(separator: "\n"), maxBytes: AgentSetupCheck.maxBytes)
+            return .success(setup + "\n" + (await liveLines(context)).joined(separator: "\n"))
         },
         tool(
             agentConfig,
@@ -141,6 +147,59 @@ enum DoctorReadTools {
         }
         let head = target.rawValue + " · " + ConfigRedactor.hideTokens(SupervisorText.line(roots.tilde(path), maxBytes: 400))
         return .success(SupervisorText.clean(head + "\n" + text, maxBytes: maxBytes))
+    }
+
+    // MARK: - Live state
+
+    /// What the engine holds now for the run's sessions (`SupervisorAppAccess.sessionState`,
+    /// the first `maxLiveSessions`): one line per agent whose sign-in ended, then one per MCP
+    /// server of each session, `mcp github: needs sign-in (session Login fix)`. Server and
+    /// session names come from configs and agents: each is shown by `shownName`. Whole lines
+    /// are kept within `maxLiveBytes`, with a last line counting the ones left out. It reads
+    /// what the engine already holds; no session is started or sent anything.
+    static func liveLines(_ context: ToolContext) async -> [String] {
+        var signedOut: [AgentKind] = []
+        var servers: [String] = []
+        for session in context.readableSessions.prefix(maxLiveSessions) {
+            guard let state = await context.app.sessionState(session.id) else { continue }
+            if state.needsLogin, !signedOut.contains(state.session.agent) { signedOut.append(state.session.agent) }
+            let owner = " (session " + shownName(state.session.displayName) + ")"
+            servers += state.mcp.prefix(SessionReadTools.maxListed).map {
+                "mcp " + shownName($0.name) + ": " + SessionReadTools.words($0.state) + owner
+            }
+        }
+        let lines = signedOut.map { "sign-in ended: " + $0.rawValue + " must be signed in again" } + servers
+        guard !lines.isEmpty else { return ["live: no session reports an MCP server or an ended sign-in"] }
+        let header = "live, from the sessions the host runs:"
+        // Room for the header and the host's short "left out" line.
+        var budget = maxLiveBytes - header.utf8.count - 1 - 64
+        var kept: [String] = []
+        for line in lines {
+            budget -= line.utf8.count + 1
+            guard budget >= 0 else { break }
+            kept.append(line)
+        }
+        let left = lines.count - kept.count
+        return [header] + kept + (left > 0 ? ["… \(left) more left out"] : [])
+    }
+
+    /// A name from a config or an agent as one host line shows it: withheld when it looks
+    /// like it holds a credential (`SessionReadTools.touchesSecrets`); bare when it is plain
+    /// (ASCII letters, digits, single spaces and `_.-@/`, at most `maxPlainBytes`), so it
+    /// cannot pass for the line's own separators; quoted (`SessionReadTools.quoted`) otherwise.
+    /// A long name is cut to `ConfigRedactor.maxLineBytes` before any of it is looked at.
+    static func shownName(_ raw: String) -> String {
+        let name = SupervisorText.bounded(raw, maxBytes: ConfigRedactor.maxLineBytes)
+        guard !SessionReadTools.touchesSecrets(name) else { return SessionReadTools.withheld }
+        return isPlain(name) ? name : SessionReadTools.quoted(name)
+    }
+
+    static let maxPlainBytes = 64
+    private static let plainScalars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.-@/")
+
+    private static func isPlain(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= maxPlainBytes && name.unicodeScalars.allSatisfy(plainScalars.contains)
+            && !name.hasPrefix(" ") && !name.hasSuffix(" ") && !name.contains("  ")
     }
 
     /// A hook as two lines: its facts, then its command with secrets redacted.
