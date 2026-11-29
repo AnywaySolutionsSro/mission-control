@@ -8,9 +8,11 @@ extension HostEngine {
     /// a pending request the rules escalated (not one merely "not covered"), starting or
     /// resuming a session that accepts edits or runs everything without asking, trusting
     /// a folder, adding or removing a project source, a session command the agent's own table
-    /// says needs presence (`commandNeedsPresence`, asked here before any command runs), and
-    /// a mode switch that is not to a narrower mode (`modeStatement`), and deleting a cleanup's
-    /// item from the Trash for good.
+    /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
+    /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
+    /// item from the Trash for good, running a suggested update and opening Software Update
+    /// on the Studio (spec §17.4). A doctor's hook test is checked in its handler
+    /// (`hookTestRefusal`): its statement is the stored test's content.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
@@ -44,6 +46,10 @@ extension HostEngine {
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }
+        case .runSuggestedUpdate(let id, let facts, let proof):
+            return (.runUpdate(suggestionId: id, facts: facts), proof)
+        case .openSoftwareUpdate(let proof):
+            return (.openSoftwareUpdate, proof)
         case .purgeCleanup(let id, let proof):
             // Deleting from the Trash for good cannot be undone; a restore needs no proof.
             return (.purgeCleanup(id: id), proof)
@@ -68,6 +74,19 @@ extension HostEngine {
         if case .setSessionMode(let sessionId, _, _) = message {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
         }
+        return .error(refusal.message)
+    }
+
+    /// Nil when `client` may run the hook test of `messageId`; otherwise the refusal. A
+    /// remote client's proof must sign the content the supervisor stored with the message
+    /// (`SupervisorService.hookTestStatement`); for a message that holds no hook test it signs
+    /// nothing any proof can match.
+    func hookTestRefusal(_ messageId: UUID, proof: PresenceProof?, supervisor: SupervisorService, client: ClientOutbox?) async
+        -> ServerMessage?
+    {
+        let statement = await supervisor.hookTestStatement(messageId) ?? .hookTest(messageId: messageId, detailHash: "")
+        guard let refusal = presence.check(proof, for: statement, from: client?.presence ?? .local, now: clock()) else { return nil }
+        log("host: refused a hook test from a remote client: \(refusal)")
         return .error(refusal.message)
     }
 }

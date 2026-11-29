@@ -138,8 +138,9 @@ extension HostEngine {
 
     private func scheduleFlush(of sessionId: String) {
         guard drive.flushes[sessionId] == nil else { return }
+        let wait = drive.flushWait
         drive.flushes[sessionId] = Task {
-            try? await Task.sleep(for: Self.flushDelay)
+            await wait(Self.flushDelay)
             await self.flushTimeline(of: sessionId)
         }
     }

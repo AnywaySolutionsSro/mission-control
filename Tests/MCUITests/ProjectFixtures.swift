@@ -79,9 +79,10 @@ enum ProjectFixtures {
         ideas: [SupervisorIdea] = ideas,
         thread: [ThreadMessage] = thread,
         busy: Bool = false,
-        project: String = path
+        project: String = path,
+        notes: [SupervisorNote] = []
     ) -> ProjectSupervisorState {
-        ProjectSupervisorState(projectPath: project, summary: summary, ideas: ideas, thread: thread, busy: busy)
+        ProjectSupervisorState(projectPath: project, summary: summary, ideas: ideas, thread: thread, busy: busy, notes: notes)
     }
 }
 

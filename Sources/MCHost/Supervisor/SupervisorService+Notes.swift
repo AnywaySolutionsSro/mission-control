@@ -16,14 +16,19 @@ extension SupervisorService {
         }
     }
 
-    /// Saves a note for a listed project. On success nothing is returned and every client on
-    /// the project page gets its new state; otherwise the one error says why. A note that was
-    /// saved but whose state cannot be read is reported as a store failure.
+    /// Saves a note for a listed project, as a project fact, through the kinds-aware `add`: a
+    /// text that looks like a credential (`SupervisorNotesStore.looksSecret`) is refused,
+    /// whoever sends it. On success nothing is returned and every client on the project page
+    /// gets its new state; otherwise the one error says why. A note that was saved but whose
+    /// state cannot be read is reported as a store failure.
     func addNote(_ text: String, projectPath: String) async -> [ServerMessage] {
         guard await project(projectPath) != nil else { return [.error(HostErrorText.unknownProject)] }
         do {
-            _ = try SupervisorNotesStore(store: sessions).add(text, projectPath: projectPath, id: UUID(), at: clock())
+            _ = try SupervisorNotesStore(store: sessions).add(
+                text, kind: .fact, reason: nil, scope: projectPath, source: nil, id: UUID(), at: clock())
         } catch let failure as SupervisorNotesStore.Failure {
+            return [.error(Self.message(for: failure))]
+        } catch let failure as SupervisorNotesStore.MemoryFailure {
             return [.error(Self.message(for: failure))]
         } catch {
             log("supervisor: cannot save a note: \(error)")
@@ -44,6 +49,16 @@ extension SupervisorService {
             return [.error(HostErrorText.storeFailure)]
         }
         return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
+    }
+
+    /// "that looks like a secret", as `propose_note` refuses it; the other two do not arise
+    /// for a project fact but read as what they are.
+    static func message(for failure: SupervisorNotesStore.MemoryFailure) -> String {
+        switch failure {
+        case .secret: MemoryTools.secretRefusal
+        case .needsReason: "a decision needs its reason"
+        case .unknownNote: "unknown note"
+        }
     }
 
     static func message(for failure: SupervisorNotesStore.Failure) -> String {

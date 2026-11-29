@@ -188,7 +188,7 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 | `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:conversation:)`); `ready` again, with `item(.notice)` "New conversation" and `metrics` with a context share of 0, when it names another conversation than the one before (`/clear`); otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
 | `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
-| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
+| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)`. A `Bash` call carries `summaryIsWhole` (`ClaudeToolSummary.summaryIsWhole`, `Sources/MCHost/Agents/CommandSummary.swift`): true only when the command is one line, holds no `$'`, and its trimmed bytes equal the summary. The transcript parser (`ClaudeTranscriptParser`) sets it the same way |
 | `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
 | `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
 | `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
@@ -1548,7 +1548,13 @@ push API.
 - **Pacing.** Apart from the answer to its watch, a watcher gets at most one message per
   `pushInterval` (50 ms) and session:
   - `ingest` pushes at once only to a watcher that got nothing within `pushInterval`;
-  - the others get their items on the tick (`interval`, 100 ms);
+  - the others get their items when their pace runs out: `schedulePacedPush` waits (through
+    the injected `sleep`) until the earliest held-back watcher's last message is
+    `pushInterval` old, pushes, and schedules again while another still waits. One such
+    push per session at a time (`SessionTimeline.pacedPush`); unwatching the last watcher or
+    removing the session cancels it. So a first token waits at most 50 ms, never a whole tick
+    (spec §8a.1; `HostLatencyTests.aFirstDeltaHeldByThePaceLeavesWhenThePaceRunsOut`);
+  - the tick (`interval`, 100 ms) still pushes what is owed, for a tailed transcript too;
   - a tick within `pushInterval` of an `ingest` push skips that watcher.
 
   `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
@@ -1638,7 +1644,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 
 | Event | What the engine does |
 |---|---|
-| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later |
+| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later; the flush waits through `DriveState.flushWait` (a real sleep in the app, a clock the test moves in `HostLatencyTests`) |
 | `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |

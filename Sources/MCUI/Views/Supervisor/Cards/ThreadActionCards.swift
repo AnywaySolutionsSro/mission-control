@@ -8,12 +8,13 @@ enum CardSurface {
 
 /// One of the v2 proposal cards.
 enum ActionCardKind: Hashable {
-    case gitAction, note, sessionControl, decisionReview
+    case gitAction, note, sessionControl, decisionReview, hookTest
 }
 
 /// The v2 proposal cards of one supervisor message (spec §8). The panel shows session
-/// control and decision review only (and v1's clean-up, drawn by the panel itself); a
-/// project's thread shows all four.
+/// control, decision review and the doctor's hook test only (and v1's clean-up, drawn by the
+/// panel itself); a project's thread shows the first four. A hook test comes from the
+/// doctor, which only the panel runs.
 struct ThreadActionCards: View {
     let model: AppModel
     let messageId: UUID
@@ -35,6 +36,9 @@ struct ThreadActionCards: View {
         if proposals.decisionReview != nil {
             kinds.append(.decisionReview)
         }
+        if surface == .panel, proposals.hookTest != nil {
+            kinds.append(.hookTest)
+        }
         return kinds
     }
 
@@ -49,11 +53,13 @@ struct ThreadActionCards: View {
         case .gitAction:
             proposals.gitAction.map { GitActionCard(model: model, messageId: messageId, proposal: $0) }
         case .note:
-            proposals.note.map { NoteCard(proposal: $0) }
+            proposals.note.map { NoteCard(model: model, messageId: messageId, proposal: $0) }
         case .sessionControl:
             proposals.sessionControl.map { SessionControlCard(model: model, proposal: $0) }
         case .decisionReview:
             proposals.decisionReview.map { DecisionReviewCard(model: model, proposal: $0) }
+        case .hookTest:
+            proposals.hookTest.map { HookTestCard(model: model, messageId: messageId, proposal: $0) }
         }
     }
 }
