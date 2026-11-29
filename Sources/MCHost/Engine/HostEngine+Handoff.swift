@@ -284,7 +284,7 @@ extension HostEngine {
         if let draining = drive.draining[session.id] { await draining.value }
         guard let driver = registry.session(session.id), let pump = registry.pump(session.id),
               let generation = registry.generation(of: session.id)
-        else { return !drive.unreachable.contains(session.id) }
+        else { return await !hasBrokeredAgent(session.id) }
         handoffs.exitWatch[session.id] = (generation, false)
         defer { handoffs.exitWatch[session.id] = nil }
         _ = await driver.stop()
@@ -293,7 +293,11 @@ extension HostEngine {
         guard !drive.unreachable.contains(session.id) else { return false }
         let exitHandled = handoffs.exitWatch[session.id]?.seen == true
         let brokerFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
-        if exitHandled, !brokerFailed { return true }
+        if exitHandled, !brokerFailed {
+            // The broker ends after its agent: its final journal is written before the window.
+            await brokerEnded(of: session.id)
+            return true
+        }
         if registry.generation(of: session.id) == generation { registry.remove(session.id) }
         drive.unreachable.insert(session.id)
         expireDecisions(of: session, reason: Self.agentGoneReason)

@@ -100,7 +100,7 @@ import Testing
         func made(_ path: String, trash: String? = "/t/kept", restorable: Bool? = true, branch: String? = nil) -> CleanupRecord {
             CleanupRecord(
                 at: f.now, path: path, bytes: 1, cleanupClass: "buildFolder", outcome: .trashed, trashPath: trash, note: "n", automatic: true,
-                restorable: restorable, mergedInto: branch)
+                restorable: restorable, mergedInto: branch, trashIdentity: .init(device: 1, inode: 2))
         }
         let long = "/Users/someone/" + String(repeating: "é", count: 1_000) + "/node_modules"
         try f.log.append([
@@ -113,6 +113,9 @@ import Testing
         #expect(cut.path.utf8.count <= CleanupLog.maxPathBytes && cut.path.hasSuffix("…/node_modules") && cut.restorable == false)
         #expect(all.first { $0.path == "/whole" }?.restorable == true)
         #expect(all.first { $0.path == "/no-trash" }?.restorable == false)
+        // A Trash path too long to keep takes the folder's identity with it; a kept one keeps it.
+        #expect(all.first { $0.path == "/no-trash" }?.trashIdentity == nil)
+        #expect(all.first { $0.path == "/whole" }?.trashIdentity == .init(device: 1, inode: 2))
         #expect(all.first { $0.path == "/older" }?.restorable == nil)
         #expect(all.first { $0.path == "/branch" }?.mergedInto == "main")
         #expect(all.first { $0.path == "/long-branch" }?.mergedInto == nil)

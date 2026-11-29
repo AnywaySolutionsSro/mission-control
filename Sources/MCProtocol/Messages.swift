@@ -147,6 +147,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// marked dismissed. A host that predates it drops it.
     case dismissProposal(messageId: UUID, projectPath: String)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Saves a note for a listed project (`SupervisorNote`): the user's own words, from the
+    /// page's notes list or a "Proposed note" card. The host cleans and bounds the text and
+    /// answers nothing, or an error; every client on the page gets the new `projectState`.
+    /// A host that predates it answers "unsupported message".
+    case addSupervisorNote(projectPath: String, text: String)
+    /// Deletes one of a listed project's notes; answered like `addSupervisorNote`.
+    case deleteSupervisorNote(projectPath: String, id: UUID)
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
     /// The host answers with `conversations` for this (scanned) project.
@@ -253,6 +260,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// host scans again and removes only those its own rules still call safe; answered with
     /// `housekeepingResult`, then `housekeeping`.
     case cleanUpLeftovers(ids: [String])
+    /// Puts the item of the cleanup log's record `id` back from the Trash to where it was
+    /// (Recent cleanups' Restore): never over anything, never through a link, never while a
+    /// session works there. Answered with `housekeeping` to every client, or an error that
+    /// says why not.
+    case restoreCleanup(id: UUID)
+    /// Deletes the item of the cleanup log's record `id` from the Trash for good, and nothing
+    /// else there. From a laptop it needs a presence proof (`PresenceStatement.purgeCleanup`).
+    /// Answered with `housekeeping` to every client, or an error that says why not.
+    case purgeCleanup(id: UUID, proof: PresenceProof? = nil)
     // Project sources (`ProjectSources.swift`, W4-ROOTS). A host that predates them drops
     // these. Every change is answered with `projectSources` and `projects` to every client.
     /// The host answers with `projectSources`.

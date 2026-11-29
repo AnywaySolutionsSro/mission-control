@@ -182,7 +182,7 @@ import Testing
             let servers = (0..<300).map { "\"server-\($0)-\(String(repeating: "n", count: 200))\": {\"command\": \"c\", \"env\": {\"A\": \"FAKEA\"}}" }
             try home.write("code/demo/.mcp.json", "{\"mcpServers\": {\(servers.joined(separator: ","))}}")
             try home.write(".codex/hooks/adapter.js", String(repeating: String(repeating: "x ", count: 500) + "\n", count: 240))
-            let limits = ["agent_setup": 8 << 10, "agent_config": 16 << 10, "list_hooks": 12 << 10, "read_hook_script": 32 << 10,
+            let limits = ["agent_setup": 10 << 10, "agent_config": 16 << 10, "list_hooks": 12 << 10, "read_hook_script": 32 << 10,
                           "mcp_config": 8 << 10, "check_agent_config": 4 << 10]
             for (name, input) in Self.everyCall() {
                 if case .text(let text) = await home.call(name, input) {

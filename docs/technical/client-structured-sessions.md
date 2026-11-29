@@ -423,6 +423,17 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
     `isComposerFocused`, or bumps `blurToken` so the window takes the keys. Otherwise
     `adoptObserved` follows the user: the composer when it reports focus, the conversation
     when it lost it, and outside a session the card the decision keys act on.
+  - The composer reports focus late (`ComposerEditorCoordinator.focusChanged` in
+    `Sources/MCUI/Views/Session/ComposerEditor.swift`): the text view's change is kept in
+    `pendingFocus` (a later change replaces it) and `deliverFocus()` writes it to
+    `isComposerFocused` on the next main-queue turn. Every session composer shares that
+    flag. `deliverFocus()` drops the report when, as it lands, another session composer
+    (a `ComposerTextView` whose delegate is a `ComposerEditorCoordinator`) is first
+    responder of the window it reported from. On a switch the new composer takes the
+    keyboard in the same turn (`ComposerTextView.viewDidMoveToWindow`), so the leaving
+    composer's late "false" is dropped: a view update between it and the new composer's
+    "true" (a menu's or a sheet's runloop, an animation frame) cannot make the new
+    composer give the keyboard away. The same holds for quick A→B→A switches.
   - When a focused card goes and another already waits, that one takes focus and
     `settleUntil` is set: `y`, `a` and `n` do nothing for `settleDuration` (0.6 s).
     `windowBecameKey(_:)` (from `RootView`, on `NSWindow.didBecomeKeyNotification`) sets the
