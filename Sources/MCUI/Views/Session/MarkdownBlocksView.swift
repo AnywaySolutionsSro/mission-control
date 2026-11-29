@@ -2,34 +2,86 @@ import SwiftUI
 
 /// Rendered assistant Markdown: one view per `MarkdownBlock`, stacked. Text is selectable
 /// within each block (SwiftUI cannot select across separate `Text`s).
+///
+/// Made for a reply that grows (spec §8a.2, §8a.5):
+/// - A block keeps its place in the stack, so the blocks before the one that grows keep
+///   their views, their layout and any selection in them.
+/// - Each block view is compared before it is drawn again (`MarkdownBlockView.==`); a closed
+///   block of the same rendering is equal without looking at its text.
+/// - `still` takes the implicit animation out of a transaction; a conversation row applies
+///   it (`AssistantText`), so text that arrives never springs or fades.
 public struct MarkdownBlocksView: View {
-    let blocks: [MarkdownBlock]
+    let rendering: MarkdownRendering
     let pasteboard: PasteboardWriter
 
     public init(blocks: [MarkdownBlock], pasteboard: PasteboardWriter = .general) {
-        self.blocks = blocks
+        self.init(rendering: MarkdownRendering(blocks: blocks), pasteboard: pasteboard)
+    }
+
+    init(rendering: MarkdownRendering, pasteboard: PasteboardWriter = .general) {
+        self.rendering = rendering
         self.pasteboard = pasteboard
     }
 
-    /// Renders `markdown` through `cache` (the shared one by default).
+    /// Renders `markdown` through `cache` (the shared one by default), as finished text.
     public init(markdown: String, cache: MarkdownCache = MarkdownRenderer.cache, pasteboard: PasteboardWriter = .general) {
         self.init(blocks: cache.blocks(for: markdown), pasteboard: pasteboard)
     }
 
+    /// Renders the text of the conversation row `row`, which may still grow: only its open
+    /// tail is parsed again (`MarkdownCache.rendering(for:row:)`).
+    public init(
+        markdown: String, row: String, cache: MarkdownCache = MarkdownRenderer.cache, pasteboard: PasteboardWriter = .general
+    ) {
+        self.init(rendering: cache.rendering(for: markdown, row: row), pasteboard: pasteboard)
+    }
+
+    var blocks: [MarkdownBlock] { rendering.blocks }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block, pasteboard: pasteboard)
-            }
+            ForEach(0..<rendering.count, id: \.self, content: block)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// The view of the block at `offset`, compared before it is drawn again.
+    func block(_ offset: Int) -> EquatableView<MarkdownBlockView> {
+        MarkdownBlockView(block: rendering.block(at: offset), pasteboard: pasteboard, stamp: Self.stamp(of: rendering, at: offset))
+            .equatable()
+    }
+
+    /// Takes the implicit animation out of a transaction: streamed text is never animated
+    /// (spec §8a.5).
+    nonisolated static func still(_ transaction: inout Transaction) {
+        transaction.animation = nil
+    }
+
+    /// The stamp of the block at `offset`: set for a closed block of a rendering that names
+    /// its generation, nil for an open one.
+    static func stamp(of rendering: MarkdownRendering, at offset: Int) -> MarkdownBlockStamp? {
+        guard let generation = rendering.generation, offset < rendering.closedCount else { return nil }
+        return MarkdownBlockStamp(generation: generation, index: offset)
+    }
 }
 
-/// One block.
-struct MarkdownBlockView: View {
+/// Names a closed block without its content: two blocks with one stamp are the same block.
+struct MarkdownBlockStamp: Hashable, Sendable {
+    let generation: Int
+    let index: Int
+}
+
+/// One block. Equal to another when both carry the same stamp, else when their blocks are
+/// equal; the pasteboard writer is not compared (a view keeps the one it was made with).
+struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let pasteboard: PasteboardWriter
+    var stamp: MarkdownBlockStamp?
+
+    nonisolated static func == (lhs: MarkdownBlockView, rhs: MarkdownBlockView) -> Bool {
+        if let stamp = lhs.stamp, stamp == rhs.stamp { return true }
+        return lhs.block == rhs.block
+    }
 
     var body: some View {
         switch block {

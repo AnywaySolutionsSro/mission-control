@@ -114,7 +114,7 @@ struct AppCoordinatorTests {
 
         #expect(await eventually { model.connection == .connected && model.pending.count == 3 })
         #expect(roles == [.client])
-        #expect(channel.writes.first == .hello(cursor: nil))
+        #expect(channel.writes.first == .hello(cursor: nil, features: ClientFeature.announced))
 
         model.approveSelected()
         model.interrupt(sessionId: Fixtures.sessions[0].id)

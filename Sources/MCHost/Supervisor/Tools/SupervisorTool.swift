@@ -23,6 +23,8 @@ public struct SupervisorAppAccess: Sendable {
     public var fileDiff: @Sendable (_ sessionId: String, _ path: String, _ base: ReviewBase) async -> FileDiff?
     /// The text of a listed text artifact of at most `maxBytes` bytes; nil for anything else.
     public var artifactText: @Sendable (_ sessionId: String, _ relativePath: String, _ maxBytes: Int) async -> String?
+    /// A listed project's git state without GitHub (no `gh` runs), for `propose_git_action`.
+    public var gitState: @Sendable (_ projectPath: String) async -> GitInfo? = { _ in nil }
     /// The worktree a session works in; nil for a session without one of its own.
     public var sessionDirectory: @Sendable (_ sessionId: String) async -> String? = { _ in nil }
     /// Whether the Studio is at a quiet moment (spec §16.1): no session working, a low load and

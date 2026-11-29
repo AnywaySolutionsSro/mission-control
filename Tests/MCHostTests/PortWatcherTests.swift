@@ -202,9 +202,13 @@ struct PortWatcherTests {
         }
         // Watching one of them again is fine; a new one is refused.
         await watcher.watch("s-0", client: id, send: client.send)
-        #expect(!client.all.contains(.error(PortWatcher.tooManyWatches)))
+        // The refusal names the watch it answers (OLD3); a client's writer sends it in its form.
+        let refusal = ServerMessage.failure(HostError(
+            .busy, message: PortWatcher.tooManyWatches,
+            subject: HostErrorSubject(request: "watchPorts", sessionId: "s-extra")))
+        #expect(!client.all.contains(refusal))
         await watcher.watch("s-extra", client: id, send: client.send)
-        #expect(client.all.contains(.error(PortWatcher.tooManyWatches)))
+        #expect(client.all.contains(refusal))
         #expect(await !watcher.watchedSessions.contains("s-extra"))
         await watcher.drop(client: id)
         #expect(await watcher.watchedSessions.isEmpty)

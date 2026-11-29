@@ -33,7 +33,7 @@ extension SupervisorService {
     func start(_ work: SupervisorWork, path: String, origin: SupervisorRunOrigin, client: ClientOutbox?) async
         -> [ServerMessage]
     {
-        guard let project = await project(path) else { return [.error("unknown project")] }
+        guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
         if let refusal = await refusal(path: path, origin: origin) { return [.error(refusal)] }
         return launch(work, project: project, origin: origin, client: client)
     }
@@ -48,7 +48,7 @@ extension SupervisorService {
         do {
             try ledger.begin(run)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(path)
         pushState(path)
@@ -72,7 +72,10 @@ extension SupervisorService {
         _ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo, client: ClientOutbox?
     ) async {
         let failure = await perform(run, work: work, project: project)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            let subject = HostErrorSubject(path: project.path)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {
@@ -100,7 +103,7 @@ extension SupervisorService {
             let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
             prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
         } catch {
-            return "store failure"
+            return HostErrorText.storeFailure
         }
         let listed = await listedProjects()
         // What is offered depends only on the kind, the project and where proposals may go.
@@ -122,7 +125,7 @@ extension SupervisorService {
             do {
                 return try store(answer, of: run, work: work, headSha: context.headSha)
             } catch {
-                return "store failure"
+                return HostErrorText.storeFailure
             }
         }
     }
@@ -251,7 +254,7 @@ extension SupervisorService {
             return reason
         } catch {
             log("supervisor: cannot reserve budget: \(error)")
-            return "store failure"
+            return HostErrorText.storeFailure
         }
     }
 

@@ -119,6 +119,17 @@ struct MentionModelTests {
         #expect(model.isSearchingMentions)
         model.apply(.error("not available"))
         #expect(!model.isSearchingMentions)
+
+        // OLD3: a current host's error ends only the search it names.
+        type("@plann", in: model)
+        let asked = model.mentionPicker?.requestId
+        #expect(model.isSearchingMentions && asked != nil)
+        model.apply(.failure(HostError(.failed, message: "x", subject: HostErrorSubject(request: "listChanges", sessionId: Self.id))))
+        model.apply(.failure(HostError(.failed, message: "x", subject: HostErrorSubject(request: RequestName.searchFiles, itemId: UUID().uuidString))))
+        #expect(model.isSearchingMentions)
+        model.apply(.failure(HostError(.unavailable, message: "not available", subject: HostErrorSubject(
+            request: RequestName.searchFiles, sessionId: Self.id, itemId: asked?.uuidString))))
+        #expect(!model.isSearchingMentions)
         model.closeMentionPicker()
         model.endMentionSearch()
         #expect(model.mentionPicker == nil)

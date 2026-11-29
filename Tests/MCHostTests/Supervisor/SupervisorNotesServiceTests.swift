@@ -116,7 +116,7 @@ import Testing
             #expect(await h.service.handle(.refreshProjectSummary(projectPath: h.path), client: recorder.outbox) == [])
             await h.service.waitForRuns()
             #expect(h.http.requests.isEmpty)
-            #expect(await recorder.waitFor { $0.contains(.error("supervisor: store failure")) })
+            #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: store failure" } })
             #expect(try h.ledgerRows().map(\.error) == ["store failure"])
         }
     }
