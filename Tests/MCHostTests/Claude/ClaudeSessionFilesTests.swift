@@ -23,6 +23,19 @@ struct ClaudeSessionFilesTests {
             })
     }
 
+    /// A reader that waits for `gate` before it reads: it cannot finish until the test opens it.
+    private static func gated(_ gate: BlockingGate) -> ClaudeFiles {
+        ClaudeFiles(
+            images: { mentions, folder in
+                gate.wait()
+                return ClaudeAttachments.images(mentions, folder: folder)
+            },
+            history: { id, cwd, projects in
+                gate.wait()
+                return ClaudeHistory.read(conversationId: id, cwd: cwd, projects: projects)
+            })
+    }
+
     private static func withImage(_ path: String, id: UUID, text: String = "look") -> AgentInput {
         AgentInput(clientId: id, text: text, mentions: [ClaudeAttachmentsTests.image(path)], queueForNextTurn: false)
     }
@@ -176,12 +189,13 @@ struct ClaudeSessionFilesTests {
         try ClaudeAttachmentsTests.png.write(to: URL(fileURLWithPath: scratch.project + "/shot.png"))
         let transport = ScriptedTransport(H.script([H.expectUser]))
         let session = H.session(transport, spec: C.spec(in: scratch), writeTimeout: .milliseconds(20))
-        await session.use(Self.slow(.milliseconds(400)))
+        let gate = BlockingGate()
+        defer { gate.open() }
+        await session.use(Self.gated(gate))
         try await session.start()
-        let started = ContinuousClock.now
+        // The read cannot finish while the gate is closed: the caller was held for the bound,
+        // not for the read.
         await #expect(throws: AgentFailure.refused("image unreadable")) { _ = try await session.send(Self.withImage("shot.png", id: H.first)) }
-        // The caller was held for the bound, not for the read.
-        #expect(ContinuousClock.now - started < .milliseconds(300))
         #expect(transport.written.count == 1)
         #expect(await !session.sent.contains(H.first))
     }
@@ -260,9 +274,10 @@ struct ClaudeSessionFilesTests {
         let scratch = try ScratchHome()
         try scratch.write("tools")
         let (session, _) = H.make(H.script(), spec: C.spec(in: scratch), timeout: .milliseconds(20))
-        await session.use(Self.slow(.milliseconds(400)))
-        let started = ContinuousClock.now
+        let gate = BlockingGate()
+        defer { gate.open() }
+        await session.use(Self.gated(gate))
+        // The read cannot finish while the gate is closed: the call returned on the bound.
         await #expect(throws: AgentFailure.timedOut("history")) { _ = try await session.history() }
-        #expect(ContinuousClock.now - started < .milliseconds(300))
     }
 }

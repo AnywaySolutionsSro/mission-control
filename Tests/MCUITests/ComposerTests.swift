@@ -98,6 +98,18 @@ struct ComposerWindowTests {
         try await Task.sleep(for: .milliseconds(50))
     }
 
+    /// Waits until the editor shows the draft the model holds. A change the model makes
+    /// (an accepted completion, a send) reaches the text view on SwiftUI's next update, which
+    /// a fixed wait does not always cover on a loaded machine; keys typed before it lands
+    /// would go into the old text.
+    func caughtUp(_ textView: ComposerTextView, with box: ComposerBox) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while textView.string != box.text, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(textView.string == box.text, "the editor never showed the model's draft")
+    }
+
     static let up = String(KeyEquivalent.upArrow.character)
     static let down = String(KeyEquivalent.downArrow.character)
     static let enter = "\r"
@@ -111,6 +123,7 @@ struct ComposerWindowTests {
         try await type("/co", in: window)
         try await press("\t", code: 48, in: window)
         #expect(box.text == "/compact ")
+        try await caughtUp(textView, with: box)
         #expect(textView.selectedRange() == NSRange(location: 9, length: 0))
         try await type("now", in: window)
         #expect(box.text == "/compact now")
@@ -132,12 +145,14 @@ struct ComposerWindowTests {
         #expect(box.sent.isEmpty)
 
         // Tab accepts too.
+        try await caughtUp(textView, with: box)
         textView.selectAll(nil)
         try await type("/mo", in: window)
         try await press("\t", code: 48, in: window)
         #expect(box.text == "/model ")
 
         // Escape closes the list; Return then sends what is typed.
+        try await caughtUp(textView, with: box)
         textView.selectAll(nil)
         try await type("/co", in: window)
         try await press(Self.escape, code: 53, in: window)
@@ -145,6 +160,7 @@ struct ComposerWindowTests {
         try await press(Self.enter, code: 36, in: window)
         #expect(box.sent == ["/co"])
         #expect(box.text.isEmpty)
+        try await caughtUp(textView, with: box)
         #expect(textView.string.isEmpty)
 
         // A fully typed command sends on Return rather than being accepted again.
