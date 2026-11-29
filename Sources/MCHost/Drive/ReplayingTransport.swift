@@ -100,7 +100,7 @@ extension AgentExit: Codable {
     static let maxStderrTail = 16_384
 
     enum CodingKeys: String, CodingKey {
-        case status, signal, reason, stderrTail
+        case status, signal, reason, stderrTail, lost
     }
 
     public init(from decoder: any Decoder) throws {
@@ -113,7 +113,8 @@ extension AgentExit: Codable {
             status: try container.decodeIfPresent(Int32.self, forKey: .status),
             signal: try container.decodeIfPresent(Int32.self, forKey: .signal),
             reason: reason,
-            stderrTail: String(try container.decode(String.self, forKey: .stderrTail).prefix(Self.maxStderrTail))
+            stderrTail: String(try container.decode(String.self, forKey: .stderrTail).prefix(Self.maxStderrTail)),
+            lost: try container.decodeIfPresent(Int.self, forKey: .lost) ?? 0
         )
     }
 
@@ -123,5 +124,7 @@ extension AgentExit: Codable {
         try container.encodeIfPresent(signal, forKey: .signal)
         try container.encode(reason.rawValue, forKey: .reason)
         try container.encode(stderrTail, forKey: .stderrTail)
+        // Written only when lines were lost: an exit without any reads as it always did.
+        if lost > 0 { try container.encode(lost, forKey: .lost) }
     }
 }

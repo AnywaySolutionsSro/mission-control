@@ -57,8 +57,9 @@ public enum BrokerStatus {
     public static let spawnFailed: Int32 = 71
     /// The data folder, the journal or the socket cannot be used (`EX_CANTCREAT`).
     public static let unusable: Int32 = 73
-    /// The agent has ended, but the journal took neither its last lines nor its exit: the
-    /// journal on disk is not final (`EX_IOERR`).
+    /// The agent has ended, but the journal did not take all of it: some of its last lines
+    /// were given up (the exit's `lost` says how many), or the exit itself is not journaled
+    /// and the journal on disk is not final (`EX_IOERR`).
     public static let journalFailed: Int32 = 74
     /// Another broker has this session, or listens on its socket (`EX_TEMPFAIL`).
     public static let busy: Int32 = 75
@@ -92,11 +93,15 @@ public actor AgentBroker {
         /// How often a refused journal or `meta.json` write is tried once the agent has
         /// exited or a stop was asked for.
         public var endingTries: Int
+        /// How many messages may wait for a host whose replay is still being sent. Past
+        /// that the host's connection is closed: it attaches again and replays.
+        public var maxHeldMessages: Int
 
         public init(
             retryInterval: Duration = .seconds(1), terminateGrace: Duration = .seconds(5), maxQueuedWrites: Int = 1_024,
-            maxQueuedWriteBytes: Int = 32 << 20, endingTries: Int = 10
+            maxQueuedWriteBytes: Int = 32 << 20, endingTries: Int = 10, maxHeldMessages: Int = 1_024
         ) {
+            self.maxHeldMessages = maxHeldMessages
             self.retryInterval = retryInterval
             self.terminateGrace = terminateGrace
             self.maxQueuedWrites = maxQueuedWrites
@@ -157,6 +162,8 @@ public actor AgentBroker {
     private var endingFailures = 0
     /// The journal refused for too long while the broker was ending: nothing is retried any more.
     private var abandoned = false
+    /// The agent's lines that were given up: neither journaled nor delivered.
+    private var lostLines = 0
     private var metaRetry: Task<Void, Never>?
 
     /// `isAlive` says whether a process still exists: a host whose process is gone no longer
@@ -284,14 +291,17 @@ public actor AgentBroker {
         case .tooLarge(let bytes):
             await drop(bytes: bytes)
         case .gaveUp:
-            break
+            lostLines += 1
         }
     }
 
     /// A line that no record can hold still gets a number: the host is told that a line of
     /// that length was there and is gone, so a driver that waits for it can stop waiting.
     private func drop(bytes: Int) async {
-        guard case .done(let drop) = await journaling({ journal throws(JournalFailure) in try journal.appendDrop(bytes: bytes) }) else { return }
+        guard case .done(let drop) = await journaling({ journal throws(JournalFailure) in try journal.appendDrop(bytes: bytes) }) else {
+            lostLines += 1
+            return
+        }
         noteOutput()
         tell(.dropped(drop))
     }
@@ -363,19 +373,31 @@ public actor AgentBroker {
 
     // MARK: - The end
 
-    /// Journals the exit, marks `meta.json` final and tells the attached host. Returns
-    /// `status`, or `journalFailed` when the journal never took the exit: the host is then
-    /// told the exit with the number it would have had, and finds a journal that is not final.
-    private func finish(_ exit: AgentExit, status: Int32) async -> Int32 {
+    /// Journals the exit, marks `meta.json` final and tells the attached host, and waits
+    /// until a replay that is still being sent is through. Returns `status`, or
+    /// `journalFailed` when lines were given up or the journal never took the exit.
+    ///
+    /// The exit carries the number of lines that were given up (`AgentExit.lost`), so a
+    /// final journal that misses the agent's last lines says so. When the exit itself is
+    /// not journaled, the host is told it with the number it would have had, and finds a
+    /// journal that is not final.
+    private func finish(_ agentExit: AgentExit, status: Int32) async -> Int32 {
         exitSeen = true
+        let exit = AgentExit(
+            status: agentExit.status, signal: agentExit.signal, reason: agentExit.reason, stderrTail: agentExit.stderrTail, lost: lostLines)
         _ = await journaling { journal throws(JournalFailure) in try journal.finish(exit) }
-        guard let kept = journal.exit else {
+        if let kept = journal.exit {
+            await saveFinalMeta()
+            tell(.exited(kept, seq: journal.lastSeq))
+        } else {
             log.note(.exitNotJournaled)
             tell(.exited(exit, seq: journal.lastSeq + 1))
+        }
+        await replayTask?.value
+        guard journal.exit != nil, lostLines == 0 else {
+            log.note(.linesLost, Int32(clamping: lostLines))
             return BrokerStatus.journalFailed
         }
-        await saveFinalMeta()
-        tell(.exited(kept, seq: journal.lastSeq))
         return status
     }
 

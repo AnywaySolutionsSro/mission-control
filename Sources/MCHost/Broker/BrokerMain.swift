@@ -185,9 +185,12 @@ public enum BrokerMain {
         let server = BrokerServer(path: try paths.socket(arguments.sessionId).path, broker: broker, options: system.server)
         try server.start()
         let watch = system.onTerminate { Task { await broker.terminate() } }
-        // The launcher learns that the socket is bound and the agent runs, or why not.
-        Task { readiness.report(await broker.ready()) }
+        // The launcher learns that the socket is bound and the agent runs, or why not: as
+        // soon as that is known, and at the latest with the status the broker ends with.
+        async let started: Void = readiness.report(await broker.ready())
         let status = await broker.run()
+        await started
+        readiness.report(status)
         await server.stop()
         withExtendedLifetime((lock, watch)) {}
         return status

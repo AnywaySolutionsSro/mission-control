@@ -75,11 +75,15 @@ extension AgentBroker {
     /// Queues one message for the attached host: behind its replay while that is being sent.
     func tell(_ message: BrokerToHost) {
         guard let host else { return }
-        guard replayPeer != host.id else {
-            held.append(message)
+        guard replayPeer == host.id else { return host.send(message) }
+        guard held.count < limits.maxHeldMessages else {
+            // Too much waits behind a replay that does not move: the host starts over.
+            log.note(.hostTooFarBehind)
+            host.close()
+            detach(host)
             return
         }
-        host.send(message)
+        held.append(message)
     }
 
     /// Handles one message of the attached host and returns what it was answered at once.

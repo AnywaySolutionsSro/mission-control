@@ -87,7 +87,15 @@ enum BrokerDetach {
         try Spawn.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
         try Spawn.check(posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0))
         try Spawn.check(posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
-        if let ready = request.ready { try Spawn.check(posix_spawn_file_actions_adddup2(&actions, ready, readyDescriptor)) }
+        // A copy of the pipe at 3 or above: when this process was itself started with 0, 1
+        // or 2 closed, the pipe may sit there, and the three opens above would replace it.
+        var high: Int32 = -1
+        defer { if high >= 0 { close(high) } }
+        if let ready = request.ready {
+            high = fcntl(ready, F_DUPFD_CLOEXEC, readyDescriptor)
+            try Spawn.checkErrno(high)
+            try Spawn.check(posix_spawn_file_actions_adddup2(&actions, high, readyDescriptor))
+        }
         // The broker keeps no folder busy; the agent gets its own working directory.
         try Spawn.check(posix_spawn_file_actions_addchdir(&actions, "/"))
 

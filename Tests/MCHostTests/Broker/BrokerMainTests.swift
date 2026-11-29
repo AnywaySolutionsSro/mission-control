@@ -213,7 +213,17 @@ final class MainFixture: Sendable {
         try FileManager.default.createDirectory(at: f.folder.appendingPathComponent("meta.json.tmp"), withIntermediateDirectories: true)
         chmod(f.paths.agents.path, 0o700)
         chmod(f.folder.path, 0o700)
-        #expect(await f.run(f.arguments()).value == BrokerStatus.unusable)
+        // The launcher is told 73, not left to read an empty pipe.
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        var system = f.system
+        system.readyDescriptor = ends[1]
+        let arguments = BrokerArguments(
+            sessionId: MainFixture.sessionId, dataRoot: f.root.url, agent: f.arguments().agent, ephemeralPrefixes: [], keepAwake: false,
+            detach: false, reportsReady: true)
+        #expect(await f.run(arguments, system: system).value == BrokerStatus.unusable)
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.unusable)
+        close(ends[0])
         #expect(f.agent.startCalls == 0)
         #expect(!FileManager.default.fileExists(atPath: f.socket))
     }
@@ -241,6 +251,11 @@ final class MainFixture: Sendable {
         close(ends[0])
         var reported: Int32 = 0
         waitpid(reporter, &reported, 0)
+        // A pipe that is not there fails the start; nothing is spawned.
+        #expect(throws: TransportFailure.spawnFailed(errno: EBADF)) {
+            try BrokerDetach.spawnDetached(BrokerDetach.Request(
+                executable: "/bin/sh", arguments: ["sh", "-c", "exit 0"], environment: [:], flags: BrokerDetach.flags, ready: -1))
+        }
         #expect(throws: TransportFailure.spawnFailed(errno: ENOENT)) {
             try BrokerDetach.spawnDetached(BrokerDetach.Request(executable: "/nonexistent/agentd", arguments: ["x"], environment: [:], flags: BrokerDetach.flags, ready: nil))
         }

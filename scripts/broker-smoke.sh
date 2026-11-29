@@ -31,8 +31,13 @@ work="$(mktemp -d /tmp/octopod-broker-smoke.XXXXXX)"
 work="$(cd "$work" && pwd -P)"
 chmod 700 "$work"
 broker_pid=""
+parent=""
 cleanup() {
     if [[ -n "$broker_pid" ]]; then kill -KILL "$broker_pid" 2>/dev/null || true; fi
+    # A failure before the broker's pid was read must not leave one behind: any broker on
+    # this run's own data folder goes, and the parent shell with it.
+    if [[ -n "$work" ]]; then pkill -KILL -f "octopod-agentd --session $SESSION --data-root $work" 2>/dev/null || true; fi
+    if [[ -n "$parent" ]]; then kill -KILL "$parent" 2>/dev/null || true; fi
     if [[ -n "$work" && "$work" == /private/tmp/octopod-broker-smoke.* ]]; then rm -rf "$work"; fi
 }
 trap cleanup EXIT

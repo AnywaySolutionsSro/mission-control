@@ -121,4 +121,28 @@ import Testing
         let replay = TransportReplay(records: [], gaps: [], exit: nil)
         #expect(replay.drops.isEmpty)
     }
+
+    @Test func anExitSaysHowManyLinesWereLostAndOnlyThen() throws {
+        defer { fixture.temp.cleanUp() }
+        let plain = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
+        #expect(plain.lost == 0)
+        let text = String(decoding: try BrokerLine.encode(plain, maxBytes: .max), as: UTF8.self)
+        #expect(!text.contains("lost"))
+        #expect(try BrokerLine.decode(AgentExit.self, from: Data(text.utf8), maxBytes: .max) == plain)
+
+        let short = AgentExit(status: nil, signal: SIGTERM, reason: .requested, stderrTail: "tail", lost: 3)
+        let line = try BrokerLine.encode(BrokerToHost.exited(short, seq: 9), maxBytes: .max)
+        #expect(String(decoding: line, as: UTF8.self).contains(#""lost":3"#))
+        #expect(try BrokerLine.decode(BrokerToHost.self, from: line, maxBytes: .max) == .exited(short, seq: 9))
+        // A count below zero means nothing: it is none.
+        #expect(AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "", lost: -4).lost == 0)
+        let negative = Data(#"{"lost":-4,"reason":"endOfStream","status":0,"stderrTail":""}"#.utf8)
+        #expect(try BrokerLine.decode(AgentExit.self, from: negative, maxBytes: .max).lost == 0)
+
+        // The journal keeps the count with the exit.
+        var journal = try fixture.make()
+        try journal.finish(short)
+        #expect(journal.exit?.lost == 3)
+        #expect(JournalReader.read(directory: fixture.directory, limits: .init())?.exit == short)
+    }
 }

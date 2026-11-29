@@ -10,7 +10,7 @@ struct BrokerLog: Sendable {
     /// The events a broker logs.
     enum Event: String, Sendable {
         case started, agentStarted, agentNotStarted, metaNotWritten, journalRefused, journalGivenUp, exitNotJournaled
-        case hostAttached, hostDetached, hostRefused, stopRequested, ended, notStarted
+        case hostAttached, hostDetached, hostRefused, hostTooFarBehind, stopRequested, ended, notStarted, linesLost
     }
 
     private static let logger = Logger(subsystem: "app.octopod.agentd", category: "broker")

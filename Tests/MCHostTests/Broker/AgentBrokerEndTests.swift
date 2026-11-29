@@ -5,7 +5,70 @@ import Testing
 
 /// How a broker ends when the journal or `meta.json` refuses, and how a replay is paced.
 @Suite struct AgentBrokerEndTests {
-    private static let requested = AgentExit(status: nil, signal: SIGTERM, reason: .requested, stderrTail: "")
+    private static func requested(lost: Int) -> AgentExit {
+        AgentExit(status: nil, signal: SIGTERM, reason: .requested, stderrTail: "", lost: lost)
+    }
+
+    @Test func linesGivenUpAtAFullJournalAreCountedInAnExitThatIsStillJournaled() async throws {
+        // Two 100-byte lines fill the journal; the exit is written even at the cap.
+        let b = try BrokerFixture(limits: JournalLimits(segmentBytes: 256, essentialBytes: 512))
+        let line = String(repeating: "x", count: 100)
+        let (host, _) = try await b.attachHost(afterSeq: nil)
+        for _ in 1...4 { b.agent.emit(line) }
+        #expect(await host.next(3) == [
+            .record(b.rec(1, .agentToHost, line)), .record(b.rec(2, .agentToHost, line)), .degraded(reason: .journalFull),
+        ])
+        #expect(await b.clock.waitForSleepers())
+        await b.broker.terminate()
+        // Ten tries for the third line; the fourth gets one. Then the exit goes in.
+        #expect(await b.ticksUntilTheEnd() == 10)
+        let exit = Self.requested(lost: 2)
+        #expect(await host.next(2) == [.recovered, .exited(exit, seq: 3)])
+        // The journal is final, and says that it does not hold everything: so does the status.
+        #expect(await b.runResult == BrokerStatus.journalFailed)
+        let journal = try #require(JournalReader.read(directory: b.folder, limits: .init()))
+        #expect(journal.exit == exit)
+        #expect(journal.exit?.lost == 2)
+        #expect(journal.records.map(\.seq) == [1, 2])
+        #expect(b.meta?.final == true)
+        b.cleanUp()
+    }
+
+    @Test func theBrokerLeavesOnlyWhenAReplayThatIsUnderWayIsThrough() async throws {
+        let b = try BrokerFixture()
+        b.agent.emit("a")
+        #expect(await b.journaled(1))
+        let (host, reply) = await b.hello(pid: 100, congested: true)
+        #expect(await eventually { host.drainWaiters == 1 })
+        b.agent.exit(0)
+        #expect(await eventually { await b.broker.hasExit })
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await b.broker.result == nil)
+        #expect(host.all == [reply])
+        host.setCongested(false)
+        #expect(await b.runResult == BrokerStatus.ok)
+        // Everything was queued for the host before the broker left: the record, then the exit.
+        #expect(host.all == [reply, .record(b.rec(1, .agentToHost, "a")), .exited(AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: ""), seq: 2)])
+        b.cleanUp()
+    }
+
+    @Test func tooMuchHeldBackBehindAReplayClosesTheHost() async throws {
+        let b = try BrokerFixture(brokerLimits: .init(maxHeldMessages: 2))
+        b.agent.emit("a")
+        #expect(await b.journaled(1))
+        let (host, _) = await b.hello(pid: 100, congested: true)
+        #expect(await eventually { host.drainWaiters == 1 })
+        for _ in 1...2 { #expect(await b.broker.handle(.ping, from: host.peer) == [.pong]) }
+        #expect(!host.isClosed)
+        _ = await b.broker.handle(.ping, from: host.peer)
+        #expect(host.isClosed)
+        #expect(await !b.broker.isAttached)
+        // It got its welcome and nothing else; the agent runs on and the next host gets everything.
+        #expect(host.all.count == 1)
+        let (next, _) = try await b.attachHost(afterSeq: nil, pid: 101)
+        #expect(await next.next(1) == [.record(b.rec(1, .agentToHost, "a"))])
+        await b.shutDown()
+    }
 
     @Test func whileTheAgentRunsAFullDiskIsWaitedOutWithoutEnd() async throws {
         let b = try BrokerFixture()
@@ -34,8 +97,9 @@ import Testing
         // Ten more tries for the line, then nothing is waited for: the exit gets one try.
         #expect(await b.ticksUntilTheEnd() == 10)
         #expect(await b.runResult == BrokerStatus.journalFailed)
-        // The host is told the exit with the number it would have had, and nothing is called final.
-        #expect(await host.next(1) == [.exited(Self.requested, seq: 1)])
+        // The host is told the exit with the number it would have had and the line that was
+        // given up, and nothing is called final.
+        #expect(await host.next(1) == [.exited(Self.requested(lost: 1), seq: 1)])
         #expect(b.meta?.final == false)
         #expect(JournalReader.read(directory: b.folder, limits: .init())?.exit == nil)
         b.cleanUp()
@@ -54,7 +118,7 @@ import Testing
         await b.broker.terminate()
         #expect(await b.ticksUntilTheEnd() == 1)
         #expect(await b.runResult == BrokerStatus.journalFailed)
-        #expect(await host.next(1) == [.exited(Self.requested, seq: 1)])
+        #expect(await host.next(1) == [.exited(Self.requested(lost: 3), seq: 1)])
         b.cleanUp()
     }
 

@@ -39,7 +39,9 @@ for a fresh launch.
 - `drops` are the agent's lines that were too long to keep (`JournalDrop {seq, bytes}`). Each
   has a number of its own, which is not a gap. Its content is gone. A driver that waits for
   an answer such a line may have held fails that wait.
-- `exit` is the `AgentExit`, when the agent has ended.
+- `exit` is the `AgentExit`, when the agent has ended. Its `lost` is the number of the
+  agent's last lines that the broker could neither journal nor deliver (0 in every normal
+  end). It is written into the exit entry and the `exited` message only when it is above 0.
 
 A `JournalRecord` is `{seq, dir, at, id?, line}`. `seq` starts at 1 and grows by one. `dir` is
 `in` (the agent wrote it) or `out` (it was written to the agent). `at` is stored in
@@ -242,7 +244,7 @@ Exit statuses (`BrokerStatus`):
 | 70 | the agent could not be started; the journal holds an exit that says so |
 | 71 | launcher only: the copy could not be started, or ended without a word |
 | 73 | the data folder, the journal, `meta.json` or the socket cannot be used |
-| 74 | the agent ended, but the journal refused its exit: the journal on disk is not final |
+| 74 | the agent ended, but the journal did not take all of it: lines were given up (`exit.lost`), or the exit itself is not journaled |
 | 75 | another broker has the session, or listens on its socket |
 
 ### Launcher mode
@@ -264,7 +266,10 @@ reaches it.
 **Readiness.** The launcher gives the copy the write end of a pipe as descriptor 3 and passes
 `--report-ready`. The copy writes one byte there and closes it: the status with which it
 started. 0 means its socket is bound and its agent runs. Any other value is the status it is
-about to exit with (70, 73, 75). The launcher returns that byte as its own exit status. So
+about to exit with (70, 73, 75). It is written as soon as the start is decided, and at the
+latest with the status the broker ends with, so a quick failure is never read as silence. The
+pipe is passed from a descriptor at 3 or above, so a launcher that was itself started with
+0, 1 or 2 closed still hands it over. The launcher returns that byte as its own exit status. So
 whoever runs the launcher gets the reason from one exit status and never polls for the
 socket. When the copy ends without writing, the launcher returns 71; when it writes nothing
 within 10 s, 69. A broker only ever writes the byte to a pipe: given `--report-ready` without
@@ -345,6 +350,10 @@ reported the exit, the wait is bounded:
   tried once.
 
 A line that was given up is lost: it is not in the journal and was never sent. The broker
+counts them. The count goes into the exit (`AgentExit.lost`), in the journal and in `exited`,
+and the broker exits with 74 whenever it is above 0. This matters at the journal's cap:
+`Journal.finish` writes the exit even there, so the journal is final although the lines before
+the exit are missing. `lost` is how a host tells that end from a clean one. The broker
 cannot know that the agent exited by itself while it is stuck on a line, because it does not
 read the transport then. A `stop` from the host or a `SIGTERM` ends that wait.
 
@@ -395,8 +404,9 @@ state, and `exited` when the agent has ended.
 The replay is sent piece by piece (`sendReplay`): before each message the broker waits while
 the host's queue is above `highWater`. Until the replay is through, the agent is not read,
 and what the host must still be told (an answer to a write, a `pong`, a record that was
-already on its way) is held back and follows the replay in order. A host that leaves or is
-replaced ends its replay.
+already on its way) is held back and follows the replay in order. At most 1 024 messages are
+held (`AgentBroker.Limits.maxHeldMessages`); one more closes the host's connection, and it
+attaches again. A host that leaves or is replaced ends its replay.
 
 - `afterSeq` above `lastSeq` means the host has another journal's numbers. It gets everything
   from the start, and sees from `welcome.lastSeq` that it must start over.
@@ -446,6 +456,10 @@ When the agent exits, the broker journals the exit (`Journal.finish`), writes `f
 `meta.json`, sends `exited` to the attached host, writes what is still queued for it, removes
 its socket and exits. The folder stays.
 
+- Before it leaves, the broker waits until a replay that is still being sent is through, so
+  the host gets its records and then the `exited` that was held behind them.
+- When lines were given up, the exit is journaled with their count and the broker exits
+  with 74.
 - When the journal refuses the exit past the bound above, the broker sends `exited` with the
   number the exit would have had, removes its socket and exits with 74. `meta.json` is not
   marked final, and a host that reads the folder later finds a journal without an exit.

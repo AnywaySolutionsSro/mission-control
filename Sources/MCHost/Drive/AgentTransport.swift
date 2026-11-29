@@ -31,12 +31,16 @@ public struct AgentExit: Sendable, Equatable {
     /// The end of its stderr, bounded and redacted by the transport: for the log, and
     /// untrusted text wherever it is shown.
     public let stderrTail: String
+    /// How many of its last lines its broker could neither journal nor deliver before it
+    /// gave up: 0 unless the journal refused while the session was ending. They are gone.
+    public let lost: Int
 
-    public init(status: Int32?, signal: Int32?, reason: Reason, stderrTail: String) {
+    public init(status: Int32?, signal: Int32?, reason: Reason, stderrTail: String, lost: Int = 0) {
         self.status = status
         self.signal = signal
         self.reason = reason
         self.stderrTail = stderrTail
+        self.lost = max(lost, 0)
     }
 }
 

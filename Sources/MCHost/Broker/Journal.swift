@@ -182,7 +182,8 @@ public struct Journal: ~Copyable, Sendable {
         guard self.exit == nil else { return }
         let kept = AgentExit(
             status: exit.status, signal: exit.signal, reason: exit.reason,
-            stderrTail: String(decoding: exit.stderrTail.utf8.prefix(AgentExit.maxStderrTail), as: UTF8.self)
+            stderrTail: String(decoding: exit.stderrTail.utf8.prefix(AgentExit.maxStderrTail), as: UTF8.self),
+            lost: exit.lost
         )
         let seq = lastSeq + 1
         try write(try encoded(.exit(kept, seq: seq, at: clock())), seq: seq, to: .essential)
