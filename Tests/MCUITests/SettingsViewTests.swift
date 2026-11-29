@@ -179,7 +179,7 @@ struct SettingsViewTests {
 
         let host = try #require(shell.hostSettings)
         host.load()
-        host.draft?.cleansAutomatically.toggle()
+        host.draft?.housekeeping.cleansAutomatically.toggle()
 
         #expect(await eventually { shell.model.connection == .connected })
         HostSaveBar(host: host).save()

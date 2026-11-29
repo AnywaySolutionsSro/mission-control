@@ -250,8 +250,8 @@ extension AppModel {
     /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
     /// caller keeps the text.
     @discardableResult
-    public func sendText(sessionId: String, text: String) -> Bool {
-        submit(text, to: sessionId, clientId: UUID())
+    public func sendText(sessionId: String, text: String, mentions: [Mention] = []) -> Bool {
+        submit(text, to: sessionId, clientId: UUID(), mentions: mentions)
     }
 
     /// Sends Escape to the session and confirms it with a toast: the agent may take a
@@ -331,6 +331,10 @@ extension AppModel {
             toggleSupervisorPanel()
             return true
         }
+        if intent == .toggleSupervisorDoctor {
+            toggleSupervisorDoctor()
+            return true
+        }
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
@@ -385,7 +389,7 @@ extension AppModel {
         return true
     }
 
-    /// Escape: close the command palette or its sheet, else the composer, else a command's
+    /// Escape: close the command palette or its sheet, else the `@` picker, else the composer, else a command's
     /// answer card (with no field taking text), else the reply, else "End this session?", else the turn
     /// cursor, else clear the search, else leave the project page. If a text field had
     /// focus, focus also returns to the window so the keys work again (and the page stays).
@@ -398,6 +402,10 @@ extension AppModel {
         }
         if commandArgument != nil {
             cancelArgument()
+            return true
+        }
+        // The `@` picker closes; the composer keeps the keyboard.
+        if dismissMentionPicker() {
             return true
         }
         let wasEditing = isEditingText

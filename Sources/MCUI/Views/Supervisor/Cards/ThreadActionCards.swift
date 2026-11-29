@@ -47,7 +47,7 @@ struct ThreadActionCards: View {
     @ViewBuilder private func card(_ kind: ActionCardKind) -> some View {
         switch kind {
         case .gitAction:
-            proposals.gitAction.map { GitActionCard(model: model, proposal: $0) }
+            proposals.gitAction.map { GitActionCard(model: model, messageId: messageId, proposal: $0) }
         case .note:
             proposals.note.map { NoteCard(proposal: $0) }
         case .sessionControl:

@@ -23,7 +23,7 @@ The left column holds:
 - **Sessions**: the project's sessions. **Open** watches one live. Each row also has **Review changes (N)**, the artifacts button and the ports chip.
 - **Summary**: the supervisor's summary of the project, with "As of COMMIT · 5m ago". **Refresh** asks for a new one.
 
-The right column holds the supervisor's **Ideas** and the **Thread**.
+The right column holds the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
 
 ## What the supervisor is
 
@@ -99,10 +99,28 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed message** | **Send to session** sends the text to that session, as if you typed it there. It then reads **Sent**. |
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
+| **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
 
 ![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
+
+### A git action
+
+Ask the supervisor to push, to open a draft pull request, or to remove a kept worktree, and it proposes it as a **Proposed git action** card. The card shows:
+
+- the action: push, draft pull request or remove worktree, with the branch when Octopod knows it;
+- where: **Project:** and its name, **Session:** and its name, or "Kept worktree of an ended session" with its uncommitted changes and unmerged commits.
+
+It never shows a command. To go ahead:
+
+1. Press **Review and confirm…**. The Git sheet opens: the project's own for a kept worktree, else the project's or the session's.
+2. The confirmation sheet shows the folder on the Studio, the exact command and where it publishes to, as in [Push and create a draft pull request](git-and-review.md#push-and-create-a-draft-pull-request).
+3. Press **Run** to run it, or **Cancel**.
+
+**Review and confirm…** is disabled while the laptop is not connected, when the session has ended (for a push or a pull request), or when the worktree is no longer kept. While a Git sheet is open, pressing it again does nothing. The supervisor can only propose an action for this project, its sessions and its kept worktrees, and only when it can read the project's git state.
+
+![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
 ### Cards
 
@@ -111,21 +129,21 @@ Every proposal card shows the whole text it would send before its button does an
 - **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
 - **Altered text can't be sent.** When the supervisor's text holds characters that could not be shown faithfully (a character too long to wrap, a stack of too many letters), the card shows the text with "Some characters were removed from this text, so it can't be sent." and its button stays disabled.
 - **Each text is checked first.** For a moment after a card appears it says "Checking…" and its button is disabled, while Octopod checks that the whole text fits on the card.
-- **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled.
+- **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled. After 30 seconds, a text that was too slow is checked again the next time its card is drawn or its button is used, so it can become sendable once the Mac is less busy.
 - **An idea card shows the prompt Start uses.** For an idea without its own prompt, that is its title and rationale.
 - **A changed prompt is not started.** If a proposal changes while its picker is open, picking a mode starts nothing and says "This prompt changed after you read it. Read it again, then start."
+- **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
 Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
 
 | Card | What it shows |
 |---|---|
-| **Proposed git action** | The action (push, draft pull request, remove worktree) and its project or session. Never a command. |
 | **Proposed note** | The whole note for this project. |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
 | **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
 
-The supervisor panel shows the session and review cards only; the git and note cards appear in a project's Thread.
+The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
 
 ![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
 
@@ -148,6 +166,19 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
+### Doctor
+
+Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **View › Supervisor Doctor**) to ask why Claude Code or Codex misbehaves on the Studio: hooks that fail, MCP servers, settings, skills, sign-in. ⇧⌘J opens the panel if it is closed.
+
+- The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
+- Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
+- It cannot read files whose names hold `auth`, `credential`, `token` or `secret`, or anything in `.codex`, `.claude` or `.mcp.json`. Reading agent settings safely comes in a later version.
+- The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
+- Ready-made questions are hidden while Doctor is on.
+- Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
+
+![The supervisor panel in Doctor mode](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/inDoctorMode.panel-doctor-light.png)
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -159,6 +190,7 @@ What it can look at today:
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
 | **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Doctor** (in the panel) | Your projects and sessions, and the files of the project you are on, when there is one |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.

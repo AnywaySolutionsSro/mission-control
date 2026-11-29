@@ -11,10 +11,10 @@ The **Conversation** view shows the session as a chat: your messages, the agent'
 - **The Now card** at the top shows what the session is doing: the active plan step or its status, the project, agent, model and how full the context is ("N% context"). See [Plans](questions-and-plans.md#plans).
 - **Tool steps.** Each run of commands and file reads folds into one line, such as "Working · 4 steps", "1 failed" or "+12 −4 in 2 files". Click it to show the steps (**Show the steps** / **Hide the steps**). Click a step to see its output or diff, how long it took, and **Copy**. **Settings › General › Tool steps** picks whether they start **Collapsed** or **Expanded**.
 - **Background work.** When the agent waits on something running in the background, the card says so, for example "Idle · 1 background shell running · Claude continues when it finishes", with **Show** and **Hide**.
-- **Scrolling.** The view follows new messages. When you scroll back, a pill offers "↓ N new" or "↓ Latest". **Show earlier** at the top loads older messages.
+- **Scrolling.** The view follows new messages. When you scroll back, it stays where you are while the reply below keeps growing, and a pill offers "↓ N new" or "↓ Latest". **Show earlier** at the top loads older messages. A session you have not looked at for 10 minutes, or a very large conversation, keeps only its newest messages loaded. **Show earlier** fetches the rest again from the Studio. Without a connection it says "Earlier messages load when the Studio is connected."
 - **Copying.** Hover a message for **Copy**. Code blocks have their own **Copy**. Text can be selected.
 - **Thin centred lines** mark what happened to the session rather than what was said, for example "Interrupted", "Compacted" or "Resumed".
-- **Subagent work** shows under the step that started it, indented behind a line. The newest 24 of its steps show, and older ones are counted ("3 earlier steps").
+- **Subagent work** shows under the step that started it, indented behind a line. Its steps count in the line above ("Working · 31 steps"). The newest 24 show, and older ones are counted ("7 earlier steps"). Click the count to show them all, and **Show fewer** to fold them again. A very busy subagent keeps its running and newest steps; older finished ones are only counted, failures included.
 - **"edited"** on a step means you changed what the tool would run before it ran.
 
 When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The host can't read this agent's conversation." **Open in terminal** (⌘T) still works.
@@ -40,7 +40,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 
 ### Permission mode
 
-- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why.
+- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why. Only a refusal of that session's mode change moves the chip back: an error about something else leaves it alone.
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
@@ -80,6 +80,21 @@ Limits:
 The files are copied to the Studio, into a private folder of the session. Images are converted and their metadata (such as location) removed. The agent gets your message followed by the files' paths on the Studio. A session can hold 200 attachments or 1 GB. Attachments are deleted when the session ends, and after 7 days in any case.
 
 Attachments need the connection. Offline: "Not connected. Send again when the Studio is back". If an upload fails, the chip says "Upload failed. Send to try again".
+
+## Mentions: `@`
+
+Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
+
+- **Agents** (Claude) or **skills** (Codex) show at once, without waiting for the Studio.
+- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
+
+The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
+
+Escape closes the list; it opens again when you change the text. The list also closes when you send, when you click outside the composer, and when the composer is turned off. While nothing is listed yet, Tab does nothing and Return sends what you typed. Holding Tab or Return acts once.
+
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. An `@` later in a path (`@node_modules/@scope/pkg`) is part of it. Mentions in the composer are tinted. When you send, the message names them for the agent too, as long as each one's text is still there as you inserted it: it may be followed by a space, a line break, or `,` `;` `:` `!` `?` `)` `]` `}` quotes or a full stop that ends the sentence. If you delete or change a mention's text (for example `@a.swift.bak`), it is no longer named, but the text still goes as you typed it.
+
+A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 
 ## Commands: `/` and the command palette
 

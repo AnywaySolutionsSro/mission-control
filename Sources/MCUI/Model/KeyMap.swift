@@ -41,6 +41,8 @@ public enum KeyIntent: Equatable, Sendable {
     case openProject
     /// Opens or closes the supervisor panel (`⌘J`), in every area.
     case toggleSupervisor
+    /// Turns the supervisor panel's Doctor mode on or off (`⇧⌘J`), opening the panel to turn it on.
+    case toggleSupervisorDoctor
     /// The next or previous session of the current project (`⌘]` / `⌘[`), and the next
     /// session that needs you in any project (`⌃Tab`).
     case nextSession, previousSession, nextNeedingYou
@@ -61,7 +63,8 @@ public enum KeyIntent: Equatable, Sendable {
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
 /// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, `p` for the selection's project page, and the
-/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, `⌘⇧R` to name the open session, and `⌘K` for the command palette.
+/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, `⌘⇧R` to name the open session, `⌘K` for the command palette,
+/// and `⇧⌘J` for the supervisor's Doctor mode.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -100,6 +103,8 @@ public enum KeyMap {
     private static let commandShift: [Character: KeyIntent] = [
         "r": .renameSession,
         "R": .renameSession,
+        "j": .toggleSupervisorDoctor,
+        "J": .toggleSupervisorDoctor,
     ]
 
     private static let control: [Character: KeyIntent] = [

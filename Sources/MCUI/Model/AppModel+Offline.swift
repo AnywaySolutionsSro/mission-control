@@ -39,9 +39,9 @@ extension AppModel {
 
     /// Queues a message under the `clientId` it will be sent with; false when the queue is full.
     @discardableResult
-    func enqueueText(_ session: SessionInfo, text: String, clientId: UUID) -> Bool {
+    func enqueueText(_ session: SessionInfo, text: String, clientId: UUID, mentions: [Mention] = []) -> Bool {
         let label = "Message to " + SessionRowModel(session).name + ": " + CardText.plain(text, maxLength: Limits.summary)
-        return enqueue(.sendText(sessionId: session.id, text: text, clientId: clientId), label: label)
+        return enqueue(.sendText(sessionId: session.id, text: text, clientId: clientId, mentions: mentions), label: label)
     }
 
     @discardableResult
@@ -130,9 +130,9 @@ extension AppModel {
                 inFlight[record.id] = InFlightVerdict(
                     record: record, verdict: verdict, message: message, resendable: record.plan == nil && record.form == nil)
                 onSend(item.message)
-            case .sendText(let sessionId, let text, let clientId):
+            case .sendText(let sessionId, let text, let clientId, let mentions):
                 // Its chip shows from now on, under the id it was queued with.
-                deliver(text, to: sessionId, clientId: clientId)
+                deliver(text, to: sessionId, clientId: clientId, mentions: mentions)
             }
         }
     }

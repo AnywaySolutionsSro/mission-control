@@ -16,6 +16,15 @@ extension HostEngine {
         return info
     }
 
+    /// A listed project's git state without its GitHub part (no `gh` runs); nil for any
+    /// other path.
+    public func supervisorGitState(projectPath: String) async -> GitInfo? {
+        let target = GitTarget.project(path: projectPath)
+        guard case .success(let place) = gitPlace(target) else { return nil }
+        return await git.info(
+            target: target, directory: place.directory, worktreePath: nil, keptFor: projectPath, readsGitHub: false)
+    }
+
     /// The artifacts of a session the host runs; nil for any other id.
     public func supervisorArtifacts(sessionId: String) async -> [ArtifactInfo]? {
         let replies = await artifactReplies(.listArtifacts(sessionId: sessionId), client: ArtifactService.sharedClient)
@@ -73,6 +82,7 @@ extension SupervisorAppAccess {
             fileDiff: { await engine()?.supervisorFileDiff(sessionId: $0, path: $1, base: $2) },
             artifactText: { await engine()?.supervisorArtifactText(sessionId: $0, relativePath: $1, maxBytes: $2) })
         access.sessionDirectory = { await engine()?.supervisorSessionDirectory(sessionId: $0) }
+        access.gitState = { await engine()?.supervisorGitState(projectPath: $0) }
         access.quiet = { await engine()?.supervisorIsQuiet() ?? false }
         access.volume = { await engine()?.supervisorVolume() }
         access.housekeepingReport = { await engine()?.lastReport() }

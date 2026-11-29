@@ -12,7 +12,7 @@ extension HostEngine {
         case .failure(let refusal): return [.error(refusal.message)]
         }
         do {
-            guard let session = try session(sessionId) else { return [.error("unknown session")] }
+            guard let session = try session(sessionId) else { return [.error(HostErrorText.unknownSession)] }
             guard session.title != title else { return [] }
             try store.setTitle(title, sessionId: sessionId)
             log("host: session \(sessionId) " + (title == nil ? "unnamed" : "renamed"))
@@ -20,7 +20,7 @@ extension HostEngine {
             return []
         } catch {
             log("host: renaming a session failed: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 }

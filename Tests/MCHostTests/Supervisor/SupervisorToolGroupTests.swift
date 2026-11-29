@@ -22,13 +22,13 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func theGroupsAreTheV1OnesThenTheNewOnesInOrder() {
         #expect(SupervisorTools.groups.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "notes",
-            "sessions", "sessionControl", "decisionReview", "studio", "suggestions",
+            "sessions", "sessionControl", "decisionReview", "studio", "suggestions", "doctor", "doctorProposal",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
-            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "suggestions",
+            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
@@ -45,6 +45,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.definitionBudget(.summary) == 4 << 10)
         #expect(SupervisorTools.definitionBudget(.ideas) == 8 << 10)
         #expect(SupervisorTools.definitionBudget(.chat) == 20 << 10)
+        #expect(SupervisorTools.definitionBudget(.doctor) == 12 << 10)
         for kind in SupervisorRunKind.allCases {
             let tools = SupervisorTools.registry.offered(in: fullContext(kind))
             #expect(!tools.isEmpty)
@@ -55,8 +56,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name))
-        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() {
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name)
+            + [GitProposalTools.proposeGitAction])
+        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
         // The two tools that run the Git panel's status read reach GitHub.
@@ -75,7 +77,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance)
-            + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, SuggestionTools.group.guidance])
+            + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, GitProposalTools.group.guidance,
+               SuggestionTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

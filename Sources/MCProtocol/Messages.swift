@@ -77,8 +77,10 @@ public enum HostEvent: Codable, Sendable, Hashable {
 }
 
 public enum ClientMessage: Codable, Sendable, Hashable {
-    /// `protocolVersion` is `nil` from a client that predates it.
-    case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
+    /// `protocolVersion` is `nil` from a client that predates it. `features`: the
+    /// `ClientFeature` raw values the client announces; `nil` from a client that predates
+    /// them (and the default, so a plain `hello` announces nothing).
+    case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current, features: [String]? = nil)
     /// `proof`: W4-SEC2 presence proof (`Presence.swift`), required by the host from a laptop
     /// for approving a request the rules escalated. `nil` from a client that predates it.
     /// `scope`, `form` and `switchMode` are `nil` from a client that predates them. `scope`:
@@ -283,7 +285,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
 public enum ServerMessage: Codable, Sendable, Hashable {
     case event(seq: Int64, HostEvent)
     case projects([ProjectInfo])
+    /// A refusal or failure as bare text: to a client that did not announce
+    /// `ClientFeature.structuredErrors`, and from a host that predates it.
     case error(String)
+    /// A refusal or failure with its subject and code (`HostError`), to a client that
+    /// announced `ClientFeature.structuredErrors` only.
+    case failure(HostError)
     /// Conversation items for a watched session. `reset` replaces what the client holds
     /// (first answer to a watch, or the transcript was rewritten); otherwise items are
     /// appended, or replace an earlier item with the same id.

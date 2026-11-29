@@ -78,6 +78,8 @@ public final class ProjectSourcesModel {
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
     /// How long typing settles before the Studio is asked; nil asks at once (tests).
     @ObservationIgnored var settle: Duration? = .milliseconds(200)
+    /// The path of the add in flight (`isSubmitting`), as sent.
+    @ObservationIgnored private(set) var submittingPath: String?
     @ObservationIgnored private var lastBrowsed: String?
     @ObservationIgnored private var pending: Task<Void, Never>?
 
@@ -171,6 +173,7 @@ public final class ProjectSourcesModel {
     func submission() -> (path: String, kind: ProjectSourceKind?, depth: Int, confirmHome: Bool)? {
         guard canSubmit, let preview = currentPreview else { return nil }
         isSubmitting = true
+        submittingPath = path
         submitError = nil
         return (path, preview.kind, preview.depth, preview.needsConfirmation && confirmsHome)
     }

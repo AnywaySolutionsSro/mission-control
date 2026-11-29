@@ -18,12 +18,12 @@ extension HostEngine {
     func handleLogos(_ message: ClientMessage) async -> [ServerMessage] {
         switch message {
         case .fetchProjectLogo(let path):
-            guard isKnownProject(path) else { return [.error("unknown project")] }
+            guard isKnownProject(path) else { return [.error(HostErrorText.unknownProject)] }
             // The path rides along so the client knows which of its fetches this answers.
-            guard let png = logos.png(of: path) else { return [.error("the project has no logo: \(path)")] }
+            guard let png = logos.png(of: path) else { return [.error("\(HostErrorText.noLogo): \(path)")] }
             return [.projectLogo(ProjectLogo(projectPath: path, hash: LogoRasterizer.hash(of: png), png: png))]
         case .findProjectLogos(let path):
-            guard let finder = logoFinder(path) else { return [.error("unknown project")] }
+            guard let finder = logoFinder(path) else { return [.error(HostErrorText.unknownProject)] }
             // Reading and decoding images takes a while: off the engine.
             let items = await Task.detached { finder.find() }.value
             return [.projectLogoCandidates(projectPath: path, items: items)]
@@ -46,7 +46,7 @@ extension HostEngine {
 
     /// Sets, replaces or (with neither source) clears the logo, then tells every client.
     private func setLogo(of path: String, candidatePath: String?, image: Data?) -> [ServerMessage] {
-        guard let finder = logoFinder(path) else { return [.error("unknown project")] }
+        guard let finder = logoFinder(path) else { return [.error(HostErrorText.unknownProject)] }
         let logo: RasterizedLogo?
         if let candidatePath {
             switch finder.logo(at: candidatePath) {

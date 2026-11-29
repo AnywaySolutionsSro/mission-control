@@ -40,6 +40,8 @@ Octopod never runs these without showing you the exact command first.
 
 Octopod never pushes to the repository's default branch (such as `main` or `master`), and never pushes from a detached HEAD.
 
+The supervisor can propose these too, and the removal of a kept worktree: its card's **Review and confirm…** opens this same confirmation. See [A git action](project-page-and-supervisor.md#a-git-action).
+
 ### What Octopod's own git leaves out
 
 An agent can edit a project's git settings. So that this can never start a program on the Studio, the git that Octopod runs itself (for the Git panel, review, worktrees, push and housekeeping) can start no program but git, and ignores some of the repository's settings. Git that you or an agent run in a terminal is not affected.

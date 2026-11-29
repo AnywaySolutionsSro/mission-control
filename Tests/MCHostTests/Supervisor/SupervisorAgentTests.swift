@@ -93,7 +93,7 @@ private func withAgent(
         let loop = Array(repeating: FakeHTTP.Reply.reply(Responses.toolUse("list_dir", .object(["path": .string(".")]))), count: 8)
         try await withAgent(loop) { result, http, _, _ in
             #expect(result == .failure(.noAnswer("the model kept calling tools")))
-            #expect(http.requests.count == SupervisorRunKind.maxRequests)
+            #expect(http.requests.count == SupervisorRunKind.summary.maxRequests)
             #expect(http.requests.last?.json["tool_choice"] == .object(["type": .string("none")]))
         }
         try await withAgent(loop, kind: .ideas) { _, http, _, _ in
