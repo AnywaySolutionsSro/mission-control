@@ -25,7 +25,7 @@ enum ProjectNavTools {
     static let all: [SupervisorTool] = [
         tool(
             projectTree,
-            "The project's folders and files as an indented tree. A folder that is not opened shows how many entries it holds. "
+            "The project's folders and files as an indented tree. An unopened folder shows its entry count. "
                 + "Lines starting with # are notes, not files.",
             SupervisorTool.schema([
                 "path": SupervisorTool.string("Folder, \".\" by default"), "depth": SupervisorTool.integer("1 to 3, 2 by default"),
@@ -42,7 +42,7 @@ enum ProjectNavTools {
             "Find lines holding a literal text (case-insensitive) across the user's projects, as project: file:line: text.",
             SupervisorTool.schema(
                 ["pattern": SupervisorTool.string, "projects": names("Names from list_projects, at most 12"),
-                 "all": .object(["type": .string("boolean"), "description": .string("true to search the first 12 listed projects instead")])],
+                 "all": .object(["type": .string("boolean"), "description": .string("true: the first 12 listed projects instead")])],
                 required: ["pattern"]),
             kinds: [.chat], needsProject: false, search),
         tool(

@@ -158,6 +158,20 @@ struct StructuredWireTests {
         #expect(odd == old)
     }
 
+    @Test func aSubagentCallCarriesItsTokensAndAnOlderOrHostileOneHasNone() throws {
+        let call = ToolCall(toolUseId: "t1", name: "Agent", summary: "x", status: .running, tokens: 9_000)
+        #expect(try roundTrip(call) == call)
+        #expect(try json(call).contains(#""tokens":9000"#))
+        #expect(try !json(ToolCall(toolUseId: "t1", name: "Agent", summary: "x", status: .running)).contains("tokens"))
+        #expect(ToolCall(toolUseId: "t1", name: "Agent", summary: "x", status: .running, tokens: -1).tokens == nil)
+        for raw in ["-3", "1e300", #""lots""#, "2.5", String(TokenCount.max + 1)] {
+            let odd = try decode(
+                ToolCall.self, #"{"toolUseId":"t1","name":"Agent","summary":"x","status":"running","tokens":"# + raw + "}")
+            #expect(odd.tokens == nil)
+            #expect(odd.name == "Agent")
+        }
+    }
+
     // MARK: Messages
 
     @Test func sendTextWithoutTheNewFieldsDecodes() throws {

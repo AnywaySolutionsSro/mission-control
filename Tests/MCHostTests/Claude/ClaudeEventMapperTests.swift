@@ -383,9 +383,10 @@ struct ClaudeEventMapperTests {
         let two = #""tasks":[{"task_id":"bk1","task_type":"local_bash","description":"gh run \u001b[1mwatch"},"#
             + #"{"task_id":"ag1","task_type":"local_agent","description":"Review"},{"task_id":"bk1","task_type":"local_bash"},"#
             + #"{"task_id":"bad id"},{"task_id":"odd","task_type":"remote"}]"#
-        let shell = BackgroundTaskInfo(id: "bk1", kind: .shell, summary: "gh run watch")
-        let agent = BackgroundTaskInfo(id: "ag1", kind: .agent, summary: "Review")
-        let odd = BackgroundTaskInfo(id: "odd", kind: .unknown, summary: "")
+        // Each is dated when the host first heard of it.
+        let shell = BackgroundTaskInfo(id: "bk1", kind: .shell, summary: "gh run watch", startedAt: t0)
+        let agent = BackgroundTaskInfo(id: "ag1", kind: .agent, summary: "Review", startedAt: t0)
+        let odd = BackgroundTaskInfo(id: "odd", kind: .unknown, summary: "", startedAt: t0)
         #expect(mapper.map(H.system("background_tasks_changed", two), at: t0) == [.background([shell, agent, odd])])
         // A task heard ending leaves the level, once.
         #expect(mapper.map(H.system("task_notification", #""task_id":"bk1""#), at: t0) == [.background([agent, odd])])

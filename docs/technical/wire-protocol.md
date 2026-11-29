@@ -92,7 +92,8 @@ The table shows the plain form. A client that announced `ClientFeature.structure
   - `request`: the `ClientMessage` case name of the request it answers (`ClientMessage.requestName`), 1–64 ASCII letters and digits;
   - `sessionId` (1–128 bytes);
   - `path`: the project path, or the source path of a project source request (1–4096 bytes);
-  - `itemId` (1–128 bytes): the decision, idea, proposal, upload, download, artifact or file search id, the git confirmation token, the command's name, or the agent.
+  - `itemId` (1–128 bytes): the decision, idea, proposal, upload, download, artifact or file search id, the git confirmation token, the command's name, or the agent;
+  - `requestId`: the `requestId` a `runCommand` carried (a UUID), so the error settles that request and no other. Nil when it had none, from an older host, and when it is not a UUID.
   A received field out of bounds or of the wrong type decodes as nil, and a malformed subject as no subject. Such a field targets nothing.
 - `message`: the text, for display only, cut to 8 KiB on a character boundary.
 
@@ -189,7 +190,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions`, `structuredErrors` and `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
 - `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`, and `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
@@ -266,6 +267,7 @@ Three kinds of delivery exist:
 `Sources/MCProtocol/Models.swift`:
 
 - `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`.
+- `BackgroundTaskInfo` (`Sources/MCProtocol/BackgroundTasks.swift`): `id`, `kind` (`shell`, `agent`, `unknown`), `summary`, and the optional `startedAt` (when the host first heard of the task, on its clock), `toolUseId` (the call that launched it, 1–128 bytes) and `tokens` (`TokenCount`). Each optional field that is missing, malformed or out of bounds decodes as nil; an older host sends none.
 - `SessionStatus`: `working`, `waitingOnMe`, `idle`, `done`, `errored`, `interrupted`, `unknown`.
 - `AgentKind`: `claude`, `codex`, `unknown`.
 - `PermissionMode`: `rules`, `acceptEdits`, `plan`, `bypass`.
@@ -336,7 +338,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 - `Sources/MCProtocol/AgentCatalog.swift`: `SessionCatalog` (a session's commands, agents, models, modes and MCP servers), `AgentCommandInfo` (with `Source`, `Surface` and `Route`), `McpServerInfo`, `Mention`, `FileMatch`, `InputState`.
 - `Sources/MCProtocol/SessionCommands.swift`: `SessionCommand` (27 commands, each with a `SessionCommand.Name`), `ReviewTarget`, `CommandOutput`. `SessionCommand.allSamples` holds one command of every name, for tests.
 - `Sources/MCProtocol/Questions.swift`: `FormPrompt` and `FormField` (kinds `text`, `number`, `boolean`, `choice`). `QuestionItem` gains `secret` (default `false`) and `id`.
-- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId`, `userModified` and `summaryIsWhole` (a command's summary is the whole command; absent from an older host, and then a reader treats the summary as part of the command).
+- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId`, `userModified` and `summaryIsWhole` (a command's summary is the whole command; absent from an older host, and then a reader treats the summary as part of the command), and later `tokens`: a subagent call's token count as last reported (`TokenCount`: a whole number from 0 to 2^50; anything else decodes as nil).
 - `Sources/MCProtocol/Models.swift`: `PermissionMode.plan`, `SessionDrive`, `SessionRestriction`, `DecisionScope`, and the new `SessionInfo` and `DecisionRecord` fields listed under [Core models](#core-models).
 
 ### Messages
@@ -360,8 +362,8 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
 tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and
 `runCommand(.taskOutput(id:))`. Each stop carries a `requestId`; a `commandOutput` that echoes
-it settles that stop. An answer without one (an older host, or a `failure`, which names the
-command but no request id) settles the oldest stop still awaited in that session
+it, or a `failure` whose `HostErrorSubject.requestId` names it, settles that stop. An answer
+without one (an older host) settles the oldest stop still awaited in that session
 ([client-structured-sessions.md](client-structured-sessions.md#agents-view)).
 
 Two existing messages gained optional fields:

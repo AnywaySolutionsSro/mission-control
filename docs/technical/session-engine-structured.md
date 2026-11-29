@@ -189,19 +189,23 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 | `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
 | `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)`. A `Bash` call carries `summaryIsWhole` (`ClaudeToolSummary.summaryIsWhole`, `Sources/MCHost/Agents/CommandSummary.swift`): true only when the command is one line, holds no `$'`, and its trimmed bytes equal the summary. The transcript parser (`ClaudeTranscriptParser`) sets it the same way |
-| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
+| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; an `Agent`/`Task` call with `tokens` from `tool_use_result.totalTokens` (else its last `task_progress`); `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
 | `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
 | `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
 | `control_request` | `approval` (see below) |
 | `control_cancel_request` | `approvalCancelled`, for an open request |
-| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it |
+| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it. Each task carries `startedAt` (when the mapper first heard of it, from `task_started` or this list, on the host's clock), `toolUseId` (the list's `tool_use_id`, else `task_started`'s) and `tokens` (the last `task_progress`) |
+| `task_progress` | the task's `usage.total_tokens`, for a task that was started or listed: the launching `Agent`/`Task` call again (still running) with `tokens` when it waits for its result, and the listed task's count in `background`. A token-only change of `background` goes out at most once per `ClaudeEventMapper.tokenReportInterval` (1.5 s): one inside it is held and sent after the next line past the interval, or with the next `background` a status change sends. Nothing when the count is unreadable or unchanged |
 | `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
 | `hook_response` with `outcome: "error"` or a non-zero `exit_code` | `notice(.warning("hook-failed: <name>"))`, never the hook's output. The CLI writes `hook_started` and `hook_response` lines without `--include-hook-events` too |
 | `rate_limit_event` | `limits` |
 | `result` | `metrics` (cost and context share, see `ClaudeUsage` below), then `turnEnded` |
 | assistant `error`, `auth_status` | `notice(.authRequired)` for a sign-in error |
 
-Anything else adds no event: control responses, unknown lines, `task_started`. `commands_changed` is read by the session, which holds the lists a catalog is built from (see [Catalog](#catalog-claudecatalog-and-claudeparity)).
+Anything else adds no event: control responses, unknown lines, `task_started` (remembered
+only: its start time and `tool_use_id`, at most `ClaudeEventMapper.maxTrackedTasks`, 256,
+in `tasksSeen`; `Sources/MCHost/Agents/Claude/Stream/ClaudeEventMapper+Subagents.swift`). A
+token count is a whole number from 0 to `TokenCount.max` (2^50); anything else is none. `commands_changed` is read by the session, which holds the lists a catalog is built from (see [Catalog](#catalog-claudecatalog-and-claudeparity)).
 
 **Turns.** A turn runs from a `system/init` to the next `result`.
 - `turnEnded` is `completed` for `success` without `is_error`.

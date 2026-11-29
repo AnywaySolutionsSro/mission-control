@@ -44,6 +44,15 @@ struct AgentsSnapshotTests {
         return model
     }
 
+    /// U12: tokens on the rows, and a background subagent as one row that stops alone.
+    @Test func agentsViewWithTokens() {
+        let counted = TimelineItem(id: "t4", at: Fixtures.ago(30), kind: .toolCall(ToolCall(
+            toolUseId: "tu-t4", name: "Task", summary: "Count the call sites", status: .running, tokens: 12_345)))
+        let model = opened(
+            tasks: [F.shell, AgentsTokensTests.launched], items: F.conversation + AgentsTokensTests.launch + [counted])
+        assertAppearances(of: view(model), size: Self.size, named: "agents-tokens")
+    }
+
     @Test func agentsView() {
         let model = opened()
         model.stopBackgroundTask(F.reviewer.id, sessionId: F.claudeId)
