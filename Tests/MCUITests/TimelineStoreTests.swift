@@ -87,12 +87,16 @@ struct TimelineStoreTests {
         #expect(last.first?.status == .failed)
     }
 
-    /// A notice gets its own row with the structured session view; until then it is not drawn.
-    @Test func aNoticeIsNotARowYet() {
+    /// A notice is a row of its own; an id that later arrives as the other kind of row is
+    /// laid out again in place.
+    @Test func aNoticeIsARowAndAnIdThatChangesKindIsRebuilt() {
         let store = store([F.user("u-1", 0, "hi"), TimelineItem(id: "n-1", at: F.at(1), kind: .notice(text: "Interrupted"))])
-        #expect(store.rows.map(\.id) == ["u-1"])
-        store.merge([F.user("n-1", 2, "a notice does not become a row")])
-        #expect(store.rows.map(\.id) == ["u-1"])
+        #expect(store.rows.map(\.id) == ["u-1", "n-1"])
+        store.merge([F.user("n-1", 2, "now a message")])
+        guard case .user("n-1", _, "now a message")? = store.rows.last else { Issue.record("no message"); return }
+        store.merge([TimelineItem(id: "u-1", at: F.at(0), kind: .notice(text: "now a notice"))])
+        guard case .notice("u-1", _, "now a notice")? = store.rows.first else { Issue.record("no notice"); return }
+        #expect(store.rows.count == 2)
     }
 
     @Test func plansAndUnknownRecordsAreNotRows() {

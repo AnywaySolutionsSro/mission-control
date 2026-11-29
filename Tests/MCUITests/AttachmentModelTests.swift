@@ -224,20 +224,6 @@ struct ComposerAttachmentsModelTests {
         #expect(model.composerDraft == "typed while uploading")
     }
 
-    /// Control-Return with an attachment sends the ordinary way, attachment included, never
-    /// the text alone.
-    @Test func sendNowWithAnAttachmentSendsItTheOrdinaryWay() async throws {
-        let bench = AttachmentBench()
-        let (model, sent) = model(bench)
-        model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
-        await model.attachments.intakeFinished("s-9b10")
-        model.composerDraft = "look"
-        model.sendComposerNow()
-        #expect(await until { model.composerAttachments.isEmpty })
-        #expect(sent.all.contains { if case .sendText(_, let text, _, _, _) = $0 { text.hasPrefix("look\n\n/studio/att/") } else { false } })
-        #expect(!sent.all.contains { if case .sendNow = $0 { true } else { false } })
-    }
-
     @Test func aFailedUploadKeepsTheDraftAndSendTriesAgain() async throws {
         let bench = AttachmentBench()
         let (model, sent) = model(bench)

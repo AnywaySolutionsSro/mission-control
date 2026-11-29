@@ -104,6 +104,7 @@ enum SupervisorContextBuilder {
             "tools: " + calls.prefix(Limits.toolsPerTurn).map { call in
                 line(call.name) + " " + line(call.summary) + " (" + call.status.rawValue + ")"
             }.joined(separator: "; ")
+        case .notice(_, _, let text): "notice: " + line(text)
         }
     }
 

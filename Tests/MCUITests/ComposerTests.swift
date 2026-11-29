@@ -18,12 +18,11 @@ struct ComposerHarness: View {
     @Bindable var box: ComposerBox
     var agent: AgentKind = .claude
     var disabledReason: String?
-    var onSendNow: (() -> Void)?
 
     var body: some View {
         Composer(
             text: $box.text, isFocused: $box.focused, agent: agent, permissionMode: .rules,
-            disabledReason: disabledReason, onSendNow: onSendNow
+            disabledReason: disabledReason
         ) {
             box.sent.append(box.text)
             box.text = ""

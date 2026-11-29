@@ -100,7 +100,7 @@ struct OfflineModelTests {
         #expect(model.queuedActions.count == 3)
 
         reconnect(model)
-        #expect(sent.all == [
+        #expect(sent.all.map(\.withoutClientId) == [
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .sendText(sessionId: session, text: "keep going"),
             .decide(id: Fixtures.id(2), verdict: .deny, message: "not now"),
@@ -117,7 +117,7 @@ struct OfflineModelTests {
         model.apply(.event(seq: 10, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
         #expect(sent.all.isEmpty)
         model.apply(.connected)
-        #expect(sent.all == [.sendText(sessionId: session, text: "hi")])
+        #expect(sent.all.map(\.withoutClientId) == [.sendText(sessionId: session, text: "hi")])
     }
 
     @Test func aVerdictForADecisionResolvedMeanwhileIsDropped() throws {
@@ -201,7 +201,7 @@ struct OfflineModelTests {
         #expect(!model.canDecide)
         model.sendText(sessionId: session, text: "x")
         #expect(model.queuedActions.isEmpty)
-        #expect(sent.all == [.sendText(sessionId: session, text: "x")])
+        #expect(sent.all.map(\.withoutClientId) == [.sendText(sessionId: session, text: "x")])
     }
 
     @Test func offlineSinceMarksStateThatIsNoLongerLive() {

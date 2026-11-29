@@ -127,8 +127,14 @@ public final class AppModel {
     public var toolSteps: ToolStepsChoice = .collapsed
     /// The composer's text per session; it survives switching sessions.
     public var composerDrafts: [String: String] = [:]
-    /// Messages sent to a session that its conversation does not show yet (`AppModel+Queued`).
-    public internal(set) var queuedMessages = QueuedMessages()
+    /// Messages sent to a session that its conversation does not show yet (`AppModel+Compose`).
+    public internal(set) var sentInputs = SentInputs()
+    /// What each structured session offers: commands, models, modes (`AppModel+Modes`).
+    public internal(set) var catalogs = SessionCatalogStore()
+    /// Mode switches sent and not yet confirmed by the session's update; the chip shows them.
+    public internal(set) var modeChanges: [String: ModeChange] = [:]
+    /// The session whose switch to "Allow everything" waits for the user's yes, if any.
+    public internal(set) var pendingBypassConfirmation: String?
     /// The row of a removed session whose ended conversation is still shown.
     public internal(set) var endedSessions: [String: SessionRowModel] = [:]
     /// The session whose timeline the host is streaming to us, if any.
@@ -362,6 +368,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
+            revertModeChanges()
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
@@ -414,8 +421,12 @@ public final class AppModel {
             logos.apply(candidates: items, of: path)
         case .projectSources, .projectSourcePreview, .directoryListing:
             _ = projectSources.apply(message)
-        case .sessionCatalog, .fileMatches, .commandOutput, .inputState:
-            // Structured sessions: nothing shows these until the client model for them lands.
+        case .sessionCatalog(let catalog):
+            applyCatalog(catalog)
+        case .inputState(let sessionId, let clientId, let state):
+            applyInputState(sessionId: sessionId, clientId: clientId, state: state)
+        case .fileMatches, .commandOutput:
+            // The `@` picker and the command output view read these (later tasks).
             return
         }
     }

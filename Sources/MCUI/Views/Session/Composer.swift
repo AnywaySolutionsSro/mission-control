@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// The session view's composer: a flat floating layer with a multi-line editor, a row of
 /// chips (agent, model, permission mode, context used) and the Send pill. Typing `/` lists
 /// the agent's slash commands above it (↑/↓ move, Tab or Return accept, Escape closes).
+/// Return sends whether or not the agent works; ⇧⇥ moves to the next permission mode.
 ///
 /// The view owns no session state: the draft, focus and sending come in as bindings and
 /// values, and Send calls `onSend` (the model sends the draft and clears it).
@@ -30,8 +31,10 @@ struct Composer: View {
     var attachments: [ComposerAttachment] = []
     /// Paste, drop and the paperclip add attachments only with these.
     var attachmentActions: AttachmentActions?
-    /// Control-Return: "send now" (the model decides what that means for the session).
-    var onSendNow: (() -> Void)?
+    /// ⇧⇥ and a click on the mode chip: the next permission mode (nil: the session has one).
+    var onCycleMode: (() -> Void)?
+    /// "Allow everything?" waiting for the user's yes, above the chips.
+    var bypassConfirmation: BypassConfirmation?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var isPickingFiles = false
@@ -43,7 +46,8 @@ struct Composer: View {
     var isEnabled: Bool { disabledReason == nil }
 
     var canSubmit: Bool {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Stops at the first character that is not blank: no copy of a long draft per update.
+        let hasText = text.contains { !$0.isWhitespace }
         let attachmentsReady = !attachments.contains(where: \.isRefused)
         return isEnabled && canSend && !isSending && (hasText || !attachments.isEmpty) && attachmentsReady
     }
@@ -59,13 +63,16 @@ struct Composer: View {
                 AttachmentChipRow(attachments: attachments, onRemove: removeAttachment)
             }
             editor
+            if let bypassConfirmation {
+                BypassConfirmBar(confirmation: bypassConfirmation)
+            }
             HStack(spacing: Metrics.sm) {
                 if attachmentActions != nil, isEnabled {
                     AttachButton(action: pickFiles)
                 }
                 ComposerChips(
                     agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed,
-                    menus: menus)
+                    menus: menus, onCycleMode: isEnabled ? onCycleMode : nil)
                 Spacer(minLength: Metrics.sm)
                 SendPill(isSending: isSending, action: send)
                     // Sending stays at full strength (Send itself ignores it).
@@ -85,7 +92,9 @@ struct Composer: View {
             stroke: Interaction.focusRing(isFocused: isFocused && isEnabled, rest: Palette.strokeStrong), floating: true)
         .overlay(alignment: .topLeading) {
             if let menus, let open = menus.open, items.isEmpty {
-                ComposerMenuPanel(menu: open, lifecycle: menus.lifecycle, actions: menus.actions)
+                ComposerMenuPanel(
+                    menu: open, lifecycle: menus.lifecycle, actions: menus.actions, models: menus.models,
+                    fromCatalog: menus.fromCatalog)
                     .padding(.bottom, Metrics.sm)
                     .frame(height: 0, alignment: .bottom)
             } else if !items.isEmpty {
@@ -105,9 +114,10 @@ struct Composer: View {
 
     private var editor: some View {
         ComposerEditor(
+            // No "send now": Return already sends into the running turn, and Control-Return
+            // falls back to a line break.
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey,
-            onPasteboard: pasteboardHandler,
-            onSendNow: editorSendNow)
+            onPasteboard: pasteboardHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -132,33 +142,29 @@ struct Composer: View {
         onSend()
     }
 
-    /// The editor's Control-Return; without a handler it keeps AppKit's line break.
-    var editorSendNow: (() -> Void)? {
-        guard onSendNow != nil else { return nil }
-        return sendNow
-    }
-
-    /// Control-Return: also without a draft (Claude then sends what it has queued).
-    func sendNow() {
-        guard isEnabled, canSend, !isSending else { return }
-        onSendNow?()
-    }
-
     /// The Send pill's tooltip: the composer's keys.
     static func sendHelp(_ agent: AgentKind) -> String {
-        switch agent {
-        case .claude: "Return sends; Claude reads it after the current step. Control-Return sends now."
-        case .codex, .unknown: "Return sends; Codex reads it after the current step."
-        }
+        let name = AgentBadge.style(for: agent).label
+        return "Return sends, also while \(name) works: it gets the message in its current step. ⇧⇥ changes the mode."
     }
 
-    /// The editor's keys, for the suggestion list while it is open.
+    /// The editor's keys: the suggestion list's while it is open, then ⇧⇥ for the mode.
     func handleKey(_ command: EditorCommand) -> Bool {
-        guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else { return false }
+        guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else {
+            return cycleMode(on: command)
+        }
         suggestions = outcome.state
         if let replacement = outcome.text {
             text = replacement
         }
+        return true
+    }
+
+    /// ⇧⇥ (the editor's `previous`) cycles the mode when the session has modes to cycle;
+    /// otherwise the key keeps its usual meaning.
+    func cycleMode(on command: EditorCommand) -> Bool {
+        guard command == .previous, isEnabled, let onCycleMode else { return false }
+        onCycleMode()
         return true
     }
 
@@ -172,13 +178,14 @@ struct Composer: View {
 
 /// The composer's chips: agent (Claude violet, Codex teal), model, permission mode and
 /// context used. Model and context only when known. With a lifecycle, agent, model and
-/// effort are menus (`LifecycleChips`).
+/// effort are menus (`LifecycleChips`); with `onCycleMode` the mode chip cycles the mode.
 struct ComposerChips: View {
     let agent: AgentKind
     let permissionMode: PermissionMode
     let modelName: String?
     let contextUsed: Double?
     var menus: ComposerMenus?
+    var onCycleMode: (() -> Void)?
 
     var body: some View {
         let agentStyle = AgentBadge.style(for: agent)
@@ -193,8 +200,7 @@ struct ComposerChips: View {
                     ComposerChip(text: modelName, tone: agentStyle.tone, symbol: nil)
                 }
             }
-            ComposerChip(text: mode.title, tone: Self.tone(for: permissionMode), symbol: mode.symbol)
-                .help(mode.title + ": " + mode.explanation)
+            ModeChip(mode: permissionMode, onCycle: onCycleMode)
             if let contextUsed {
                 ComposerChip(text: Self.contextLabel(contextUsed), tone: .neutral, symbol: nil)
             }
