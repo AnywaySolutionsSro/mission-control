@@ -352,7 +352,7 @@ struct AppModelTests {
         // The conversation pane is the app's: plain keys work, no terminal is live.
         #expect(!model.showsLiveTerminal)
         #expect(model.handle(KeyInput(key: "o", modifiers: [])))
-        model.toggleSessionPane()
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         // Plain keys are left for the terminal and the input; ⌘-shortcuts still work.
         #expect(!model.handle(KeyInput(key: "j", modifiers: [])))

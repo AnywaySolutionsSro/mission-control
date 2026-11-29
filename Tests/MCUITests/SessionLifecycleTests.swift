@@ -168,7 +168,7 @@ struct SessionLifecycleTests {
     @Test func theHeaderAndMenuRestartTheSession() throws {
         let model = openClaude(AgentFixtures.lifecycle("s-e5d2", restart: true))
         let session = try row(model, "s-e5d2")
-        SessionHeader(model: model, session: session, isEnded: false, pane: .conversation).restart()
+        SessionHeader(model: model, session: session, isEnded: false).restart()
         #expect(sent.all.last == .restartSession(sessionId: "s-e5d2"))
         let other = openClaude(AgentFixtures.lifecycle("s-e5d2", restart: true))
         other.toggleComposerMenu(.agent)

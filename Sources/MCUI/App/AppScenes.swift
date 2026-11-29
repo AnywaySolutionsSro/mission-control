@@ -104,7 +104,7 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("4")
         }
         CommandMenu("Session") {
-            Button("Conversation or Terminal", action: actions.toggleTerminal)
+            Button("Open in Terminal or Return", action: actions.toggleTerminal)
                 .keyboardShortcut("t")
             Button("Message Session", action: actions.focusComposer)
                 .keyboardShortcut("l")

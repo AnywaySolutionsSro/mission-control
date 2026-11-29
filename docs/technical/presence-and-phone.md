@@ -42,6 +42,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)` |
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
+| `openInTerminal` (the client signs it; the host's check comes with the hand-off) | `openInTerminal(sessionId:)`, signed as `terminal\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
 | `removeProjectSource` | `removeSource(path:)` |
 

@@ -290,10 +290,10 @@ What each side does with an unknown value:
 
 - `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
 - `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
-- The host does not send the four new server messages. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) ignores them.
+- The host does not send the four new server messages yet. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState` and `commandOutput` (see [client-structured-sessions.md](client-structured-sessions.md)), and ignores `fileMatches`.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
-- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits and bypass (`Sources/MCUI/Views/PermissionModeViews.swift`). They do not offer plan mode.
+- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).
 
 ## Text that crosses the wire
 

@@ -19,7 +19,7 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 
 ## A request didn't show up, or the agent asks in its terminal
 
-When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session's **Terminal** (⌘T) and answer there.
+When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session in a terminal (⌘T) and answer there.
 
 ## A card has no Approve button
 
@@ -35,8 +35,8 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 
 ## The session is stuck
 
-- **This session is waiting in its terminal**: open the terminal and answer the screen there.
-- A message shows **May not have been received**: open the terminal to see what the agent got.
+- The agent shows a screen Octopod doesn't offer: open the session in a terminal (⌘T) and answer it there.
+- A message shows **May not have been received**: open the session in a terminal (⌘T) to see what the agent got.
 - A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
 

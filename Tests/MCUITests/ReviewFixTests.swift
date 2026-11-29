@@ -108,7 +108,7 @@ struct ReviewFixTests {
         model.apply(.event(seq: 2, .sessionUpdated(raw)))
         model.show(.sessions)
         model.select(session: "s-z")
-        model.sessionPane = .terminal
+        model.handToTerminal()
         let detail = SessionView(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
             .environment(\.terminalLauncher, recorder.launcher)
             .environment(\.terminalSystem, .fake())

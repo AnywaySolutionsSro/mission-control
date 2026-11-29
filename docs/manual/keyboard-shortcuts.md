@@ -45,7 +45,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | Keys | Does |
 |---|---|
 | ⌘L | Type in the composer |
-| ⌘T | Switch between Conversation and Terminal |
+| ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T is the yes |
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
@@ -80,7 +80,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | Keys | Does |
 |---|---|
 | `s` | Open the start picker on an idea |
-| `1` / `2` / `3` | Start in Rules engine / Accept edits / Allow everything |
+| `1` / `2` / `3` / `4` | Start in Rules engine / Accept edits / Plan / Allow everything |
 | Escape | Close without starting |
 
 ## Review changes

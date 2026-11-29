@@ -104,15 +104,12 @@ public final class AppModel {
 
     /// Conversations of recently watched sessions, at most `timelineCacheSize`.
     public internal(set) var timelines: [String: TimelineStore] = [:]
-    /// The open session shows its conversation or its raw terminal.
-    public var sessionPane: SessionPane = .conversation {
-        didSet {
-            if sessionPane == .terminal {
-                isComposerFocused = false
-            }
-            syncWatch()
-        }
-    }
+    /// The session whose "Interrupt and open in a terminal?" waits for an answer (`AppModel+Handoff`).
+    public internal(set) var pendingTerminalOpen: String?
+    /// The open panel and each panel's last content (`AppModel+Handoff`).
+    public internal(set) var panels = SessionPanels()
+    /// "Rewind files to here" while its dry run or its yes is awaited (`AppModel+Handoff`).
+    public internal(set) var rewind: RewindRequest?
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -262,11 +259,11 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
-    /// A session's live terminal is on screen (its pane is `.terminal`). Plain keys then
-    /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
-    /// (menu commands) still work. In the conversation pane the keys stay the app's.
+    /// The shown session's conversation is open in a terminal (`SessionInfo.drive`), which is
+    /// on screen. Plain keys then belong to the terminal, so the window's shortcut focus steps
+    /// aside; ⌘-shortcuts (menu commands, ⌘T back) still work.
     public var showsLiveTerminal: Bool {
-        isShowingSession && selectedSession != nil && sessionPane == .terminal
+        isShowingSession && selectedSession.map { isInTerminal($0.id) } == true
     }
 
     /// A text input has the keyboard: the session composer, or a field that reports its
@@ -429,8 +426,10 @@ public final class AppModel {
             applyCatalog(catalog)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .fileMatches, .commandOutput:
-            // The `@` picker and the command output view read these (later tasks).
+        case .commandOutput(let sessionId, let command, let output):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .fileMatches:
+            // The `@` picker reads these (a later task).
             return
         }
     }
@@ -498,6 +497,7 @@ public final class AppModel {
         }
         agents.keepLifecycles(of: Set(sessions.map(\.id)))
         reconcileTimelines()
+        reconcileHandoff()
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
@@ -516,6 +516,7 @@ public final class AppModel {
             }
         } else {
             linkLost()
+            handoffLinkLost()
             housekeepingLinkLost()
             linkReset()
         }

@@ -18,7 +18,7 @@
 
 **Attention card.** A card in Needs you for something other than an approval: a question, an error, an expired login, a usage limit, a screen only the terminal can answer, a finished turn, or a session that seems stuck.
 
-**Conversation view.** The session shown as a chat. The other view is the Terminal.
+**Conversation view.** The session shown as a chat. **Open in terminal** shows the agent's own terminal instead.
 
 **Dangerous request.** A request the rules always send to you, such as a push, a delete, reading a secret, or anything outside the project.
 
@@ -40,7 +40,7 @@
 
 **ntfy.** The push service Octopod uses to reach your phone.
 
-**Permission mode.** How much a session may do without asking: **Rules engine**, **Accept edits** or **Allow everything**.
+**Permission mode.** How much a session may do without asking: **Rules engine**, **Accept edits**, **Plan** or **Allow everything**.
 
 **Pinned host key.** The Studio's ssh host key, which the laptop trusts after you confirm its fingerprint with **It Matches**.
 
@@ -66,7 +66,7 @@
 
 **Supervisor.** An assistant, paid from an API key with a monthly cap, that summarises projects, suggests ideas and answers questions. It only proposes.
 
-**Terminal view.** The agent's own terminal, shown live in the session.
+**Terminal view.** The agent's own terminal, shown live in the session while it is open in a terminal (**Open in terminal**, ⌘T).
 
 **Trust prompt.** An agent's question whether it may trust a new project folder.
 

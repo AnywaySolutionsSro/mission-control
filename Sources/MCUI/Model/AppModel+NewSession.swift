@@ -142,7 +142,7 @@ extension AppModel {
         goToNewSessionStep(newSessionSteps[1])
     }
 
-    /// Choosing a mode (a click or 1–3) moves to the prompt.
+    /// Choosing a mode (a click or 1–4) moves to the prompt.
     public func choosePermissionMode(_ mode: PermissionMode) {
         newSessionPermissionMode = mode
         goToNewSessionStep(.prompt)

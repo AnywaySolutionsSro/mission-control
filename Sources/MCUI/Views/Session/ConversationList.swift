@@ -29,6 +29,8 @@ struct ConversationList: View {
     /// Which tool strips are open; a strip's line asks `onToggleStrip` to open or fold it.
     var expansion = StripExpansion.collapsed
     var onToggleStrip: ((String) -> Void)?
+    /// A user message's menu (rewind, fork); nil leaves it out (read-only).
+    var userRowActions: UserRowActions?
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -72,7 +74,8 @@ struct ConversationList: View {
 
     func row(_ row: TimelineRow) -> TimelineRowView {
         TimelineRowView(
-            row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip)
+            row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip,
+            userRowActions: userRowActions)
     }
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
@@ -157,11 +160,17 @@ struct TimelineRowView: View {
     var attachments: [String: ComposerAttachment] = [:]
     var expansion = StripExpansion.collapsed
     var onToggleStrip: ((String) -> Void)?
+    var userRowActions: UserRowActions?
 
     var body: some View {
         switch row {
-        case .user(_, let at, let text):
-            UserBubble(text: text, at: at, known: attachments)
+        case .user(let id, let at, let text):
+            if let userRowActions {
+                UserBubble(text: text, at: at, known: attachments)
+                    .contextMenu { UserRowMenu(itemId: id, actions: userRowActions) }
+            } else {
+                UserBubble(text: text, at: at, known: attachments)
+            }
         case .assistant(_, let at, let text):
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 AssistantBubble(text: text, at: at, agentName: agentName)
@@ -186,3 +195,39 @@ struct TimelineRowView: View {
     }
 }
 
+
+/// What a user message's menu does, each with the message's item id.
+struct UserRowActions {
+    let rewindFiles: (String) -> Void
+    let fork: (String) -> Void
+    let rewindConversation: (String) -> Void
+}
+
+/// A user message's menu: Rewind files to here (a dry run first), Fork from here, and
+/// Rewind conversation to here.
+struct UserRowMenu: View {
+    static let rewindFilesTitle = "Rewind files to here"
+    static let forkTitle = "Fork from here"
+    static let rewindConversationTitle = "Rewind conversation to here"
+
+    let itemId: String
+    let actions: UserRowActions
+
+    var body: some View {
+        Button(Self.rewindFilesTitle, systemImage: "clock.arrow.circlepath", action: rewindFiles)
+        Button(Self.forkTitle, systemImage: "arrow.triangle.branch", action: fork)
+        Button(Self.rewindConversationTitle, systemImage: "arrow.uturn.backward", action: rewindConversation)
+    }
+
+    func rewindFiles() {
+        actions.rewindFiles(itemId)
+    }
+
+    func fork() {
+        actions.fork(itemId)
+    }
+
+    func rewindConversation() {
+        actions.rewindConversation(itemId)
+    }
+}

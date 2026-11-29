@@ -14,7 +14,7 @@ Work through the steps. Return moves on; Tab and Shift-Tab move between steps; �
 
 1. **Project**: pick it with the arrow keys (or `j` and `k`), or type the start of its name to jump to it. With no projects yet, the panel offers **Add project…**.
 2. **Agent**: Claude or Codex, with ← → or `1`–`2`. This step appears only when both are installed.
-3. **Permissions**: **Rules engine**, **Accept edits** or **Allow everything**, with ← → or `1`–`3`. See [Permission modes](approvals.md#permission-modes).
+3. **Permissions**: **Rules engine**, **Accept edits**, **Plan** or **Allow everything**, with ← → or `1`–`4`. See [Permission modes](approvals.md#permission-modes).
 4. **Name** (optional): reach it with Tab or a click; Return from Permissions skips it.
 5. **First prompt** (optional): "What should Claude work on? (optional)". Return starts; Shift-Return adds a line.
 
@@ -26,7 +26,7 @@ A first prompt must not start with "-" and must have at least two words: Claude 
 
 Octopod remembers the last project and the permission mode. The agent, model, effort and worktree start from your defaults in Settings each time (see [Agents and sign-in](agents-and-sign-in.md#defaults-for-new-sessions)).
 
-From the laptop, starting in **Accept edits** or **Allow everything** asks for Touch ID.
+From the laptop, starting in **Accept edits**, **Plan** or **Allow everything** asks for Touch ID.
 
 ## Name a session
 
@@ -45,10 +45,8 @@ Pick a session in **Sessions** (⌘2), on Home, on a project page, or in the sid
 
 The session header shows the name, the status, the agent and the permission mode, plus:
 
-- **Conversation** | **Terminal** (⌘T): the two views of the session;
-- **…**: **Rename**, **Review changes (N)**, **Ports** and **Artifacts**;
-- **End session**;
-- in the Terminal view, **Interrupt**.
+- **…**: **Rename**, **Open in terminal** (or **Return to Octopod**), **Review changes (N)**, **Ports**, **Artifacts**, and the session's panels (see [Panels](#panels));
+- **End session**.
 
 Switch sessions without the mouse:
 
@@ -60,21 +58,59 @@ The button at the left of the header hides or shows the sessions list.
 
 ## Interrupt
 
-**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card in the Conversation view and in the header in the Terminal view. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". The Escape key in Octopod never interrupts.
+**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". The Escape key in Octopod never interrupts.
 
-## The terminal
+## Banners
 
-The **Terminal** view (⌘T) shows the agent's own terminal live. On the Studio it attaches to the session directly; on the laptop it attaches over ssh.
+Above the conversation, banners say what you should know before you type. A banner never takes the keyboard from the composer and never moves the conversation.
 
-- What you type goes straight to the agent, as if you sat at its terminal.
-- The mouse wheel scrolls the history, and dragging selects text. There are no other tmux keys.
-- The font is set in **Settings › Terminal** (see [Settings](settings.md#terminal)).
+| Banner | When | Button |
+|---|---|---|
+| **NAME needs you to sign in** | The agent's sign-in ended. | **Sign in** |
+| **NAME VERSION isn't supported** | The installed agent is a version Octopod can't drive. | **Open in terminal** |
+| **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
+| **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself. | none |
+| **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
+| **SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
-![The terminal view](../../Tests/MCUITests/__Snapshots__/SessionViewSnapshotTests/terminalPane.session-terminal-light.png)
+![Banners above the conversation](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/bannersAboveTheConversation.session-banners-light.png)
 
-Sometimes the agent shows a screen Octopod doesn't recognise. The conversation then says **This session is waiting in its terminal**: "It shows something only you can answer there. The conversation carries on afterwards." Press **Open terminal** and answer it there. The Inbox also shows a **Needs the terminal** card.
+## Open in terminal
+
+**Open in terminal** (⌘T, or **…** › **Open in terminal**) hands the conversation to the agent's own terminal app, resumed where it is. Use it for anything only the agent's terminal can do: Codex's folder trust question, a Claude MCP sign-in, or a screen Octopod doesn't offer.
+
+- An idle session opens at once.
+- While the agent works, a bar asks **Interrupt and open in a terminal?** first: "The agent is working. Opening the terminal stops its current step; the conversation is kept." Press **Interrupt and open** (or ⌘T again), or **Cancel**.
+- From the laptop it asks for Touch ID.
+
+While the conversation is in the terminal, the session shows the terminal live, and the composer's place says **This conversation is open in a terminal**. What you type goes straight to the agent. The mouse wheel scrolls the history, and dragging selects text. The font is set in **Settings › Terminal** (see [Settings](settings.md#terminal)).
+
+**Return to Octopod** (⌘T, or the button) closes the terminal and carries on here. Quitting the agent in the terminal returns too.
+
+![A session open in a terminal](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/terminalStateShowsTheTerminalAndTheReturnBar.handoff-terminal-light.png)
 
 If the terminal can't open, it says **Can’t open this session** and why: tmux isn't installed, the app's key or pinned host key is missing, or the session's name isn't safe to pass to tmux.
+
+## Panels
+
+**…** lists the session's panels. Each shows what the agent reports, read-only, and opens at once with what it showed last; "Updating…" shows while the agent is asked again. **Done** or Esc closes it.
+
+- **MCP servers**: each server and its state (**Connected**, **Connecting…**, **Failed**, **Needs sign-in**, **Off**). A server that needs a sign-in has a button. For Codex it is **Sign in**: Codex opens a sign-in page, which the panel shows, and the session's sign-in card opens it. For Claude it is **Sign in in terminal**, which opens the session in a terminal.
+- **Context**, **Usage and limits**, **Permission rules**, **Hooks**, **Memory files** and **Session info**.
+
+![The MCP servers panel](../../Tests/MCUITests/__Snapshots__/PanelSnapshotTests/mcpServersForCodexWithASignInPage.panel-mcp-codex-light.png)
+
+## Rewind and fork
+
+Right-click one of your messages in the conversation:
+
+- **Rewind files to here** first asks the agent what would change. A bar then says how many files go back and lists them; **Rewind files** does it, **Cancel** keeps everything. The conversation stays.
+- **Fork from here** starts a new conversation that begins as this one did up to that message. It appears in the Resume list.
+- **Rewind conversation to here** makes the agent forget everything after that message.
+
+## Background work
+
+When an idle session still runs something in the background, the Now card says so. **Show** lists each task, with **Stop** to end that task. The session stays.
 
 ## End a session
 

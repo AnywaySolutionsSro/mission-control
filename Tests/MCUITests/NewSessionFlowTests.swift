@@ -149,7 +149,7 @@ struct NewSessionFlowTests {
         #expect(press(model, Self.up))
         #expect(press(model, Self.right))
         #expect(model.newSessionPermissionMode == .rules)
-        #expect(!press(model, "4"))
+        #expect(!press(model, "5"))
         #expect(!press(model, "x"))
         #expect(!press(model, "2", .shift))
         #expect(model.newSessionStep == .permissions)
@@ -158,7 +158,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .prompt)
     }
 
-    @Test(arguments: [(Character("1"), PermissionMode.rules), ("2", .acceptEdits), ("3", .bypass)])
+    @Test(arguments: [(Character("1"), PermissionMode.rules), ("2", .acceptEdits), ("3", .plan), ("4", .bypass)])
     func digitsPickAMode(key: Character, mode: PermissionMode) {
         #expect(NewSessionKeyMap.key(for: KeyInput(key: key, modifiers: []), step: .permissions, isTyping: false)
             == .pickMode(mode))
@@ -321,7 +321,7 @@ struct NewSessionFlowTests {
     @Test func thePanelTakesTheKeyboardOverALiveTerminal() {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
-        model.sessionPane = .terminal
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         #expect(!press(model, "j"))
         model.beginNewSession()

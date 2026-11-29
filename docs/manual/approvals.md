@@ -37,9 +37,10 @@ Each session has a mode, picked in New session (and in the start picker of a sup
 |---|---|
 | **Rules engine** | "Safe actions run; risky ones come to your inbox." The default. |
 | **Accept edits** | "File edits go through; commands still follow the rules." Sessions show an **edits** badge. |
+| **Plan** | "The agent plans first and asks before it changes anything." Sessions show a **plan** badge. |
 | **Allow everything** | "Nothing comes to your inbox for this session." Shown in red, with "No approvals: the agent can run any command, push, delete." Sessions show a **bypass** badge. |
 
-Starting a session in **Accept edits** or **Allow everything** from the laptop asks for Touch ID.
+Starting a session in **Accept edits**, **Plan** or **Allow everything** from the laptop asks for Touch ID.
 
 ## The approval card
 
@@ -91,11 +92,9 @@ With the approval key set up (see [Connecting the laptop](connecting-the-laptop.
 
 ## Trusting a folder
 
-The first time an agent opens a new project, it asks whether you trust the folder. Trusting lets the folder's own hooks and MCP servers run outside Octopod's approvals, so Octopod never answers for you. The question appears as a **Trust this folder?** card in Needs you. **Trust Folder** answers yes; from the laptop it asks for Touch ID. You can also answer in the session's terminal.
+Trusting a folder lets its own hooks and MCP servers run outside Octopod's approvals, so Octopod never answers a trust question for you. Trust questions are answered in a terminal only.
 
-Codex asks its trust question, and asks before it runs new hooks (**Review new hooks**). Those cards are answered in the terminal only ("Answer in the terminal: trusting is saved in your Codex settings").
-
-![Trust cards](../../Tests/MCUITests/__Snapshots__/TrustCardTests/trustCards.trust-cards-light.png)
+Until you trust a folder, Codex reads only and asks before every change. The session shows the banner **Codex doesn't trust this folder yet**. To trust it, press **Open in terminal** (⌘T) and answer Codex's own question there (see [Open in terminal](sessions.md#open-in-terminal)).
 
 ## Approving from the phone
 

@@ -94,7 +94,8 @@ struct SessionViewTests {
         let model = makeModel()
         model.beginNewSession()
         #expect(!model.perform(.toggleTerminal))
-        #expect(model.sessionPane == .conversation)
+        #expect(!model.showsLiveTerminal)
+        #expect(model.pendingTerminalOpen == nil)
     }
 
     @Test func jkMoveSessionsWhenTheTerminalShows() {
@@ -104,7 +105,7 @@ struct SessionViewTests {
         #expect(listed.drivesConversation)
 
         let terminal = makeModel()
-        terminal.sessionPane = .terminal
+        terminal.handToTerminal()
         #expect(!terminal.drivesConversation)
         #expect(terminal.perform(.moveNext))
         #expect(terminal.selection.sessionId != "s-9b10")
@@ -163,14 +164,15 @@ struct SessionViewTests {
         #expect(!model.rootTakesKeyboard)
     }
 
-    @Test func commandLFocusesTheComposerFromTheTerminal() {
+    /// In a terminal there is no composer: the terminal keeps the keys and ⌘T is the way out.
+    @Test func commandLLeavesTheTerminalTheKeyboard() {
         let model = makeModel()
-        model.sessionPane = .terminal
-        #expect(press(model, "l", .command))
-        #expect(model.sessionPane == .conversation)
-        #expect(model.isComposerFocused)
-        model.sessionPane = .terminal
+        #expect(model.focusComposer())
+        model.handToTerminal()
         #expect(!model.isComposerFocused)
+        _ = press(model, "l", .command)
+        #expect(!model.isComposerFocused)
+        #expect(model.showsLiveTerminal)
     }
 
     @Test func theComposerTakesNoFocusOfflineOrWithoutALiveSession() {
@@ -215,14 +217,15 @@ struct SessionViewTests {
 
     // MARK: Pane and interrupt
 
-    @Test func commandTTogglesThePaneEvenWhileReplying() {
-        let model = makeModel()
+    @Test func commandTOpensAndReturnsEvenWhileReplying() {
+        let model = makeModel(open: "s-e5d2")
         #expect(press(model, "t", .command))
-        #expect(model.sessionPane == .terminal)
+        #expect(sent.all.last == .openInTerminal(sessionId: "s-e5d2", interrupt: false, proof: nil))
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         model.isReplying = true
         #expect(model.perform(.toggleTerminal))
-        #expect(model.sessionPane == .conversation)
+        #expect(sent.all.last == .returnFromTerminal(sessionId: "s-e5d2"))
         let inbox = makeModel()
         inbox.show(.inbox)
         #expect(!inbox.perform(.toggleTerminal))
@@ -241,20 +244,6 @@ struct SessionViewTests {
         #expect(!inbox.perform(.interrupt))
         let none = makeModel(open: nil)
         #expect(!none.perform(.interrupt))
-    }
-
-    @Test func paneHelpers() {
-        let model = makeModel()
-        model.openTerminalPane()
-        #expect(model.sessionPane == .terminal)
-        model.selectSessionPane(.conversation)
-        #expect(model.sessionPane == .conversation)
-        var picked: [SessionPane] = []
-        PaneSegment(pane: .terminal, isSelected: false) { picked.append($0) }.select()
-        #expect(picked == [.terminal])
-        #expect(PaneSegment.title(for: .conversation) == "Conversation")
-        #expect(PaneSegment.title(for: .terminal) == "Terminal")
-        #expect(PaneSegment.symbol(for: .conversation) != PaneSegment.symbol(for: .terminal))
     }
 
     // MARK: List and rail
@@ -307,18 +296,10 @@ struct SessionViewTests {
 
     // MARK: Needs the terminal
 
-    @Test func theRowSaysWhenTheSessionNeedsItsTerminalAndTheBarOpensIt() {
+    @Test func theRowSaysWhenTheSessionNeedsItsTerminal() {
         let base = Fixtures.session("s-1", project: "atelier", status: .working, age: 5, task: nil)
         #expect(!SessionRowModel(base).needsTerminal)
         #expect(SessionRowModel(base.with(needsTerminal: true)).needsTerminal)
-
-        let model = makeModel()
-        var opened = 0
-        let bar = NeedsTerminalBar { opened += 1 }
-        bar.onOpen()
-        #expect(opened == 1)
-        model.openTerminalPane()
-        #expect(model.sessionPane == .terminal)
     }
 
     // MARK: Status line values

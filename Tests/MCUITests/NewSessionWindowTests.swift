@@ -91,7 +91,7 @@ struct NewSessionWindowTests {
         #expect(model.newSessionStep == .permissions)
         try await settle()
         #expect(await firstResponder(of: window, becomes: keys))
-        window.sendEvent(try key("3", code: 20, in: window))
+        window.sendEvent(try key("4", code: 21, in: window))
         #expect(model.newSessionPermissionMode == .bypass)
         #expect(model.newSessionStep == .prompt)
         try await settle()
@@ -128,7 +128,7 @@ struct NewSessionWindowTests {
     @Test func closingThePanelOverALiveTerminalGivesItTheKeyboardBack() async throws {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
-        model.sessionPane = .terminal
+        model.handToTerminal()
         model.beginNewSession()
         let window = makeWindow()
         let holder = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))

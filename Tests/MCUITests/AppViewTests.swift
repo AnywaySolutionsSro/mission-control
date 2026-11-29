@@ -151,7 +151,7 @@ struct AppViewTests {
         actions.interrupt()
         actions.endSession()
         #expect(running.model.endingSessionId == nil)
-        #expect(running.model.sessionPane == .conversation && !running.model.isComposerFocused)
+        #expect(!running.model.showsLiveTerminal && !running.model.isComposerFocused)
         actions.toggleSupervisor()
         #expect(running.model.supervisorPanel.isOpen)
         actions.toggleSupervisor()

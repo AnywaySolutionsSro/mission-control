@@ -194,9 +194,9 @@ struct StartFromSupervisorTests {
         #expect(model.handleStartKey(key("s"), target: target))
         #expect(page.startPicker == target)
         #expect(!model.handleStartKey(key("j"), target: target))
-        #expect(!model.handleStartKey(key("4"), target: target))
+        #expect(!model.handleStartKey(key("5"), target: target))
         #expect(!model.handleStartKey(key("0"), target: target))
-        #expect(model.handleStartKey(key("3"), target: target))
+        #expect(model.handleStartKey(key("4"), target: target))
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .bypass,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
@@ -250,9 +250,8 @@ struct StartFromSupervisorTests {
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
-        #expect(PermissionModeStyle.startModes.map(StartModePill.key) == ["1", "2", "3"])
-        // A mode the pickers do not offer has no key.
-        #expect(StartModePill.key(.plan) == nil)
+        #expect(PermissionModeStyle.startModes.map(StartModePill.key) == ["1", "2", "3", "4"])
+        #expect(StartModePill.key(.plan) == "3")
     }
 }
 

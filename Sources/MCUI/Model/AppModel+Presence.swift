@@ -2,13 +2,12 @@ import Foundation
 import MCProtocol
 
 /// Requests the host applies from a laptop only with a presence proof (W4-SEC2): approving
-/// a dangerous request, starting or resuming a session that does not ask, and trusting a
-/// folder. With an approval key on this Mac each is signed first (Touch ID); without one it
-/// goes as it is, and a host that wants a proof refuses it with a message.
+/// a dangerous request, starting or resuming a session that does not ask, and handing a
+/// session to a terminal. With an approval key on this Mac each is signed first (Touch ID);
+/// without one it goes as it is, and a host that wants a proof refuses it with a message.
 extension AppModel {
     static let presenceRefusedMessage = "Not sent: confirming it with Touch ID is required."
     static let startReason = "start a session that does not ask before acting"
-    static let trustReason = "trust this folder"
 
     /// Whether an approval of `record` is signed (and so replaces the app lock's prompt).
     func signsApproval(of record: DecisionRecord) -> Bool {
