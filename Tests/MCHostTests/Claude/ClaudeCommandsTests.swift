@@ -121,7 +121,7 @@ struct ClaudeCommandsTests {
         #expect(events.dropFirst(2).prefix(3) == [
             .turnStarted(id: nil),
             .ready(AgentReady(conversationId: fresh, model: H.model, mode: .rules, cliVersion: "2.1.332", subscription: "Claude Ultra")),
-            .item(TimelineItem(id: "notice:claude:1", at: MapperHarness.t0, kind: .notice(text: "New conversation"))),
+            .item(TimelineItem(id: "notice:claude:conversation:\(fresh)", at: MapperHarness.t0, kind: .notice(text: "New conversation"))),
         ])
         #expect(await session.mapper.conversation == fresh)
         #expect(transport.unmetExpectations.isEmpty)
@@ -216,7 +216,7 @@ struct ClaudeCommandsTests {
         #expect(mapper.map(moved, at: MapperHarness.t1) == [
             .turnStarted(id: nil),
             .ready(AgentReady(conversationId: other, model: "claude-haiku-5-5", mode: .rules, cliVersion: nil, subscription: nil)),
-            .item(TimelineItem(id: "notice:claude:1", at: MapperHarness.t1, kind: .notice(text: "New conversation"))),
+            .item(TimelineItem(id: "notice:claude:conversation:\(other)", at: MapperHarness.t1, kind: .notice(text: "New conversation"))),
             // The new conversation's context is empty; the cost is the process's.
             MapperHarness.metrics(0.5, context: 0),
         ])

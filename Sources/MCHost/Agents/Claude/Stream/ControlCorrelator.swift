@@ -12,11 +12,13 @@ struct ControlCorrelator {
 
     static let maxPending = 64
     static let idPrefix = "octopod_"
+    /// The highest number `reserve` moves the counter to: a journal's numbers end there.
+    static let maxReserved: UInt64 = 1 << 53
 
     private struct Pending {
         /// The request's subtype, for `timedOut` and the log: never its content.
         let name: String
-        let deadline: Date
+        var deadline: Date
         var waiter: Waiter?
         /// An answer that came before the caller waited.
         var reply: Reply?
@@ -36,11 +38,28 @@ struct ControlCorrelator {
         return Self.idPrefix + String(counter)
     }
 
+    /// An earlier driver of the same process used `id` (it is in the journal): `next()` does
+    /// not return it again. An id that is not of `next()`'s shape changes nothing.
+    mutating func reserve(_ id: String) {
+        guard id.hasPrefix(Self.idPrefix), let number = UInt64(id.dropFirst(Self.idPrefix.count)) else { return }
+        reserve(through: number)
+    }
+
+    /// `next()` returns no id numbered `number` or below, up to `maxReserved`.
+    mutating func reserve(through number: UInt64) {
+        counter = max(counter, min(number, Self.maxReserved))
+    }
+
     /// Opens request `id`. False when `maxPending` are open already: nothing is kept.
     mutating func open(_ id: String, name: String, deadline: Date) -> Bool {
         guard pending.count < Self.maxPending else { return false }
         pending[id] = Pending(name: name, deadline: deadline)
         return true
+    }
+
+    /// Moves the deadline of an open request: for one whose line took long to be written.
+    mutating func extend(_ id: String, to deadline: Date) {
+        pending[id]?.deadline = deadline
     }
 
     /// Waits for the answer to an open request. It resumes at once when the answer is
