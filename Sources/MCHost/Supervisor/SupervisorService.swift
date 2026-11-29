@@ -160,7 +160,7 @@ public actor SupervisorService {
         return ProjectSupervisorState(
             projectPath: path, summary: try ledger.latestSummary(projectPath: path),
             ideas: Array(try ledger.openIdeas(projectPath: path).prefix(Self.maxStateIdeas)),
-            thread: thread.reversed(), busy: busy.contains(path))
+            thread: thread.reversed(), busy: busy.contains(path), notes: notes(projectPath: path))
     }
 
     /// The bytes an action adds to a message in the state.
@@ -171,7 +171,22 @@ public actor SupervisorService {
         case .chooseProjectLogo(_, let candidates): candidates.reduce(0) { $0 + $1.relativePath.utf8.count + $1.thumbnail.count * 4 / 3 }
         case .replyToSession(_, let text): text.utf8.count
         case .cleanUp(let items): items.reduce(0) { $0 + $1.path.utf8.count * 2 + $1.note.utf8.count + 96 }
+        case .saveNote(let projectPath, let text): projectPath.utf8.count + text.utf8.count
+        case .sessionControl(let sessionId, let control, let reason): sessionId.utf8.count + reason.utf8.count + bytes(of: control)
+        case .reviewDecision(_, _, let reason): reason.utf8.count + 64
+        case .gitAction(.session(let id), _): id.utf8.count + 64
+        case .gitAction(.project(let path), _): path.utf8.count + 64
         case .unknown, nil: 0
+        }
+    }
+
+    /// The text a session control carries, plus room for its keys.
+    private static func bytes(of control: SessionControl) -> Int {
+        switch control {
+        case .interrupt, .resume: 32
+        case .compact(let instructions): (instructions?.utf8.count ?? 0) + 32
+        case .setModel(let model, let effort): (model?.utf8.count ?? 0) + (effort?.utf8.count ?? 0) + 48
+        case .stopTask(let id): id.utf8.count + 32
         }
     }
 

@@ -156,14 +156,26 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     /// Remove these leftovers from the Studio's disk once the user confirms. The host
     /// checks each again then; what is listed here is only what it found safe earlier.
     case cleanUp(items: [HousekeepingItem])
+    /// A git action (push, draft pull request, worktree removal) on `target`. The click opens
+    /// the Git panel's own preview; nothing runs until the user confirms that.
+    case gitAction(target: GitTarget, action: GitAction)
+    /// A note for `projectPath`, saved only if the user saves it.
+    case saveNote(projectPath: String, text: String)
+    /// A control of one session (interrupt, compact, model, stop a task, resume), sent only
+    /// when the user clicks. `reason` is the supervisor's own words, shown as its opinion.
+    case sessionControl(sessionId: String, control: SessionControl, reason: String)
+    /// A pending approval request put in front of the user, with the supervisor's suggestion
+    /// (none, or a verdict) and its reason. The decision stays the user's.
+    case reviewDecision(decisionId: UUID, suggestion: Verdict?, reason: String)
     case unknown
 
     private enum Case: String, CodingKey {
-        case startSession, chooseProjectLogo, replyToSession, cleanUp
+        case startSession, chooseProjectLogo, replyToSession, cleanUp, gitAction, saveNote, sessionControl, reviewDecision
     }
 
     private enum Fields: String, CodingKey {
-        case ideaId, prompt, projectPath, candidates, sessionId, text, items
+        case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
+        case suggestion
     }
 
     public init(from decoder: any Decoder) throws {
@@ -188,6 +200,32 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 text: try fields.decode(String.self, forKey: .text))
         case .cleanUp:
             self = .cleanUp(items: try fields.decode([HousekeepingItem].self, forKey: .items))
+        case .gitAction, .saveNote, .sessionControl, .reviewDecision:
+            self = try Self.decodeV2(kind, fields)
+        }
+    }
+
+    /// The cases added with the supervisor's second set of tools.
+    private static func decodeV2(_ kind: Case, _ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        switch kind {
+        case .gitAction:
+            return .gitAction(
+                target: try fields.decode(GitTarget.self, forKey: .target),
+                action: try fields.decode(GitAction.self, forKey: .action))
+        case .saveNote:
+            return .saveNote(
+                projectPath: try fields.decode(String.self, forKey: .projectPath),
+                text: try fields.decode(String.self, forKey: .text))
+        case .sessionControl:
+            return .sessionControl(
+                sessionId: try fields.decode(String.self, forKey: .sessionId),
+                control: try fields.decode(SessionControl.self, forKey: .control),
+                reason: try fields.decode(String.self, forKey: .reason))
+        default:
+            return .reviewDecision(
+                decisionId: try fields.decode(UUID.self, forKey: .decisionId),
+                suggestion: try fields.decodeIfPresent(Verdict.self, forKey: .suggestion),
+                reason: try fields.decode(String.self, forKey: .reason))
         }
     }
 
@@ -209,6 +247,24 @@ public enum ThreadAction: Codable, Sendable, Hashable {
         case .cleanUp(let items):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .cleanUp)
             try fields.encode(items, forKey: .items)
+        case .gitAction(let target, let action):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .gitAction)
+            try fields.encode(target, forKey: .target)
+            try fields.encode(action, forKey: .action)
+        case .saveNote(let projectPath, let text):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .saveNote)
+            try fields.encode(projectPath, forKey: .projectPath)
+            try fields.encode(text, forKey: .text)
+        case .sessionControl(let sessionId, let control, let reason):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionControl)
+            try fields.encode(sessionId, forKey: .sessionId)
+            try fields.encode(control, forKey: .control)
+            try fields.encode(reason, forKey: .reason)
+        case .reviewDecision(let decisionId, let suggestion, let reason):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .reviewDecision)
+            try fields.encode(decisionId, forKey: .decisionId)
+            try fields.encodeIfPresent(suggestion, forKey: .suggestion)
+            try fields.encode(reason, forKey: .reason)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
@@ -256,12 +312,33 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
     public let thread: [ThreadMessage]
     /// True while the supervisor is working on something for this project.
     public let busy: Bool
+    /// The notes the user saved for this project, oldest first. Absent from older hosts.
+    public let notes: [SupervisorNote]
 
-    public init(projectPath: String, summary: ProjectSummary?, ideas: [SupervisorIdea], thread: [ThreadMessage], busy: Bool) {
+    public init(
+        projectPath: String, summary: ProjectSummary?, ideas: [SupervisorIdea], thread: [ThreadMessage], busy: Bool,
+        notes: [SupervisorNote] = []
+    ) {
         self.projectPath = projectPath
         self.summary = summary
         self.ideas = ideas
         self.thread = thread
         self.busy = busy
+        self.notes = notes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case projectPath, summary, ideas, thread, busy, notes
+    }
+
+    /// Tolerant of the notes: absent (an older host) or malformed, they read as none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectPath = try container.decode(String.self, forKey: .projectPath)
+        summary = try container.decodeIfPresent(ProjectSummary.self, forKey: .summary)
+        ideas = try container.decode([SupervisorIdea].self, forKey: .ideas)
+        thread = try container.decode([ThreadMessage].self, forKey: .thread)
+        busy = try container.decode(Bool.self, forKey: .busy)
+        notes = ((try? container.decodeIfPresent([SupervisorNote].self, forKey: .notes)) ?? nil) ?? []
     }
 }

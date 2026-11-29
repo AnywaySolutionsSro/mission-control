@@ -93,14 +93,18 @@ extension SupervisorService {
         do {
             // A chat may propose a session for one of these (`propose_session`).
             ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
-            prompt = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
+            let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
+            prompt = SupervisorPrompts.withNotes(asked, notes(projectPath: project.path), fence: fence)
         } catch {
             return "store failure"
         }
-        let task = SupervisorTask(
-            kind: run.kind, system: SupervisorPrompts.system(run.kind, fence: fence), user: prompt, files: files,
-            fence: fence, projectPath: project.path, ideas: ideas, projects: await listedProjects(), sessions: running,
-            decisions: recentDecisions(), app: app)
+        let listed = await listedProjects()
+        var task = SupervisorTask(
+            kind: run.kind, system: "", user: prompt, files: files, fence: fence, projectPath: project.path, ideas: ideas,
+            projects: listed, sessions: running, decisions: recentDecisions(), app: app)
+        task = withHostReads(task, projects: listed)
+        let parts = SupervisorTools.registry.promptParts(in: task.toolContext)
+        task.system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
@@ -179,6 +183,30 @@ extension SupervisorService {
             }
             return nil
         }
+    }
+
+    /// The task with what the host's read tools need: the gatherer's process runner, the
+    /// listed projects by name, the supervisor's own records and the home folder.
+    func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
+        var task = task
+        task.runner = gatherer.runner
+        task.project = { name in ProjectLookup.match(name, in: projects) }
+        task.reads = SupervisorSelfReads(
+            ideas: { path in await self.recordedIdeas(projectPath: path) },
+            summary: { path in await self.recordedSummary(projectPath: path) },
+            budget: { await self.budget() })
+        task.home = NSHomeDirectory()
+        return task
+    }
+
+    /// A project's ideas as the ledger has them; none when it cannot be read.
+    func recordedIdeas(projectPath: String) -> [(idea: SupervisorIdea, dismissReason: String?)] {
+        (try? ledger.allIdeas(projectPath: projectPath)) ?? []
+    }
+
+    /// A project's latest summary; none when it cannot be read.
+    func recordedSummary(projectPath: String) -> ProjectSummary? {
+        (try? ledger.latestSummary(projectPath: projectPath)) ?? nil
     }
 
     // MARK: - Spending

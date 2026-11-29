@@ -14,7 +14,7 @@ struct SupervisorSpendGate: Sendable {
 /// project the read tools are confined to (none: the run has no tools at all).
 struct SupervisorTask: Sendable {
     let kind: SupervisorRunKind
-    let system: String
+    var system: String
     let user: String
     let files: ProjectFiles?
     let fence: UntrustedFence
@@ -30,11 +30,18 @@ struct SupervisorTask: Sendable {
     var sessions: [SessionInfo] = []
     var decisions: [DecisionRecord] = []
     var app = SupervisorAppAccess()
+    /// The host's process runner, the listed projects by name, the supervisor's own records
+    /// and the home folder, for the tools that read them.
+    var runner: (any ProcessRunning)?
+    var project: @Sendable (_ name: String) -> ProjectLookup = { _ in .unknown }
+    var reads = SupervisorSelfReads()
+    var home = ""
 
     var toolContext: ToolContext {
         ToolContext(
             kind: kind, files: files, projectPath: projectPath, ideas: ideas, allowsProposals: allowsProposals,
-            allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app)
+            allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app,
+            runner: runner, project: project, reads: reads, home: home)
     }
 }
 
@@ -58,7 +65,11 @@ enum SupervisorAgentError: Error, Equatable, Sendable {
 /// The supervisor's model loop over the Messages API: a request, the tools it asks for
 /// (run through `SupervisorTools.registry`, results fenced as untrusted), and again, at most
 /// `maxRequests` times. A mutating tool only leaves a proposal on the reply. The last
-/// request may call no tool; an ideas run must answer through `submit_ideas`.
+/// request may call no tool; an ideas run must answer through `submit_ideas`. A request is
+/// the last one too when no further request would fit the run's cap (`isLast`), so a run
+/// answers with what it has instead of failing on its cap. Tool calls spend the run's
+/// `RunAllowance`; the tool definitions and the conversation so far are marked for the
+/// API's prompt cache.
 struct SupervisorAgent: Sendable {
     let client: AnthropicClient
     let keys: any APIKeyProvider
@@ -68,11 +79,10 @@ struct SupervisorAgent: Sendable {
         let price = ModelPrice.of(task.kind.model)
         var messages: [JSONValue] = [Self.message("user", .string(task.user))]
         var spent = 0.0
-        var remaining = SupervisorTools.maxRunBytes
+        var allowance = RunAllowance(kind: task.kind)
         var proposal: ThreadAction?
         for request in 1...SupervisorRunKind.maxRequests {
-            let body = Self.body(task, messages: messages, last: request == SupervisorRunKind.maxRequests)
-            let worst = price.worstCase(requestBytes: body.count, maxTokens: task.kind.maxTokens) * BudgetPolicy.costMargin
+            let (body, worst) = Self.next(task, messages: messages, request: request, spent: spent, price: price)
             guard spent + worst <= task.kind.runCapUSD else { return .failure(.runCap) }
             if let reason = await gate.reserve(worst) { return .failure(.refused(reason)) }
             let response: MessagesResponse
@@ -98,7 +108,7 @@ struct SupervisorAgent: Sendable {
             var results: [JSONValue] = []
             for (index, use) in uses.enumerated() {
                 if index < SupervisorTools.maxCallsPerResponse {
-                    results.append(await Self.toolResult(use, task: task, remaining: &remaining, proposal: &proposal))
+                    results.append(await Self.toolResult(use, task: task, allowance: &allowance, proposal: &proposal))
                 } else {
                     results.append(Self.result(use, task: task, text: SupervisorTools.tooManyCalls, isError: true))
                 }
@@ -113,11 +123,36 @@ struct SupervisorAgent: Sendable {
         return .failure(.noAnswer("the model kept calling tools"))
     }
 
+    /// Whether a request is the run's last: the eighth, or one after which no request as
+    /// costly would still fit the cap.
+    static func isLast(request: Int, spent: Double, worst: Double, cap: Double) -> Bool {
+        request == SupervisorRunKind.maxRequests || spent + 2 * worst > cap
+    }
+
+    /// The next request's body and the most it could cost (margin included).
+    private static func next(
+        _ task: SupervisorTask, messages: [JSONValue], request: Int, spent: Double, price: ModelPrice
+    ) -> (body: Data, worst: Double) {
+        let worst = { (body: Data) in
+            price.worstCase(requestBytes: body.count, maxTokens: task.kind.maxTokens) * BudgetPolicy.costMargin
+        }
+        let probe = body(task, messages: messages, last: false)
+        guard isLast(request: request, spent: spent, worst: worst(probe), cap: task.kind.runCapUSD) else {
+            return (probe, worst(probe))
+        }
+        let last = body(task, messages: messages, last: true)
+        return (last, worst(last))
+    }
+
     /// Shown when a reply proposed something and said nothing else.
     static let proposalText = "Here is a session you can start. Pick how much it may do, and it starts."
     static let logoProposalText = "Here are images that could be this project's logo. Pick one to set it."
     static let replyProposalText = "Here is a message for that session. Send it if it says what you want."
     static let cleanupProposalText = "Here is what can be removed. Nothing is removed until you confirm."
+    static let gitActionProposalText = "Here is a git action you can review. Nothing runs until you confirm it."
+    static let noteProposalText = "Here is a note I can keep for this project. It is saved only if you save it."
+    static let sessionControlProposalText = "Here is what I suggest for that session. Nothing happens until you click."
+    static let decisionReviewProposalText = "Here is that request. The decision is yours."
 
     static func defaultText(for action: ThreadAction) -> String {
         switch action {
@@ -125,6 +160,10 @@ struct SupervisorAgent: Sendable {
         case .chooseProjectLogo: logoProposalText
         case .replyToSession: replyProposalText
         case .cleanUp: cleanupProposalText
+        case .gitAction: gitActionProposalText
+        case .saveNote: noteProposalText
+        case .sessionControl: sessionControlProposalText
+        case .reviewDecision: decisionReviewProposalText
         }
     }
 
@@ -153,12 +192,12 @@ struct SupervisorAgent: Sendable {
     /// Runs one tool call through the registry. Of the proposals a reply makes, the first
     /// valid one is kept.
     private static func toolResult(
-        _ use: JSONValue, task: SupervisorTask, remaining: inout Int, proposal: inout ThreadAction?
+        _ use: JSONValue, task: SupervisorTask, allowance: inout RunAllowance, proposal: inout ThreadAction?
     ) async -> JSONValue {
         let name = use["name"]?.stringValue ?? ""
         let (text, isError): (String, Bool)
         switch await SupervisorTools.registry.call(
-            name, input: use["input"] ?? .null, context: task.toolContext, remaining: &remaining)
+            name, input: use["input"] ?? .null, context: task.toolContext, allowance: &allowance)
         {
         case .text(let output):
             (text, isError) = (output, false)
@@ -200,17 +239,46 @@ struct SupervisorAgent: Sendable {
             "model": .string(task.kind.model),
             "max_tokens": .number(Double(task.kind.maxTokens)),
             "system": .string(task.system),
-            "messages": .array(messages),
+            "messages": .array(cached(messages)),
         ]
         // A run with nothing to call (an ideas run without a project aside) is sent without tools.
         let tools = SupervisorTools.registry.definitions(in: task.toolContext)
-        if !tools.isEmpty {
-            fields["tools"] = .array(tools)
+        if let lastTool = tools.last {
+            fields["tools"] = .array(tools.dropLast() + [withBreakpoint(lastTool)])
             fields["tool_choice"] = choice
         }
         let body: JSONValue = .object(fields)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return try! encoder.encode(body)
+    }
+
+    // MARK: - Prompt caching
+
+    /// The API's prompt-cache marker. Two are set per request: on the last tool definition
+    /// (the definitions are the same in every request of a run) and on the newest message's
+    /// last block (the conversation so far), so later requests read both at the cache price.
+    static let cacheBreakpoint: JSONValue = .object(["type": .string("ephemeral")])
+
+    /// The messages with a breakpoint on the newest one's last block; a text content becomes
+    /// one text block for that.
+    static func cached(_ messages: [JSONValue]) -> [JSONValue] {
+        guard case .object(var newest)? = messages.last else { return messages }
+        switch newest["content"] {
+        case .string(let text)?:
+            newest["content"] = .array([withBreakpoint(.object(["type": .string("text"), "text": .string(text)]))])
+        case .array(let blocks)? where !blocks.isEmpty:
+            newest["content"] = .array(blocks.dropLast() + [withBreakpoint(blocks[blocks.count - 1])])
+        default:
+            return messages
+        }
+        return messages.dropLast() + [.object(newest)]
+    }
+
+    /// The block (an object) marked as a cache breakpoint.
+    static func withBreakpoint(_ block: JSONValue) -> JSONValue {
+        guard case .object(var fields) = block else { return block }
+        fields["cache_control"] = cacheBreakpoint
+        return .object(fields)
     }
 }

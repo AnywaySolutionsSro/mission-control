@@ -16,6 +16,11 @@ enum AppReadTools {
     static let maxTimelineBytes = 16 << 10
     static let unknownSession = ToolRefusal("refused: no session of this app has that id")
 
+    static let group = SupervisorToolGroup(
+        name: "app", tools: all,
+        guidance: "The app's tools show what the user sees in the sidebar, the Sessions area, the Inbox and the "
+            + "dashboard. Take session ids from \(listSessions).")
+
     static let all: [SupervisorTool] = [
         tool(listProjects, "List the user's projects: name, live sessions and whether it has a logo.") { _, context in
             let lines = context.projects.prefix(maxListed).map { project in
