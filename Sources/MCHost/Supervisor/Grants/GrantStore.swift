@@ -29,7 +29,7 @@ struct GrantStore: Sendable {
         """,
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_grants_no_replace BEFORE INSERT ON supervisor_grants
-        WHEN EXISTS (SELECT 1 FROM supervisor_grants WHERE id = NEW.id)
+        WHEN EXISTS (SELECT 1 FROM supervisor_grants WHERE id = NEW.id OR rowid = NEW.rowid)
         BEGIN SELECT RAISE(ABORT, 'a grant is never replaced'); END
         """,
         """

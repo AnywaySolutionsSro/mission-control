@@ -241,6 +241,10 @@ import Testing
             REPLACE INTO supervisor_grants (id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
             SELECT id, scope, project_path, goal_id, created_at, expires_at, 0, NULL FROM supervisor_grants WHERE id = ?
             """,
+            """
+            REPLACE INTO supervisor_grants (rowid, id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
+            SELECT 1, 'y', scope, project_path, goal_id, created_at, expires_at + 3600, 0, NULL FROM supervisor_grants WHERE id = ?
+            """,
             "INSERT OR REPLACE INTO supervisor_grant_uses (rowid, grant_id, used_at) VALUES (1, ?, 0)",
             "DELETE FROM supervisor_grant_uses",
             "UPDATE supervisor_grant_uses SET used_at = 0",
@@ -294,6 +298,17 @@ import Testing
         #expect(throws: StoreError.self) { try use(Self.uuid(1), at: t0 + 5) }
         #expect(try grants.live(now: t0 + 6).first?.uses == 0)
         #expect(try grants.usage(now: t0 + 6).useTimes.isEmpty)
+    }
+
+    @Test func aUseWhoseTimeCannotBeStoredRollsBackItsUsedRow() throws {
+        try give(.controlOwnSessions)
+        try store.rawDatabase.execute("""
+            CREATE TRIGGER test_uses_full BEFORE INSERT ON supervisor_grant_uses
+            BEGIN SELECT RAISE(ABORT, 'full'); END
+            """)
+        #expect(throws: StoreError.self) { try use(Self.uuid(1), at: t0 + 5) }
+        #expect(try audit.latest(limit: 10) == [.given(grantId: Self.uuid(1), at: t0)])
+        #expect(try grants.live(now: t0 + 6).first?.uses == 0)
     }
 
     @Test func usageKeepsTheNewestUsesWhenThereAreMoreThanItReads() throws {
