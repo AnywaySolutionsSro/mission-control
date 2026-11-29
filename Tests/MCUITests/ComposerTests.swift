@@ -103,6 +103,19 @@ struct ComposerWindowTests {
     static let enter = "\r"
     static let escape = "\u{1B}"
 
+    /// An accepted completion leaves the caret after `/name `, ready for an argument (the
+    /// editor keeps the caret when text is only appended, so the composer asks for it).
+    @Test func anAcceptedCompletionLeavesTheCaretAtTheEnd() async throws {
+        let box = ComposerBox()
+        let (window, textView) = try await host(ComposerHarness(box: box))
+        try await type("/co", in: window)
+        try await press("\t", code: 48, in: window)
+        #expect(box.text == "/compact ")
+        #expect(textView.selectedRange() == NSRange(location: 9, length: 0))
+        try await type("now", in: window)
+        #expect(box.text == "/compact now")
+    }
+
     @Test func slashSuggestionsTakeArrowsReturnTabAndEscape() async throws {
         let box = ComposerBox()
         let (window, textView) = try await host(ComposerHarness(box: box))
@@ -230,6 +243,17 @@ struct ComposerActionTests {
         #expect(box.sent == ["hi"])
     }
 
+    /// Tab and → reach the list through `acceptHighlighted` (the key router routes them).
+    @Test func acceptHighlightedFillsTheEditorOnlyWhileTheListIsOpen() {
+        let box = ComposerBox()
+        box.text = "/co"
+        #expect(composer(box).acceptHighlighted())
+        #expect(box.text == "/compact ")
+        box.text = "plain"
+        #expect(!composer(box).acceptHighlighted())
+        #expect(box.text == "plain")
+    }
+
     @Test func aDisabledComposerListsNoCommands() {
         let box = ComposerBox()
         box.text = "/co"
@@ -242,7 +266,7 @@ struct ComposerActionTests {
         let box = ComposerBox()
         box.text = "/co"
         box.focused = false
-        let command = SlashCommand("compact", "Summarise")
+        let command = CommandPalette.fallbackRows(.claude).first { $0.title == "/compact" }!
         SlashSuggestionRow(command: command, isHighlighted: false, onAccept: composer(box).accept).pick()
         #expect(box.text == "/compact ")
         #expect(box.focused)

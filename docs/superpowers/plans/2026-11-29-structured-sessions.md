@@ -2486,3 +2486,33 @@ Each deletion task ends with `swift build`, `swift test` and `scripts/check.sh`.
 ## After this plan
 
 A user-editable key map; parking long-idle agents to free memory; a native Codex agent command center; a "first session in this project" confirmation for Claude headless trust; editing tool input before approving.
+
+
+---
+
+### Task U11: Agents view — every subagent and background task of a session, keyboard-first — after U5, U6, I3
+
+Parity with the Claude Code CLI's agent list (owner request, 2026-11-29): one view per session that lists the
+main agent, every running or finished subagent (Claude `Task`/`local_agent`, `parent_tool_use_id`; Codex
+`collabAgentToolCall`, `subAgentActivity`) and every background task (`background_tasks_changed`, `task_*`).
+
+Behaviour (match the CLI's feel):
+- Opens with a key from the session view (⌘⇧A, also in the ⌘K palette as "Agents"), and as a compact strip
+  above the composer while any subagent or background task runs ("2 agents running · ⌘⇧A").
+- Each row: kind (main / subagent / background task), its description or prompt title (sanitized, bounded),
+  state (running, waiting on N shells, done, failed, stopped), started-at, elapsed, and token use when the
+  agent reports it.
+- Keys: ↑/↓ (and j/k) move; Return opens the item — scrolls the conversation to its nested capsule and
+  expands it, or opens the task's output panel (U5's panel); `x` stops the selected subagent or background
+  task (`stop_task` for Claude, the Codex equivalent where one exists; otherwise interrupt with a clear
+  label); ⌃X ⌃K stops all of them after one confirmation; Escape closes and returns focus where it was.
+- Stop is a protocol request, needs presence like other destructive commands (I3 decides), and shows the
+  outcome. A stop the agent refuses is shown, never hidden.
+- Works on the MacBook over the link with the same latency budgets (§8a).
+
+Files: Model/Session/AgentsView model + view, wiring in SessionView and the palette, host support in I3 for
+listing tasks and stopping one (C4/X4 command plumbing). Docs: manual (sessions, keyboard shortcuts) and
+technical (client, wire protocol).
+
+Tests: model (rows from events, nesting, state changes, bounded and sanitized text), keyboard (move, open,
+stop, stop all with confirm, Escape returns focus), snapshot light/dark, a hostile-title case.
