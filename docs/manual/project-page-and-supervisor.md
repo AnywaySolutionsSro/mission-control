@@ -133,8 +133,8 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text |
 | **Ideas** | The project's files, as for a summary |
-| **Thread** | The project's files and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, and the Mac Studio's disk |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, and the project you are looking at when one is attached |
+| **Thread** | The project's files and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -144,6 +144,15 @@ Its limits:
 - One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, and asks GitHub at most twice. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
+
+### Requests, ideas, summaries and its budget
+
+In the Thread and the supervisor panel the supervisor can also look at its own records:
+
+- **One approval request in full.** Ask "is this safe to approve?" and it reads the whole command, why the rules asked you, and who decided it if it is already decided. A request that touches secrets is shown to it without the command. When the command was too long for the app to show in full, it is told that the request can only be denied. It never sees the reply you typed when you denied a request.
+- **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
+- **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
+- **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.
 
 ## The project logo
 

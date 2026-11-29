@@ -25,8 +25,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // The new groups hold nothing yet; the v1 groups hold the v1 tools.
-        #expect(SupervisorTools.groups.dropFirst(4).allSatisfy { $0.tools.isEmpty && $0.guidance.isEmpty })
+        // The new groups not built yet hold nothing; the v1 groups hold the v1 tools.
+        let built: Set = ["self"]
+        #expect(SupervisorTools.groups.dropFirst(4).filter { !built.contains($0.name) }.allSatisfy { $0.tools.isEmpty && $0.guidance.isEmpty })
         #expect(SupervisorTools.groups.prefix(4).allSatisfy { !$0.tools.isEmpty && !$0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
     }
@@ -63,7 +64,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(summary.guidance == [ProjectReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance))
+        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance) + [SelfReadTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

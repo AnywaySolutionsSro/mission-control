@@ -179,7 +179,7 @@ private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Voi
         #expect(names(.summary) == ["read_file", "list_dir", "search"])
         #expect(names(.chat) == ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
             + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
-            + JSONValue.housekeepingReads + ["propose_cleanup"])
+            + JSONValue.housekeepingReads + ["propose_cleanup"] + JSONValue.selfReadsWithProject)
         #expect(names(.ideas) == ["read_file", "list_dir", "search", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]
         #expect(read["input_schema"]?["required"] == .array([.string("path")]))

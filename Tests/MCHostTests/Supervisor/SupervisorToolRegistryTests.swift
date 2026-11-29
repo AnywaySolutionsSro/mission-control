@@ -67,13 +67,15 @@ import Testing
         }
         // A project thread: everything.
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
-            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"])
+            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
+                + JSONValue.selfReadsWithProject)
         // The panel with a project attached: reads only.
-        #expect(names(ToolContext(kind: .chat, files: files)) == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads)
+        #expect(names(ToolContext(kind: .chat, files: files))
+            == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + JSONValue.selfReadsWithProject)
         // The panel may also propose a clean-up, and nothing else.
         #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
         // The panel without one: the app only.
-        #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames + JSONValue.housekeepingReads)
+        #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames + JSONValue.housekeepingReads + JSONValue.selfReads)
         // A summary and an ideas run read the project's files, nothing else.
         #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true)) == ["read_file", "list_dir", "search"])
         #expect(names(ToolContext(kind: .ideas, files: files)) == ["read_file", "list_dir", "search", "submit_ideas"])
@@ -351,7 +353,9 @@ import Testing
             #expect(await h.service.handle(.sendSupervisorMessage(text: "Find a logo", context: context), client: nil) == [])
             await h.service.waitForRuns()
             let panel = h.http.requests[1].json
-            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.panelToolNames)
+            #expect(
+                panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
+                    + ["propose_cleanup"] + JSONValue.selfReadsWithProject)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

@@ -260,7 +260,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 |---|---|
 | `list_projects` | The projects: name, live sessions, whether it has a logo |
 | `list_sessions` | The sessions: id, name, project, status, agent, task |
-| `list_decisions` | Approval requests: waiting first, then the latest decided. A request that touches secrets is listed without its command |
+| `list_decisions` | Approval requests, each led by its id: waiting first, then the latest decided. A request that touches secrets is listed without its command |
 | `get_usage` | The subscription's limits and each session's context use and cost estimate |
 | `list_artifacts` | The files a session produced |
 | `read_session_timeline` | The latest messages of a session's conversation |
@@ -313,7 +313,37 @@ The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No M
 
 ### Self read tools
 
-`Tools/SelfReadTools.swift`, group `self`. No tools in this group yet.
+`Tools/SelfReadTools.swift`, group `self`. The supervisor's own records. Chat runs only (a project thread and the panel), reads only, and every call costs nothing beyond its output bytes.
+
+| Tool | Input | Answers | Limits |
+|---|---|---|---|
+| `read_decision` | `id` | One approval request: status, who decided, tool, session, headline, the rule's reason (`ruleReason`), the command | Command 4 KiB (`maxDecisionBytes`); other lines 200 bytes |
+| `list_ideas` | `status?` | The project's ideas, newest first: id, kind, status, title, the start of the rationale, the dismissal reason | 50 ideas (`maxIdeas`), 12 KiB (`maxIdeasBytes`), rationale 300 bytes (`maxRationaleBytes`) |
+| `read_summary` | `project` | A listed project's latest summary, with when it was made (UTC) and its head commit | Body 16 KiB (`maxSummaryBytes`) |
+| `supervisor_budget` | none | State, spent of the cap, the period, and why | Under 1 KiB |
+
+- **Where the data comes from.** `ToolContext.reads` (`SupervisorSelfReads`), filled by `SupervisorService.withHostReads`: the ledger's ideas and summary, and `SupervisorService.budget()`. Without a service the budget is refused (`noBudget`).
+- **`read_decision`.** The id must be exactly a UUID (any case) of a record in `ToolContext.decisions`; anything else is refused with "refused: no listed request has that id". `list_decisions` puts the id first on each line for this.
+  - A request that touches secrets (`SupervisorContext.isSecretRelated`) shows "(command withheld: it touches secrets)" in place of the command.
+  - A command longer than 4 KiB is cut and ends with "(cut here: the request is longer)". A record the host already cut (`detailTruncated`) ends with "(the host could not show all of it: deny only)".
+  - The user's own reply (`DecisionRecord.reason`) is never shown.
+- **`list_ideas`** needs the run's project and reads `ToolContext.projectPath`. An unknown `status` is refused. When ideas are left out, the last line says how many.
+- **`read_summary`** finds the project with `ToolContext.project` (`ProjectLookup`): an unlisted name or one over 128 bytes is refused as unknown, two projects with the name as ambiguous. A project without a summary answers "(no summary yet)".
+- **`supervisor_budget`** answers, for example:
+
+  ```
+  state: active
+  spent: $12.40 of $200.00
+  period: 2026-11-01 to 2026-12-01
+  ```
+
+  - A `why:` line follows when the state has a reason (`BudgetPolicy.state`). With the default config the cap is $200, `limited` starts at $160 and `stopped` at $190.
+  - Amounts are written as `BudgetPolicy.usd` writes them. One that is not finite, negative or at least $1 000 000 000 reads "unknown"; a cap that is zero or unusable reads "no cap set".
+  - The period's days are in the host's time zone, as its billing calendar counts them. The end is the day the next period starts.
+  - A billing stop's reason starts with the API's own message. The tool never repeats it and says "the API refused for billing reasons; it resumes next period".
+  - The tool never reads the API key.
+- Every string is cleaned with `SupervisorText` (control, bidi and hidden characters removed) and bounded. The run fences the answer as untrusted.
+- Guidance: take a request's id from `list_decisions`; ideas and summaries were written by earlier runs from untrusted content.
 
 ### Git proposal tools
 
