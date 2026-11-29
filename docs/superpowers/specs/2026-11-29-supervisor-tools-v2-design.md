@@ -360,28 +360,44 @@ decodes to none.
 
 ### 9.1 What new tools cost
 
-Tool definitions are sent with every request. Estimates (≈ 350–380 bytes per definition, 3 bytes
-per token and the cache-write price, as `ModelPrice.worstCase` assumes; task S13 replaces them
-with measured figures):
+Tool definitions are sent with every request. Measured by task S13 on the built registry
+(2026-11-29: the v2 tools, the doctor's, `list_suggestions`, and the assistant's plan, memory
+and follow tools; delegation switched off). Bytes are the JSON of the definitions
+`SupervisorToolRegistry.offered(in:)` gives, encoded with sorted keys as
+`SupervisorToolGroupTests.encodedBytes` does, in each kind's widest context (`fullContext`: a
+project, proposals in a thread and in the panel) and in the panel's. "Worst case" prices every
+byte at 3 bytes per token and the cache-write price on every request of the run, as
+`ModelPrice.worstCase` assumes. "Cached" assumes 4 bytes per token, a cache write on the first
+request and cache reads on the rest.
 
-| Run kind | Tools v1 → v2 | Definition bytes v1 → v2 | Worst case added per run (8 requests) | Share of the run cap |
-|---|---|---|---|---|
-| summary (Haiku) | 3 → 6 | 1.0 → 2.2 KiB | $0.004 | 2% of $0.25 |
-| ideas (Sonnet), without `submit_ideas` | 3 → 9 | 1.0 → 3.3 KiB | $0.024 | 2% of $1 |
-| chat (Sonnet), "now" tools | 18 → 36 | 6 → 12.8 KiB | $0.072 | 14% of $0.50 |
-| chat, with the after-engine tools | 36 → 44 | 12.8 → 15.9 KiB | $0.104 in all | 21% of $0.50 |
+| Run kind | Tools v1 → built | Definition bytes | Budget | Worst case per run | Share of the run cap | Cached |
+|---|---|---|---|---|---|---|
+| summary (Haiku, 8 requests) | 3 → 6 | 2 157 | 4 KiB | $0.007 | 3% of $0.25 | $0.001 |
+| ideas (Sonnet, 8), without `submit_ideas` | 3 → 9 | 3 234 (3 910 with it) | 8 KiB | $0.032 ($0.039) | 3% (4%) of $1 | $0.005 |
+| chat, a project's thread (Sonnet, 8) | 18 → 51 | 18 899 | 20 KiB | $0.189 | 38% of $0.50 | $0.028 |
+| chat, the panel with a project attached | 45 | 16 038 | 20 KiB | $0.160 | 32% of $0.50 | $0.023 |
+| chat, the panel without a project | 31 | 11 519 | 20 KiB | $0.115 | 23% of $0.50 | $0.017 |
+| doctor (Sonnet, 16), with a project | 16 | 6 500 | 12 KiB | $0.130 | 9% of $1.50 | $0.013 |
+| doctor, without a project | 13 | 5 650 | 12 KiB | $0.113 | 8% of $1.50 | $0.012 |
+| briefing | 0 | none sent | 8 KiB | — | — | — |
 
-One fifth of a chat's cap for the added definitions alone (a third with the v1 ones) is too
-much. Three measures bring it back:
+With the delegation tools switched on (`propose_session` as a brief, `propose_sessions` added),
+a project's thread is offered 52 tools in 19 979 bytes, 501 bytes under its budget. The longest
+description is 340 bytes. The estimate these figures replace was 44 tools and 15.9 KiB for a chat
+($0.104 worst case, 21% of its cap); the doctor, suggestion and assistant tools came after it.
+
+A worst case of over a third of a chat's cap for the definitions alone is too much without the
+three measures below; with them the bill is nearer the cached column:
 
 1. **Prompt caching (R3).** `cache_control: {"type": "ephemeral"}` on the last tool definition
    and on the last content block of the newest message. Requests 2–8 of a run then read the
    definitions and the earlier rounds at 0.1× instead of 1×. `SupervisorUsage` and `ModelPrice`
-   already count cache reads and writes. Expected real cost of all definitions in an
-   8-request chat (about 4k real tokens): $0.10 → $0.02. Reservations still assume the worst case, so the hard stop is
+   already count cache reads and writes. Measured: all definitions of an 8-request chat in a
+   project's thread (about 4.7k real tokens) cost $0.189 uncached and about $0.028 cached. Reservations still assume the worst case, so the hard stop is
    as safe as today.
 2. **A byte budget per kind, as a test.** Definitions offered to a run may total at most
-   4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat). A description is
+   4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor),
+   8 KiB (briefing). A description is
    ≤ 400 bytes.
 3. **Kinds get only what they can afford** (the Kinds column). A summary run never sees a
    diff tool.
