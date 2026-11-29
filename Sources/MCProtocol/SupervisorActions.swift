@@ -59,3 +59,47 @@ public enum SupervisorNoteLimits {
     /// UTF-8 bytes of one note.
     public static let maxBytes = 500
 }
+
+/// One file of a doctor's config change (`ThreadAction.configChange`), as the host built it:
+/// the card shows it, the click sends only the message id. The host applies what it stored,
+/// never what a client sends back.
+public struct ConfigFileChange: Codable, Sendable, Hashable {
+    /// Which allowlisted file it is (the host's `WritableTarget` raw value).
+    public let target: String
+    /// Where the file really is, the home folder written as `~`.
+    public let displayPath: String
+    /// The file does not exist yet.
+    public let isNew: Bool
+    /// The new file is written executable (mode 755).
+    public let executable: Bool
+    /// A unified diff of the change. Every changed line is exact; unchanged lines around a
+    /// change may be redacted (`‹redacted›`), so no secret of the file is shown.
+    public let diff: String
+    /// SHA-256 (lowercase hex) of the file the diff was made from; nil for a new file.
+    public let baseSHA256: String?
+    /// SHA-256 (lowercase hex) of the file once changed.
+    public let newSHA256: String
+
+    public init(
+        target: String, displayPath: String, isNew: Bool, executable: Bool, diff: String, baseSHA256: String?,
+        newSHA256: String
+    ) {
+        self.target = target
+        self.displayPath = displayPath
+        self.isNew = isNew
+        self.executable = executable
+        self.diff = diff
+        self.baseSHA256 = baseSHA256
+        self.newSHA256 = newSHA256
+    }
+}
+
+/// What became of a config change (`ServerMessage.configChangeState`).
+public enum ConfigChangeState: String, Codable, Sendable, Hashable {
+    /// Written; its backup is kept and Undo can restore it.
+    case applied
+    /// Undone: every file is as it was before.
+    case undone
+    /// More than 30 days old: its backup is gone, so it is neither applied nor undone any more.
+    case expired
+}

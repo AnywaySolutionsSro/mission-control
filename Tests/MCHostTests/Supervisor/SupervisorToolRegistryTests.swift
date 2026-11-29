@@ -49,8 +49,8 @@ import Testing
         }
         // Exactly the proposing tools are not read-only, and none of them can do anything.
         let mutating = tools.filter { $0["annotations"]?["readOnlyHint"] == .bool(false) }.compactMap { $0["name"]?.stringValue }
-        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_plan"] + JSONValue.memoryProposals)
-        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_plan"] + JSONValue.memoryProposals)
+        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.memoryProposals)
+        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.memoryProposals)
         // Nothing serves the registry to sessions.
         #expect(!SupervisorToolRegistry.isExposedToSessions)
         let read = try #require(Self.registry.tool(named: "read_file"))

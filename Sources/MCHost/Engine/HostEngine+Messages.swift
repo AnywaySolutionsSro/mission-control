@@ -61,7 +61,8 @@ extension HostEngine {
              .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             guard let supervisor else { return [.error("supervisor not available")] }
-            return await supervisor.handle(message, client: client)
+            let replies = await supervisor.handle(message, client: client)
+            return replies + configChangeStates(in: replies)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
@@ -127,6 +128,8 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
+        case .applyConfigChange, .undoConfigChange:
+            return await handleConfigChange(message)
         }
     }
 

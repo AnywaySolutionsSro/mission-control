@@ -2,7 +2,7 @@ import Foundation
 import MCProtocol
 
 /// The doctor's proposals (spec §15.3–15.4): a hook test the user runs, a config change the
-/// user applies. Offered to the doctor run only (ruling R20).
+/// user applies (`DoctorProposalTools+ConfigChange.swift`). Offered to the doctor run only (ruling R20).
 ///
 /// `propose_hook_test` names a hook by its place in `list_hooks`; the proposal carries the
 /// command and source file the host read from the config, never text of the model's (R26).
@@ -16,8 +16,9 @@ enum DoctorProposalTools {
     static let unshowable = ToolRefusal("refused: that hook's command holds characters a card cannot show")
 
     static let group = SupervisorToolGroup(
-        name: "doctorProposal", tools: [hookTest],
-        guidance: "To reproduce a hook failure call \(proposeHookTest); the user runs it and you get the result.")
+        name: "doctorProposal", tools: [hookTest, configChange],
+        guidance: "To reproduce a hook failure call \(proposeHookTest); the user runs it and you get the result. "
+            + configChangeGuidance)
 
     static let hookTest = SupervisorTool(
         name: proposeHookTest,

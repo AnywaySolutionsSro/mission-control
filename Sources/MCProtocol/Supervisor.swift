@@ -186,17 +186,23 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     /// settings (left out when false). The click sends only the message id
     /// (`ClientMessage.runHookTest`); the host runs the hook only if the config still has it.
     case hookTest(agent: AgentKind, event: String, command: String, source: String, sample: String, projectFile: Bool = false)
+    /// A change to the agents' config the doctor proposes: one to four files, each with the
+    /// host's diff. The new content stays on the host, in this message; the click sends only
+    /// the message id. `backupFolder` is the name of the folder the backup goes to, in the
+    /// app's `config-backups` folder. `projectPath` is the project whose files it changes;
+    /// nil when it changes only the user's own files.
+    case configChange(files: [ConfigFileChange], backupFolder: String, projectPath: String? = nil)
     case unknown
 
     fileprivate enum Case: String, CodingKey {
         case startSession, chooseProjectLogo, replyToSession, cleanUp, gitAction, saveNote, sessionControl, reviewDecision
-        case savePlan, startBrief, startBriefs, retireNote, giveGrant, hookTest
+        case savePlan, startBrief, startBriefs, retireNote, giveGrant, hookTest, configChange
     }
 
     fileprivate enum Fields: String, CodingKey {
         case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
         case suggestion, draft, brief, briefs, noteId, replacement, grant, kind, scope
-        case agent, event, command, source, sample, projectFile
+        case agent, event, command, source, sample, projectFile, files, backupFolder
     }
 
     public init(from decoder: any Decoder) throws {
@@ -253,6 +259,8 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 command: try fields.decode(String.self, forKey: .command), source: try fields.decode(String.self, forKey: .source),
                 sample: try fields.decode(String.self, forKey: .sample),
                 projectFile: try fields.decodeIfPresent(Bool.self, forKey: .projectFile) ?? false)
+        case .configChange:
+            self = try Self.configChange(fields)
         }
     }
 
@@ -316,6 +324,11 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             try fields.encode(source, forKey: .source)
             try fields.encode(sample, forKey: .sample)
             if projectFile { try fields.encode(true, forKey: .projectFile) }
+        case .configChange(let files, let backupFolder, let projectPath):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .configChange)
+            try fields.encode(files, forKey: .files)
+            try fields.encode(backupFolder, forKey: .backupFolder)
+            try fields.encodeIfPresent(projectPath, forKey: .projectPath)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
@@ -357,6 +370,20 @@ extension ThreadAction {
             projectPath: try fields.decode(String.self, forKey: .projectPath), text: try fields.decode(String.self, forKey: .text),
             kind: try fields.decodeIfPresent(MemoryKind.self, forKey: .kind), reason: reason,
             scope: try fields.decodeIfPresent(MemoryScope.self, forKey: .scope))
+    }
+
+    /// The most files one config change holds.
+    public static let maxConfigFiles = 4
+
+    /// A config change of one to `maxConfigFiles` files; any other number does not decode.
+    fileprivate static func configChange(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let files = try fields.decode([ConfigFileChange].self, forKey: .files)
+        guard (1...maxConfigFiles).contains(files.count) else {
+            throw DecodingError.dataCorruptedError(forKey: .files, in: fields, debugDescription: "not one to four files")
+        }
+        return .configChange(
+            files: files, backupFolder: try fields.decode(String.self, forKey: .backupFolder),
+            projectPath: try fields.decodeIfPresent(String.self, forKey: .projectPath))
     }
 
     /// Writes `{"<kind>":{"<field>":value}}`.
