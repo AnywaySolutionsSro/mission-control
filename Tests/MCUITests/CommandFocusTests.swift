@@ -49,6 +49,18 @@ struct CommandFocusTests {
 
     // MARK: Focus
 
+    /// A sheet asked with neither the composer focused nor a typed draft gives the keyboard
+    /// to nothing in particular when it closes: the composer is not focused for it.
+    @Test func aSheetAskedFromOutsideTheComposerLeavesItUnfocused() {
+        let model = makeModel()
+        #expect(model.perform(KeyIntent.focusConversation, isCommandChord: true))
+        #expect(!model.isComposerFocused)
+        model.perform(.needsArgument(.goal), sessionId: Self.id)
+        #expect(model.commandArgument?.returnTo == FocusReturn.none)
+        model.cancelArgument()
+        #expect(model.commandArgument == nil && !model.isComposerFocused)
+    }
+
     @Test func closingGivesTheKeyboardBackWhereItWas() {
         let model = makeModel()
         model.setEditing(.search, true)

@@ -71,7 +71,7 @@ struct ShortcutGroup: Equatable, Identifiable {
 struct ShortcutOverlay: View {
     let groups: [ShortcutGroup]
     /// How many rows the list is scrolled down (↑ / ↓ and the Page keys).
-    var scrolledRows = 0
+    let scrolledRows: Int
     let onClose: () -> Void
 
     /// The height of one row with its spacing: what one ↓ scrolls.

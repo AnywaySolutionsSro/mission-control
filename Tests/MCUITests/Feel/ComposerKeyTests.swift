@@ -451,7 +451,7 @@ struct ComposerKeyTests {
 
     // MARK: The caret
 
-    @Test func theRouterKnowsWhenTheCaretIsAtTheEnd() {
+    @Test func theRouterKnowsWhenTheCaretIsAtTheEnd() throws {
         let model = makeModel()
         let text = "one\ntwo"
         model.setComposerDraft(text, for: Self.idle)
@@ -461,6 +461,12 @@ struct ComposerKeyTests {
         #expect(!model.keyContext.caretAtEnd)
         model.noteComposerCaret(sessionId: Self.idle, text: text, caret: text.utf16.count)
         #expect(model.keyContext.caretAtEnd)
+        // The session view hands the composer the same answer.
+        let view = SessionView(model: model, session: try #require(model.selectedSession), host: nil)
+        #expect(view.caretAtEnd())
+        model.noteComposerCaret(sessionId: Self.idle, text: text, caret: 2)
+        #expect(!view.caretAtEnd())
+        model.noteComposerCaret(sessionId: Self.idle, text: text, caret: text.utf16.count)
         #expect(!model.keyContext.draftIsEmpty)
         // A selection, an offset past the text, or a report about another text is not the end.
         for caret in [nil, 99, -1] as [Int?] {

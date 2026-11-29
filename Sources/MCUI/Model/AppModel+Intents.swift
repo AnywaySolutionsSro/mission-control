@@ -386,7 +386,10 @@ extension AppModel {
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
         case .openProject: return openSelectedProject()
-        default: return isShowingProject ? performOnProjectPage(intent) : performOnSelection(intent)
+        // What is left is `r` and `o`/Return: they act on what is selected.
+        default:
+            let opens = intent == .openLiveView
+            return isShowingProject ? performOnProjectPage(opens: opens) : performOnSelection(opens: opens)
         }
         return true
     }
@@ -396,43 +399,35 @@ extension AppModel {
         return true
     }
 
-    private func performOnSelection(_ intent: KeyIntent) -> Bool {
+    /// `o`/Return (`opens`) or `r` on the selection. In the session view `r` opens the front
+    /// card's note field, or the composer when no card is in front.
+    private func performOnSelection(opens: Bool) -> Bool {
         if selection.area == .sessions {
-            switch intent {
-            case .openLiveView: return toggleStripAtCursor() || selection.sessionId != nil
-            case .reply where decidableCard == nil: return focusComposer()
-            case .reply: return performOnSession(intent)
-            default: return false
-            }
+            if opens { return toggleStripAtCursor() || selection.sessionId != nil }
+            guard decidableCard != nil else { return focusComposer() }
+            beginReply()
+            return true
         }
         guard selection.area == .inbox || selection.area == .home, let card = selectedCard else { return false }
-        if intent != .openLiveView, decidableCard == nil {
-            return false
-        }
-        switch intent {
-        case .reply:
-            beginReply()
-        case .openLiveView:
+        if opens {
             selection.decisionId = card.id
             openLiveView(sessionId: card.sessionId)
-        default:
-            return false
+            return true
         }
+        guard decidableCard != nil else { return false }
+        beginReply()
         return true
     }
 
     /// On the project page `o`/Return open the highlighted session and `r` writes to the
     /// supervisor; deciding keys do nothing (no card is on screen).
-    private func performOnProjectPage(_ intent: KeyIntent) -> Bool {
-        switch intent {
-        case .openLiveView:
-            guard let id = selection.sessionId, projectPageSessions.contains(where: { $0.id == id }) else { return false }
-            openLiveView(sessionId: id)
-        case .reply:
+    private func performOnProjectPage(opens: Bool) -> Bool {
+        guard opens else {
             projectPage?.focusComposer()
-        default:
-            return false
+            return true
         }
+        guard let id = selection.sessionId, projectPageSessions.contains(where: { $0.id == id }) else { return false }
+        openLiveView(sessionId: id)
         return true
     }
 
