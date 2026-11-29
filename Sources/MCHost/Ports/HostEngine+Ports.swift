@@ -5,11 +5,9 @@ import MCSocket
 
 extension HostEngine {
     /// The port watcher for this engine's sessions: their processes (`rootPIDs(of:)`), `ps`
-    /// and `lsof` through `runner` (by default with a 5 s deadline and 1 MiB of output),
-    /// never this process's own sockets. Sign-in links come from each session's recent output.
-    public nonisolated func makePortWatcher(
-        runner: any ProcessRunning = SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit)
-    ) -> PortWatcher {
+    /// and `lsof` through `runner` (the app passes `PortScanner.liveRunner()`), never this
+    /// process's own sockets. Sign-in links come from each session's recent output.
+    public nonisolated func makePortWatcher(runner: any ProcessRunning) -> PortWatcher {
         // The engine does not hold its watcher, so these are no cycle.
         let scanner = PortScanner(runner: runner, rootPIDs: { await self.rootPIDs(of: $0) }, ownPID: getpid())
         return PortWatcher(

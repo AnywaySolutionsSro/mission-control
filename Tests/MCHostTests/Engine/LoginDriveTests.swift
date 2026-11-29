@@ -8,9 +8,29 @@ import Testing
 /// app-server; Claude through `claude auth login` in a window the host never types into or
 /// reads.
 @Suite(.timeLimit(.minutes(2))) struct LoginDriveTests {
-    static let authURL = "https://auth.example/oauth/authorize?state=abc"
+    static let authURL = "https://auth.openai.com/oauth/authorize?state=abc&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
     static let loginId = "00000000-0000-4000-8000-0000000000a1"
-    static let fixture = AgentScript.fixture("codex/login").steps
+    typealias S = CodexStep
+
+    /// Codex's sign-in up to its `account/login/start` request (no reply yet).
+    static let asking: [AgentScript.Step] = [
+        S.expect("initialize"), S.reply(["userAgent": "octopod/0.172.0"]), .expect(["method": "initialized"], capture: [:]),
+        S.expect("account/login/start"),
+    ]
+
+    /// The whole sign-in: the reply naming `url`, then its end (`success`), or no end (nil).
+    static func script(url: String = authURL, success: Bool? = true) -> [AgentScript.Step] {
+        let reply = S.reply(["type": "chatgpt", "loginId": .string(loginId), "authUrl": .string(url)])
+        let end = success.map { S.note("account/login/completed", ["loginId": .string(loginId), "success": .bool($0)]) }
+        return asking + [reply] + (end.map { [$0] } ?? [])
+    }
+
+    static let fixture = script()
+
+    /// What the app's environment may hold and no sign-in may pass on.
+    static let keys = [
+        "OPENAI_API_KEY": "sk-never", "CODEX_API_KEY": "never", "CODEX_HOME": "/elsewhere", "ANTHROPIC_API_KEY": "never",
+    ]
     static let signedOut = ProcessResult.ok(#"{"loggedIn":false}"#)
     static let signedIn = ProcessResult.ok(#"{"loggedIn":true}"#)
 
@@ -26,7 +46,7 @@ import Testing
         codex steps: [AgentScript.Step] = fixture, timing: LifecycleTiming = timing()
     ) throws -> (LifecycleHarness, Recorder) {
         let (runtime, recorder) = ScriptedRuntime.runtime(scripts: ["codex": AgentScript(steps: steps)], clock: { Date() })
-        return (try LifecycleHarness(timing: timing, runtime: runtime), recorder)
+        return (try LifecycleHarness(timing: timing, runtime: runtime, environment: keys), recorder)
     }
 
     static func failed(_ agent: AgentKind, _ reason: String) -> @Sendable (ServerMessage) -> Bool {
@@ -54,7 +74,10 @@ import Testing
         #expect(spec.arguments == CodexLaunch.arguments)
         #expect(spec.workingDirectory.path == h.home)
         #expect(spec.environment["BROWSER"] == "/usr/bin/true")
-        #expect(spec.environment["OPENAI_API_KEY"] == nil)
+        // No key and no other Codex home reaches the sign-in, though the app's environment has them.
+        for key in Self.keys.keys {
+            #expect(spec.environment[key] == nil, "\(key)")
+        }
         #expect(spec.environment["HOME"]?.hasSuffix("/agent-home") == true)
         #expect(recorder.transport?.written.compactMap { $0["method"]?.stringValue }
             == ["initialize", "initialized", "account/login/start"])
@@ -65,10 +88,7 @@ import Testing
     }
 
     @Test func aCodexSignInThatFailsOrCannotStartSaysSo() async throws {
-        let failing = Array(Self.fixture.dropLast()) + [
-            CodexStep.note("account/login/completed", ["loginId": .string(Self.loginId), "success": false]),
-        ]
-        let (h, _) = try Self.harness(codex: failing)
+        let (h, _) = try Self.harness(codex: Self.script(success: false))
         defer { h.cleanup() }
         let client = await h.subscribe()
         _ = await h.engine.handle(.beginLogin(agent: .codex))
@@ -83,8 +103,28 @@ import Testing
         #expect(!watcher.messages.contains { if case .loginPrompt = $0 { true } else { false } })
     }
 
-    @Test func aCodexSignInIsCancelledOrReplaced() async throws {
-        let (h, recorder) = try Self.harness(codex: Array(Self.fixture.dropLast()))
+    /// Only a page on OpenAI's sign-in host is passed on; any other fails closed, and Codex is stopped.
+    @Test(arguments: [
+        "https://auth.example/oauth/authorize", "https://auth.openai.com.evil.example/x", "https://auth.openai.com:8443/x",
+    ])
+    func aCodexSignInPageElsewhereIsNeverShown(_ url: String) async throws {
+        let (h, recorder) = try Self.harness(codex: Self.script(url: url, success: nil))
+        defer { h.cleanup() }
+        let client = await h.subscribe()
+        _ = await h.engine.handle(.beginLogin(agent: .codex))
+        #expect(await client.waitForMessage(Self.failed(.codex, HostEngine.codexLoginForeignReason)))
+        #expect(!client.messages.contains { if case .loginPrompt = $0 { true } else { false } })
+        #expect((recorder.transport?.stopCalls ?? 0) > 0)
+        #expect(HostEngine.isCodexLoginPage(Self.authURL))
+        #expect(!HostEngine.isCodexLoginPage("http://auth.openai.com/x"))
+        #expect(!HostEngine.isCodexLoginPage("not a url %"))
+        // CodexLogin already refuses a page with a user in it; this check would too.
+        #expect(!HostEngine.isCodexLoginPage("https://user@auth.openai.com/x"))
+        #expect(!HostEngine.isCodexLoginPage("https://user:pw@auth.openai.com/x"))
+    }
+
+    @Test func aCodexSignInIsCancelledOnceAndSaysSoOnce() async throws {
+        let (h, recorder) = try Self.harness(codex: Self.script(success: nil))
         defer { h.cleanup() }
         let client = await h.subscribe()
         _ = await h.engine.handle(.beginLogin(agent: .codex))
@@ -102,7 +142,7 @@ import Testing
     /// A sign-in begun while another is still starting replaces it: the first is stopped and
     /// says nothing; cancelling the second while it starts says so once.
     @Test func aCodexSignInStartingIsReplacedQuietly() async throws {
-        let (h, recorder) = try Self.harness(codex: Array(Self.fixture.dropLast(2)))
+        let (h, recorder) = try Self.harness(codex: Self.asking)
         defer { h.cleanup() }
         let client = await h.subscribe()
         let first = Task { await h.engine.handle(.beginLogin(agent: .codex)) }
@@ -130,6 +170,7 @@ import Testing
         h.loginTmux.setLive(["login-claude"])
         let client = await h.subscribe()
         #expect(await h.engine.handle(.beginLogin(agent: .claude)).isEmpty)
+        let asked = h.cli.calls.count
         let start = try #require(h.loginTmux.calls.first { $0.first == "new-session" })
         #expect(start.contains("login-claude"))
         #expect(Array(start.suffix(3)) == [Fake.claude, "auth", "login"])
@@ -139,6 +180,10 @@ import Testing
         h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedIn)
         #expect(await client.waitForMessage { $0 == .loginCompleted(agent: .claude) })
         #expect(await eventually { h.loginTmux.calls.last == ["kill-session", "-t", "=login-claude"] })
+        // While it waited, only Claude's sign-in was asked: no other probe of either agent.
+        let waiting = h.cli.calls.dropFirst(asked)
+        #expect(!waiting.isEmpty)
+        #expect(waiting.allSatisfy { $0 == [Fake.claude, "auth", "status", "--json"] })
         Self.expectNoPaneUse(h)
     }
 
@@ -206,6 +251,23 @@ import Testing
             #expect(await other.engine.handle(.beginLogin(agent: .codex)) == [.error("codex is not installed")])
         }
         #expect(h.loginTmux.calls.isEmpty)
+    }
+
+    /// Claude's sign-in probe alone: nothing before Claude was found, nothing recorded when
+    /// it does not answer, and its answer recorded otherwise.
+    @Test func claudesAuthIsProbedAlone() async throws {
+        let cli = CLIRunner()
+        let inventory = AgentInventory(
+            runner: cli, environment: .init(home: "/h", isExecutable: { $0 == Fake.claude }), configured: [.claude: Fake.claude])
+        #expect(await inventory.refreshClaudeAuth() == nil)
+        #expect(cli.calls.isEmpty)
+        cli.answer([Fake.claude, "--version"], .ok("2.1.332 (Claude Code)\n"))
+        cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedOut)
+        await inventory.refresh()
+        cli.fail([Fake.claude, "auth", "status", "--json"])
+        #expect(await inventory.refreshClaudeAuth() == nil)
+        #expect(await inventory.probe(.claude)?.loggedIn == false)
+        #expect(cli.calls.last == [Fake.claude, "auth", "status", "--json"])
     }
 
     @Test func theCoordinatorEndsNothingTwice() async throws {

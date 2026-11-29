@@ -3,15 +3,13 @@ import MCProtocol
 
 extension HostEngine {
     /// The sessions the health sampler measures: each id and name with the processes its
-    /// agent runs as (`rootPIDs(of:)`). Nil when the store cannot be read (the sample then
-    /// has no per-session load and no process count).
+    /// agent runs as (`rootPIDs(of:)`, all sessions at once: one tmux call at most, and a
+    /// transport that is slow to answer does not hold the sample). Nil when the store cannot
+    /// be read (the sample then has no per-session load and no process count).
     public func healthSessions() async -> [HealthSessionRef]? {
         guard let sessions = try? store.sessions() else { return nil }
-        var refs: [HealthSessionRef] = []
-        for session in sessions {
-            refs.append(HealthSessionRef(id: session.id, name: session.name, roots: await rootPIDs(of: session.id)))
-        }
-        return refs
+        let roots = await rootPIDs(of: sessions)
+        return sessions.map { HealthSessionRef(id: $0.id, name: $0.name, roots: roots[$0.id] ?? []) }
     }
 }
 

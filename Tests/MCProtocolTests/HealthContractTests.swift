@@ -34,13 +34,20 @@ struct HealthContractTests {
             try JSONDecoder().decode(StudioHealth.self, from: Data(json.utf8))
         }
         let at = Self.at.timeIntervalSinceReferenceDate
-        #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4}"#).agentProcessCount == 4)
-        #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4,"agentProcessCount":2}"#).agentProcessCount == 2)
+        let legacy = try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4}"#)
+        #expect(legacy.agentProcessCount == 4)
+        #expect(legacy.countsTmuxSessions)
+        let both = try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4,"agentProcessCount":2}"#)
+        #expect(both.agentProcessCount == 2)
+        #expect(!both.countsTmuxSessions)
         #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":-9}"#).agentProcessCount == 0)
-        #expect(try decoded(#"{"sampledAt":\#(at)}"#).agentProcessCount == nil)
+        let none = try decoded(#"{"sampledAt":\#(at)}"#)
+        #expect(none.agentProcessCount == nil)
+        #expect(!none.countsTmuxSessions)
         let encoded = String(decoding: try JSONEncoder().encode(Self.health), as: UTF8.self)
         #expect(encoded.contains("\"agentProcessCount\":3"))
         #expect(!encoded.contains("tmuxSessionCount"))
+        #expect(!encoded.contains("countsTmuxSessions"))
     }
 
     @Test func sessionsComeBusiestFirstAndBounded() {

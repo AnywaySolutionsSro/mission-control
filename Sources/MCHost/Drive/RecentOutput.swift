@@ -10,11 +10,15 @@ struct RecentOutput: Sendable {
     static let capacity = 64 << 10
 
     private var buffer = ""
+    /// Bytes copied when the buffer was cut back: never more than the bytes appended.
+    private(set) var trimmedCopies = 0
 
     /// Adds `text` at the end. Older text beyond `capacity` is dropped.
     mutating func append(_ text: String) {
         buffer += text.utf8.count > Self.capacity ? Self.tail(of: text, maxBytes: Self.capacity) : text
-        if buffer.utf8.count > 2 * Self.capacity { buffer = Self.tail(of: buffer, maxBytes: Self.capacity) }
+        guard buffer.utf8.count > 2 * Self.capacity else { return }
+        buffer = Self.tail(of: buffer, maxBytes: Self.capacity)
+        trimmedCopies += buffer.utf8.count
     }
 
     /// The newest text, at most `maxBytes` bytes of it, starting at a whole Unicode scalar.

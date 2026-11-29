@@ -2,12 +2,13 @@ import Foundation
 import MCProtocol
 
 /// R1-auth: the sign-in pages a session shows (MCP OAuth, `/login`, Codex) that wait on a
-/// localhost callback on this Mac. Found in what the session's agent wrote lately (its
-/// streamed text and command output, `RecentOutput`), newest first, and kept only while
+/// localhost callback on this Mac. Found in what the session's agent wrote lately
+/// (`RecentOutput`: streamed text, its replies and its tool calls' one-line summaries, never
+/// a tool's output, which a web page or a file could fill), newest first, and kept only while
 /// the session listens on the callback's port, so a page already answered, or an old one
 /// further up, is never offered again. No pane is read.
 extension HostEngine {
-    /// Remembers the text of a streamed delta or an item for `signInLinks`.
+    /// Remembers the text of a streamed delta, a reply or a tool call's summary for `signInLinks`.
     func noteOutput(_ event: AgentEvent, of sessionId: String) {
         let text: String
         switch event {
@@ -16,7 +17,7 @@ extension HostEngine {
         case .item(let item):
             switch item.kind {
             case .assistantText(let reply): text = "\n" + reply + "\n"
-            case .toolCall(let call): text = "\n" + call.summary + "\n" + (call.detail ?? "") + "\n"
+            case .toolCall(let call): text = "\n" + call.summary + "\n"
             default: return
             }
         default:
@@ -27,12 +28,18 @@ extension HostEngine {
     }
 
     /// The sign-in links in the session's recent output whose callback port it listens on,
-    /// newest first, at most `SignInLinks.maxPerText`.
+    /// newest first, at most `SignInLinks.maxPerText`. Links on other ports never count
+    /// towards that cap.
     func signInLinks(sessionId: String, ports: [SessionPort]) -> [SignInLink] {
         let listening = Set(ports.map(\.port))
         guard !listening.isEmpty, let recent = drive.recentOutput[sessionId] else { return [] }
-        // Lines newest first: the cap on links read then keeps the newest ones.
-        let newestFirst = recent.text().split(separator: "\n", omittingEmptySubsequences: true).reversed().joined(separator: "\n")
-        return SignInLinks.find(in: newestFirst, sessionId: sessionId).filter { listening.contains($0.port) }
+        var found: [SignInLink] = []
+        for line in recent.text().split(separator: "\n").reversed() where found.count < SignInLinks.maxPerText {
+            for link in SignInLinks.find(in: String(line), sessionId: sessionId)
+            where listening.contains(link.port) && !found.contains(link) {
+                found.append(link)
+            }
+        }
+        return Array(found.prefix(SignInLinks.maxPerText))
     }
 }

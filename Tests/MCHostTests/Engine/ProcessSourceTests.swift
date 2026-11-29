@@ -94,6 +94,98 @@ import Testing
     }
 }
 
+extension ProcessSourceTests {
+    /// Every terminal session's panes come from one tmux call, a driven session's process
+    /// from its transport, and a cold session has none.
+    @Test func healthAsksTmuxOnceForEveryTerminalSession() async throws {
+        let h = try EngineHarness(respond: { args in
+            let text = args.first == "list-panes" ? "mc-demo-a 77\nmc-demo-a 78\nmc-demo-b 90\nother 5\nbad\nmc-demo-b 0\n" : ""
+            return ProcessResult(status: 0, stdout: Data(text.utf8), stderr: Data())
+        })
+        defer { h.cleanup() }
+        for (id, name) in [("a", "mc-demo-a"), ("b", "mc-demo-b"), ("c", "mc-demo-c")] {
+            let session = SessionInfo(
+                id: id, name: name, projectPath: h.projectPath, status: .idle, lastActivity: h.clock.now, task: nil, agent: .claude)
+            try h.store.upsert(session.with(drive: .terminal))
+        }
+        try h.addSession(id: "cold", status: .idle)
+        let refs = try #require(await h.engine.healthSessions())
+        #expect(Dictionary(uniqueKeysWithValues: refs.map { ($0.id, $0.roots) }) == ["a": [77, 78], "b": [90], "c": [], "cold": []])
+        #expect(h.runner.calls == [["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]])
+    }
+
+    /// Without a terminal session tmux is not asked at all; a tmux that fails gives none.
+    @Test func healthAsksNoTmuxWithoutTerminalSessions() async throws {
+        let h = try EngineHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) })
+        defer { h.cleanup() }
+        try h.addSession(status: .idle)
+        #expect(try #require(await h.engine.healthSessions()).map(\.roots) == [[]])
+        #expect(h.runner.calls.isEmpty)
+        try h.store.upsert(try #require(try h.session()).with(drive: .terminal))
+        #expect(try #require(await h.engine.healthSessions()).map(\.roots) == [[]])
+        #expect(h.runner.calls.count == 1)
+    }
+
+    /// A transport that does not say which process it runs in time (one still attaching to
+    /// its broker) does not hold the sample: that session has no roots this time.
+    @Test(arguments: [IdentityAnswer.slow, .none, .zero])
+    func aTransportWithoutAProcessHasNoRoots(_ answer: IdentityAnswer) async throws {
+        var (runtime, _) = ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers)
+        let make = runtime.makeTransport
+        runtime.makeTransport = { IdentityTransport(inner: make($0), answer: answer) }
+        let h = try EngineHarness(timeline: DriveScripts.timeline(), runtime: runtime)
+        defer { h.cleanup() }
+        try await h.engine.start()
+        let id = try await h.start()
+        let began = ContinuousClock.now
+        #expect(try #require(await h.engine.healthSessions()).first { $0.id == id }?.roots == [])
+        #expect(await h.engine.rootPIDs(of: id) == [])
+        #expect(ContinuousClock.now - began < .seconds(30))
+    }
+
+    @Test func theAppsScannerRunsTheRealCommands() {
+        #expect(PortScanner.liveRunner() is SystemProcessRunner)
+    }
+}
+
+enum IdentityAnswer: Sendable, CustomTestStringConvertible {
+    case slow, none, zero
+    var testDescription: String { "\(self)" }
+}
+
+/// A transport that answers `identity()` truly once (the engine records the process at
+/// spawn), then late, with nothing, or with pid 0.
+final class IdentityTransport: AgentTransport, Sendable {
+    let inner: any AgentTransport
+    let answer: IdentityAnswer
+    private let asked = Mutex(0)
+
+    init(inner: any AgentTransport, answer: IdentityAnswer) {
+        self.inner = inner
+        self.answer = answer
+    }
+
+    func start() throws(TransportFailure) -> AsyncStream<TransportEvent> { try inner.start() }
+    func write(_ line: Data) async throws(TransportFailure) { try await inner.write(line) }
+    func closeInput() async { await inner.closeInput() }
+    func stop(grace: Duration) async -> AgentExit { await inner.stop(grace: grace) }
+
+    func identity() async -> ProcessIdentity? {
+        let first = asked.withLock { count in
+            count += 1
+            return count == 1
+        }
+        if first { return await inner.identity() }
+        switch answer {
+        case .slow:
+            try? await Task.sleep(for: .seconds(60))
+            return await inner.identity()
+        case .none: return nil
+        case .zero: return ProcessIdentity(pid: 0, pgid: 0, startedAt: Date(timeIntervalSince1970: 0))
+        }
+    }
+}
+
 /// Answers `ps` with a table and every other probe with a failure.
 final class HealthProbes: ProcessRunning, Sendable {
     let ps: String

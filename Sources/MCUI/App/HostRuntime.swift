@@ -139,6 +139,7 @@ public final class HostRuntime {
             let health = HealthMonitor.forHost(engine: engine, runner: runner, home: home)
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
+                ports: engine.makePortWatcher(runner: PortScanner.liveRunner()),
                 relay: .executable(at: paths.installedRelay))
             try control.start()
             servers = (control, lock, engine)

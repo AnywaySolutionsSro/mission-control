@@ -172,3 +172,55 @@ struct HealthMonitorTests {
         }
     }
 }
+
+struct HealthWatchServerTests {
+    private func withServer(
+        health: HealthMonitor?, _ body: (EngineHarness, LineConnection) async throws -> Void
+    ) async throws {
+        let harness = try EngineHarness()
+        let control = try ControlServer(engine: harness.engine, path: harness.paths.controlSocket.path, health: health)
+        try control.start()
+        defer {
+            control.stop()
+            harness.cleanup()
+        }
+        let client = try await UnixSocketClient.connect(path: harness.paths.controlSocket.path)
+        try await body(harness, client)
+        await client.close()
+    }
+
+    @Test func watchingStreamsSamplesUntilUnwatched() async throws {
+        let counter = Counter()
+        let monitor = HealthMonitor(interval: .milliseconds(5)) { counter.next() }
+        try await withServer(health: monitor) { _, client in
+            try await send(ClientMessage.watchHealth, on: client)
+            try await send(ClientMessage.watchHealth, on: client)
+            guard case .health? = try await readMessage(ServerMessage.self, from: client) else {
+                Issue.record("expected a health sample")
+                return
+            }
+            #expect(await monitor.watcherCount == 1)
+            try await send(ClientMessage.unwatchHealth, on: client)
+            #expect(await eventually { await monitor.watcherCount == 0 })
+        }
+    }
+
+    @Test func closingTheConnectionStopsWatching() async throws {
+        let monitor = HealthMonitor(interval: .milliseconds(5)) { StudioHealth(sampledAt: at) }
+        try await withServer(health: monitor) { _, client in
+            try await send(ClientMessage.watchHealth, on: client)
+            _ = try await readMessage(ServerMessage.self, from: client)
+            await client.close()
+            #expect(await eventually { await monitor.watcherCount == 0 })
+        }
+    }
+
+    @Test func withoutAMonitorHealthIsNotAvailable() async throws {
+        try await withServer(health: nil) { h, client in
+            try await send(ClientMessage.watchHealth, on: client)
+            #expect(try await readMessage(ServerMessage.self, from: client) == .error(HealthWatch.unavailable))
+            #expect(await h.engine.handle(.watchHealth) == [.error(HealthWatch.unavailable)])
+            #expect(await h.engine.handle(.unwatchHealth) == [.error(HealthWatch.unavailable)])
+        }
+    }
+}

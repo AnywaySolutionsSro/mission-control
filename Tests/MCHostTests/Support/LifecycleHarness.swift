@@ -104,7 +104,7 @@ enum Fake {
 /// An engine with agent lifecycle services wired to fakes: agent CLIs (`cli`), the sessions'
 /// tmux (`tmux`), the sign-in tmux (`loginTmux`), the updater (`updater`) and the agent
 /// runtime (scripted idle agents unless `runtime` is given, e.g. for the Codex sign-in's
-/// app-server), plus a
+/// app-server) with `environment` added to the agents' environment, plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
 struct LifecycleHarness {
     let engine: HostEngine
@@ -130,7 +130,8 @@ struct LifecycleHarness {
         codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
         updateRunner: (any ProcessRunning)? = nil,
         codexInstalled: Bool = true,
-        runtime given: AgentRuntime? = nil
+        runtime given: AgentRuntime? = nil,
+        environment extra: [String: String] = [:]
     ) throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
         let projects = base.appendingPathComponent("projects")
@@ -178,7 +179,7 @@ struct LifecycleHarness {
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
             dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: given ?? scripted,
-            agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin"] })
+            agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } })
     }
 
     static let fastTiming = LifecycleTiming(

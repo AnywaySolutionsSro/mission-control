@@ -173,6 +173,12 @@ struct DashboardModelTests {
         #expect(dashboard.health.allSatisfy { $0.level == .unavailable })
         #expect(dashboard.healthIsStale)
         #expect(dashboard.healthFacts == "1 agent process · sampled 2m ago")
+        // A host from before structured sessions counted tmux sessions, and says so.
+        let legacy = StudioHealth(sampledAt: now.addingTimeInterval(-120), agentProcessCount: 3, countsTmuxSessions: true)
+        data.health = legacy
+        #expect(DashboardModel.make(data, sessions: [], now: now).healthFacts == "3 tmux sessions · sampled 2m ago")
+        data.health = StudioHealth(sampledAt: now.addingTimeInterval(-120), agentProcessCount: 1, countsTmuxSessions: true)
+        #expect(DashboardModel.make(data, sessions: [], now: now).healthFacts == "1 tmux session · sampled 2m ago")
         data.health = StudioHealth(sampledAt: now, memoryUsedBytes: 1, memoryTotalBytes: 2)
         #expect(DashboardModel.make(data, sessions: [], now: now).health[1].caption == "pressure unknown")
     }

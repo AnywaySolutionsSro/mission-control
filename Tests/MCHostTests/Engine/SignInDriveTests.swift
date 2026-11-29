@@ -15,9 +15,8 @@ import Testing
         SessionPort(sessionId: session, port: number, processName: "node", address: .loopbackV4)
     }
 
-    static func call(_ detail: String) -> TimelineItem {
-        let call = ToolCall(
-            toolUseId: "t-1", name: "Bash", summary: "npx mcp-remote", detail: detail, status: .running, durationMs: nil)
+    static func call(_ summary: String, detail: String? = nil) -> TimelineItem {
+        let call = ToolCall(toolUseId: "t-1", name: "Bash", summary: summary, detail: detail, status: .running, durationMs: nil)
         return TimelineItem(id: "t-1", at: Date(timeIntervalSince1970: 0), kind: .toolCall(call))
     }
 
@@ -43,16 +42,30 @@ import Testing
         let id = try await h.start()
         let at = Date(timeIntervalSince1970: 0)
         await h.engine.handle(.item(Self.call("first: \(Self.url(40000))")), from: id)
+        // A tool's output (a fetched page, a file) is never read for links.
+        await h.engine.handle(.item(Self.call("curl", detail: "page: \(Self.url(42000))")), from: id)
         await h.engine.handle(.item(TimelineItem(id: "a-1", at: at, kind: .assistantText(text: "now: \(Self.url(54321))"))), from: id)
         await h.engine.handle(.item(TimelineItem(id: "n-1", at: at, kind: .notice(text: Self.url(41000)))), from: id)
         await h.engine.handle(.item(Self.call("foreign: \(Self.url(5000, host: "evil.example.com"))")), from: id)
-        // A call without output adds only its summary.
-        let bare = ToolCall(toolUseId: "t-2", name: "Bash", summary: "ls", status: .running)
-        await h.engine.handle(.item(TimelineItem(id: "t-2", at: at, kind: .toolCall(bare))), from: id)
-        let ports = [40000, 41000, 54321, 5000].map { Self.port($0, id) }
+        let ports = [40000, 41000, 42000, 54321, 5000].map { Self.port($0, id) }
         #expect(await h.engine.signInLinks(sessionId: id, ports: ports).map(\.port) == [54321, 40000])
         // Another session's output is not this one's.
         #expect(await h.engine.signInLinks(sessionId: "other", ports: ports).isEmpty)
+    }
+
+    /// Links on ports the session does not listen on never use up the cap.
+    @Test func linksOnOtherPortsDoNotCrowdOutTheListenedOne() async throws {
+        let h = try await EngineHarness(scripts: DriveScripts.idle)
+        defer { h.cleanup() }
+        let id = try await h.start()
+        await h.engine.handle(.textDelta(itemId: "a-1", text: "sign in: \(Self.url(8976))\n"), from: id)
+        for port in 30001...30008 {
+            await h.engine.handle(.textDelta(itemId: "a-1", text: "old: \(Self.url(port))\n"), from: id)
+        }
+        await h.engine.handle(.textDelta(itemId: "a-1", text: "again: \(Self.url(8976))\n"), from: id)
+        #expect(await h.engine.signInLinks(sessionId: id, ports: [Self.port(8976, id)]).map(\.port) == [8976])
+        let many = (30001...30008).map { Self.port($0, id) }
+        #expect(await h.engine.signInLinks(sessionId: id, ports: many).map(\.port) == [30008, 30007, 30006, 30005])
     }
 
     @Test func aRemovedSessionForgetsItsOutput() async throws {
@@ -127,18 +140,14 @@ import Testing
         #expect(kept.hasSuffix("\ntail"))
     }
 
-    /// Appending many small pieces costs about the same per byte as a few large ones.
-    @Test func manySmallPiecesAreNotQuadratic() {
-        func cost(_ pieces: Int) -> Duration {
-            var output = RecentOutput()
-            let clock = ContinuousClock()
-            return clock.measure {
-                for _ in 0..<pieces { output.append("xy") }
-            }
-        }
-        let small = cost(50_000)
-        let large = cost(100_000)
-        // Linear: twice the pieces, about twice the time; quadratic would be four times.
-        #expect(large < small * 3 + .milliseconds(50))
+    /// Appending many small pieces copies no more than was appended: a copy of the kept text
+    /// per append would copy about `capacity` bytes each time.
+    @Test func manySmallPiecesAreCopiedLinearly() {
+        var output = RecentOutput()
+        let pieces = 3 * RecentOutput.capacity
+        for _ in 0..<pieces { output.append("xy") }
+        #expect(output.trimmedCopies > 0)
+        #expect(output.trimmedCopies <= 2 * pieces)
+        #expect(output.text(maxBytes: .max).utf8.count <= 2 * RecentOutput.capacity)
     }
 }

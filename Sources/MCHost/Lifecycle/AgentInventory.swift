@@ -83,6 +83,17 @@ public actor AgentInventory {
         probes[agent]?.loggedIn = loggedIn
     }
 
+    /// Asks only Claude's `claude auth status` again, at the path last probed, and records
+    /// the answer. Nil (and nothing recorded) when Claude was never probed or did not answer.
+    func refreshClaudeAuth() async -> Bool? {
+        guard let path = probes[.claude]?.path else { return nil }
+        let (loggedIn, expires) = await claudeAuth(path)
+        guard let loggedIn else { return nil }
+        probes[.claude]?.loggedIn = loggedIn
+        probes[.claude]?.loginExpiresAt = expires
+        return loggedIn
+    }
+
     @discardableResult
     func refresh() async -> [AgentProbe] {
         for agent in Self.agents {

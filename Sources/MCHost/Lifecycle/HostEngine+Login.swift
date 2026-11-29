@@ -5,20 +5,31 @@ import MCProtocol
 /// whole host, on its subscription. Nothing is typed into a window and no screen is read.
 ///
 /// - Codex: `account/login/start` on a short-lived `codex app-server` (`CodexLogin`). Its
-///   address goes to every client (`loginPrompt`); `account/login/completed` ends it.
+///   address, only on `codexLoginHosts`, goes to every client (`loginPrompt`);
+///   `account/login/completed` ends it.
 /// - Claude: `claude auth login` in the window `login-claude`, where the user signs in. It
-///   ends when the inventory's `claude auth status` turns signed-in, or when the window's
-///   command exits.
+///   ends when `claude auth status` turns signed-in, or when the window's command exits.
 ///
 /// Running sessions of the same account pick the new sign-in up themselves.
 extension HostEngine {
-    /// While the window is open, the inventory is probed every this many looks.
+    /// While the window is open, Claude's sign-in is probed every this many looks.
     static let claudeLoginProbeEvery = 5
     static let loginCancelledReason = "Sign-in cancelled."
     static let loginTimedOutReason = "The sign-in timed out."
     static let loginEndedSignedOutReason = "The sign-in ended without signing in."
     static let codexLoginFailedReason = "The sign-in did not complete."
     static let codexLoginNotStartedReason = "The sign-in could not start."
+    static let codexLoginForeignReason = "Codex gave a sign-in page that is not OpenAI's, so it was not shown."
+    /// Where Codex's ChatGPT sign-in page may be (`account/login/start`'s `authUrl`).
+    static let codexLoginHosts: Set<String> = ["auth.openai.com"]
+
+    /// An `https` page on `codexLoginHosts`, with no user, password or port.
+    static func isCodexLoginPage(_ url: String) -> Bool {
+        guard let parts = URLComponents(string: url), parts.scheme == "https", parts.user == nil, parts.password == nil,
+              parts.port == nil, let host = parts.host?.lowercased()
+        else { return false }
+        return codexLoginHosts.contains(host)
+    }
 
     /// Claude's subscription sign-in. Never `--console`, which bills the API.
     static func claudeLoginCommand(_ executable: String) -> [String] {
@@ -90,6 +101,11 @@ extension HostEngine {
             await finishLogin(.codex, generation: generation, failure: Self.codexLoginNotStartedReason, lifecycle)
             return
         }
+        guard Self.isCodexLoginPage(login.url) else {
+            // Its process is stopped with the sign-in.
+            await finishLogin(.codex, generation: generation, failure: Self.codexLoginForeignReason, lifecycle)
+            return
+        }
         let lifetime = TimeInterval(CodexLogin.defaultLoginTimeout.components.seconds)
         broadcast(.loginPrompt(agent: .codex, url: login.url, userCode: nil, expiresAt: clock().addingTimeInterval(lifetime)))
         Task { await self.followCodexLogin(login.completed, token: token, generation: generation, lifecycle) }
@@ -137,8 +153,8 @@ extension HostEngine {
             guard isCurrentLogin(.claude, generation) else { return }
             let open = await lifecycle.login.windowIsOpen()
             guard open == false || look % Self.claudeLoginProbeEvery == 0 else { continue }
-            await refreshInventory(lifecycle)
-            let signedIn = await lifecycle.inventory.probe(.claude)?.loggedIn == true
+            // Claude's `auth status` alone: the rest of the inventory is not asked again.
+            let signedIn = await lifecycle.inventory.refreshClaudeAuth() == true
             if open == false {
                 await finishLogin(.claude, generation: generation, failure: signedIn ? nil : Self.loginEndedSignedOutReason, lifecycle)
                 return
