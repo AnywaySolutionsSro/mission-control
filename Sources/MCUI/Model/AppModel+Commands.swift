@@ -111,8 +111,8 @@ extension AppModel {
 
     // MARK: Palette
 
-    /// ⌘K: opens the palette over the shown session, its field taking the keyboard; again
-    /// while open, closes it. False when no session is shown.
+    /// ⌘K: opens the palette over the shown session, its field taking the keyboard (in place
+    /// of an open Agents view); again while open, closes it. False when no session is shown.
     @discardableResult
     public func togglePalette() -> Bool {
         guard palette == nil else {
@@ -120,7 +120,10 @@ extension AppModel {
             return true
         }
         guard isShowingSession, let session = selectedSession else { return false }
-        let returnTo: FocusReturn = isComposerFocused ? .composer : (editingFields.contains(.search) ? .search : .none)
+        // In place of the Agents view, focus goes back where the view took it from.
+        let fromComposer = isComposerFocused || (agentsView.open != nil && focus.underlying == .composer(sessionId: session.id))
+        let returnTo: FocusReturn = fromComposer ? .composer : (editingFields.contains(.search) ? .search : .none)
+        agentsView.open = nil
         raiseBackdrop(for: session.id)
         palette = PaletteState(
             sessionId: session.id, index: paletteWithPlaces(for: session.id), returnTo: returnTo,
@@ -196,9 +199,9 @@ extension AppModel {
         commandBackdrop = CommandBackdrop(sessionId: sessionId, generation: commandBackdropGeneration)
     }
 
-    /// The palette or sheet closed: the backdrop lingers until `lingerBackdrop` ends it.
+    /// The palette, sheet or Agents view closed: the backdrop lingers until `lingerBackdrop` ends it.
     func lowerBackdrop() {
-        guard palette == nil, commandArgument == nil, var backdrop = commandBackdrop else { return }
+        guard palette == nil, commandArgument == nil, agentsView.open == nil, var backdrop = commandBackdrop else { return }
         backdrop.lingering = true
         commandBackdrop = backdrop
     }
@@ -207,6 +210,8 @@ extension AppModel {
     public func tapBackdrop() {
         if commandArgument != nil {
             cancelArgument()
+        } else if agentsView.open != nil {
+            closeAgents()
         } else {
             closePalette()
         }

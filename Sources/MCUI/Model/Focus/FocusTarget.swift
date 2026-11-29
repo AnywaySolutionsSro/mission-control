@@ -25,6 +25,8 @@ public enum FocusTarget: Hashable, Sendable {
         case rewind
         /// The shortcut overlay (`?`, ⌘/).
         case shortcuts
+        /// The Agents view (⌘⇧A): the session's subagents and background tasks.
+        case agents
     }
 
     /// The session the target belongs to, when it names one.

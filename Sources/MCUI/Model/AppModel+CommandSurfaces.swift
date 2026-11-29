@@ -17,8 +17,6 @@ public struct CommandArgumentRequest: Equatable, Sendable {
 /// The palette's other surfaces: rows that open something Octopod already has (the model
 /// and effort menus, modes, rename, resume, end), and the argument sheet.
 extension AppModel {
-    static let backgroundHint = "Background work is shown on the session's status chip."
-
     // MARK: Surfaces
 
     /// A row naming one of Octopod's own surfaces, for the shown session. With an argument
@@ -41,8 +39,8 @@ extension AppModel {
             // `@` in the composer: the picker opens on it, as when it is typed.
             insertIntoComposer("@", sessionId: sessionId)
         case .background:
-            showToast(.info, Self.backgroundHint)
-            return false
+            // The Agents view lists the background work, with Stop.
+            return agentsView.open != nil || toggleAgents()
         case .unknown:
             showToast(.info, "Octopod can't run this command here.")
             return false

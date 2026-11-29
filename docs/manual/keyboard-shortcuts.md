@@ -80,6 +80,7 @@ After a decision moves the keyboard to the next waiting card, and when the windo
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
 | ⌘K | Open or close the command palette |
+| ⇧⌘A | Open or close the Agents view |
 
 On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
 
@@ -114,6 +115,16 @@ On the conversation, `j` and `k` move through the turns, `o` or Return opens or 
 In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.
 
 On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O opens it.
+
+## Agents view
+
+| Keys | Does |
+|---|---|
+| ↑ ↓ or `j` `k` | Move through the rows |
+| Return | Open the highlighted row: a subagent's steps in the conversation, a Claude task's output, or the newest message for the main agent. While "Stop every subagent and background task?" asks: stop them all |
+| `x` | Stop the highlighted background task, or interrupt the turn for a subagent or the main agent |
+| ⌃X, then ⌃K | Ask to stop every subagent and background task (within 1.5 seconds); the question says what will stop |
+| Escape, or a click outside | Take back the "Stop all?" question; otherwise close the view, the keyboard goes back where it was |
 
 ## New session panel
 

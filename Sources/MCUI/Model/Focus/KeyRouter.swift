@@ -67,8 +67,10 @@ public enum KeyRouter {
             // Tab on "Allow everything?" goes back to the composer; ⇧⇥ moves past it.
             if transient == .sheet(FocusSheet.bypass), key == .tab { return .focusComposer }
             if transient == .sheet(FocusSheet.bypass), key == .backtab { return .cycleMode }
+            if transient == .agents, key == ShortcutCatalog.stopAllPrefix { return .armStopAll }
             guard let intent = ShortcutCatalog.intent(for: key, in: [.transient]),
-                  ShortcutCatalog.transientIntents(of: transient).contains(intent) else { return nil }
+                  ShortcutCatalog.transientIntents(of: transient).contains(intent),
+                  transient == .agents || !ShortcutCatalog.agentsOnlyKeys.contains(key) else { return nil }
             return intent
         case .terminal:
             return nil

@@ -53,8 +53,8 @@ struct SessionView: View {
 
     // MARK: Commands
 
-    /// The palette (⌘K) or a row's argument sheet, over this session only, on a backdrop
-    /// that closes them on a click and outlasts their exit.
+    /// The palette (⌘K), a row's argument sheet or the Agents view (⌘⇧A), over this session
+    /// only, on a backdrop that closes them on a click and outlasts their exit.
     private var commandTransients: some View {
         ZStack(alignment: .top) {
             if let backdrop = model.commandBackdrop, backdrop.sessionId == session.id {
@@ -68,10 +68,23 @@ struct SessionView: View {
                 CommandPaletteView(state: palette, actions: PaletteActions(model: model))
                     .padding(.top, 72)
                     .transition(CommandMotion.transition(reduceMotion: reduceMotion))
+            } else if let open = model.agentsView.open, open.sessionId == session.id {
+                agents(open)
+                    .padding(.top, 72)
+                    .transition(CommandMotion.transition(reduceMotion: reduceMotion))
             }
         }
         .animation(CommandMotion.animation(reduceMotion: reduceMotion), value: model.commandBackdrop)
         .task(id: model.commandBackdrop, model.lingerBackdrop)
+    }
+
+    /// The Agents view (⌘⇧A) over this session.
+    func agents(_ open: AgentsViewState.Open) -> AgentsView {
+        let rows = model.agentRows(for: session.id)
+        return AgentsView(
+            rows: rows, selectedId: model.agentsView.selectedIndex(in: rows).map { rows[$0].id },
+            confirmingStopAll: open.confirmingStopAll, now: model.now, actions: AgentsActions(model: model),
+            note: model.isInTerminal(session.id) ? AppModel.inTerminalNote : nil)
     }
 
     // MARK: Panels
@@ -185,10 +198,18 @@ struct SessionView: View {
                     .accessibilityLabel(Text(verbatim: Self.commandOutputLabel))
                     .region(.approval)
             }
+            if !isEnded, model.runningAgents(in: session.id) > 0 {
+                AgentsStrip(count: model.runningAgents(in: session.id), onOpen: openAgents)
+                    .column()
+            }
             composer
                 .column()
                 .region(.composer)
         }
+    }
+
+    func openAgents() {
+        model.toggleAgents()
     }
 
     @ViewBuilder private var composer: some View {

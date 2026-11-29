@@ -166,10 +166,11 @@ struct PaletteRowView: View {
         onChoose(index)
     }
 
-    /// The caution first; then "Terminal" for a row that opens one, "Asks…" for one that
-    /// needs an argument.
+    /// The caution first; then the row's key ("⌘⇧A"), "Terminal" for a row that opens one,
+    /// "Asks…" for one that needs an argument.
     static func badge(for row: PaletteRow) -> (text: String, isCaution: Bool)? {
         if let caution = row.caution { return (caution, true) }
+        if let hint = row.keyHint { return (hint, false) }
         switch row.action {
         case .openTerminal: return ("Opens a terminal", false)
         case .needsArgument: return ("Asks for details", false)
