@@ -90,6 +90,10 @@ enum GitHardening {
         // An untracked file always counts, for the host's "is it clean?" and for the check
         // `git worktree remove` makes itself.
         "status.showUntrackedFiles=all",
+        // An edit is found by every stat field git knows: with `core.trustctime=false` (or
+        // `core.checkStat=minimal`) one of the same size with its mtime put back is not seen.
+        "core.trustctime=true",
+        "core.checkStat=default",
         // Output the parsers can rely on.
         "core.quotePath=true",
         "diff.noprefix=false",

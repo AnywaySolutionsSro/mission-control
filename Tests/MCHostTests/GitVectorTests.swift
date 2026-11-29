@@ -429,6 +429,40 @@ struct GitVectorTests {
         }
     }
 
+    /// H2 re-review: told not to trust the change time, git takes a file of the same size
+    /// and modification time for unchanged, so an edit with its mtime put back is invisible.
+    @Test(arguments: [["core.trustctime", "false"], ["core.checkStat", "minimal"]])
+    func anEditWithItsTimestampPutBackKeepsAWorktree(setting: [String]) async throws {
+        try await withWorktree { f, service, record, scanner, cleaner in
+            let file = record.path + "/README.md"
+            func touch() throws {
+                let process = try Process.run(URL(fileURLWithPath: "/usr/bin/touch"), arguments: ["-t", "202001010000.00", file])
+                process.waitUntilExit()
+                #expect(process.terminationStatus == 0)
+            }
+            // An old timestamp the index has recorded, so git has no reason to read the file.
+            try touch()
+            try f.git(["update-index", "--refresh"], in: record.path)
+            try f.git(["config", setting[0], setting[1]])
+            // git compares the change time in whole seconds: the edit comes a second later.
+            try await Task.sleep(for: .milliseconds(1_200))
+            // Written in place: the same file, the same size.
+            try Data("HELLO\n".utf8).write(to: URL(fileURLWithPath: file))
+            try touch()
+            // Live: git's own status of the worktree is empty.
+            #expect(try f.git(["status", "--porcelain"], in: record.path) == "")
+
+            #expect(await service.pendingWork(record) == GitService.PendingWork(changed: 1, unmerged: 0))
+            #expect(await service.removeIfClean(record)
+                == .failure(.refused("The worktree has uncommitted changes: commit or discard them in it first.")))
+            #expect(await cleaner.remove(try await forced(scanner, record, in: f)) == "git refused to remove the worktree")
+            await service.sessionEnded(Self.session)
+            await service.sweep(live: [])
+            #expect(service.registry.record(for: Self.session)?.ended == true)
+            #expect(try String(contentsOfFile: file, encoding: .utf8) == "HELLO\n")
+        }
+    }
+
     @Test func anIndexThatCannotBeListedHidesSomething() async {
         let listing = ProcessResult(status: 0, stdout: Data("H a.txt\u{0}H s.txt\u{0}".utf8), stderr: Data())
         func runner(_ answer: @escaping @Sendable () throws -> ProcessResult) -> GitRunner {
@@ -445,7 +479,9 @@ struct GitVectorTests {
         // Without a runner of its own for the listing, the one for everything else is used.
         let plain = GitRunner(runner: RecordingRunner { GitPreflight.answer($0) ?? listing }, tools: GitTools(git: GitFixture.git, gh: nil))
         #expect(await plain.hidesNothing(in: "/r"))
-        #expect(GitHardening.overrides.contains("status.showUntrackedFiles=all"))
+        for override in ["status.showUntrackedFiles=all", "core.trustctime=true", "core.checkStat=default"] {
+            #expect(GitHardening.overrides.contains(override), "\(override)")
+        }
         #expect(GitService.listingLimit > GitService.outputLimit)
     }
 }
