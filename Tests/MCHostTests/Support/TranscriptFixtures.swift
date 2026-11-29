@@ -19,6 +19,17 @@ enum TranscriptFixtures {
         return try lines(name).flatMap { parser.consume(line: $0) }
     }
 
+    /// The fixture as `ClaudeHistory` reads it: the parser's items with assistant text named
+    /// as the live stream names it (`ClaudeHistory.StreamTextIds`), after replacements.
+    static func history(_ name: String) throws -> [TimelineItem] {
+        var parser = ClaudeTranscriptParser()
+        var names = ClaudeHistory.StreamTextIds()
+        return timeline(try lines(name).flatMap { line in
+            let message = ClaudeHistory.assistantMessageId(line)
+            return parser.consume(line: line).map { names.named($0, message: message) }
+        })
+    }
+
     /// The timeline after replacements: the last item for each id, in first-seen order.
     static func timeline(_ items: [TimelineItem]) -> [TimelineItem] {
         var order: [String] = []

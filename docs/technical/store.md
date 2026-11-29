@@ -145,6 +145,8 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - A record's `request_id` is unique. For a request of a structured session it is the decision's own id, because the agents' request ids repeat.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
 - `Store.decision(id:)` reads one record (`Store+Drive.swift`).
+- `decision_requests` (`Store+Durable.swift`) links a decision to the agent's own request id and digest and to the agent process that asked (`agent_pid`, `agent_pgid`, `agent_started_ms`; `DecisionRequestLink`). `HostEngine.ask` saves it with the record; a link that cannot be saved denies the request. `requestLinks(sessionId:)` reads at most `Store.maxRequestLinks`, newest decision first. `pruneDecisions` also runs `pruneRequestLinks`, which forgets links whose decision is gone, and `removeSession` deletes the session's links and policy.
+- `session_policies` keeps one policy text per session (`setPolicy`, `policy(sessionId:)`), at most `Store.maxPolicyBytes`; a longer one is not kept.
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
 ## Migrations
@@ -179,6 +181,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
 | 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
 | 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
+| 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`). A database that ran its first form, without the agent columns, gets them at every open (`Store.addAgentColumns`, guarded by `pragma_table_info`); its old links name no process and match nothing |
 
 ### What version 18 does
 

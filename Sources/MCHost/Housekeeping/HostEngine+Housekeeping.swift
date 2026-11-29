@@ -119,7 +119,8 @@ extension HostEngine {
     func currentScanner() -> LeftoverScanner {
         let stored = try? store.sessions()
         let sessions = stored ?? []
-        let ids = Set(sessions.map(\.id))
+        // With the sessions only a broker scan knows of: their journals are never leftovers.
+        let ids = Set(sessions.map(\.id)).union(drive.brokerOnly)
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
         let settings = config.effectiveHousekeeping
@@ -275,6 +276,9 @@ extension HostEngine {
     /// often), and starts the run as a task of its own. Nothing happens while the store
     /// cannot say which sessions there are.
     func housekeepIfDue() async {
+        // Never beside the start-up's own collection of broker journals; the schedule is not
+        // asked meanwhile, so the next tick decides as if this one had not come.
+        guard !drive.reattaching else { return }
         let now = clock()
         followIntervalSetting(at: now)
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }

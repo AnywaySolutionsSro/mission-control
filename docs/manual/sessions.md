@@ -144,6 +144,8 @@ Press **End session**, or ⌘E. It asks **End this session?** ("Press ⌘E again
 
 Ending stops the agent and closes the session on the Studio. Its attachments are deleted. A separate worktree is removed if it holds no work, and kept otherwise (see [When the session ends](git-and-review.md#when-the-session-ends)). The conversation stays to read, marked **Ended**.
 
+If Octopod cannot make sure the agent has stopped (it lost contact with it), the session is not ended: it shows **Interrupted**, with the note "Octopod could not make sure the agent stopped, so the session was kept. Try again later.", and keeps its worktree. End it again later.
+
 ## Resume a conversation
 
 Every session's conversation is saved by the agent, so you can carry on later in a new session.
@@ -161,9 +163,17 @@ Running sessions keep the agent build they started with. When a newer Claude Cod
 
 Sessions that were running show **Interrupted by a restart**, and a banner offers to resume them. See [After the Studio restarts](health-and-housekeeping.md#after-the-studio-restarts).
 
-This also applies when Octopod on the Studio quits, crashes or is updated: quitting stops every session's agent, and Octopod waits up to 10 seconds for them before it closes.
+When Octopod on the Studio quits, crashes or is updated, sessions keep running: each agent runs under a small helper process that outlives the app. When Octopod starts again, it finds them and picks up where they are.
 
-- A session whose agent was in the middle of a turn shows **Interrupted**. Its conversation is still there, and ends with a note that says whether Octopod or the Studio restarted. Approvals that were waiting are closed; the agent asks again after you resume.
+- A turn that ran on while Octopod was away shows everything it did, in order, once. You get no phone pushes for what happened meanwhile.
+- An approval that was waiting is still the same card, waiting for you. Answering it works once.
+- If you decided an approval just before Octopod went away and the agent never got the answer, the agent gets it now.
+- If the helper process itself stopped, the session shows **Interrupted**, with a note, and keeps the conversation up to that point. **Resume** continues it.
+- If Octopod cannot reach a session's agent, or another Octopod is using it, the session shows **Interrupted** with a note saying so, and Octopod starts nothing for it. **Resume** looks again.
+
+After the Studio itself restarts, agents are gone:
+
+- A session whose agent was in the middle of a turn shows **Interrupted**. Its conversation is still there, and ends with a note that says the Studio restarted. Approvals that were waiting are closed; the agent asks again after you resume.
 - A session that was waiting for you keeps its status and its conversation. Its agent starts again when you next use the session.
 
 ## When an agent stops by itself

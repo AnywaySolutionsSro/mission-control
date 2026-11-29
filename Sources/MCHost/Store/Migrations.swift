@@ -141,6 +141,9 @@ enum Migrations {
         Store.driveMigration,
         // 19: the HEAD each project's last successful ideas run saw (`SupervisorStore`).
         SupervisorStore.ideasHeadsMigration,
+        // 20: what durable sessions need of the host (`Store+Durable`): the agent request
+        // behind each decision, and each session's last reported policy.
+        Store.durableMigration,
     ]
 
     static let sessionLaunch = [
@@ -187,6 +190,7 @@ enum Migrations {
             }
         }
         try checkSchema(of: database)
+        try Store.addAgentColumns(to: database)
     }
 
     /// The version number alone is not proof. Two builds once gave version 18 to different
