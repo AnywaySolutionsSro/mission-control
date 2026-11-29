@@ -75,10 +75,20 @@ import Testing
         let (proposals, _) = try store()
         let id = UUID()
         #expect(try proposals.starts(id).isEmpty)
-        #expect(try proposals.recordStart(id, brief: 0, sessionId: "s-1", at: Self.at))
-        #expect(try !proposals.recordStart(id, brief: 0, sessionId: "s-2", at: Self.at))
-        #expect(try proposals.recordStart(id, brief: 2, sessionId: "s-3", at: Self.at))
+        // A start is claimed once; a claim without a session records nothing yet.
+        #expect(try proposals.claim(id, brief: 0, at: Self.at))
+        #expect(try !proposals.claim(id, brief: 0, at: Self.at))
+        #expect(try !proposals.recordStart(id, brief: 1, sessionId: "s-0"))
+        #expect(try proposals.recordStart(id, brief: 0, sessionId: "s-1"))
+        #expect(try !proposals.recordStart(id, brief: 0, sessionId: "s-2"))
+        #expect(try proposals.claim(id, brief: 2, at: Self.at))
         #expect(try proposals.starts(id) == [0, 2])
+        #expect(try proposals.started(id) == [0])
+        // A released claim can be claimed again; a recorded start cannot be released.
+        try proposals.release(id, brief: 2)
+        try proposals.release(id, brief: 0)
+        #expect(try proposals.starts(id) == [0])
+        #expect(try proposals.claim(id, brief: 2, at: Self.at))
     }
 
     @Test func rowsThatDoNotReadAreLeftOut() throws {

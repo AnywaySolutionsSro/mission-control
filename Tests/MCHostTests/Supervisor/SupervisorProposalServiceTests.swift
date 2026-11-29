@@ -15,6 +15,11 @@ struct ProposalRig {
     let catalogs = SupervisorLogs.Box<[AgentKind: SessionCatalog]>([:])
     /// Whether the project list answers, and how many asked for it.
     let gate = SupervisorLogs.Box<(open: Bool, asked: Int)>((true, 0))
+    /// What the engine says each session changed, when the review was opened, and how many
+    /// change lists were asked for.
+    let changes = SupervisorLogs.Box<[String: ChangeList]>([:])
+    let reviewOpened = SupervisorLogs.Box<[String: Date]>([:])
+    let changeReads = SupervisorLogs.Box<Int>(0)
 
     static let opus = AgentModelOption(id: "opus", label: "Opus", efforts: ["high"], defaultEffort: nil)
 
@@ -24,6 +29,12 @@ struct ProposalRig {
         let (listed, gate, catalogs, clock, logs) = ([project.info], gate, catalogs, clock, logs)
         var app = SupervisorAppAccess()
         app.catalog = { agent in catalogs.withLock { $0[agent] } }
+        let (changes, reviewOpened, changeReads) = (changes, reviewOpened, changeReads)
+        app.changes = { id, _ in
+            changeReads.withLock { $0 += 1 }
+            return changes.withLock { $0[id] }
+        }
+        app.reviewOpenedAt = { id in reviewOpened.withLock { $0[id] } }
         service = SupervisorService(
             store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
             projects: {
@@ -314,7 +325,15 @@ extension ServerMessage {
             // The other briefs of the batch still start, each once; then the proposal is done.
             #expect(await r.service.startRefusal(StartOrigin(proposal: p.id, brief: 1), projectPath: r.path) == nil)
             await r.service.recordStart(StartOrigin(proposal: p.id, brief: 1), sessionId: "s-2", projectPath: r.path)
-            await r.service.recordStart(StartOrigin(proposal: p.id, brief: 2), sessionId: "s-3", projectPath: r.path)
+            #expect(try r.proposals.record(p.id)?.proposal.state == .open)
+            // A start that failed before its agent began gives its claim back.
+            let last = StartOrigin(proposal: p.id, brief: 2)
+            #expect(await r.service.startRefusal(last, projectPath: r.path) == nil)
+            #expect(await r.service.startRefusal(last, projectPath: r.path) == SupervisorService.alreadyStarted)
+            await r.service.releaseStart(last)
+            await r.service.releaseStart(StartOrigin(messageId: UUID(), ideaId: nil))
+            #expect(await r.service.startRefusal(last, projectPath: r.path) == nil)
+            await r.service.recordStart(last, sessionId: "s-3", projectPath: r.path)
             #expect(try r.proposals.record(p.id)?.proposal.state == .done)
             #expect(await r.act(p.id, [0]) == [.error(SupervisorService.proposalDone)])
         }
@@ -336,16 +355,23 @@ extension ServerMessage {
             #expect(await r.service.startRefusal(StartOrigin(proposal: p.id), projectPath: r.path) == SessionBriefCheck.linkedStep)
             await r.service.recordStart(StartOrigin(proposal: p.id), sessionId: "s-late", projectPath: r.path)
             #expect(try r.board.board()[0].steps[0].sessionId == "s-other")
+            #expect(try r.proposals.starts(p.id).isEmpty)
+            #expect(await r.service.startRefusal(StartOrigin(proposal: p.id, brief: 1), projectPath: r.path) == nil)
             // Another project's start, or an unknown proposal, records nothing.
             await r.service.recordStart(StartOrigin(proposal: p.id, brief: 1), sessionId: "s-x", projectPath: "/elsewhere")
             await r.service.recordStart(StartOrigin(proposal: UUID()), sessionId: "s-x", projectPath: r.path)
-            #expect(try r.proposals.starts(p.id) == [0])
-            // A store that cannot be read refuses (and records nothing).
+            #expect(try r.proposals.started(p.id).isEmpty)
+            // A store that cannot be read refuses (and records nothing); a claim that cannot be
+            // given back is logged.
+            await r.service.releaseBriefStart(UUID(), brief: 0)
             try r.store.rawDatabase.execute("DROP TABLE supervisor_brief_starts")
             try r.store.rawDatabase.execute("CREATE VIEW supervisor_brief_starts AS SELECT 1 AS proposal_id")
             #expect(await r.service.startRefusal(StartOrigin(proposal: p.id, brief: 1), projectPath: r.path) == HostErrorText.storeFailure)
             await r.service.recordStart(StartOrigin(proposal: p.id, brief: 1), sessionId: "s-y", projectPath: r.path)
-            #expect(r.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: recording a brief's start failed") })
+            await r.service.releaseStart(StartOrigin(proposal: p.id, brief: 1))
+            let logs = r.logs.withLock { $0 }
+            #expect(logs.contains { $0.hasPrefix("supervisor: recording a brief's start failed") })
+            #expect(logs.contains { $0.hasPrefix("supervisor: releasing a brief's start failed") })
         }
     }
 
@@ -360,7 +386,8 @@ extension ServerMessage {
             for bad in [[], [0, 0], [3], [-1], [0, 1, 2, 0], Array(repeating: 1, count: 100_000)] {
                 #expect(await r.act(p.id, bad) == [.error(SupervisorService.badSelection)])
             }
-            await r.service.recordStart(StartOrigin(proposal: p.id, brief: 0), sessionId: "s-1", projectPath: r.path)
+            // A claimed start counts as started, before its session is recorded.
+            #expect(await r.service.startRefusal(StartOrigin(proposal: p.id, brief: 0), projectPath: r.path) == nil)
             #expect(await r.act(p.id, [0]) == [.error(SupervisorService.briefsStarted)])
             // All rows: those not started.
             #expect(await r.act(p.id).compactMap(\.draftValue).map(\.origin.briefIndex) == [1, 2])
@@ -554,9 +581,112 @@ extension ServerMessage {
             await h.engine.catalogArrived(catalog("s-new", "opus"), of: newer)
             let access = SupervisorAppAccess.reading { h.engine }
             #expect(await access.catalog(.claude)?.models.map(\.id) == ["opus"])
+            #expect(await access.reviewOpenedAt("s-new") == nil)
             #expect(await access.catalog(.codex) == nil)
             try h.store.rawDatabase.execute("DROP TABLE sessions")
             #expect(await h.engine.supervisorCatalog(agent: .claude) == nil)
         }
+    }
+
+    // MARK: Unreviewed changes and concurrent starts
+
+    @Test(.timeLimit(.minutes(1))) func aFinishedSessionsUnreviewedChangesKeepItsStepWithTheUser() async throws {
+        try await withProposalRig { r in
+            let plan = try r.goal(steps: 4)
+            let at = r.clock.now
+            for (index, id) in ["s-files", "s-none", "s-gone", "s-work"].enumerated() {
+                try r.board.link(step: plan.steps[index].id, sessionId: id)
+                try r.store.upsert(SessionInfo(id: id, name: id, projectPath: r.path, status: id == "s-work" ? .working : .done,
+                                               lastActivity: at, task: nil))
+            }
+            let list = { (id: String, files: Int, error: String?) in
+                ChangeList(sessionId: id, base: .sessionStart, baseCommit: "abc1234", files: [], totalFiles: files, error: error)
+            }
+            r.changes.withLock { $0 = ["s-files": list("s-files", 2, nil), "s-none": list("s-none", 0, nil)] }
+            var steps = try await r.service.derivedBoard()[0].steps
+            // Changes nobody reviewed, or a list the host cannot give: the step needs the user.
+            #expect(steps.map(\.derived) == [.needsYou, .finished, .needsYou, .running])
+            #expect(r.changeReads.withLock { $0 } == 3)
+            // Counted once per session and activity: no second git read.
+            _ = try await r.service.derivedBoard()
+            #expect(r.changeReads.withLock { $0 } == 4)
+            // The review opened after the session's last activity: reviewed.
+            r.reviewOpened.withLock { $0 = ["s-files": at.addingTimeInterval(1), "s-gone": at.addingTimeInterval(-1)] }
+            // A folder without a change list (not a git repository) has nothing to review.
+            r.changes.withLock { $0["s-gone"] = list("s-gone", 0, "not a git repository") }
+            steps = try await r.service.derivedBoard()[0].steps
+            #expect(steps.map(\.derived) == [.finished, .finished, .finished, .running])
+            // The kept counts are bounded.
+            for index in 0..<SupervisorService.maxReviewCounts + 1 {
+                let id = "s-\(index)"
+                r.changes.withLock { $0[id] = list(id, 1, nil) }
+                _ = await r.service.unreviewedFiles(SessionInfo(id: id, name: id, projectPath: r.path, status: .errored,
+                                                              lastActivity: at, task: nil))
+            }
+            #expect(await r.service.reviewCounts.count <= SupervisorService.maxReviewCounts)
+        }
+    }
+
+    /// An engine whose supervisor holds a brief for one step of this project.
+    static func engineWithBrief(_ harness: EngineHarness) async throws -> (HostEngine, SupervisorService, StartOrigin) {
+        let project = ProjectInfo(name: "demo", path: harness.projectPath)
+        let supervisor = SupervisorService(
+            store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
+            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
+            clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
+        let engine = HostEngine(
+            store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
+            tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
+            notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
+            clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(),
+            git: .none(hostRoot: harness.paths.root), review: .none,
+            runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
+            agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)
+        let plan = try BoardStore(store: harness.store).save(
+            PlanDraft(goalId: nil, goalTitle: "Ship", projectPath: harness.projectPath,
+                      steps: [DraftStep(title: "One", workflow: .implement)], baseRevision: nil),
+            id: UUID(), at: harness.clock.now)
+        let brief = SessionBrief(title: "One", prompt: "Do it", workflow: .implement, agent: .claude, model: nil, effort: nil,
+                                 mode: .rules, isolation: .sameCheckout, stepId: plan.steps[0].id)!
+        let message = ThreadMessage(id: UUID(), projectPath: harness.projectPath, role: .supervisor, body: "x",
+                                    at: harness.clock.now, ideaId: nil, action: .startBrief(brief))
+        try SupervisorStore(store: harness.store).insert(message, runId: nil)
+        await supervisor.recordProposal(of: message, thread: harness.projectPath)
+        let record = try #require(try ProposalStore(store: harness.store).latest(thread: harness.projectPath, limit: 1).first)
+        return (engine, supervisor, StartOrigin(proposal: record.proposal.id, brief: 0))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func twoClicksAtOnceStartOneSession() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, _, origin) = try await Self.engineWithBrief(harness)
+        let start = ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin)
+        async let first = engine.handle(start)
+        async let second = engine.handle(start)
+        let replies = await [first, second].sorted { $0.count < $1.count }
+        #expect(replies == [[], [.error(SupervisorService.alreadyStarted)]])
+        #expect(try harness.store.sessions().count == 1)
+        let session = try #require(try harness.store.sessions().first)
+        #expect(try BoardStore(store: harness.store).board()[0].steps[0].sessionId == session.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStartThatFailsBeforeItsAgentGivesItsClaimBack() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, _, origin) = try await Self.engineWithBrief(harness)
+        let start = ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin)
+        try harness.store.rawDatabase.execute(
+            "CREATE TRIGGER sessions_broken BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        #expect(await engine.handle(start) == [.error(HostEngine.startFailed)])
+        try harness.store.rawDatabase.execute("DROP TRIGGER sessions_broken")
+        // The session is stored but its launch fails before the agent (its first event cannot be
+        // kept): rolled back, the claim given back again.
+        try harness.store.rawDatabase.execute(
+            "CREATE TRIGGER events_broken BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        #expect(await engine.handle(start) == [.error(HostEngine.startFailed)])
+        try harness.store.rawDatabase.execute("DROP TRIGGER events_broken")
+        #expect(try harness.store.sessions().isEmpty)
+        #expect(await engine.handle(start) == [])
+        #expect(try harness.store.sessions().count == 1)
     }
 }

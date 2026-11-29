@@ -61,48 +61,64 @@ extension SupervisorService {
     }
 
     /// Why a start of the proposal's brief at `index` in `projectPath` is refused, or nil: the
-    /// proposal is unknown, not open, of another project, or that brief started a session
-    /// already, or its step is no longer free. A store that cannot be read refuses.
-    func briefStartRefusal(_ id: UUID, brief index: Int, projectPath: String) -> String? {
+    /// proposal is unknown, not open, of another project, its step is no longer free, or the
+    /// brief's start is claimed already. When nil, the start is claimed (`ProposalStore.claim`):
+    /// a second start of the same brief, even one arriving at the same moment, is refused until
+    /// the claim is released. A store that cannot be read refuses.
+    func claimBriefStart(_ id: UUID, brief index: Int, projectPath: String) -> String? {
         do {
             guard let record = try proposals.record(id), let briefs = Self.briefs(of: record.proposal.action),
                   briefs.indices.contains(index)
             else { return Self.unknownProposal }
             if let refusal = Self.refusal(of: record.proposal.state) { return refusal }
             guard record.thread == projectPath else { return Self.otherProject }
+            // Said first, so a second start hears why; the claim below is what holds.
             guard !(try proposals.starts(id)).contains(index) else { return Self.alreadyStarted }
-            guard let step = briefs[index].stepId else { return nil }
-            let facts = SessionBriefCheck.ProjectFacts(path: projectPath, board: try boardStore.board())
-            return Result { () throws(ToolRefusal) in try SessionBriefCheck.freeStep(step, in: facts) }.failureReason
+            if let step = briefs[index].stepId {
+                let facts = SessionBriefCheck.ProjectFacts(path: projectPath, board: try boardStore.board())
+                let free = Result { () throws(ToolRefusal) in try SessionBriefCheck.freeStep(step, in: facts) }
+                if let refusal = free.failureReason { return refusal }
+            }
+            return try proposals.claim(id, brief: index, at: clock()) ? nil : Self.alreadyStarted
         } catch {
             log("supervisor: reading a brief's proposal failed: \(error)")
             return HostErrorText.storeFailure
         }
     }
 
-    /// Records that the proposal's brief at `index` started `sessionId` in `projectPath`, links
-    /// its step to the session (only a free step of a goal of that project), and marks the
-    /// proposal done once every brief has started. Anything that does not match is ignored.
-    func recordBriefStart(_ id: UUID, brief index: Int, sessionId: String, projectPath: String) {
+    /// Gives back the claim of a start that began no session (logged when it cannot be).
+    func releaseBriefStart(_ id: UUID, brief index: Int) {
+        do {
+            try proposals.release(id, brief: index)
+        } catch {
+            log("supervisor: releasing a brief's start failed: \(error)")
+        }
+    }
+
+    /// Records that the proposal's claimed brief at `index` started `sessionId` in
+    /// `projectPath`, links its step to the session (only a free step of a goal of that
+    /// project), and marks the proposal done once every brief has started. Anything that does
+    /// not match, or was not claimed, is ignored.
+    func recordBriefStart(_ id: UUID, brief index: Int, sessionId: String, projectPath: String) async {
         do {
             guard let record = try proposals.record(id), record.thread == projectPath,
                   let briefs = Self.briefs(of: record.proposal.action), briefs.indices.contains(index),
-                  try proposals.recordStart(id, brief: index, sessionId: sessionId, at: clock())
+                  try proposals.recordStart(id, brief: index, sessionId: sessionId)
             else { return }
-            if let step = briefs[index].stepId { try link(step, to: sessionId, projectPath: projectPath) }
-            if try proposals.starts(id).count == briefs.count { settle(record, to: .done) }
+            if try proposals.started(id).count == briefs.count { settle(record, to: .done) }
+            if let step = briefs[index].stepId { try await link(step, to: sessionId, projectPath: projectPath) }
         } catch {
             log("supervisor: recording a brief's start failed: \(error)")
         }
     }
 
     /// Links a free step of a goal of `projectPath` to the session, and pushes the goal.
-    private func link(_ step: UUID, to sessionId: String, projectPath: String) throws {
+    private func link(_ step: UUID, to sessionId: String, projectPath: String) async throws {
         let facts = SessionBriefCheck.ProjectFacts(path: projectPath, board: try boardStore.board())
         let free = Result { () throws(ToolRefusal) in try SessionBriefCheck.freeStep(step, in: facts) }
         guard let plan = facts.plan(of: step), free.failureReason == nil else { return }
         try boardStore.link(step: step, sessionId: sessionId)
-        goalChanged(plan.goal.id)
+        await goalChanged(plan.goal.id)
     }
 }
 

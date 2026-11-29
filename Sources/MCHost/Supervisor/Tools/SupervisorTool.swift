@@ -48,6 +48,9 @@ public struct SupervisorAppAccess: Sendable {
     /// The catalog of the agent's most recently active session the host holds (its commands,
     /// models and efforts); nil when it holds none.
     public var catalog: @Sendable (_ agent: AgentKind) async -> SessionCatalog? = { _ in nil }
+    /// When a client last asked for one of the session's file diffs (the review opened); nil
+    /// when the host has no record of it.
+    public var reviewOpenedAt: @Sendable (_ sessionId: String) async -> Date? = { _ in nil }
     /// A session's tool calls from the timeline the engine holds, and when its review was last
     /// opened, for `session_checks` and `ship_readiness`; nil for a session the host does not know.
     public var sessionWork: @Sendable (_ sessionId: String) async -> SupervisorSessionWork? = { _ in nil }

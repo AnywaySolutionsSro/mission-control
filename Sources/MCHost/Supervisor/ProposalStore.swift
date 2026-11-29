@@ -6,8 +6,8 @@ import MCProtocol
 ///
 /// A record is made when a supervisor message proposes an action that is carried out by id
 /// (`SupervisorService.recordsProposal`), and only the host changes it: from `open` to `done`,
-/// `dismissed` or `stale`, once (`settle`). What it proposes never changes. The briefs of a
-/// session proposal that started a session are kept beside it, so none starts twice.
+/// `dismissed` or `stale`, once (`settle`). What it proposes never changes. Each brief's start
+/// is claimed beside it before its session is launched (`claim`), so none starts twice.
 struct ProposalStore: Sendable {
     static let schema = [
         """
@@ -96,27 +96,61 @@ struct ProposalStore: Sendable {
         return changed.isEmpty ? nil : try record(id)
     }
 
-    /// Records that the brief at `brief` of the proposal started `sessionId`. False when that
-    /// brief had started one already (the first start is kept).
-    func recordStart(_ id: UUID, brief: Int, sessionId: String, at: Date) throws -> Bool {
+    /// Claims the start of the brief at `brief`: true when no start of it was claimed before.
+    /// The claim is a row without a session (the key is the proposal and the brief's
+    /// position), so two starts of one brief cannot both be claimed.
+    func claim(_ id: UUID, brief: Int, at: Date) throws -> Bool {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.transaction {
+                try !db.query(
+                    """
+                    INSERT INTO supervisor_brief_starts (proposal_id, brief, session_id, started_at) VALUES (?, ?, '', ?)
+                    ON CONFLICT DO NOTHING RETURNING brief
+                    """,
+                    [.text(id.uuidString), .int(Int64(brief)), .real(at.timeIntervalSince1970)]
+                ) { _ in () }.isEmpty
+            }
+        }
+    }
+
+    /// Records the session a claimed start began. False when the brief has no open claim
+    /// (unclaimed, or its session is recorded already: the first is kept).
+    func recordStart(_ id: UUID, brief: Int, sessionId: String) throws -> Bool {
         try store.withDatabase { db in
             try Self.makeSchema(db)
             return try !db.query(
-                """
-                INSERT INTO supervisor_brief_starts (proposal_id, brief, session_id, started_at) VALUES (?, ?, ?, ?)
-                ON CONFLICT DO NOTHING RETURNING brief
-                """,
-                [.text(id.uuidString), .int(Int64(brief)), .text(sessionId), .real(at.timeIntervalSince1970)]
+                "UPDATE supervisor_brief_starts SET session_id = ? WHERE proposal_id = ? AND brief = ? AND session_id = '' RETURNING brief",
+                [.text(sessionId), .text(id.uuidString), .int(Int64(brief))]
             ) { _ in () }.isEmpty
         }
     }
 
-    /// The briefs of the proposal that started a session, by position.
+    /// Gives back a claim whose start began no session; a recorded start stays.
+    func release(_ id: UUID, brief: Int) throws {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            try db.execute(
+                "DELETE FROM supervisor_brief_starts WHERE proposal_id = ? AND brief = ? AND session_id = ''",
+                [.text(id.uuidString), .int(Int64(brief))])
+        }
+    }
+
+    /// The briefs of the proposal whose start is claimed or recorded, by position.
     func starts(_ id: UUID) throws -> Set<Int> {
+        try positions(id, "")
+    }
+
+    /// The briefs of the proposal that started a session.
+    func started(_ id: UUID) throws -> Set<Int> {
+        try positions(id, "AND session_id != ''")
+    }
+
+    private func positions(_ id: UUID, _ filter: String) throws -> Set<Int> {
         try store.withDatabase { db in
             try Self.makeSchema(db)
             return Set(try db.query(
-                "SELECT brief FROM supervisor_brief_starts WHERE proposal_id = ? LIMIT ?",
+                "SELECT brief FROM supervisor_brief_starts WHERE proposal_id = ? \(filter) LIMIT ?",
                 [.text(id.uuidString), .int(Int64(BoardLimits.batch))]
             ) { Int($0.int(0)) })
         }

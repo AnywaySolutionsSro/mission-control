@@ -56,6 +56,8 @@ public actor SupervisorService {
     var busy: Set<String> = []
     var runs: [UUID: Task<Void, Never>] = [:]
     var lastBudget: SupervisorBudget?
+    /// `unreviewedFiles` per session, with the last activity they were counted at.
+    var reviewCounts: [String: (at: Date, files: Int)] = [:]
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop

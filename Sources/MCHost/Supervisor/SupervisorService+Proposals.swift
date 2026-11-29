@@ -144,7 +144,7 @@ extension SupervisorService {
         do {
             let saved = try boardStore.save(draft, id: UUID(), at: clock())
             settle(current, to: .done)
-            goalChanged(saved.goal.id)
+            await goalChanged(saved.goal.id)
             return []
         } catch BoardStore.Failure.changed, BoardStore.Failure.unknownGoal {
             settle(current, to: .stale)
