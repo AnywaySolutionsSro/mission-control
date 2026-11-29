@@ -52,6 +52,7 @@ The card shows:
 - the project, the session and the tool;
 - a headline, and the reason the rules asked ("why it needs you");
 - the command, or for a file edit the resolved path it will write and the change. Everything is shown as plain text.
+- A command that asks to run outside the sandbox always waits for you, whatever the rules say. Its card says why: "asks to run outside the sandbox".
 
 Its buttons:
 

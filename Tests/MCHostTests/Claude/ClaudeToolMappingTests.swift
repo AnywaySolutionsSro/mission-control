@@ -115,10 +115,33 @@ struct ClaudeToolMappingTests {
         let sub = #"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_sub"}},"parent_tool_use_id":"toolu_parent"}"#
         _ = mapper.map(H.line(sub), at: t0)
         #expect(mapper.map(H.delta("y", messageId: nil), at: t0) == [.textDelta(itemId: "msg_s:t0", text: "y")])
-        // A start without an id leaves the last one in place; the line's own id still wins.
-        _ = mapper.map(H.line(#"{"type":"stream_event","event":{"type":"message_start"}}"#), at: t0)
-        #expect(mapper.map(H.delta("z", messageId: nil), at: t0) == [.textDelta(itemId: "msg_s:t0", text: "z")])
+        // A line's own id always wins.
         #expect(mapper.map(H.delta("w", messageId: "msg_2"), at: t0) == [.textDelta(itemId: "msg_2:t0", text: "w")])
+    }
+
+    @Test func aDeltaWithoutAMessageIdIsDroppedOnceItsMessageIsOver() {
+        let start = #"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_s"}},"parent_tool_use_id":null}"#
+        let stop = #"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}"#
+        // After the message's stop.
+        var stopped = H.runningMapper()
+        _ = stopped.map(H.line(start), at: t0)
+        _ = stopped.map(H.line(stop), at: t0)
+        #expect(stopped.map(H.delta("late", messageId: nil), at: t0).isEmpty)
+        // A subagent's stop does not end the conversation's message.
+        var nested = H.runningMapper()
+        _ = nested.map(H.line(start), at: t0)
+        _ = nested.map(H.line(#"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":"toolu_parent"}"#), at: t0)
+        #expect(nested.map(H.delta("x", messageId: nil), at: t0) == [.textDelta(itemId: "msg_s:t0", text: "x")])
+        // After the turn's result, even without a stop: never onto the finished reply.
+        var ended = H.runningMapper()
+        _ = ended.map(H.line(start), at: t0)
+        _ = ended.map(H.result(), at: t0)
+        #expect(ended.map(H.delta("late", messageId: nil), at: t0).isEmpty)
+        // A new start without an id replaces the last one: its deltas have no place.
+        var unnamed = H.runningMapper()
+        _ = unnamed.map(H.line(start), at: t0)
+        _ = unnamed.map(H.line(#"{"type":"stream_event","event":{"type":"message_start"}}"#), at: t0)
+        #expect(unnamed.map(H.delta("z", messageId: nil), at: t0).isEmpty)
     }
 
     @Test func everyStringOfACallIsCleaned() {

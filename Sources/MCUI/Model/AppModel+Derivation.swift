@@ -119,6 +119,7 @@ extension AppModel {
             needsFullView: s.needsFullView,
             hostTruncated: s.unapprovable,
             showsPrompt: s.record.toolName == "Bash",
+            notes: s.notes,
             projectName: project,
             sessionName: name,
             createdAt: s.record.createdAt,

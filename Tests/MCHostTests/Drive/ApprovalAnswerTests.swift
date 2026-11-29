@@ -36,7 +36,7 @@ struct ApprovalAnswerTests {
             id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: shown.toolName,
             headline: record.headline, detail: shown.detail, status: record.status, decidedBy: record.decidedBy,
             reason: record.reason, createdAt: record.createdAt, decidedAt: record.decidedAt, ruleReason: nil,
-            detailTruncated: record.detailTruncated, question: record.question)
+            detailTruncated: record.detailTruncated, question: record.question, notes: shown.notes)
     }
 
     /// The broker's answer; unless `asStored`, the record is first bound to `request`.

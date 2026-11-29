@@ -39,9 +39,11 @@ public enum PresenceStatement: Equatable, Sendable {
 
     static let version = "mc-presence-1"
 
-    /// The approve statement for a decision record: bound to its id and its whole detail.
+    /// The approve statement for a decision record: bound to its id, its whole detail and
+    /// its notes. Each note follows the detail after a NUL (a byte neither is shown with), as
+    /// in the phone's command hash, so a detail with notes never signs like one without.
     public static func approve(_ record: DecisionRecord) -> PresenceStatement {
-        .approve(id: record.id, detailHash: hash(record.detail))
+        .approve(id: record.id, detailHash: hash(record.notes.reduce(record.detail) { $0 + "\u{0}" + $1 }))
     }
 
     /// The exact bytes signed: one line, fields separated by `|`, the free-text field hashed.
