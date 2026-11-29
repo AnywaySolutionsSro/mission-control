@@ -189,7 +189,9 @@ private let end = LoginShellPath.endMarker
             .write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
         let probe = LoginShellPath(
-            runner: SystemProcessRunner(timeout: LoginShellPath.timeout, outputLimit: LoginShellPath.outputLimit),
+            // A busy machine can take seconds to start two shells; the deadline itself is
+            // tested elsewhere, so this one only has to catch a hang.
+            runner: SystemProcessRunner(timeout: .seconds(120), outputLimit: LoginShellPath.outputLimit),
             shell: shell.path, currentPath: nil
         )
         #expect(await probe.resolve(log: { _ in }) == "/opt/tools/bin:/usr/bin:/bin")
