@@ -9,8 +9,8 @@ enum Spawn {
     /// Starts `spec` as the leader of a new process group, with pipes on its stdin, stdout
     /// and stderr and no other descriptor of this process.
     ///
-    /// The caller owns the three returned descriptors: `stdin` to write (non-blocking, and a
-    /// write to a vanished reader fails instead of raising `SIGPIPE`), the other two to read.
+    /// The caller owns the three returned descriptors: `stdin` to write (see
+    /// `prepareForWriting`), the other two to read.
     static func process(_ spec: TransportSpec) throws(TransportFailure) -> (pid: Int32, stdin: Int32, stdout: Int32, stderr: Int32) {
         let path = spec.executable.path(percentEncoded: false)
         guard isExecutableFile(path) else { throw .notExecutable(path) }
@@ -28,6 +28,7 @@ enum Spawn {
         let input = try pipe(&opened)
         let output = try pipe(&opened)
         let errors = try pipe(&opened)
+        try prepareForWriting(input.write)
 
         var actions: posix_spawn_file_actions_t?
         try check(posix_spawn_file_actions_init(&actions))
@@ -44,19 +45,30 @@ enum Spawn {
         var pid: pid_t = 0
         try check(posix_spawn(&pid, path, &actions, &attributes, argv, envp))
 
-        _ = fcntl(input.write, F_SETNOSIGPIPE, 1)
-        _ = fcntl(input.write, F_SETFL, O_NONBLOCK)
         kept = [input.write, output.read, errors.read]
         return (pid, input.write, output.read, errors.read)
     }
 
     /// A pipe whose ends no other child of this process inherits. Both ends are added to `opened`.
+    ///
+    /// macOS has no `pipe2`, so close-on-exec is set a moment after the pipe exists. A child
+    /// that another thread forks in between would inherit both ends. Nothing in the host forks:
+    /// every child is started with `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT` (here and in
+    /// Foundation's `Process`), which closes them whatever the flag says.
     static func pipe(_ opened: inout [Int32]) throws(TransportFailure) -> (read: Int32, write: Int32) {
         var ends: [Int32] = [-1, -1]
         try checkErrno(Darwin.pipe(&ends))
         opened += ends
         for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
         return (ends[0], ends[1])
+    }
+
+    /// Makes the write end of the agent's stdin safe to write to: a write to a vanished reader
+    /// fails with `EPIPE` instead of raising `SIGPIPE` in the host, and a write to a full pipe
+    /// returns instead of blocking for as long as the agent does not read.
+    static func prepareForWriting(_ descriptor: Int32) throws(TransportFailure) {
+        try checkErrno(fcntl(descriptor, F_SETNOSIGPIPE, 1))
+        try checkErrno(fcntl(descriptor, F_SETFL, O_NONBLOCK))
     }
 
     /// The child's descriptors 0, 1 and 2, and its working directory.
@@ -162,6 +174,13 @@ enum Spawn {
             sink(UnsafeRawBufferPointer(rebasing: buffer[..<count]))
             allowance -= count
         }
+    }
+
+    /// Whether `descriptor` becomes readable within the given time. For the exit signal:
+    /// whether the process is known to have exited.
+    static func isReadable(_ descriptor: Int32, withinMilliseconds limit: Int32) -> Bool {
+        var polled = [pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)]
+        return retrying { Int(poll(&polled, 1, limit)) } > 0
     }
 
     /// Waits until `descriptor` takes more bytes. False when the process exited first.

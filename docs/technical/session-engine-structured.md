@@ -92,6 +92,8 @@ runs a shell.
 - The child's environment is `TransportSpec.environment` and nothing else. Its working
   directory is set with `posix_spawn_file_actions_addchdir`.
 - No signal is ignored or blocked in the child because the host ignores or blocks it.
+- The host's end of stdin is set to fail with `EPIPE` instead of raising `SIGPIPE`, and not to
+  block. If that cannot be set, the start fails before anything is spawned.
 - `start()` throws `notExecutable` when the path is not a regular file the user may execute.
   It throws `spawnFailed(errno:)` when the spawn fails, and with `EINVAL` when an argument, the
   environment or the folder holds a NUL byte, or a variable's name is empty or holds `=`.
@@ -110,11 +112,18 @@ the exit.
 - **Back-pressure.** `LineQueue` holds at most `maxQueuedLines` (1 024) lines or
   `maxQueuedBytes` (32 MiB). When it is full the stdout thread blocks, the pipe fills and the
   agent's own writes block. One line always fits an empty queue.
-- **The stream** from `start()` must be read to its end, or the task that reads it cancelled.
-  When that task is cancelled, the queue drops what it holds and everything that follows, so
-  the process can still end.
+- **The stream** from `start()` is the only reader. When the task that reads it is cancelled,
+  or the stream is dropped (read or not), the queue drops what it holds and everything that
+  follows. The agent is then never held back by lines nobody reads. Neither ends the agent:
+  see "Ending".
+- **What a running process holds:** three threads, four descriptors (stdin, stdout, stderr and
+  the exit signal) and the transport itself. They are freed when the process has exited and
+  its output was read, discarded or dropped with the stream.
 - **stderr** is kept as a tail of `stderrTailBytes` (16 KiB). At the exit it is decoded
-  leniently, passed through `LogRedaction` and returned in `AgentExit.stderrTail`.
+  leniently, passed through `LogRedaction` and returned in `AgentExit.stderrTail`. When stderr
+  was longer than the tail, the tail starts inside a line, and half a key or token is not
+  recognised as a secret. That first partial line is left out. A tail without a newline is
+  left out whole.
 
 ### Writing
 
@@ -125,7 +134,8 @@ the exit.
 | The line is longer than `maxLineBytes` | throws `lineTooLong(bytes:)` |
 | The line holds a newline | throws `writeFailed(errno: EINVAL)` |
 | Not started, exited, or stdin already closed | throws `notRunning` |
-| The agent closed its stdin | throws `writeFailed(errno: EPIPE)` |
+| The agent closed its stdin and runs on | throws `writeFailed(errno: EPIPE)`, after waiting 500 ms to see whether it exited |
+| The pipe is closed because the agent exited | throws `notRunning` |
 | The pipe is full | waits until the agent reads, or throws `notRunning` when it exits first |
 
 `closeInput()` closes stdin after the writes made before it.
@@ -145,10 +155,14 @@ When the process exits, by itself or after `stop`:
 the process returned an exit status, and `crashed` when a signal ended it or its status could
 not be read.
 
-`stop(grace:)` closes stdin and waits `grace`. If the process still runs, it sends `SIGTERM` to
-the group and waits `grace` again, then sends `SIGKILL` every `grace` until the exit. Each wait
-is at least 10 ms. It never signals a group whose leader was already collected. On a process
-that already exited it returns the recorded exit.
+`stop(grace:)` closes stdin and waits `grace`. If the process still runs, it sends `SIGTERM`
+and waits `grace` again, then sends `SIGKILL` every `grace` until the exit. Each signal goes to
+the group and to the process itself, because an agent may have left its group. Each wait is at
+least 10 ms. It never signals a process or group that was already collected. On a process that
+already exited it returns the recorded exit.
+
+**Whoever starts a transport stops it.** A process ends by itself or through `stop(grace:)`.
+A driver whose task is cancelled, or that gives up on the stream, must still call `stop`.
 
 ### Identity
 
@@ -159,7 +173,9 @@ kernel has no start time. It returns nil before the start and after the exit.
 ### Environment
 
 `AgentEnvironment.scrubbed(_:path:)` removes every variable whose name starts with `CLAUDE`,
-`ANTHROPIC` or `MC_`, and `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`. It sets `PATH`
+`ANTHROPIC` or `MC_`, and `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`. One name is kept
+although its prefix matches: `CLAUDE_CONFIG_DIR`, so a session reads the same Claude files as
+`claude` in the user's terminal. `CLAUDECODE` and every `CLAUDE_CODE_*` go. It sets `PATH`
 to the given login-shell path when there is one. The transport does not call it: whoever
 builds the `TransportSpec` does.
 

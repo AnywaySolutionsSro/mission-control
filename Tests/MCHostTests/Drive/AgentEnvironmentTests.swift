@@ -16,12 +16,25 @@ struct AgentEnvironmentTests {
 
     @Test func everyStrippedNameAndPrefixGoes() {
         let base = [
-            "CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE": "1", "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "u",
-            "MC_HOOK_SOCKET": "/s", "CODEX_API_KEY": "k", "OPENAI_API_KEY": "k", "CODEX_HOME": "/c",
+            "CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE": "1", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
+            "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CONFIG_DIRS": "/x", "ANTHROPIC_AUTH_TOKEN": "t",
+            "ANTHROPIC_BASE_URL": "u", "MC_HOOK_SOCKET": "/s", "CODEX_API_KEY": "k", "OPENAI_API_KEY": "k",
+            "CODEX_HOME": "/c",
         ]
         #expect(AgentEnvironment.scrubbed(base, path: nil).isEmpty)
         #expect(AgentEnvironment.strippedPrefixes == ["CLAUDE", "ANTHROPIC", "MC_"])
         #expect(AgentEnvironment.strippedNames == ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME"])
+    }
+
+    /// Terminal parity: a user who keeps Claude's files elsewhere gets the same files here.
+    @Test func claudesConfigFolderStaysWhileTheRestOfItsPrefixGoes() {
+        let env = AgentEnvironment.scrubbed(
+            [
+                "CLAUDE_CONFIG_DIR": "/Users/u/.claude-work", "CLAUDECODE": "1", "CLAUDE_CODE_OAUTH_TOKEN": "t",
+                "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SSE_PORT": "1", "HOME": "/h",
+            ], path: nil)
+        #expect(env == ["CLAUDE_CONFIG_DIR": "/Users/u/.claude-work", "HOME": "/h"])
+        #expect(AgentEnvironment.keptNames == ["CLAUDE_CONFIG_DIR"])
     }
 
     @Test func namesThatOnlyLookAlikeStay() {

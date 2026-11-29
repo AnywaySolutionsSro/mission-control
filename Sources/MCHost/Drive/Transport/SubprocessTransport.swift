@@ -13,8 +13,13 @@ import Synchronization
 /// - **The exit is authoritative.** When the process exits, what is left of its group is
 ///   killed and `exited` ends the stream, even if a descendant still holds a pipe.
 ///
-/// The stream returned by `start()` has to be read to its end, or the task reading it
-/// cancelled: unread lines are what holds the reader back.
+/// **Whoever starts it stops it.** The process ends by itself or through `stop(grace:)`;
+/// nothing else ends it. A driver whose task is cancelled, or that gives up on the stream,
+/// must still call `stop`: cancelling the reading task or dropping the stream only discards
+/// the output (so the agent is never held back by lines nobody will read), it does not end
+/// the agent. While a stream is read slowly, unread lines hold the reader back; that is the
+/// back-pressure. Three threads, four descriptors and the transport itself live until the
+/// process has exited and its output was read, discarded or dropped with the stream.
 public final class SubprocessTransport: AgentTransport {
     public struct Limits: Sendable, Equatable {
         /// The longest line read from the agent or written to it.
@@ -36,6 +41,8 @@ public final class SubprocessTransport: AgentTransport {
 
     private enum Phase {
         case idle
+        /// `start()` is spawning the process, outside the lock.
+        case starting
         case running(ProcessIdentity)
         case exited(AgentExit)
     }
@@ -63,7 +70,8 @@ public final class SubprocessTransport: AgentTransport {
         let exitWrite: Int32
         let outputDone = DispatchSemaphore(value: 0)
         let errorsDone = DispatchSemaphore(value: 0)
-        let stderrTail = Mutex(Data())
+        /// The end of stderr, and how many bytes of stderr there were in all.
+        let stderrTail = Mutex((bytes: Data(), total: 0))
 
         init(pid: Int32, stdout: Int32, stderr: Int32, exitRead: Int32, exitWrite: Int32) {
             self.pid = pid
@@ -74,6 +82,23 @@ public final class SubprocessTransport: AgentTransport {
         }
     }
 
+    /// Abandons the queue when the stream that reads it is gone. The stream's closure holds
+    /// the only reference, so this runs when the stream is dropped, read or not.
+    private final class StreamOwner: Sendable {
+        let queue: LineQueue
+
+        init(_ queue: LineQueue) {
+            self.queue = queue
+        }
+
+        deinit { queue.abandon() }
+    }
+
+    /// How long, in milliseconds, a write that found the pipe closed waits to learn that the
+    /// process exited.
+    /// The pipe closes a moment before the exit is seen; an agent that only closed its stdin
+    /// and runs on costs a failing write this long.
+    static let exitNotice: Int32 = 500
     /// A stop never waits less than this between its steps, so a zero grace cannot spin.
     static let minimumGrace: Duration = .milliseconds(10)
     private static let newline: UInt8 = 0x0A
@@ -82,6 +107,7 @@ public final class SubprocessTransport: AgentTransport {
     private let limits: Limits
     private let clock: @Sendable () -> Date
     private let startTime: @Sendable (Int32) -> Date?
+    private let exitNotice: Int32
     private let state = Mutex(State())
     private let queue: LineQueue
     /// Writes and the closing of stdin, in order, off the caller's thread: a write can block.
@@ -89,13 +115,14 @@ public final class SubprocessTransport: AgentTransport {
 
     /// `clock` dates the process only when the kernel cannot say when it started.
     public convenience init(_ spec: TransportSpec, limits: Limits = .init(), clock: @escaping @Sendable () -> Date = Date.init) {
-        self.init(spec, limits: limits, clock: clock, startTime: Spawn.startTime(of:))
+        self.init(spec, limits: limits, clock: clock, startTime: Spawn.startTime(of:), exitNotice: Self.exitNotice)
     }
 
     init(
         _ spec: TransportSpec, limits: Limits, clock: @escaping @Sendable () -> Date,
-        startTime: @escaping @Sendable (Int32) -> Date?
+        startTime: @escaping @Sendable (Int32) -> Date?, exitNotice: Int32
     ) {
+        self.exitNotice = exitNotice
         self.spec = spec
         self.limits = limits
         self.clock = clock
@@ -113,7 +140,8 @@ public final class SubprocessTransport: AgentTransport {
         Thread.detachNewThread { [self] in pumpOutput(of: child) }
         Thread.detachNewThread { [self] in pumpErrors(of: child) }
         Thread.detachNewThread { [self] in supervise(child) }
-        return AsyncStream(unfolding: { [queue] in await queue.next() }, onCancel: { [queue] in queue.abandon() })
+        let owner = StreamOwner(queue)
+        return AsyncStream(unfolding: { await owner.queue.next() }, onCancel: { [queue] in queue.abandon() })
     }
 
     public func write(_ line: Data) async throws(TransportFailure) {
@@ -158,27 +186,40 @@ public final class SubprocessTransport: AgentTransport {
     private func launch() throws(TransportFailure) -> Child {
         try state.withLock { state throws(TransportFailure) in
             guard case .idle = state.phase else { throw .notRunning }
-            var opened: [Int32] = []
-            var started = false
-            defer {
-                if !started {
-                    // A failed start is final: this transport never runs.
-                    opened.forEach { close($0) }
-                    state.phase = .exited(Self.exit(waitStatus: nil, requested: false, stderrTail: ""))
-                }
+            state.phase = .starting
+        }
+        var opened: [Int32] = []
+        var started = false
+        defer {
+            if !started {
+                // A failed start is final: this transport never runs.
+                opened.forEach { close($0) }
+                finish(Self.exit(waitStatus: nil, requested: false, stderrTail: ""))
             }
-            let exitPipe = try Spawn.pipe(&opened)
-            let process = try Spawn.process(spec)
-            started = true
-            let now = clock()
-            let startedAt = startTime(process.pid) ?? now
-            state.phase = .running(ProcessIdentity(pid: process.pid, pgid: process.pid, startedAt: startedAt))
+        }
+        let exitPipe = try Spawn.pipe(&opened)
+        let process = try Spawn.process(spec)
+        started = true
+        let now = clock()
+        let identity = ProcessIdentity(pid: process.pid, pgid: process.pid, startedAt: startTime(process.pid) ?? now)
+        state.withLock { state in
+            state.phase = .running(identity)
             state.stdin = process.stdin
             state.exitSignal = exitPipe.read
-            return Child(
-                pid: process.pid, stdout: process.stdout, stderr: process.stderr, exitRead: exitPipe.read,
-                exitWrite: exitPipe.write)
         }
+        return Child(
+            pid: process.pid, stdout: process.stdout, stderr: process.stderr, exitRead: exitPipe.read,
+            exitWrite: exitPipe.write)
+    }
+
+    /// Records the exit and tells everyone who waits for it.
+    private func finish(_ exit: AgentExit) {
+        let waiters = state.withLock { state in
+            state.phase = .exited(exit)
+            defer { state.exitWaiters = [:] }
+            return Array(state.exitWaiters.values)
+        }
+        for waiter in waiters { waiter.resume(returning: exit) }
     }
 
     // MARK: The three threads of a running process
@@ -193,7 +234,7 @@ public final class SubprocessTransport: AgentTransport {
     private func pumpErrors(of child: Child) {
         let limit = max(0, limits.stderrTailBytes)
         Spawn.pump(child.stderr, exited: child.exitRead) { bytes in
-            child.stderrTail.withLock { $0 = Data(($0 + bytes).suffix(limit)) }
+            child.stderrTail.withLock { $0 = (Data(($0.bytes + bytes).suffix(limit)), $0.total + bytes.count) }
         }
         child.errorsDone.signal()
     }
@@ -210,14 +251,11 @@ public final class SubprocessTransport: AgentTransport {
         }
         close(child.exitWrite)
         child.errorsDone.wait()
-        let tail = LogRedaction.redact(String(decoding: child.stderrTail.withLock { $0 }, as: UTF8.self))
-        let (exit, waiters) = state.withLock { state in
-            let exit = Self.exit(waitStatus: waitStatus, requested: state.stopRequested, stderrTail: tail)
-            state.phase = .exited(exit)
-            defer { state.exitWaiters = [:] }
-            return (exit, Array(state.exitWaiters.values))
-        }
-        for waiter in waiters { waiter.resume(returning: exit) }
+        let tail = child.stderrTail.withLock { $0 }
+        let exit = Self.exit(
+            waitStatus: waitStatus, requested: state.withLock { $0.stopRequested },
+            stderrTail: Self.stderrTail(tail.bytes, cut: tail.total > tail.bytes.count))
+        finish(exit)
         child.outputDone.wait()
         queue.finish(with: .exited(exit))
         close(child.stdout)
@@ -227,6 +265,15 @@ public final class SubprocessTransport: AgentTransport {
             closeStdin()
             close(child.exitRead)
         }
+    }
+
+    /// The kept end of stderr as text, with secrets redacted. A tail that was `cut` starts in
+    /// the middle of a line, and half a key or half a token is not recognised as a secret:
+    /// that first, partial line is left out. A tail without any newline is left out whole.
+    static func stderrTail(_ bytes: Data, cut: Bool) -> String {
+        var kept = bytes
+        if cut { kept = bytes.firstIndex(of: newline).map { bytes[($0 + 1)...] } ?? Data() }
+        return LogRedaction.redact(String(decoding: kept, as: UTF8.self))
     }
 
     static func exit(waitStatus: Int32?, requested: Bool, stderrTail: String) -> AgentExit {
@@ -262,10 +309,17 @@ public final class SubprocessTransport: AgentTransport {
             var sent = 0
             while sent < buffer.count {
                 let rest = UnsafeRawBufferPointer(rebasing: buffer[sent...])
-                let count = Spawn.retrying { Darwin.write(target.stdin, rest.baseAddress, rest.count) }
-                let code = errno
+                var code: Int32 = 0
+                let count = Spawn.retrying {
+                    let written = Darwin.write(target.stdin, rest.baseAddress, rest.count)
+                    code = errno
+                    return written
+                }
                 if count >= 0 {
                     sent += count
+                } else if code == EPIPE, Spawn.isReadable(target.exitSignal, withinMilliseconds: exitNotice) {
+                    // Nobody reads because the process is gone, not because it closed its stdin.
+                    return .failure(.notRunning)
                 } else if code != EAGAIN {
                     return .failure(.writeFailed(errno: code))
                 } else if !Spawn.waitWritable(target.stdin, exited: target.exitSignal) {
@@ -314,10 +368,15 @@ public final class SubprocessTransport: AgentTransport {
         }
     }
 
-    /// Signals the whole group, unless the process was collected: then the id is not ours any more.
+    /// Signals the whole group and the process itself, unless the process was collected: then
+    /// neither id is ours any more. The process is signalled by its own id too because it may
+    /// have left its group, and a stop must still end it.
     private func signalGroup(_ signal: Int32) {
         state.withLock { state in
-            if !state.reaped, case .running(let identity) = state.phase { _ = killpg(identity.pgid, signal) }
+            if !state.reaped, case .running(let identity) = state.phase {
+                _ = killpg(identity.pgid, signal)
+                _ = kill(identity.pid, signal)
+            }
         }
     }
 }

@@ -62,6 +62,11 @@ final class RunningScript {
 struct SubprocessTransportTests {
     static func line(_ text: String) -> TransportEvent { .line(Data(text.utf8)) }
 
+    /// Starts a script whose background jobs get process groups of their own. The shell now
+    /// and then complains on stderr that a job's group was already set (it sets it from both
+    /// sides), so stderr is closed off first.
+    static let jobControl = "exec 2>/dev/null\nset -m\n"
+
     static func exited(_ status: Int32?, signal: Int32? = nil, _ reason: AgentExit.Reason, stderr: String = "") -> TransportEvent {
         .exited(AgentExit(status: status, signal: signal, reason: reason, stderrTail: stderr))
     }
@@ -140,12 +145,16 @@ struct SubprocessTransportTests {
         let sandbox = try ScriptSandbox()
         let transport = SubprocessTransport(try sandbox.spec("seq 1 100000; exit 4"), limits: .init(maxQueuedLines: 2))
         let stream = try transport.start()
+        // A reader that takes one event and then stalls, so the queue fills behind it.
         let reader = Task { () -> Int in
             var count = 0
-            for await _ in stream { count += 1 }
+            for await _ in stream {
+                count += 1
+                try? await Task.sleep(for: .seconds(3_600))
+            }
             return count
         }
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await Self.eventually { transport.queuedLines == 2 })
         reader.cancel()
         #expect(await reader.value < 100_001)
         let exit = await transport.stop(grace: .seconds(10))
@@ -156,13 +165,30 @@ struct SubprocessTransportTests {
     // MARK: Standard error
 
     @Test func standardErrorOverTheLimitKeepsItsLast16KiB() async throws {
-        let events = try await run(script: "head -c 20000 /dev/zero | tr '\\0' '.' >&2; printf 'END' >&2; exit 1")
+        // 1 000 lines of 21 bytes: the tail is cut inside a line, and that line is left out.
+        let events = try await run(script: "i=1000; while [ $i -lt 2000 ]; do echo \"line $i ..........\" >&2; i=$((i+1)); done; exit 1")
         guard case .exited(let exit) = events.last else {
             Issue.record("no exit")
             return
         }
-        #expect(exit.stderrTail == String(repeating: ".", count: (16 << 10) - 3) + "END")
+        let lines = exit.stderrTail.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(exit.stderrTail.utf8.count == ((16 << 10) / 21) * 21)
+        #expect(lines.first == "line 1220 ..........")
+        #expect(lines.dropLast().last == "line 1999 ..........")
         #expect(exit.status == 1)
+    }
+
+    @Test func aCutTailNeverStartsInsideALine() async throws {
+        // The cut falls inside the key: what is left of it could not be recognised as a secret.
+        let secret = "password=" + String(repeating: "hunter2 ", count: 4)
+        let events = try await run(
+            script: "printf '\(secret)\\nnext line\\n' >&2", limits: .init(stderrTailBytes: 30))
+        #expect(events == [Self.exited(0, .endOfStream, stderr: "next line\n")])
+        // One line longer than the tail: nothing of it can be trusted to be free of a secret.
+        let oneLine = try await run(script: "head -c 20000 /dev/zero | tr '\\0' '.' >&2; printf 'END' >&2")
+        #expect(oneLine == [Self.exited(0, .endOfStream, stderr: "")])
+        // Exactly the limit is not cut.
+        #expect(try await run(script: "printf '12345678' >&2", limits: .init(stderrTailBytes: 8)) == [Self.exited(0, .endOfStream, stderr: "12345678")])
     }
 
     @Test func standardErrorIsRedactedAndInvalidBytesAreReplaced() async throws {
@@ -238,7 +264,7 @@ struct SubprocessTransportTests {
     @Test func withoutAKernelStartTimeTheClockIsUsed() async throws {
         let sandbox = try ScriptSandbox()
         let fallback = Date(timeIntervalSince1970: 1_800_000_000)
-        let transport = SubprocessTransport(try sandbox.spec("exit 0"), limits: .init(), clock: { fallback }, startTime: { _ in nil })
+        let transport = SubprocessTransport(try sandbox.spec("exit 0"), limits: .init(), clock: { fallback }, startTime: { _ in nil }, exitNotice: 500)
         let stream = try transport.start()
         #expect(await transport.identity()?.startedAt == fallback)
         for await _ in stream {}
@@ -339,6 +365,19 @@ struct SubprocessTransportTests {
         #expect(await running.transport.stop(grace: .milliseconds(100)).reason == .requested)
     }
 
+    @Test func aWriteThatFindsThePipeClosedByAnExitReportsTheExit() async throws {
+        // The agent closes its stdin and exits two seconds later. The write finds the pipe
+        // closed at once, and waits (here: as long as it takes) to learn which it is.
+        let sandbox = try ScriptSandbox()
+        let transport = SubprocessTransport(
+            try sandbox.spec("exec <&-; echo closed; sleep 2; exit 0"), limits: .init(), clock: Date.init,
+            startTime: Spawn.startTime(of:), exitNotice: 60_000)
+        var iterator = try transport.start().makeAsyncIterator()
+        #expect(await iterator.next() == Self.line("closed"))
+        #expect(await Self.writeFailure(transport, Data("x".utf8)) == .notRunning)
+        #expect(await iterator.next() == Self.exited(0, .endOfStream))
+    }
+
     @Test func aLineLargerThanThePipeWaitsForTheAgentToRead() async throws {
         let running = try RunningScript("sleep 0.5; wc -c")
         try await running.transport.write(Data(repeating: 0x61, count: 1 << 20))
@@ -352,22 +391,23 @@ struct SubprocessTransportTests {
         #expect(await running.next() == Self.line("up"))
         let transport = running.transport
         let stuck = Task { await Self.writeFailure(transport, Data(repeating: 0x61, count: 1 << 20)) }
+        // Nothing shows from outside that a write is blocked on the full pipe, so this waits.
         try await Task.sleep(for: .milliseconds(200))
         #expect(await transport.stop(grace: .milliseconds(100)).reason == .requested)
-        // Which one depends on what the write sees first: the closed pipe or the exit.
-        let failure = try #require(await stuck.value)
-        #expect(failure == .notRunning || failure == .writeFailed(errno: EPIPE))
+        // The write may see the closed pipe before the exit is known; it still reports the exit.
+        #expect(await stuck.value == TransportFailure.notRunning)
     }
 
     @Test func aWriteStuckOnADescendantThatKeepsTheInputEndsWithTheAgent() async throws {
         // The background job has a group of its own (`set -m`) and the agent's stdin, which it
         // never reads. The pipe stays open after the agent, so only the exit can end the write.
-        let running = try RunningScript("set -m\nsleep 300 <&0 &\necho $!\nsleep 3\nexit 0")
+        let running = try RunningScript(Self.jobControl + "sleep 300 <&0 &\necho $!\nsleep 3\nexit 0")
         let escapee = try #require(await running.nextPid())
         defer { kill(escapee, SIGKILL) }
         let transport = running.transport
         #expect(await Self.writeFailure(transport, Data(repeating: 0x61, count: 1 << 20)) == .notRunning)
-        #expect(await running.rest() == [Self.exited(0, .endOfStream)])
+        let rest = await running.rest()
+        #expect(rest == [Self.exited(0, .endOfStream)])
     }
 
     /// The failure `write` threw, or nil when it succeeded.
@@ -430,6 +470,51 @@ struct SubprocessTransportTests {
         #expect(try await run(script: "echo last; kill -9 $$") == [Self.line("last"), Self.exited(nil, signal: SIGKILL, .crashed)])
     }
 
+    @Test func anAgentThatLeftItsGroupIsStillStopped() async throws {
+        // The agent puts a child into a group of its own and joins it. Its old group is then
+        // empty, so only a signal to the process itself can reach it.
+        let perl = "my $c = fork(); if ($c == 0) { sleep 300; exit 0 } setpgrp($c, $c); setpgrp(0, $c); $| = 1; print \"$c\\n\"; sleep 300"
+        let running = try RunningScript("exec /usr/bin/perl -e '\(perl)'")
+        let child = try #require(await running.nextPid())
+        defer { kill(child, SIGKILL) }
+        let identity = try #require(await running.transport.identity())
+        #expect(getpgid(identity.pid) == child)
+        let exit = await running.transport.stop(grace: .milliseconds(100))
+        #expect(exit == AgentExit(status: nil, signal: SIGTERM, reason: .requested, stderrTail: ""))
+        #expect(await running.rest() == [.exited(exit)])
+    }
+
+    @Test func aStreamDroppedUnreadFreesTheTransportOnceTheAgentIsGone() async throws {
+        let sandbox = try ScriptSandbox()
+        weak var released: SubprocessTransport?
+        let pid: Int32
+        do {
+            let transport = SubprocessTransport(try sandbox.spec("seq 1 100000; echo over >&2"), limits: .init(maxQueuedLines: 2))
+            released = transport
+            let stream = try transport.start()
+            pid = try #require(await transport.identity()).pid
+            // The reader is blocked on the full queue; nobody ever reads the stream.
+            #expect(try await Self.eventually { transport.queuedLines == 2 })
+            _ = stream
+        }
+        // With the stream gone the output is dropped, the agent finishes, and the threads that
+        // held the transport and its descriptors end.
+        #expect(try await Self.isGone(pid))
+        #expect(try await Self.eventually { released == nil })
+    }
+
+    @Test func aStreamDroppedUnreadDoesNotHoldStopBack() async throws {
+        let sandbox = try ScriptSandbox()
+        let transport = SubprocessTransport(try sandbox.spec("seq 1 100000; exit 6"), limits: .init(maxQueuedLines: 2))
+        do {
+            let stream = try transport.start()
+            #expect(try await Self.eventually { transport.queuedLines == 2 })
+            _ = stream
+        }
+        #expect(await transport.stop(grace: .seconds(10)).status == 6)
+        #expect(transport.queuedLines == 0)
+    }
+
     @Test func whenTheAgentExitsWhatIsLeftOfItsGroupIsKilled() async throws {
         let running = try RunningScript("sleep 300 &\necho $!\nexit 0")
         let childPid = try #require(await running.nextPid())
@@ -440,15 +525,16 @@ struct SubprocessTransportTests {
     @Test func aDescendantOutsideTheGroupCannotHoldTheStreamOpen() async throws {
         // `set -m` gives the background job a group of its own, so the group kill misses it
         // and it keeps the agent's stdout open.
-        let running = try RunningScript("set -m\nsleep 300 &\necho $!\nexit 0")
+        let running = try RunningScript(Self.jobControl + "sleep 300 &\necho $!\nexit 0")
         let escapee = try #require(await running.nextPid())
         defer { kill(escapee, SIGKILL) }
-        #expect(await running.rest() == [Self.exited(0, .endOfStream)])
+        let rest = await running.rest()
+        #expect(rest == [Self.exited(0, .endOfStream)])
         #expect(kill(escapee, 0) == 0)
     }
 
     @Test func aDescendantThatKeepsWritingIsCutOff() async throws {
-        let running = try RunningScript("set -m\nyes &\necho $!\nexit 0")
+        let running = try RunningScript(Self.jobControl + "yes &\necho $!\nexit 0")
         var escapee: Int32?
         var exits = 0
         while let event = await running.next() {
@@ -487,6 +573,28 @@ struct SubprocessTransportSpawnTests {
         // pid 1 is never a child of the tests.
         #expect(!Spawn.awaitExit(1))
         #expect(Spawn.reap(1) == nil)
+    }
+
+    @Test func theExitSignalIsReadableOnlyOnceItsOtherEndIsClosed() throws {
+        var opened: [Int32] = []
+        let signal = try Spawn.pipe(&opened)
+        defer { close(signal.read) }
+        #expect(opened == [signal.read, signal.write])
+        #expect(opened.allSatisfy { fcntl($0, F_GETFD) & FD_CLOEXEC != 0 })
+        #expect(!Spawn.isReadable(signal.read, withinMilliseconds: 20))
+        close(signal.write)
+        #expect(Spawn.isReadable(signal.read, withinMilliseconds: 20))
+    }
+
+    @Test func aDescriptorThatCannotBePreparedFailsTheStart() {
+        #expect(throws: TransportFailure.spawnFailed(errno: EBADF)) { try Spawn.prepareForWriting(-1) }
+    }
+
+    @Test func aCutTailLosesItsFirstLine() {
+        #expect(SubprocessTransport.stderrTail(Data("abc\ndef\n".utf8), cut: false) == "abc\ndef\n")
+        #expect(SubprocessTransport.stderrTail(Data("abc\ndef\n".utf8), cut: true) == "def\n")
+        #expect(SubprocessTransport.stderrTail(Data("abc".utf8), cut: true) == "")
+        #expect(SubprocessTransport.stderrTail(Data("\ntoken=abcdef\n".utf8), cut: true) == "token=[redacted]\n")
     }
 
     @Test func aWaitStatusBecomesAnExit() {
