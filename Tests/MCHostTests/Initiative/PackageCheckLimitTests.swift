@@ -26,21 +26,24 @@ import Testing
         #expect(await PipCheck().run(CheckRunner(stdout: pipData), tools: tools) == .failed("pip printed too many entries"))
     }
 
-    @Test func hostileEntriesCostLinearTime() {
+    @Test func hostileEntriesCostLinearWork() {
         // Names that pass the length check and fail only at their last byte: the worst case.
         let hostile: (Int) -> String = { String(repeating: "a", count: 127 - String($0).count) + "\($0)!" }
-        func once(_ json: [String: Any], _ count: Int) -> Duration {
-            ContinuousClock().measure { #expect(BrewCheck.parse(json, brew: Self.brew) == .facts([], skipped: count)) }
+        // The bytes the patterns inspect, counted on this task only: no clock, so a busy
+        // machine changes nothing.
+        func work(_ count: Int) -> Int {
+            let counter = ByteScanCounter()
+            ByteScan.$counter.withValue(counter) {
+                #expect(BrewCheck.parse(formulae(count, name: hostile), brew: Self.brew) == .facts([], skipped: count))
+            }
+            return counter.value
         }
-        // 500 against 2 000 entries, interleaved and the fastest of five each: linear work takes
-        // about 4 times as long, quadratic about 16. The bound of 8 leaves room for a busy machine.
-        let small = formulae(500, name: hostile), large = formulae(2_000, name: hostile)
-        var single = Duration.seconds(3_600), quadruple = Duration.seconds(3_600)
-        for _ in 0..<5 {
-            single = min(single, once(small, 500))
-            quadruple = min(quadruple, once(large, 2_000))
-        }
-        #expect(quadruple < single * 8, "500 entries took \(single), 2 000 took \(quadruple)")
+        let single = work(500), quadruple = work(2_000)
+        // Each entry costs at most its own bounded length, and four times the entries cost
+        // exactly four times the work, where quadratic work would cost sixteen.
+        #expect(single > 0)
+        #expect(single <= 500 * PackageName.maxLength)
+        #expect(quadruple == 4 * single, "500 entries inspected \(single) bytes, 2 000 inspected \(quadruple)")
     }
 
     @Test func npmAndPnpmExitingOneWithNoOutputFail() async {

@@ -87,6 +87,23 @@ func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
     #expect(await eventually { made.alive == 0 }, "\(made.alive) pipes still held")
 }
 
+/// The child leaves a grandchild that holds stdout and stderr for a minute. The run returns
+/// after its short wait for the pipes, and then the readers must end too: their threads hold
+/// the pipes, so a pipe that is gone is a reader that ended. The grandchild is killed after.
+@Test(.realProcesses) func aGrandchildHoldingThePipesKeepsNoReaderThread() async throws {
+    let made = PipeRecorder()
+    let runner = SystemProcessRunner(
+        timeout: .seconds(3_600), killGrace: SystemProcessRunner.defaultKillGrace,
+        outputLimit: SystemProcessRunner.defaultOutputLimit, makePipe: made.make)
+    let result = try await runner.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "/bin/sleep 60 & echo $!"], stdin: nil)
+    let grandchild = try #require(String(data: result.stdout, encoding: .utf8)
+        .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
+    #expect(grandchild > 1)
+    defer { if grandchild > 1 { kill(grandchild, SIGKILL) } }
+    #expect(result.status == 0)
+    #expect(await eventually { made.alive == 0 }, "\(made.alive) pipes still held by readers")
+}
+
 /// Makes pipes for a runner and remembers each one weakly.
 private final class PipeRecorder: Sendable {
     private struct Entry: @unchecked Sendable { weak var pipe: Pipe? }
