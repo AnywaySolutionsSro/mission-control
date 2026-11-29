@@ -1,7 +1,8 @@
 # Client model for structured sessions
 
-How the macOS client sends messages into a running turn, cycles permission modes, and draws
-what a structured session adds to the conversation (notices, nested subagent work). The wire
+How the macOS client sends messages into a running turn, cycles permission modes, runs
+commands from the palette and the `/` list, and draws what a structured session adds to the
+conversation (notices, nested subagent work). The wire
 types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`.
 
@@ -111,6 +112,136 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
   - the current model is matched by id or label and checked by its catalog id;
   - the efforts are that model's.
   The note says "Applies at once" for each list that came from the catalog.
+
+## Commands: the palette and `/` completion
+
+The command palette (⌘K) and the composer's `/` list both read the session's catalog
+(spec §8, §9). Filtering is local: no keystroke reaches the host.
+
+- **Rows, built once.** `CommandPalette.index(catalog:agent:)`
+  (`Sources/MCUI/Model/Session/CommandPalette.swift`) builds a `PaletteIndex`
+  (`PaletteIndex.swift`): the rows, sanitized, with names and summaries folded.
+  - `AppModel.paletteIndexes` keeps one per session. It is rebuilt when a `sessionCatalog`
+    arrives, and an open palette re-ranks at once.
+  - A keystroke only ranks (`PaletteIndex.ranked(query:limit:include:)`) and sanitizes
+    nothing. The budget test counts the sanitized strings through `SanitizeProbe`
+    (`CommandPalette.$probe`): zero per keystroke.
+  - Without a catalog (a session the host drives through its terminal), the static lists in
+    `SlashCommands` (`Model/Timeline/SlashCommands.swift`) stand in, built once per agent.
+    Their rows only insert text.
+  - Sections, in this order: Octopod (native and UI routes), Commands, Skills (source
+    `skill`), Agents (`catalog.agents`, which insert `@name `).
+  - Ranking is `SlashCommands.rank`: exact name, then prefix, then contains, then summary.
+    Ties keep section and catalog order.
+  - The limit applies after filtering: the palette shows 50 rows (`PaletteState.rowLimit`),
+    the `/` list 6 commands, and agents never take a command's place. `RankedRows.hidden`
+    counts the rest ("N more").
+  - At most `SessionCatalogStore.Limits.commands` and `.agents` entries are read, before any work.
+- **Untrusted names.** A command or agent name goes back into the composer, so a name that
+  is empty, over 64 bytes, not plain ASCII (letters, digits, `-`, `_`, `:`, `.`), or starts
+  with `-` or `.` drops the entry. Summaries and terminal reasons go through `CardText.plain`.
+- **Collisions** (`CommandPalette.effective`). Names are compared without case.
+  - Where two collide, a native or UI route beats text, then an `octopod` or `builtin`
+    source beats a custom one or a skill, then catalog order wins.
+  - A kept command's aliases take their names too, so a skill or custom command can never
+    pose as `/context`.
+  - Typed, an exact name is matched before any alias.
+- **Actions** (`PaletteRow.Action`), from the command's `route`:
+  - `passthrough` → `.insert("/name ")`: it only fills the composer.
+  - `terminal(reason)` → `.openTerminal(reason:)`: `openInTerminal(sessionId:)`, the
+    terminal hand-off (a working session asks first). The row shows the reason as its
+    tooltip and in its accessibility label.
+  - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
+    the mode, Plan, rename, resume, help (the palette) or End session. An `unknown`
+    surface is left out.
+  - `native(name)` → `CommandPalette.nativeAction`:
+    - **Panels.** MCP, context, usage, status, rules, hooks and memory become
+      `.openPanel(SessionPanel)`: `open(_:sessionId:)` opens the session panel.
+    - **Rewind and fork.** `rewindFiles`, `rewindConversation` and `fork` become
+      `.rewind(RewindKind)`. `AppModel.rewind(_:sessionId:)` resolves the target at the
+      moment of action: the rewinds take the session's last user message, the fork its
+      newest item. It then calls `rewindFiles(to:sessionId:)`, `rewindConversation(to:sessionId:)`
+      or `fork(from:sessionId:)`, which ask before anything changes. With no message yet,
+      it says "There is no message to go back to yet." and a typed one keeps its draft.
+    - **Arguments.** `review`, `addDirectory` and `goal` become `.needsArgument`, and so
+      does a `compact` with instructions that don't pass.
+    - **Run at once.** `compact`, `newConversation`, `reloadPlugins`, `reloadSkills`,
+      `export`, `queueList` and `cleanBackground` become `.run`.
+    - **Left out.** Commands about one task or queued message (`stopTask`, `taskOutput`,
+      `queueDelete`) belong to those items' menus.
+  - `changesUserConfig` sets `caution` ("Changes your Claude settings").
+  - `keyHint` is nil until the shortcut table exists.
+- **Typed commands.** `sendComposer` calls `runTypedCommand` (`Model/AppModel+CommandActions.swift`).
+  `CommandPalette.resolve(typed:catalog:refs:)` matches the name, then an alias.
+  - An unknown name, or a passthrough command, returns nil, and the text is sent as typed.
+  - A native or UI command never reaches the agent as text. One Octopod has nothing for
+    (for example `/stop`, which needs a task) is refused with a toast, and the draft stays.
+  - A typed argument runs only if it passes the sheet's checks. Otherwise the sheet opens
+    with it and the reason, and the draft stays. The sheet clears the draft only when it
+    runs, and only if the draft is still what opened it.
+  - `/review x` reviews a branch when `x` is the session's branch or upstream (with or
+    without the remote), and a commit when it starts one of its recent commits (four hex
+    digits at least). Otherwise it is instructions. The refs come from the git panel's last
+    report (`knownRefs(for:)`).
+  - `/model x` and `/effort x` follow the model menu's rule (a live link, a settled
+    session, no change in flight). Mid-turn they say "The model can change once this turn
+    ends." and keep the draft.
+- **Arguments.** `CommandArgument` (`Model/Session/CommandArgument.swift`) builds the command
+  from the sheet's text. The text is trimmed, one line, at most 1 024 bytes, with no
+  control or format characters (the emoji joiner is allowed).
+  - A folder is an absolute path with no `..` component.
+  - A branch or commit is one word that doesn't start with `-`.
+  - Only "Uncommitted", and a compact, need no text.
+  - A refused text keeps the sheet open with the reason (`AppModel+CommandSurfaces.swift`).
+- **Running.** `runSessionCommand` sends `.runCommand(sessionId:command:proof: nil)` only on
+  a live link. A command is never queued; a refusal shows "Not connected: the command was
+  not sent."
+- **State.** `AppModel.palette` (`PaletteState`), `commandArgument` (`CommandArgumentRequest`),
+  `commandBackdrop` and `commandOutputs`.
+  - The palette and the sheet add `TextInput.palette` / `.commandArgument` to
+    `editingFields`, so the window's single-letter keys stay off.
+  - Each remembers where focus came from (`FocusReturn`: the composer, the search field, or
+    nothing) and gives it back on close.
+  - Changing the session, area or project closes both (`closeCommandTransients`). A
+    session that goes takes its rows, answers and transients (`reconcileCommands`).
+- **Keys.** ⌘K is `KeyIntent.openPalette` (`KeyMap`), also a Session menu item (`AppScenes`).
+  - `AppModel.cancel` (Escape at the window) closes the palette, then the sheet, before
+    anything else. With no field taking text, it closes the shown answer card.
+  - The field (`PaletteField`, `Views/Session/PaletteField.swift`) takes the keyboard as soon
+    as it is in a window. `PaletteKeys` holds its keys:
+    - ↑/↓ move and wrap, Return chooses, and Escape closes.
+    - Tab and Shift-Tab are taken and do nothing, so the keyboard never leaves.
+    - A held Return acts once.
+    - The field losing the keyboard (a click elsewhere) closes the palette.
+  - Return right after ⌘K, with no query and the highlight not moved, never chooses a `.run`
+    row. The help row clears the query and keeps the palette open.
+  - The review sheet (`Views/Session/CommandArgumentSheet.swift`) always has a keyboard
+    owner: its field, or `KeyCatcher` when the target takes no text. ←/→ (in an empty
+    field) and ⌘1…⌘4 choose the target (`moveReviewTarget`, `chooseReviewTarget(at:)`).
+  - In the composer, `SlashSuggestions` holds the `/` list and `SuggestionMemo` ranks it
+    once per change. Tab, or Return on a partial name, calls `acceptHighlighted`, which the
+    key router can also call for →. A held Return (`ComposerTextView.keyIsRepeat`) sends once.
+- **Backdrop and motion.** `CommandBackdropView` covers the session behind the palette or
+  sheet, and a click on it closes them (`tapBackdrop`).
+  - On close it lingers, clear, for `backdropLinger` (0.3 s, the exit transition), so the
+    rest of a double-click lands nowhere. `lingerBackdrop` runs as the view's task.
+  - Transitions are `CommandMotion`: `Motion.quick` with a slight scale, or a 0.1 s fade
+    under Reduce Motion.
+- **Caret.** `ComposerEditorCoordinator.show` keeps the caret when text is only appended.
+  When a completion or a palette row fills the composer, `ComposerEditor.caretRequest` goes
+  up (`Composer.acceptedCount`, `AppModel.composerCaretRequest`). `place` then discards and
+  ends any input-method composition, sets the text, and puts the caret at the end. Its own
+  text change is not reported back as typing.
+- **Answers.** `applyCommandOutput` (`AppModel+SessionPanels.swift`) first gives an output to
+  whatever owns it: a panel, the rewind (any rewind preview), a pending MCP sign-in, or a
+  toast (a fork, a stopped task, a done rewind). Anything else (an export's link, a review's
+  text, a compact's `done`) becomes a card: `showCommandCard` (`AppModel+CommandAnswers.swift`)
+  makes a `ShownCommandOutput` (`Model/Session/ShownCommandOutput.swift`), sanitized and cut
+  once. Each answer is a new card with its own `id`. A session the client doesn't know is ignored.
+  - `CommandOutputView` draws text, tables (200 rows, 8 columns), MCP servers and links.
+  - A rewind preview never becomes a card.
+  - A link is text with Copy (⌘⇧C) and Open (⌘⇧O). It is never opened by itself. Open
+    appears only for a clean `http`/`https` URL with a host and no user name or password.
 
 ## Conversation rows
 

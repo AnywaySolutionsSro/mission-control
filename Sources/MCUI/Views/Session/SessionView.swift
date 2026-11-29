@@ -12,6 +12,7 @@ struct SessionView: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
     let host: HostAddress?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The conversation's reading column, as in the mockup.
     static let columnWidth = ConversationList.maxContentWidth
@@ -37,7 +38,31 @@ struct SessionView: View {
                 conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
             }
         }
+        .overlay(alignment: .top) { commandTransients }
         .sheet(isPresented: isPanelShown, content: panelSheet)
+    }
+
+    // MARK: Commands
+
+    /// The palette (⌘K) or a row's argument sheet, over this session only, on a backdrop
+    /// that closes them on a click and outlasts their exit.
+    private var commandTransients: some View {
+        ZStack(alignment: .top) {
+            if let backdrop = model.commandBackdrop, backdrop.sessionId == session.id {
+                CommandBackdropView(backdrop: backdrop, onTap: model.tapBackdrop)
+            }
+            if let request = model.commandArgument, request.sessionId == session.id {
+                CommandArgumentSheet(request: request, actions: ArgumentActions(model: model))
+                    .padding(.top, 72)
+                    .transition(CommandMotion.transition(reduceMotion: reduceMotion))
+            } else if let palette = model.palette, palette.sessionId == session.id {
+                CommandPaletteView(state: palette, actions: PaletteActions(model: model))
+                    .padding(.top, 72)
+                    .transition(CommandMotion.transition(reduceMotion: reduceMotion))
+            }
+        }
+        .animation(CommandMotion.animation(reduceMotion: reduceMotion), value: model.commandBackdrop)
+        .task(id: model.commandBackdrop, model.lingerBackdrop)
     }
 
     // MARK: Panels
@@ -132,6 +157,11 @@ struct SessionView: View {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
             }
+            if let output = model.commandOutputs[session.id] {
+                CommandOutputView(
+                    output: output, actions: OutputActions(model: model, sessionId: session.id))
+                    .column()
+            }
             composer
                 .column()
         }
@@ -165,6 +195,8 @@ struct SessionView: View {
             attachmentActions: AttachmentActions(add: addAttachments, remove: removeAttachment),
             onCycleMode: cycleMode,
             bypassConfirmation: bypassConfirmation,
+            commandIndex: model.paletteIndex(for: session.id),
+            caretRequest: model.composerCaretRequest,
             onSend: model.sendComposer
         )
     }
