@@ -55,7 +55,7 @@ These need no proof: a deny, an approval of a request that is only `not covered 
 mc-presence-1|<statement fields>|<signedAt, whole seconds>
 ```
 
-Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail`. A proof for one request never fits another.
+Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail` followed by each of its `notes` after a NUL byte. A proof for one request never fits another.
 
 `PresenceProof` carries `signedAt` and the DER-encoded ECDSA signature.
 

@@ -51,18 +51,22 @@ extension ClaudeSession {
         var told = mapper.withdraw(id)
         if case .other = request { told.append(.notice(.warning(Self.unsupportedRequestWarning))) }
         emit(told)
-        // Written from its own task: a process that does not read its input must not stop
-        // the reading of its output. Only so many may be on their way: a process that asks
-        // on and takes no answer is stopped.
-        guard refusalsInFlight < Self.maxRefusalsInFlight else { return unresponsive() }
-        refusalsInFlight += 1
-        let refusal = Self.refusal(of: request, id: id)
-        Task { await self.refuse(refusal) }
+        // Written from a task of its own, one refusal after the other: a process that does
+        // not read its input must not stop the reading of its output. Such a process is
+        // stopped by the first write that times out; the bound on the queue only keeps a
+        // flood from growing it meanwhile.
+        guard refusals.count < Self.maxQueuedRefusals else { return unresponsive() }
+        refusals.append(Self.refusal(of: request, id: id))
+        guard !isRefusing else { return }
+        isRefusing = true
+        Task { await self.writeRefusals() }
     }
 
-    private func refuse(_ refusal: ClaudeOutbound) async {
-        try? await write(refusal)
-        refusalsInFlight -= 1
+    private func writeRefusals() async {
+        while !refusals.isEmpty {
+            try? await write(refusals.removeFirst())
+        }
+        isRefusing = false
     }
 
     private static func suggestions(of request: ClaudeControlRequest) -> [JSONValue] {

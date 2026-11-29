@@ -46,8 +46,10 @@ public actor ClaudeSession: AgentSession {
     static let modeSwitchWarning = "mode-switch-failed"
     /// The process no longer takes its input: the session was stopped.
     static let unresponsiveWarning = "unresponsive"
-    /// Refusals that may be on their way to the process at once. One more means it reads nothing.
-    static let maxRefusalsInFlight = 16
+    /// Refusals that may wait to be written. They are written one after the other, so a
+    /// burst from a process that reads its input drains at once; one more than this means
+    /// the process has taken none for as long as it took to ask that often.
+    static let maxQueuedRefusals = 256
 
     public nonisolated let events: AsyncStream<AgentEvent>
 
@@ -79,7 +81,9 @@ public actor ClaudeSession: AgentSession {
     var watchdog: Task<Void, Never>?
     /// A write did not return in time: no later write is tried.
     var inputStuck = false
-    var refusalsInFlight = 0
+    /// Refusals waiting to be written, oldest first, and whether a task is writing them.
+    var refusals: [ClaudeOutbound] = []
+    var isRefusing = false
     /// The id of the `initialize` request: only its answer is the handshake's.
     var handshakeId: String?
     private var sawInit = false
@@ -311,7 +315,8 @@ public actor ClaudeSession: AgentSession {
         return failure == nil
     }
 
-    /// The process no longer reads its input (a write did not return, or refusals pile up):
+    /// The process no longer reads its input (a write did not return in `writeTimeout`, or
+    /// more refusals wait than `maxQueuedRefusals`):
     /// the user is told, and the session is stopped for good. Every later call throws
     /// `timedOut("write")`.
     func unresponsive() {

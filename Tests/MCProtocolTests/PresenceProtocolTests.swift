@@ -24,6 +24,19 @@ struct PresenceProtocolTests {
             id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,
             decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil)
         #expect(PresenceStatement.approve(record) == approve)
+        // Notes are signed with the detail: a proof for the plain command never fits the
+        // one in the background, nor a command that only says so.
+        func noted(_ detail: String, _ notes: [String]) -> PresenceStatement {
+            .approve(DecisionRecord(
+                id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: detail, status: .pending,
+                decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil, notes: notes))
+        }
+        let variants = [
+            noted("git push", []), noted("git push", ["in background"]), noted("git push  · in background", []),
+            noted("git push", ["in background", "timeout 5 s"]), noted("git push", ["in backgroundtimeout 5 s"]),
+        ]
+        #expect(variants[0] == approve)
+        #expect(Set(variants.map { $0.message(signedAt: at) }).count == variants.count)
     }
 
     @Test func keysTravelAsStrictBase64URL() {

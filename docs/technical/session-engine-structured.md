@@ -369,8 +369,10 @@ handles it on the actor.
   that matches no open request is counted.
 - A `control_request` goes to the approval path (below). A refusal is written from a task
   of its own, so a process that does not read its input cannot stop the reading of its
-  output. At most 16 refusals may be on their way at once; one more ends the session as
-  unresponsive.
+  output. Refusals are written one after the other, so a burst from a process that reads
+  its input is answered in order. At most 256 may wait; one more ends the session as
+  unresponsive. A process that reads nothing is stopped sooner, by the first write that
+  times out.
 - An oversized line is `notice(.oversizedLine)`.
 - Everything else goes to the mapper.
 - A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
@@ -682,6 +684,10 @@ Details that matter:
   - An allow needs the record's notes to equal the live request's (`ApprovalBroker.answer`).
   - The phone's command hash covers the notes (`PhoneToken.commandHash(of:notes:)`), and a
     record with notes is never approved from the phone (`PhoneScope.mayApprove`).
+  - The presence proof's approve statement signs the notes with the detail
+    (`PresenceStatement.approve`), the same way.
+  - The system notification offers no Approve for a record with notes
+    (`NotificationRouter.approvableCommand`): it would not show them.
   - The client draws them as chips under the command (`DecisionNotesRow`, on the inbox card
     and the card in the session). The menu bar does not draw them, so it offers no Approve
     for such a card. Notes the client cannot show exactly as sent (more than 8, longer than

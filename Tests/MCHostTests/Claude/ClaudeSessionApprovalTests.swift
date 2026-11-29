@@ -360,16 +360,35 @@ struct ClaudeSessionApprovalTests {
         let transport = HandTransport()
         let session = try await H.started(transport, writeTimeout: .seconds(30))
         transport.block()
-        // Each refusal waits in the transport. One more than may wait ends the session.
-        for index in 0...ClaudeSession.maxRefusalsInFlight {
+        // One refusal is stuck in the transport and the rest wait behind it. One more than
+        // may wait ends the session.
+        for index in 0...(ClaudeSession.maxQueuedRefusals + 1) {
             transport.send(#"{"type":"control_request","request_id":"h\#(index)","request":{"subtype":"hook_callback"}}"#)
         }
         let events = await H.allEvents(session)
         #expect(H.warnings(events).last == "unresponsive")
-        #expect(H.warnings(events).count == ClaudeSession.maxRefusalsInFlight + 2)
+        #expect(H.warnings(events).count == ClaudeSession.maxQueuedRefusals + 3)
+        #expect(transport.stuckWrites == 0)
         #expect(transport.stopCalls == 1)
         await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("go")) }
-        await H.eventually("the refusals let go") { await session.refusalsInFlight == 0 }
+        await H.eventually("the refusals let go") {
+            let waiting = await session.refusals.count
+            let writing = await session.isRefusing
+            return waiting == 0 && !writing
+        }
+    }
+
+    @Test func aBurstOfRequestsNobodyHandlesIsRefusedInOrderAndTheSessionGoesOn() async throws {
+        // More at once than the old in-flight cap: a process that reads its input is not stopped.
+        let transport = HandTransport()
+        let session = try await H.started(transport)
+        for index in 0..<40 {
+            transport.send(#"{"type":"control_request","request_id":"h\#(index)","request":{"subtype":"hook_callback"}}"#)
+        }
+        await H.eventually("every refusal") { transport.written.count == 41 }
+        #expect(transport.written.dropFirst().map { $0["response"]?["request_id"]?.stringValue } == (0..<40).map { "h\($0)" })
+        #expect(try await session.send(H.input("still here")) == .startedTurn)
+        #expect(transport.stopCalls == 0)
     }
 
     @Test func aRefusalThatCannotBeWrittenDoesNotStopTheReading() async throws {
@@ -382,7 +401,7 @@ struct ClaudeSessionApprovalTests {
         let events = await H.events(session) { $0 == .notice(.oversizedLine(7)) }
         #expect(H.warnings(events) == ["unsupported-request"])
         await H.eventually("the refusal is being written") { transport.stuckWrites == 1 }
-        #expect(await session.refusalsInFlight == 1)
+        #expect(await session.isRefusing)
         _ = await session.stop()
     }
 
