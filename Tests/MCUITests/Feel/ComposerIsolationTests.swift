@@ -73,6 +73,16 @@ struct ComposerIsolationTests {
         #expect(model.storedSelection(for: Self.working) == 1..<3)
     }
 
+    /// A whole draft set again with only its selection changed notifies nobody either.
+    @Test func aDraftThatChangesOnlyItsSelectionTouchesNothing() {
+        let model = makeModel()
+        model.setDraft(Draft(text: "hello", selection: 0..<0, mentions: []), for: Self.working)
+        let probe = InvalidationProbe(model, sessions: [Self.working])
+        model.setDraft(Draft(text: "hello", selection: 2..<4, mentions: []), for: Self.working)
+        #expect(probe.changed.isEmpty)
+        #expect(model.draft(for: Self.working).selection == 2..<4)
+    }
+
     // MARK: History
 
     @Test func upRecallsAndDownReturnsToTheDraft() throws {
@@ -124,6 +134,9 @@ struct ComposerIsolationTests {
         model.select(session: Self.other)
         model.setComposerDraft("elsewhere", for: Self.other)
         model.select(session: Self.working)
+        // Switching focuses that session's composer (spec §8a.4, rule 3).
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
         #expect(model.draft(for: Self.working) == draft)
         #expect(model.storedSelection(for: Self.working) == 5..<9)
         #expect(model.composerDraft(for: Self.other) == "elsewhere")

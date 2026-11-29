@@ -103,6 +103,17 @@ struct HousekeepingSettingsTests {
         #expect(draft.housekeeping.buildFolderProjects.isEmpty)
     }
 
+    /// Why a row was refused shows under the field.
+    @Test func aRefusedRowSaysWhyUnderTheField() {
+        var draft = HostSettingsDraft(Self.fresh)
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        func height(_ problem: String?) -> CGFloat {
+            let list = HousekeepingFolderList(draft: binding, list: Self.never, title: "Never touch", empty: "", problem: problem)
+            return NSHostingView(rootView: list.frame(width: 480)).fittingSize.height
+        }
+        #expect(height("A folder here is a full path that starts with “/”.") > height(nil))
+    }
+
     @Test func theLowDiskStepperLandsOnValidValuesWithinTheDisk() {
         #expect(HousekeepingSettingsCard.lowDiskLabel(nil) == "Automatic")
         #expect(HousekeepingSettingsCard.lowDiskLabel(25) == "25 GB")

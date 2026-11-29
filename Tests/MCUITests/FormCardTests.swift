@@ -401,7 +401,7 @@ struct FormCardTests {
 
     @Test func theApproveKeysFocusAFormAndNeverSendIt() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
         #expect(model.selection.decisionId == Fixtures.id(1))
         model.select(decision: Fixtures.id(9))
         #expect(model.performApproval(.allow))

@@ -65,7 +65,11 @@ struct QuestionCardModelTests {
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         model.show(area)
-        if area == .sessions { model.select(session: QuestionUIFixtures.session) }
+        if area == .sessions {
+            model.select(session: QuestionUIFixtures.session)
+            // A session opens on its composer; ⌘↩ moves the keyboard to its waiting card.
+            model.jumpToApproval()
+        }
         return model
     }
 
@@ -197,8 +201,8 @@ struct QuestionCardModelTests {
         let model = makeModel([QuestionUIFixtures.record(1, QuestionUIFixtures.restore)], area: .inbox)
         model.select(decision: Fixtures.id(1))
         #expect(model.focusedQuestionCard?.id == Fixtures.id(1))
-        _ = model.perform(.approve)
-        _ = model.perform(.deny)
+        _ = model.perform(.approvalAllow)
+        _ = model.perform(.approvalDeny)
         _ = model.perform(.reply)
         #expect(!model.isReplying)
         model.decide(id: Fixtures.id(1), verdict: .allow)

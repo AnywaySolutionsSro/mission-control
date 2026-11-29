@@ -78,8 +78,10 @@ public struct CleanupRowModel: Identifiable, Equatable, Sendable {
 /// The one "Worth a look" entry: what is safe to remove but housekeeping leaves for the
 /// user, as of the latest scan (`day`). Each scan replaces it, so there is one at most.
 public struct WorthALookModel: Equatable, Sendable {
-    public let title = "Worth a look"
-    public let detail = "Safe to remove, but left for you to decide: they are listed on the Housekeeping card, or ask the supervisor."
+    public var title: String { "Worth a look" }
+    public var detail: String {
+        "Safe to remove, but left for you to decide: they are listed on the Housekeeping card, or ask the supervisor."
+    }
     public let size: String
     public let day: Date
 }

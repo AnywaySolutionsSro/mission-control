@@ -215,7 +215,7 @@ extension SupervisorService {
 
     /// The task with what the host's read tools need: read-only git over the gatherer's
     /// process runner, the listed projects by name, the supervisor's own records and the
-    /// home folder.
+    /// home folder the service was given.
     func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
         var task = task
         task.git = HardenedSupervisorGit(runner: gatherer.runner)
@@ -225,7 +225,7 @@ extension SupervisorService {
             summary: { path in await self.recordedSummary(projectPath: path) },
             budget: { await self.budget() },
             suggestions: { await self.suggestions(projectPath: $0) })
-        task.home = NSHomeDirectory()
+        task.home = home
         return task
     }
 

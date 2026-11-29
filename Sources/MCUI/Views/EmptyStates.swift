@@ -5,8 +5,6 @@ struct EmptyStateView: View {
     let symbol: String
     let title: String
     let message: String
-    /// An optional pill under the message ("Open terminal").
-    var action: EmptyStateAction?
 
     var body: some View {
         VStack(spacing: Metrics.md) {
@@ -24,23 +22,9 @@ struct EmptyStateView: View {
                 .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
-            if let action {
-                Button(action: action.perform) {
-                    PillLabel(title: action.title, symbol: action.symbol, key: nil)
-                }
-                .buttonStyle(PillStyle(kind: .outline))
-                .padding(.top, Metrics.xs)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-}
-
-/// An empty state's one way forward.
-struct EmptyStateAction {
-    let title: String
-    let symbol: String?
-    let perform: () -> Void
 }
 
 @MainActor

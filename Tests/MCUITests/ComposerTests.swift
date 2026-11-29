@@ -314,6 +314,29 @@ struct ComposerActionTests {
         #expect(box.focused == ComposerBox().focused)
     }
 
+    /// A new caret request whose caret names the shown text puts the caret at its offset.
+    @Test func aCaretRequestForTheShownTextPlacesTheCaretThere() throws {
+        let box = ComposerBox()
+        box.text = "see @planner now"
+        func editor(_ request: Int, caret: ComposerCaret?) -> ComposerEditor {
+            ComposerEditor(
+                text: Binding(get: { box.text }, set: { box.text = $0 }),
+                isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+                caretRequest: request, caret: caret, onSubmit: {}, onCommand: { _ in false })
+        }
+        let host = NSHostingView(rootView: editor(0, caret: nil))
+        host.frame = CGRect(x: 0, y: 0, width: 400, height: 120)
+        host.layoutSubtreeIfNeeded()
+        func textView(in view: NSView) -> ComposerTextView? {
+            view as? ComposerTextView ?? view.subviews.lazy.compactMap(textView(in:)).first
+        }
+        let textView = try #require(textView(in: host))
+        host.rootView = editor(1, caret: ComposerCaret(text: "see @planner now", offset: 4))
+        host.layoutSubtreeIfNeeded()
+        #expect(textView.string == "see @planner now")
+        #expect(textView.selectedRange() == NSRange(location: 4, length: 0))
+    }
+
     @Test func theEditorCoordinatorIsSafeOutsideAWindow() {
         let box = ComposerBox()
         let editor = ComposerEditor(
@@ -324,6 +347,8 @@ struct ComposerActionTests {
         #expect(coordinator.handle(.next))
         #expect(coordinator.handle(.previous))
         #expect(!coordinator.handle(.down))
+        // A newline is the text view's own: it goes into the text.
+        #expect(!coordinator.handle(.newline))
         #expect(coordinator.handle(.cancel))
         #expect(!box.focused)
         #expect(!coordinator.perform(#selector(NSResponder.moveLeft(_:))))

@@ -28,7 +28,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
-            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions",
+            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions", "doctor",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })

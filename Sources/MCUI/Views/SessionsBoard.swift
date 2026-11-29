@@ -16,7 +16,18 @@ struct SessionsBoard: View {
     /// The inset around an open session, tighter than a list's.
     static let sessionInset: CGFloat = Metrics.lg
 
+    /// When the last switch faded: a switch during that fade happens at once.
+    @State private var fade = SessionSwitchFade()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        content
+            // Only another session cross-fades; the list shown or hidden does not.
+            .animation(fade.animation(at: model.clock(), reduceMotion: reduceMotion), value: model.shownSession?.id)
+            .onChange(of: model.shownSession?.id, switched)
+    }
+
+    @ViewBuilder private var content: some View {
         if let session = model.shownSession, !model.isSessionListShown {
             SessionView(model: model, session: session, host: host)
                 .id(session.id)
@@ -24,6 +35,10 @@ struct SessionsBoard: View {
         } else {
             board
         }
+    }
+
+    func switched() {
+        fade = fade.switched(at: model.clock())
     }
 
     private var board: some View {
