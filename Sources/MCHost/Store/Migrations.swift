@@ -134,6 +134,10 @@ enum Migrations {
         Store.titlesMigration,
         // 17: the supervisor's suggestions feed and its mutes (`SuggestionStore`).
         SuggestionStore.schema,
+        // The HEAD each project's last successful ideas run saw (`SupervisorStore`). It goes
+        // after the structured-sessions migration (`Store.driveMigration`, 18) once both are
+        // merged, as 19; until then it is 18. `IF NOT EXISTS` keeps it safe in either order.
+        SupervisorStore.ideasHeadsMigration,
     ]
 
     static let sessionLaunch = [
