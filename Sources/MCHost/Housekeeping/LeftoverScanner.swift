@@ -208,7 +208,8 @@ struct LeftoverScanner: Sendable {
     /// folder the host knows (a project, a session's folder, an app worktree) can be
     /// automatic: any other, such as one of a `claude` run in a terminal, waits for a click.
     private func scratchpads() -> [Leftover] {
-        let known = Set((scope.projects + liveDirectories + appWorktrees).map(Self.escaped))
+        // (A path too long for a whole name gets a cut one with a hash, which is never known.)
+        let known = Set((scope.projects + liveDirectories + appWorktrees).map(Self.escaped).filter { $0.utf8.count <= Self.maxEscapedLength })
         var found: [Leftover] = []
         for project in Self.children(of: scope.scratchRoot) {
             let isLive = liveDirectories.contains { Self.names(project, $0) }
@@ -216,22 +217,29 @@ struct LeftoverScanner: Sendable {
                 let path = scope.scratchRoot + "/" + project + "/" + session
                 guard DiskMeter.type(of: path) == S_IFDIR else { continue }
                 let outside = outOfBounds(path, under: scope.scratchRoot) ?? (isExcluded(scratchProject: project) ? Self.excludedNote : nil)
-                let age = Self.age(of: path, at: now)
-                // (Whose it is was checked with the bounds.)
-                var classed = outside.map { (CleanupClass.never, note: $0) } ?? CleanupClass.scratchpad(
-                    projectIsLive: isLive, projectIsKnown: known.contains(project), age: age ?? 0, ownedByUser: true)
-                if age == nil, classed.note == CleanupClass.recentScratchNote { classed.note = Self.unreadNote }
-                found.append(Leftover(item: Self.leftover(.scratchpad, path, classed, outside: outside)))
+                found.append(Leftover(item: Self.leftover(
+                    .scratchpad, path, outside.map { (.never, note: $0) } ?? scratchpad(path, isLive: isLive, isKnown: known.contains(project)),
+                    outside: outside)))
             }
         }
         return found
+    }
+
+    /// The class of a scratchpad that is in bounds (whose it is was checked with them): only
+    /// then is the folder walked for its age.
+    private func scratchpad(_ path: String, isLive: Bool, isKnown: Bool) -> (CleanupClass, note: String) {
+        let age = Self.age(of: path, at: now, until: deadline)
+        let classed = CleanupClass.scratchpad(projectIsLive: isLive, projectIsKnown: isKnown, age: age ?? 0, ownedByUser: true)
+        return age == nil && classed.note == CleanupClass.recentScratchNote ? (classed.0, note: Self.unreadNote) : classed
     }
 
     /// The longest name Claude Code gives a scratch folder before it cuts it and adds a hash.
     static let maxEscapedLength = 200
 
     /// How Claude Code names a project's scratch folder: every UTF-16 unit that is not an
-    /// ASCII letter or digit becomes "-" (so an emoji is two, and an accent its own).
+    /// ASCII letter or digit becomes "-" (so an emoji is two, and an accent its own). The
+    /// name loses what the character was: `my_app` and `my-app` share one, so a scratch
+    /// folder "of a known folder" may be that of a folder whose path differs only there.
     static func escaped(_ path: String) -> String {
         String(decoding: path.utf16.map { unit -> UInt8 in
             let isKept = (0x30...0x39).contains(unit) || (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit)
@@ -245,30 +253,6 @@ struct LeftoverScanner: Sendable {
     static func names(_ name: String, _ path: String) -> Bool {
         let whole = escaped(path)
         return whole.utf8.count <= maxEscapedLength ? name == whole : name.hasPrefix(whole.prefix(maxEscapedLength))
-    }
-
-    static let maxAgeDepth = 16
-    static let maxAgeEntries = 50_000
-    static let unreadNote = "too large or unreadable to check for recent changes"
-
-    /// How long nothing anywhere in the folder has changed: `now` less the newest
-    /// modification time of the folder and everything in it, links not followed, other
-    /// volumes not entered. Nil (to be read as "not quiet") when the walk is deeper than
-    /// `maxDepth`, longer than `maxEntries`, or meets something it cannot read.
-    static func age(of path: String, at now: Date, maxDepth: Int = maxAgeDepth, maxEntries: Int = maxAgeEntries) -> TimeInterval? {
-        var paths: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
-        defer { free(paths[0]) }
-        let stream = fts_open(&paths, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nil)!
-        defer { fts_close(stream) }
-        var newest: Int?
-        var seen = 0
-        while let entry = fts_read(stream) {
-            seen += 1
-            let unread = [FTS_DNR, FTS_ERR, FTS_NS].contains(Int32(entry.pointee.fts_info))
-            guard !unread, seen <= maxEntries, Int(entry.pointee.fts_level) <= maxDepth else { return nil }
-            newest = max(newest ?? .min, entry.pointee.fts_statp.pointee.st_mtimespec.tv_sec)
-        }
-        return newest.map { now.timeIntervalSince(Date(timeIntervalSince1970: TimeInterval($0))) }
     }
 
     private static func children(of directory: String) -> [String] {
@@ -321,9 +305,10 @@ struct LeftoverScanner: Sendable {
     }
 
     /// A scratch folder is named by its project's escaped path, which cannot be turned
-    /// back: one that could belong to an excluded folder, or to anything under it, counts.
+    /// back: one that could belong to an excluded folder (by its whole name, or by how a
+    /// name cut for length starts), or to anything under it, counts.
     func isExcluded(scratchProject name: String) -> Bool {
-        excluded.contains { $0 == "/" || name == Self.escaped($0) || name.hasPrefix(Self.escaped($0) + "-") }
+        excluded.contains { $0 == "/" || Self.names(name, $0) || name.hasPrefix(Self.escaped($0) + "-") }
     }
 
     /// How long neither the folder nor anything directly in it has changed; 0 when it cannot be read.

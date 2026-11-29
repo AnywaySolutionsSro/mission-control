@@ -18,7 +18,13 @@ private extension WorktreeFacts {
 
     @Test func anEndedCleanMergedPushedAppWorktreeIsAutomatic() {
         #expect(CleanupClass.worktree(good).0 == .appWorktree)
-        #expect(CleanupClass.worktree(good).note == "clean, merged into main and pushed, its session ended; files git ignores in it are deleted with it")
+        #expect(CleanupClass.worktree(good).note == "files git ignores in it are deleted with it; clean, merged into main and pushed, its session ended")
+    }
+
+    @Test func theWarningAboutIgnoredFilesSurvivesTheLongestBranchName() {
+        let long = good.with(\.mergedInto, String(repeating: "b", count: 250))
+        let note = SupervisorText.line(CleanupClass.worktree(long).note, maxBytes: 200)
+        #expect(note.hasPrefix("files git ignores in it are deleted with it; clean, merged into bbb"))
     }
 
     @Test func eachMissingFactKeepsAWorktreeOut() {
@@ -53,7 +59,7 @@ private extension WorktreeFacts {
     @Test func aRepositoryWithoutARemoteNeedsNoRemoteBranch() {
         #expect(CleanupClass.worktree(good.with(\.hasRemote, false).with(\.isOnRemote, false)).0 == .appWorktree)
         #expect(CleanupClass.worktree(good.with(\.hasRemote, false).with(\.isOnRemote, false)).note
-            == "clean, merged into main, its session ended; files git ignores in it are deleted with it")
+            == "files git ignores in it are deleted with it; clean, merged into main, its session ended")
     }
 
     @Test func buildFoldersAreClassedByWhoseCheckoutAndHowQuiet() {

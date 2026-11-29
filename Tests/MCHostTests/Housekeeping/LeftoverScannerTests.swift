@@ -317,7 +317,7 @@ struct LeftoverFixture {
         found = await scan()
         let pushed = try #require(item(found, ended))
         #expect(pushed.cleanupClass == "appWorktree" && pushed.isSafe && pushed.isAutomatic)
-        #expect(pushed.note == "clean, merged into main and pushed, its session ended; files git ignores in it are deleted with it")
+        #expect(pushed.note == "files git ignores in it are deleted with it; clean, merged into main and pushed, its session ended")
         // Not the app's, or not one whose session ended: the user's click.
         #expect(item(found, unlisted)?.cleanupClass == "needsReview" && item(found, own)?.cleanupClass == "needsReview")
         #expect(item(found, own)?.isAutomatic == false)
@@ -337,7 +337,7 @@ struct LeftoverFixture {
         try f.fixture.git(["remote", "remove", "origin"])
         found = await scan()
         #expect(item(found, ended)?.cleanupClass == "appWorktree")
-        #expect(item(found, ended)?.note == "clean, merged into main, its session ended; files git ignores in it are deleted with it")
+        #expect(item(found, ended)?.note == "files git ignores in it are deleted with it; clean, merged into main, its session ended")
     }
 
     @Test func aScratchpadOfAnEndedSessionAWeekOldIsNowAutomatic() async throws {
@@ -513,6 +513,27 @@ struct LeftoverFixture {
         #expect(LeftoverScanner.names("-a-b", "/a/b") && !LeftoverScanner.names("-a-b-c", "/a/b"))
         #expect(item(await scan(), f.scratch + "/" + cut + "/s-1")?.cleanupClass == "needsReview")
         #expect(item(await scan(live: [long]), f.scratch + "/" + cut + "/s-1")?.cleanupClass == "never")
+        // Nor is a name as long as a whole one could never be: a registered project with a
+        // path that long has a cut name, so a folder with the uncut one is not its.
+        let whole = LeftoverScanner.escaped(long)
+        try f.folder(f.scratch + "/" + whole + "/s-1")
+        let exact = String(repeating: "x", count: 199)
+        try f.folder(f.scratch + "/-" + exact + "/s-1")
+        func scanKnowing(_ projects: [String], excluded: [String] = []) async -> [Leftover] {
+            await LeftoverScanner(
+                git: f.runner, scope: DiskScope(home: f.base, projects: projects, appSupport: f.fixture.hostRoot.path, scratchRoot: f.scratch),
+                liveDirectories: [], now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture, excluded: excluded
+            ).scan(projects: []).found
+        }
+        let longKnown = await scanKnowing([long, "/" + exact])
+        #expect(item(longKnown, f.scratch + "/" + whole + "/s-1")?.cleanupClass == "needsReview")
+        #expect(item(longKnown, f.scratch + "/" + cut + "/s-1")?.cleanupClass == "needsReview")
+        #expect(item(longKnown, f.scratch + "/-" + exact + "/s-1")?.cleanupClass == "scratchpad")   // 200 units: a whole name
+        // An excluded folder with a path that long keeps the scratch folder with its cut name.
+        let longExcluded = await scanKnowing([], excluded: [long])
+        #expect(item(longExcluded, f.scratch + "/" + cut + "/s-1")?.cleanupClass == "never")
+        #expect(item(longExcluded, f.scratch + "/" + cut + "/s-1")?.note == "under a folder housekeeping is told never to touch")
+        #expect(item(longExcluded, f.scratch + "/-" + exact + "/s-1")?.cleanupClass == "needsReview")
     }
 
     @Test func aScratchpadIsAWeekOldOnlyWhenNothingAnywhereInItIsNewer() async throws {
@@ -545,6 +566,10 @@ struct LeftoverFixture {
         #expect(try #require(LeftoverScanner.age(of: pad, at: now)) < day)   // the link itself is new
         #expect(try #require(LeftoverScanner.age(of: pad, at: now.addingTimeInterval(30 * day))) > 29 * day)
 
+        // Out of time: unknown too.
+        #expect(LeftoverScanner.age(of: pad, at: now, until: .distantPast) == nil)
+        let late = try #require(item(await f.scanner(deadline: .distantPast).scan(projects: []).found, pad))
+        #expect(late.cleanupClass == "never" && late.note == "too large or unreadable to check for recent changes")
         // Too deep or too many to walk, unreadable, or gone: unknown, which reads as not quiet.
         #expect(LeftoverScanner.age(of: pad, at: now, maxDepth: 2) == nil && LeftoverScanner.age(of: pad, at: now, maxDepth: 4) != nil)
         #expect(LeftoverScanner.age(of: pad, at: now, maxEntries: 3) == nil)
@@ -554,6 +579,42 @@ struct LeftoverFixture {
         #expect(LeftoverScanner.age(of: pad, at: now) == nil)
         let unread = try #require(item(await f.scanner().scan(projects: []).found, pad))
         #expect(unread.cleanupClass == "never" && !unread.isSafe && unread.note == "too large or unreadable to check for recent changes")
+    }
+
+    @Test func aWalkThatDoesNotCoverTheWholeFolderGivesNoAge() {
+        typealias Walked = LeftoverScanner.Walked
+        func newest(_ steps: [Walked], deadline: Date = .distantFuture, clock: () -> Date = Date.init) -> Int? {
+            var left = steps[...]
+            return LeftoverScanner.newestChange(until: deadline, maxDepth: 4, maxEntries: 600, clock: clock) { left.popFirst() ?? .end }
+        }
+        func entry(_ modified: Int, device: dev_t = 7, level: Int = 1, info: Int32 = FTS_F) -> Walked {
+            .entry(info: info, level: level, device: device, modified: modified)
+        }
+        #expect(newest([entry(10, level: 0, info: FTS_D), entry(30), entry(20), .end]) == 30)
+        #expect(newest([entry(-5, level: 0, info: FTS_D), .end]) == -5)
+        // Nothing at all, or an error where the end should be: no age.
+        #expect(newest([.end]) == nil)
+        #expect(newest([entry(10, level: 0), entry(30), .failed]) == nil)
+        #expect(Walked(endedWith: 0) == .end && Walked(endedWith: EIO) == .failed && Walked(endedWith: EACCES) == .failed)
+        // A volume mounted inside: its mount point is listed with another device and never
+        // entered, so whatever is in it has no date here.
+        #expect(newest([entry(10, level: 0, info: FTS_D), entry(20), entry(5, device: 8, info: FTS_D), entry(20), .end]) == nil)
+        #expect(newest([entry(10, device: 8, level: 0), entry(20, device: 8), .end]) == 20)
+        for unread in [FTS_DNR, FTS_ERR, FTS_NS] {
+            #expect(newest([entry(10, level: 0), entry(20, info: unread), .end]) == nil)
+        }
+        #expect(newest([entry(10, level: 0), entry(20, level: 5), .end]) == nil && newest([entry(10, level: 0), entry(20, level: 4), .end]) == 20)
+        let many = [entry(10, level: 0)] + Array(repeating: entry(20), count: 600)
+        #expect(newest(many + [.end]) == nil && newest(Array(many.dropLast()) + [.end]) == 20)
+        // The deadline is looked at on the first entry and every 256th after it.
+        #expect(newest([entry(10, level: 0), .end], deadline: .distantPast) == nil)
+        var asked = 0
+        let start = Date()
+        let slow = newest(Array(many.prefix(300)) + [.end], deadline: start) {
+            asked += 1
+            return asked == 1 ? start : start.addingTimeInterval(1)
+        }
+        #expect(slow == nil && asked == 2)
     }
 
     // MARK: Cleaning

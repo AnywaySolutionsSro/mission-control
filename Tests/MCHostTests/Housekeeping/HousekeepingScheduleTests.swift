@@ -159,6 +159,12 @@ private extension HousekeepingSchedule.Conditions {
         long.recheck = 1e12
         var slow = HousekeepingSchedule(startedAt: t0, settings: long)
         #expect(slow.decide(at: dueAt, busy, lowDiskBytes: low) == .wait(until: dueAt + 24 * 3600))
+        // The longest wait is never so short that a busy Studio is not given one quiet check.
+        long.recheck = 60
+        long.longestWait = 0
+        var patient = HousekeepingSchedule(startedAt: t0, settings: long)
+        #expect(patient.decide(at: dueAt, busy, lowDiskBytes: low) == .wait(until: dueAt + 60))
+        #expect(patient.decide(at: dueAt + 60, busy, lowDiskBytes: low) == .run(.background))
         // Sensible values are kept as they are.
         var own = HousekeepingSchedule.Settings()
         own.startDelay = 0

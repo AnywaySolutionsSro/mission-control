@@ -14,7 +14,7 @@ import Foundation
 struct HousekeepingSchedule: Equatable, Sendable {
     struct Settings: Equatable, Sendable {
         /// Between regular runs; kept within `intervalRange`. The others are kept sane too:
-        /// `recheck` is at least `shortestRecheck`, and a delay that is negative, not a
+        /// `recheck` and `longestWait` are at least `shortestRecheck`, and a delay that is negative, not a
         /// number or over `longestDelay` is replaced by its standard value.
         var interval: TimeInterval = 6 * 3600
         var startDelay: TimeInterval = 600
@@ -79,7 +79,7 @@ struct HousekeepingSchedule: Equatable, Sendable {
         kept.recheck = settings.recheck >= Self.shortestRecheck ? min(settings.recheck, Self.intervalRange.upperBound) : Self.shortestRecheck
         kept.startDelay = Self.sane(settings.startDelay, or: standard.startDelay)
         kept.afterSession = Self.sane(settings.afterSession, or: standard.afterSession)
-        kept.longestWait = Self.sane(settings.longestWait, or: standard.longestWait)
+        kept.longestWait = max(Self.sane(settings.longestWait, or: standard.longestWait), Self.shortestRecheck)
         self.settings = kept
         dueAt = startedAt.addingTimeInterval(kept.startDelay)
     }

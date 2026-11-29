@@ -74,7 +74,7 @@ extension CleanupClass {
     static let outsideNote = "outside the folders housekeeping may touch"
     static let recentScratchNote = "used in the last week"
     /// `git worktree remove` takes the files git ignores along: said wherever an app worktree is offered or logged.
-    static let appWorktreeLoss = "; files git ignores in it are deleted with it"
+    static let appWorktreeLoss = "files git ignores in it are deleted with it; "
     /// A worktree or an app worktree's build folder is left alone for this long after a change.
     static let dayQuiet: TimeInterval = 86_400
     /// A project's build folder, or a scratchpad, for this long.
@@ -92,8 +92,8 @@ extension CleanupClass {
         // are in a local branch that stays, so removing the worktree loses nothing.
         if facts.hasRemote, !facts.isOnRemote { return (.needsReview, "clean, merged into \(merged) here, but not pushed") }
         if !facts.isAppMade { return (.needsReview, "clean, merged into \(merged), no session uses it") }
-        let state = "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended"
-        return (.appWorktree, state + appWorktreeLoss)
+        // (First, so that a long branch name can never push it past the note's length.)
+        return (.appWorktree, appWorktreeLoss + "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended")
     }
 
     /// `quiet` is how long nothing at the top of the checkout changed.

@@ -100,7 +100,7 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 
 | Class | An item is in it only when all of this holds | Removed how (`CleanupClass.removal`) |
 |---|---|---|
-| `appWorktree` | a worktree in `WorktreeRegistry` whose session ended, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; `git status --porcelain` empty; its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note says so (`CleanupClass.appWorktreeLoss`) |
+| `appWorktree` | a worktree in `WorktreeRegistry` whose session ended, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; `git status --porcelain` empty; its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
 | `appBuildFolder` | one of `LeftoverScanner.buildFolders` at the top of an app worktree; git ignores it; no session works in that checkout; quiet for a day | `permanent` |
 | `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for 7 days | `trash` |
 | `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for a week; no live session in its project | `trash` |
@@ -123,9 +123,9 @@ A worktree merged into a local branch whose commits are not on the remote is `ne
 
 Scratchpads:
 
-- **The name.** Claude Code names a scratch folder after the session's folder with every UTF-16 unit that is not an ASCII letter or digit replaced by `-`, and cuts a name over 200 units and adds a hash (`LeftoverScanner.escaped`, checked against Claude Code 2.1.332). The name cannot be turned back into a path, so "known" needs an exact match, and a cut name is never known.
+- **The name.** Claude Code names a scratch folder after the session's folder with every UTF-16 unit that is not an ASCII letter or digit replaced by `-`, and cuts a name over 200 units and adds a hash (`LeftoverScanner.escaped`, checked against Claude Code 2.1.332). The name cannot be turned back into a path, so "known" needs an exact match, and a cut name is never known (nor is the uncut name of a path that long). The name is lossy: `my_app` and `my-app` share one, so a scratch folder "of a known folder" may belong to a folder whose path differs only in such characters. An excluded folder with a long path keeps the scratch folder whose cut name starts as its own does.
 - **Live.** A live session holds its project's scratchpads back by the exact name or, for a long path, by how the name starts (`LeftoverScanner.names`). Live folders are compared both as given and resolved.
-- **A week old.** `LeftoverScanner.age` walks the whole folder (links not followed, other volumes not entered) for the newest modification time. Deeper than 16 levels, more than 50 000 entries, or anything unreadable reads as "not quiet".
+- **A week old.** `LeftoverScanner.age` (`Sources/MCHost/Housekeeping/ScratchAge.swift`) walks the whole folder, links not followed, for the newest modification time. It reads as "not quiet" when the walk does not cover everything: deeper than 16 levels, more than 50 000 entries, past the scan's deadline, anything unreadable, an error from the walk, or a volume mounted inside (it is not entered, so what it holds has no date). Only a scratchpad that is in bounds is walked.
 
 On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent from older hosts; shown only). `isSafe` is true for every class but `never`, and `isAutomatic` is `CleanupClass.isAutomatic`: every class but `needsReview` and `never`. `Leftover.cleanupClass` reads it back and answers `never` for a missing or unknown one.
 
@@ -148,7 +148,7 @@ The engine does not yet tell the scanner which worktrees are the app's or what i
 | `background` | due for 12 hours (`Settings.longestWait`) without a quiet moment |
 | `lowDisk` | free space under the threshold; does not wait for quiet, and not within an hour of the last run's end |
 
-A due run that is not quiet asks again in 5 minutes (`Settings.recheck`, never under a minute). A delay that is negative, not a number or over a week is replaced by its standard value. After `.run`, nothing else starts until `finished(at:)`; a session that ended during the run makes the next one due 5 minutes after it.
+A due run that is not quiet asks again in 5 minutes (`Settings.recheck`, never under a minute; nor is `longestWait`). A delay that is negative, not a number or over a week is replaced by its standard value. After `.run`, nothing else starts until `finished(at:)`; a session that ended during the run makes the next one due 5 minutes after it.
 
 ### Where it may look
 
