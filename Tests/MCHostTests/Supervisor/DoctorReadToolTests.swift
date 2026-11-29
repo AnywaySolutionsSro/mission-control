@@ -64,8 +64,8 @@ import Testing
         let h = try EngineHarness()
         defer { h.cleanup() }
         let engine = h.engine
-        #expect(await SupervisorAppAccess.reading { engine }.agents() == engine.supervisorAgents())
-        #expect(await SupervisorAppAccess.reading { nil }.agents().isEmpty)
+        #expect(await SupervisorAppAccess.reading({ engine }, studio: .none).agents() == engine.supervisorAgents())
+        #expect(await SupervisorAppAccess.reading({ nil }, studio: .none).agents().isEmpty)
         #expect(await SupervisorAppAccess().agents().isEmpty)
     }
 

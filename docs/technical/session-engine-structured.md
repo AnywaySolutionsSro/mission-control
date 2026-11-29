@@ -1539,7 +1539,13 @@ push API.
 - **Pacing.** Apart from the answer to its watch, a watcher gets at most one message per
   `pushInterval` (50 ms) and session:
   - `ingest` pushes at once only to a watcher that got nothing within `pushInterval`;
-  - the others get their items on the tick (`interval`, 100 ms);
+  - the others get their items when their pace runs out: `schedulePacedPush` waits (through
+    the injected `sleep`) until the earliest held-back watcher's last message is
+    `pushInterval` old, pushes, and schedules again while another still waits. One such
+    push per session at a time (`SessionTimeline.pacedPush`); unwatching the last watcher or
+    removing the session cancels it. So a first token waits at most 50 ms, never a whole tick
+    (spec §8a.1; `HostLatencyTests.aFirstDeltaHeldByThePaceLeavesWhenThePaceRunsOut`);
+  - the tick (`interval`, 100 ms) still pushes what is owed, for a tailed transcript too;
   - a tick within `pushInterval` of an `ingest` push skips that watcher.
 
   `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
@@ -1629,7 +1635,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 
 | Event | What the engine does |
 |---|---|
-| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later |
+| `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later; the flush waits through `DriveState.flushWait` (a real sleep in the app, a clock the test moves in `HostLatencyTests`) |
 | `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |

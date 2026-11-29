@@ -13,16 +13,36 @@ extension HostEngine {
     /// The bounded tail of a failed update's output that clients see.
     static let maxUpdateMessage = 300
 
-    func updateAgent(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
+    /// What a suggestion's update says when the inventory no longer offers what its card showed.
+    static let staleSuggestion = "The update on offer changed since the suggestion was made; look at it again before updating."
+    /// Facts longer than this are never what a suggestion carries.
+    static let maxSuggestionFactsBytes = 256
+
+    /// `facts` is set when the update comes from a suggestion card (spec §17.4): it goes ahead
+    /// only when `suggestionStillHolds`.
+    func updateAgent(_ agent: AgentKind, facts: String? = nil, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         guard agent == .claude || agent == .codex else { return [.error("unknown agent")] }
         guard lifecycleRuntime.updating.insert(agent).inserted else { return [.error("update already running")] }
-        if agent == .codex {
+        if let facts, await !suggestionStillHolds(agent, facts: facts, lifecycle) {
+            broadcast(.agentUpdate(agent: agent, phase: .failed, message: Self.staleSuggestion))
+        } else if agent == .codex {
             await updateCodex(lifecycle)
         } else {
             await restartOutdatedClaude(lifecycle)
         }
         lifecycleRuntime.updating.remove(agent)
         return []
+    }
+
+    /// The inventory is read again now, and the update it offers must still be the
+    /// suggestion's: the same `installed->latest` facts, byte for byte, with the latest version
+    /// inside the supported Codex minor (`AgentCliCheck`). A stale card is refused.
+    private func suggestionStillHolds(_ agent: AgentKind, facts: String, _ lifecycle: AgentLifecycle) async -> Bool {
+        guard facts.utf8.count <= Self.maxSuggestionFactsBytes else { return false }
+        await refreshInventory(lifecycle)
+        return AgentCliCheck.facts(lifecycleRuntime.inventory, supportedCodexMinor: CodexVersionGate.supported).contains {
+            $0.kind == .agentUpdate && $0.action == .updateAgent(agent) && $0.facts.utf8.elementsEqual(facts.utf8)
+        }
     }
 
     private func restartOutdatedClaude(_ lifecycle: AgentLifecycle) async {

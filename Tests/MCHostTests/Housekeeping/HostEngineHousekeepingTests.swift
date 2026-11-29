@@ -109,14 +109,14 @@ import Testing
         let s = try await Setup()
         defer { s.h.cleanup() }
         let engine = s.h.engine
-        let access = SupervisorAppAccess.reading { engine }
+        let access = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await access.leftovers()?.items.count == 2)
         let listing = try #require(await access.diskUsage(s.h.projectPath, 2))
         #expect(listing.contains(".build/") && listing.contains("    ") && listing.contains("blob"))
         #expect(await access.diskUsage("/etc", 1) == nil)
         try FileManager.default.createDirectory(atPath: s.h.base.path + "/empty", withIntermediateDirectories: true)
         #expect(await access.diskUsage(s.h.base.path + "/empty", 1) == "(empty)")
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await gone.leftovers() == nil)
         #expect(await gone.diskUsage(s.h.projectPath, 1) == nil)
         let none = SupervisorAppAccess()

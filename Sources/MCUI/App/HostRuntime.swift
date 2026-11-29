@@ -280,7 +280,8 @@ public final class HostRuntime {
             // cleaned and fenced before it reaches the model).
             timeline: { await link.excerpts(projectPath: $0) },
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
-            app: .reading { link.engine },
+            // Health and ports run `ps`, `sysctl`, `vm_stat` and `lsof` through the port runner.
+            app: .reading({ link.engine }, studio: SupervisorStudioSources(runner: portRunner)),
             runner: runner,
             git: git,
             log: log,

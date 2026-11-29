@@ -246,7 +246,7 @@ import Testing
         defer { h.cleanup() }
         let folder = h.project.root.appendingPathComponent("initiative")
         let setup = try #require(InitiativeSetup.standard(app: SupervisorAppAccess(), folder: folder, log: { _ in }))
-        #expect(setup.checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
+        #expect(setup.checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup", "agents", "environment"])
         var info = stat()
         #expect(lstat(folder.path, &info) == 0 && info.st_mode & 0o777 == 0o700)
         let file = h.project.root.appendingPathComponent("a-file")
@@ -384,7 +384,7 @@ import Testing
             probe: LoadProbe(loadPerCore: { load.withLock { $0 } }, thermalIsCalm: { calm.withLock { $0 } }),
             volume: { _ in (total: 100, free: 7) })
         let engine = h.engine
-        let app = SupervisorAppAccess.reading { engine }
+        let app = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await app.quiet())
         #expect(await !app.heavyWork())
         load.withLock { $0 = 0.7 }
@@ -404,7 +404,7 @@ import Testing
         await h.engine.useHousekeeping(home: h.base.path, scratchRoot: h.base.path + "/scratch") { _ in nil }
         #expect(await app.volume().map { [$0.total, $0.free] } == [100, 7])
         // An engine that is gone reads as busy, with nothing to measure.
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await !gone.quiet())
         #expect(await !gone.heavyWork())
         #expect(await !SupervisorAppAccess().heavyWork())
