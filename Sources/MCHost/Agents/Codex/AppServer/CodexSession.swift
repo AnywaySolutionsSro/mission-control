@@ -115,6 +115,8 @@ public actor CodexSession: AgentSession {
     var queueing: Set<String> = []
     /// What Codex last got as the policy to run with (`requireAppliedPolicy`).
     var appliedPolicy: AppliedPolicy?
+    /// The turn the session interrupted because it began under a policy that no longer holds.
+    var stoppedTurn: String?
     /// A compaction the user asked for has not been reported as done.
     var awaitingCompaction = false
     /// How the files a message names are checked. A test puts another in its place.
@@ -406,6 +408,7 @@ public actor CodexSession: AgentSession {
             startingTurnId = nil
             turnIsOurs = awaitingOwnTurn
             awaitingOwnTurn = false
+            if let id { stopIfUnderOldPolicy(id) }
         case .turnEnded(let end):
             // The mapper cannot tell who started a turn; the session wrote the `turn/start` or did not.
             let ours = turnIsOurs

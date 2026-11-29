@@ -258,9 +258,10 @@ import Testing
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
-    /// The backstop: the entry could not be taken back, and Codex starts its turn under the
-    /// old policy. That turn is interrupted and its message reported as dropped.
-    @Test func aQueuedTurnThatStartsUnderTheOldPolicyIsInterrupted() async throws {
+    /// The entry could not be taken back, and Codex starts its turn under the old policy.
+    /// The turn is interrupted as soon as it starts. Its message is in Codex's thread by
+    /// then, so it is not reported as dropped: the user is told, and nothing offers a resend.
+    @Test func aQueuedTurnThatStartsUnderTheOldPolicyIsInterruptedAtOnce() async throws {
         for refusal in [S.reply(["deleted": false]), S.error(-32_603, "secret")] {
             let id = UUID()
             let taken = S.note("item/completed", [
@@ -268,22 +269,89 @@ import Testing
                 "threadId": .string(H.thread), "turnId": "turn-2",
             ])
             let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-2"]])
+            // The interrupt is written on `turn/started`: the script waits for it before it
+            // lets the message arrive.
             let harness = try await queued(id, then: [
-                S.expect("thread/queue/delete"), refusal, S.turnEnds(), started, taken,
-                S.expect("turn/interrupt"), S.reply([:]), S.turnEnds("turn-2", status: "interrupted"),
+                S.expect("thread/queue/delete"), refusal, S.turnEnds(), started,
+                S.expect("turn/interrupt"), taken, S.reply([:]), S.turnEnds("turn-2", status: "interrupted"),
             ])
             try await harness.session.apply(.mode(.bypass))
-            // Not confirmed as deleted: nothing is reported as dropped yet.
-            #expect(!harness.events.all.contains(.inputState(clientId: id, .dropped)))
             #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 2 })
-            #expect(harness.written.last?["method"] == "turn/interrupt")
             #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
-            #expect(harness.events.all.contains(.inputState(clientId: id, .dropped)))
+            #expect(harness.methods.filter { $0 == "turn/interrupt" }.count == 1)
+            #expect(await harness.events.wait { $0.contains(.notice(.warning("Stopped: this message was queued under the previous mode"))) })
+            #expect(!harness.events.all.contains(.inputState(clientId: id, .dropped)))
             #expect(harness.events.turnEnds.last == TurnEnd(outcome: .interrupted, startedByAgent: false))
             _ = await harness.session.stop()
             #expect(harness.log.lines.last?.contains("queue-not-taken-back=1") == true)
-            #expect(harness.log.lines.last?.contains("queued-turn-interrupted=1") == true)
+            #expect(harness.log.lines.last?.contains("old-policy-turn-interrupted=1") == true)
+            #expect(harness.transport.inner.unmetExpectations.isEmpty)
         }
+    }
+
+    /// The second line: the mode changes after the queued turn started and before its
+    /// message is reported. The turn is interrupted when the message is.
+    @Test func aQueuedTurnIsStoppedWhenTheModeChangesAfterItStarted() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started(stopWait: .milliseconds(20))
+        _ = try await session.send(codexInput("go"))
+        transport.silence()
+        transport.onWrite { [transport] line in
+            let answer = line["id"] ?? .null
+            if line["method"] == "thread/queue/add" { transport.feed(["id": answer, "result": ["queuedSubmission": ["id": "queued-1"]]]) }
+            if line["method"] == "thread/queue/delete" { transport.feed(["id": answer, "result": ["deleted": false]]) }
+            return nil
+        }
+        let id = UUID()
+        _ = try await session.send(codexInput("later", queue: true, id: id))
+        transport.feed(["method": "turn/completed", "params": ["turn": ["id": "turn-1", "status": "completed"]]])
+        transport.feed(["method": "turn/started", "params": ["threadId": .string(H.thread), "turn": ["id": "turn-2"]]])
+        #expect(await events.wait { $0.contains(.turnStarted(id: "turn-2")) })
+        #expect(!transport.written.contains { $0["method"] == "turn/interrupt" })
+        try await session.apply(.mode(.bypass))
+        transport.feed(["method": "item/completed", "params": [
+            "item": ["type": "userMessage", "id": "item-9", "clientId": .string(id.uuidString.lowercased()), "content": [["type": "text", "text": "later"]]],
+            "threadId": .string(H.thread), "turnId": "turn-2",
+        ]])
+        #expect(await codexEventually { transport.written.last?["method"] == "turn/interrupt" })
+        #expect(transport.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
+        #expect(await events.wait { $0.contains(.notice(.warning("Stopped: this message was queued under the previous mode"))) })
+        #expect(!events.all.contains(.inputState(clientId: id, .dropped)))
+        _ = await session.stop()
+    }
+
+    /// The agent begins a turn by itself after the mode was narrowed and before any message
+    /// told Codex: that turn would run under the wider, old policy. It is stopped at once.
+    @Test func anAgentStartedTurnUnderTheOldPolicyIsInterruptedAtOnce() async throws {
+        let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-9"]])
+        let narrowed = try await H.started([], then: [
+            S.expect("account/read"), S.reply(["account": ["type": "chatgpt"]]), started, S.expect("turn/interrupt"), S.reply([:]),
+            S.turnEnds("turn-9", status: "interrupted"),
+        ], mode: .bypass)
+        try await narrowed.session.apply(.mode(.rules))
+        // Any line the session writes lets the script go on to the agent's turn.
+        _ = try await narrowed.session.perform(.status)
+        #expect(await narrowed.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty })
+        #expect(narrowed.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-9"])
+        #expect(narrowed.events.turnEnds == [TurnEnd(outcome: .interrupted, startedByAgent: true)])
+        #expect(await narrowed.events.wait { $0.contains(.notice(.warning("Stopped: this turn began under the previous mode"))) })
+        _ = await narrowed.session.stop()
+        #expect(narrowed.log.lines.last?.contains("old-policy-turn-interrupted=1") == true)
+    }
+
+    /// A turn the agent starts while the mode is the one Codex has, and a turn the session
+    /// starts itself after a mode change, are never stopped.
+    @Test func aTurnUnderThePolicyThatHoldsIsLeftAlone() async throws {
+        let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-9"]])
+        let harness = try await H.started([], then: [
+            S.expect("account/read"), S.reply(["account": ["type": "chatgpt"]]), started, S.turnEnds("turn-9"),
+        ] + S.turnStarts("turn-10") + [S.turnEnds("turn-10")])
+        _ = try await harness.session.perform(.status)
+        #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 1 })
+        try await harness.session.apply(.mode(.bypass))
+        _ = try await harness.session.send(codexInput("go"))
+        #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 2 })
+        #expect(!harness.methods.contains("turn/interrupt"))
+        #expect(harness.events.notices.isEmpty)
     }
 
     /// The mode changes while the add is on its way: the entry is taken back as soon as

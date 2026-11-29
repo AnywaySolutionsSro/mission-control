@@ -80,7 +80,8 @@ extension CodexSession {
 
     /// Mode, model and effort are part of every `turn/start`: a change holds from the next
     /// turn on. A mode change that changes the policy takes back the messages that wait in
-    /// the thread's queue, since the turn each would start carries no policy of its own. In a folder that is not trusted, the modes that write without asking
+    /// the thread's queue, since the turn each would start carries no policy of its own:
+    /// the call then waits for one `thread/queue/delete` per waiting message. In a folder that is not trusted, the modes that write without asking
     /// (`acceptEdits`, `bypass`) are refused (spec §7.3).
     public func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         try requireRunning()

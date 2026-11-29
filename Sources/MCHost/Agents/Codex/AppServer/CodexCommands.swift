@@ -26,6 +26,9 @@ extension CodexSession {
     static let modeChanged = "mode changed: send a message first"
     /// What a message for the next turn is refused with after the mode changed mid-turn.
     static let modeChangedMidTurn = "Mode changed: wait for this turn to end, then send"
+    /// What the user is told when a turn was stopped because it began under the old mode.
+    static let queuedUnderOldMode = "Stopped: this message was queued under the previous mode"
+    static let startedUnderOldMode = "Stopped: this turn began under the previous mode"
     static let historyCutWarning = "codex-history-cut"
 
     /// What the last thread load or `turn/start` told Codex to run with. Codex keeps it
@@ -424,26 +427,42 @@ extension CodexSession {
     /// Codex took a message into a turn. When it came from the thread's queue, the turn it
     /// started is the user's.
     ///
-    /// Backstop: when the mode's policy is no longer the one Codex last got, that turn runs
-    /// under the old one (the entry could not be taken back in time). The turn is
-    /// interrupted and its message reported as dropped, from a task of its own.
+    /// Second line: when the mode's policy is no longer the one Codex last got, that turn
+    /// runs under the old one. It is interrupted, unless `stopIfUnderOldPolicy` already did
+    /// when it started, and the user is told. The message is in Codex's thread by now, so
+    /// it is not reported as dropped: sending it again would send it twice.
     func delivered(_ clientId: UUID) {
         guard queued.removeValue(forKey: clientId.uuidString.lowercased()) != nil else { return }
         turnIsOurs = true
         guard appliedPolicy != currentPolicy, let turn = mapper.activeTurnId else { return }
-        count("queued-turn-interrupted")
-        Task { await self.revoke(clientId, turn: turn) }
+        Task { await self.stop(turn, saying: Self.queuedUnderOldMode) }
     }
 
-    private func revoke(_ clientId: UUID, turn: String) async {
-        publish([.inputState(clientId: clientId, .dropped)])
+    /// A turn began that the session did not start (the agent's own, or one Codex started
+    /// from its queue) while the mode's policy is not the one Codex last got: it would run
+    /// under the old one. It is interrupted at once, from a task of its own. A turn the
+    /// session started carries its policy and is never stopped here.
+    func stopIfUnderOldPolicy(_ turn: String) {
+        guard !turnIsOurs, appliedPolicy != currentPolicy else { return }
+        // With messages in the queue, `delivered` says which one was stopped.
+        let said = queued.isEmpty ? Self.startedUnderOldMode : nil
+        Task { await self.stop(turn, saying: said) }
+    }
+
+    /// Writes `turn/interrupt` for `turn` once, and tells the user why, once.
+    private func stop(_ turn: String, saying text: String?) async {
+        if let text { publish([.notice(.warning(text))]) }
+        guard stoppedTurn != turn else { return }
+        stoppedTurn = turn
+        count("old-policy-turn-interrupted")
         _ = await call(.turnInterrupt(threadId: thread, turnId: turn))
     }
 
     /// Takes every waiting message back from the thread's queue (`thread/queue/delete`) and
     /// reports each as dropped, so the user can send it again under the mode that holds
     /// now. An entry Codex does not confirm as deleted is kept and counted: when its turn
-    /// starts, `delivered` stops it.
+    /// starts, it is stopped (`stopIfUnderOldPolicy`). One delete is waited for per entry,
+    /// each with the session's request deadline.
     func takeBackQueue() async {
         for (key, entry) in queued {
             guard case .result(let reply) = await call(.queueDelete(threadId: thread, id: entry.id)),

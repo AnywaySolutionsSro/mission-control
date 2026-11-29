@@ -648,11 +648,11 @@ a symlink between them is not caught here; then only Codex's sandbox bounds what
     back with `thread/queue/delete` and reported with `inputState(dropped)`, so the client
     can offer to send it again. An add that was on its way is taken back when Codex
     confirms it. A mode with the same policy (`rules`, `acceptEdits`) leaves the queue alone.
-  - Backstop: an entry Codex does not confirm as deleted is kept and counted
-    (`queue-not-taken-back`). When its message is delivered and the policies still differ,
-    the turn it started is interrupted (`turn/interrupt`), the message is reported as
-    dropped, and it is counted (`queued-turn-interrupted`). That turn has begun under the
-    old policy before the interrupt arrives; the interrupt bounds it, it does not prevent it.
+  - `apply(.mode)` therefore may wait: one `thread/queue/delete` per waiting message, each
+    with the session's request deadline.
+  - An entry Codex does not confirm as deleted is kept and counted
+    (`queue-not-taken-back`). Its turn is stopped when it starts (see
+    [Turns under an old policy](#turns-under-an-old-policy)).
 - The answer to `thread/queue/add` is noted when its line is read (`queueAnswered`), in
   line order, like the answer to `turn/start`: `inputState(queued)` therefore never comes
   after the `delivered` of the same message. An answer that names a message the session is
@@ -719,7 +719,8 @@ Rules that hold for all of them:
   `thread/queue/add` carry none, so Codex runs them with that one. When the mode's policy
   now differs, a review is refused with `refused("mode changed: send a message first")`
   (a message carries the new policy), and the queue is handled as described under
-  [The queue](#the-queue). `turn/steer` carries none either and is not refused: it joins a
+  [The queue](#the-queue) and [Turns under an old policy](#turns-under-an-old-policy).
+  `turn/steer` carries none either and is not refused: it joins a
   turn that is already running under its own policy. Modes with the same policy (`rules`, `acceptEdits`) do
   not differ.
 - **Whose turn.** The turn a review or a compaction starts is the user's
@@ -753,6 +754,28 @@ Rules that hold for all of them:
 - **A goal** is at most 4 KiB.
 - **Errors that are passed over are counted** in the log: `reread-failed`,
   `status-unread`, `background-unclean`.
+
+### Turns under an old policy
+
+A turn the session did not start carries no policy of the session's: the agent's own turn,
+or one Codex starts from its queue. While the mode's policy differs from the one Codex last
+got, such a turn would run under the old one.
+
+- When `turn/started` arrives for a turn the session did not start and the policies differ,
+  the session writes `turn/interrupt` at once, from a task of its own
+  (`stopIfUnderOldPolicy`), and counts `old-policy-turn-interrupted`.
+- Second line: when a queued message is reported as delivered and the policies differ, its
+  turn is interrupted then, unless it already was. This covers a mode change between the
+  turn's start and the message.
+- A turn is interrupted once.
+- The user is told with a notice: "Stopped: this message was queued under the previous
+  mode" for a queued message, "Stopped: this turn began under the previous mode" otherwise.
+  The queued message is in Codex's thread by then, so it is **not** reported as dropped:
+  a resend would send it twice.
+- A turn the session started is never stopped here: its `turn/start` carries the policy.
+- The interrupt follows the turn's start, so the turn has begun under the old policy; the
+  interrupt bounds it. Whether Codex has a request that sets a thread's policy without a
+  turn is a live check (Z1); with one, the policy could be sent at the mode change instead.
 
 ### What `CodexReplies` reads
 
