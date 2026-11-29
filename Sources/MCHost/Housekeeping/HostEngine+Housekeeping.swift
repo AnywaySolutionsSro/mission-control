@@ -26,6 +26,10 @@ struct HousekeepingState: Sendable {
     var cacheKinds = OwnedCaches.table
     /// The longest one scan measures sizes for.
     var scanTime: TimeInterval = 45
+    /// The log's records a restore or a deletion is changing now (`HostEngine+CleanupRestore`).
+    var busyCleanups: Set<UUID> = []
+    /// Runs after a restore or deletion moved something and before its record is written (tests).
+    var afterCleanupChange: @Sendable () -> Void = {}
 }
 
 /// Housekeeping: the host looks for what AI work left on the Studio's disk (at quiet
@@ -98,11 +102,17 @@ extension HostEngine {
 
     func handleHousekeeping(_ message: ClientMessage) async -> [ServerMessage] {
         guard !housekeeping.home.isEmpty else { return [.error(Self.housekeepingUnavailable)] }
-        guard case .cleanUpLeftovers(let ids) = message else {
+        switch message {
+        case .cleanUpLeftovers(let ids):
+            let result = await cleanUp(mode: .click) { ids.contains($0.id) }
+            return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
+        case .restoreCleanup(let id):
+            return await restoreCleanup(id)
+        case .purgeCleanup(let id):
+            return await purgeCleanup(id)
+        default:
             return [.housekeeping(await scanLeftovers().report)]
         }
-        let result = await cleanUp(mode: .click) { ids.contains($0.id) }
-        return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
     }
 
     var diskScope: DiskScope {

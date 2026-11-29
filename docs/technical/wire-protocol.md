@@ -220,7 +220,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Ports | `watchPorts`, `unwatchPorts`, `authorizeForward` |
 | Artifacts | `listArtifacts`, `pinArtifact`, `unpinArtifact`, `readArtifactChunk`, `prepareArtifactDownload`, `readDownloadChunk`, `releaseArtifactDownload` |
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
-| Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
+| Housekeeping | `scanLeftovers`, `cleanUpLeftovers`, `restoreCleanup`, `purgeCleanup` |
 
 Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 

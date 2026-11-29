@@ -75,6 +75,10 @@ The host looks for what AI work left on the Studio's disk. The scan is local. It
 |---|---|
 | `scanLeftovers` | `housekeeping(HousekeepingReport)` to every client |
 | `cleanUpLeftovers(ids:)` | `housekeepingResult(HousekeepingResult)`, then `housekeeping` |
+| `restoreCleanup(id:)` | `housekeeping` to every client, or `error` (see Restoring and deleting from the log) |
+| `purgeCleanup(id:)` | `housekeeping` to every client, or `error` |
+
+All four go on the slow lane (`ClientMessage.isSlowRequest`). None needs a presence proof: none of them widens what an agent may do.
 
 A scan also runs by itself when `HousekeepingSchedule` says so (see Schedule and Scheduled runs).
 
@@ -258,7 +262,7 @@ A `needsReview` item, which only a click removes, goes through git when it is a 
 - goes at most 64 folders deep. One descriptor is open per level, and a process may hold 256 by default;
 - stops at the first thing it cannot remove. What it removed before stays removed, and the failure is reported.
 
-**The log.** `CleanupLog` (`Sources/MCHost/Housekeeping/CleanupLog.swift`) holds every removal, by a click or automatic, as a `CleanupRecord`: `id`, `at`, `path`, `bytes`, `cleanupClass`, `outcome` (`trashed`, `deleted`, `removedByGit`, later `restored`), `trashPath`, `note`, `automatic`. The note is the item's note; for an app worktree it starts with "files git ignores in it are deleted with it" and names the branch that holds its commits.
+**The log.** `CleanupLog` (`Sources/MCHost/Housekeeping/CleanupLog.swift`) holds every removal, by a click or automatic, as a `CleanupRecord`: `id`, `at`, `path`, `bytes`, `cleanupClass`, `outcome` (`trashed`, `deleted`, `removedByGit`, `restored`), `trashPath`, `note`, `automatic`. The note is the item's note; for an app worktree it starts with "files git ignores in it are deleted with it" and names the branch that holds its commits.
 
 - File: `cleanup-log.json` in the host folder, mode 600, written atomically, and only into a private folder of the user's (`HostPaths.secureDirectory`).
 - Limits: 200 records, 30 days. Expired records are dropped when read and leave the file at the next write.
@@ -267,6 +271,32 @@ A `needsReview` item, which only a click removes, goes through git when it is a 
 - A stored record whose path is not absolute, or whose text is over the limits, is not read back.
 
 A failure to remove is not a record: it is in `HousekeepingResult.failed` and in the host's log.
+
+### Restoring and deleting from the log
+
+`HostEngine.restoreCleanup(_:)` and `purgeCleanup(_:)` (`Sources/MCHost/Housekeeping/HostEngine+CleanupRestore.swift`) act on one record of the log, named by its `id`. The file work is in `TrashMove` (`Sources/MCHost/Housekeeping/TrashMove.swift`).
+
+Both refuse, with an `error` and without changing anything:
+
+- without a home folder: "housekeeping is not available";
+- while another restore or deletion of the same record runs (`HousekeepingState.busyCleanups`): "that cleanup is already being changed";
+- a record that is not in the log (or expired): "that cleanup is not in the log";
+- a record whose `outcome` is not `trashed`, with no `trashPath`, or whose `trashPath` is not a plain path (`SafeRemover.isPlain`) directly inside `<home>/.Trash` (`HostEngine.nameInTrash`): "the log does not have it in the Trash". A Trash on another volume (`.Trashes`) is refused the same way;
+- when the log cannot be written: "the cleanup log cannot be written: nothing is changed".
+
+A restore also needs `restorable == true`, a class that goes to the Trash (`buildFolder`, `scratchpad`, `needsReview`: `HostEngine.restorableClasses`) and a plain `path` ("it cannot be put back from here: use the Trash in Finder"). It reads the sessions ("the sessions could not be read: nothing is put back") and refuses while a session's project path or checkout is the path, is inside it, or holds it ("a session works there: put it back when the session ends").
+
+`TrashMove.restore`:
+
+1. opens the Trash with `O_NOFOLLOW` and checks that its real path (`F_GETPATH`) is `<home>/.Trash` itself, so no component is a link. Missing: "it is no longer in the Trash". A link or a mismatch: "what is in the Trash there is not the folder that went there";
+2. looks at the item in the open Trash (`fstatat`, `AT_SYMLINK_NOFOLLOW`). It must be a folder of the user's. Missing: "it is no longer in the Trash"; a link, a file or someone else's: the same "not the folder" error;
+3. opens the folder the item goes back into the same way; its real path must be exactly the one the record names. Missing, a link, or reached through a link: "the folder it came from is gone, or is a link now";
+4. refuses when anything is at the path, a dangling link included: "something is already at that path";
+5. moves the item with `renameatx_np(…, RENAME_EXCL)` between the two open folders. The system refuses the move when anything appeared at that name meanwhile (same error). Any other failure: "it could not be moved back (<reason>)".
+
+`TrashMove.purge` checks the Trash and the item the same way, then deletes the folder through `SafeRemover.removeTree` with the Trash as its root and the identity just read. A folder that changed meanwhile reads as "it is no longer in the Trash". Any other failure: "it could not be deleted (<reason>)"; what was removed before the failure stays removed. The deletion runs off the engine (`Task.detached`).
+
+After the change, `CleanupLog.replace` writes the record with `outcome` `restored` (or `deleted`), no `trashPath` and `restorable` false. A failure to write it is said in the host's log. The answer is a fresh scan (`scanLeftovers`), which every client receives.
 
 ### What clients receive
 
@@ -283,9 +313,10 @@ A failure to remove is not a record: it is in `HousekeepingResult.failed` and in
 
 - `HousekeepingCardModel` builds `RecentCleanupsModel` from at most 200 records of a report (`RecentCleanupsModel.maxRecords`): `allRows`, `rows` (the first 8, `shownRows`), `total` and a `WorthALookModel` when `needsReviewBytes` is over 0. Each report replaces it, so there is one "Worth a look" entry at most; it shows how long ago its scan was (`day`).
 - `total` is the host's `cleanupCount` only when the report is complete and the count lies between the rows received and 200; otherwise nil. `more(shown:)` says "and N more in the last 30 days" from `total`, or "and at least N more" from the rows received. `emptyNote` says "Nothing was removed in the last 30 days." only when `total` is 0, else "The Studio sent no recent cleanups."
-- `CleanupRowModel` has `title`, `detail` (class and who removed it), `size`, `outcomeLabel` and `canRestore`. `title` is `displayPath` only when it is "~" followed by the end of `path` (it can shorten the path, never rename it), else `path`, through `CardText.plain` with `AppModel.Limits.path`; the client never works out the Studio's home itself.
+- `CleanupRowModel` has `title`, `detail` (class and who removed it), `size`, `outcomeLabel`, `canRestore`, `canDelete` and `hint`. `title` is `displayPath` only when it is "~" followed by the end of `path` (it can shorten the path, never rename it), else `path`, through `CardText.plain` with `AppModel.Limits.path`; the client never works out the Studio's home itself.
 - `outcomeLabel`: "Moved to the Trash on the Studio"; for `deleted`, "Deleted (can be rebuilt)" for `appBuildFolder` and `appCache` and "Deleted for good" for any other class (`brokerJournal` included); for `removedByGit`, "Worktree removed · its commits are in <mergedInto>", or "another branch" without the field.
-- `canRestore` is true only for `trashed`, with `restorable == true`, a Trash class (`buildFolder`, `scratchpad`, `needsReview`: `CleanupClassName.trashClasses`), an absolute `trashPath` and an absolute path. Restoring has no button yet; such a row says "Restore it from the Trash in Finder".
+- `canDelete` is true only for `trashed`, with a Trash class (`buildFolder`, `scratchpad`, `needsReview`: `CleanupClassName.trashClasses`) and an absolute `trashPath`. `canRestore` also needs `restorable == true` and an absolute path. A row that can be deleted but not restored says "Restore it from the Trash in Finder" (`hint`).
+- **Buttons** (`CleanupRowActions`): Restore when `canRestore`, and "Delete for good…" when `canDelete`. Restore calls `AppModel.restoreCleanup(_:)`, which sends `restoreCleanup(id:)`. "Delete for good…" calls `beginPurge(_:)`, which opens an inline confirmation (`HousekeepingStore.confirmingPurge`); its "Delete for good" calls `confirmPurge()`, which sends `purgeCleanup(id:)`, and Cancel calls `cancelPurge()`. Each sends only while connected, for a row of the current report that allows it, and only once: the id goes into `HousekeepingStore.changing`, and the row shows "Working on it on the Studio…" until the next report, which empties the set. A report closes a confirmation whose row no longer allows deletion. A dropped link empties both. An error from the host is a toast; the row's buttons come back with the next report (Scan now).
 - Class names (`CleanupClassName`): `brokerJournal` reads "old session log"; a class this version does not know reads as "item".
 - The card draws `rows`; Settings › Projects draws `allRows` (`RecentCleanupsSettingsCard`, after the Housekeeping card in `ProjectSettingsPage`, `Sources/MCUI/Views/SettingsHostPages.swift`).
 
