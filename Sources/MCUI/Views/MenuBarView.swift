@@ -113,7 +113,7 @@ struct MenuBarRow: View {
             // A question is answered in the window, never from here.
             Button(action: open) { Text("Answer") }
                 .buttonStyle(PillStyle(kind: .primary))
-                .help("Answer Claude's question in Octopod")
+                .help("Answer the question in Octopod")
         } else {
             decisionButtons
         }

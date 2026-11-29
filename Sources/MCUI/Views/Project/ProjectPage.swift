@@ -98,6 +98,7 @@ struct BudgetPill: View {
     static func tone(_ tone: BudgetPillModel.Tone) -> ChipTone {
         switch tone {
         case .success: .success
+        case .warning: .signal
         case .neutral: .neutral
         case .danger: .danger
         }

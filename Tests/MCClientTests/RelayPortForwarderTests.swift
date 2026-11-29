@@ -131,9 +131,10 @@ func openOnItsOwnPort(_ forwarder: RelayPortForwarder) throws -> (port: Int, tri
 }
 
 func waitUntil(_ condition: () -> Bool) -> Bool {
-    // Up to 15 s: the suite shares the machine, and a starved accept thread is not a failure.
+    // At least a minute of sleeping, more on a busy machine: the suite shares it, and a
+    // starved accept thread is not a failure.
     // Stops at the first yes: the condition may have side effects, such as a bind.
-    for _ in 0..<1_500 {
+    for _ in 0..<6_000 {
         if condition() { return true }
         Thread.sleep(forTimeInterval: 0.01)
     }

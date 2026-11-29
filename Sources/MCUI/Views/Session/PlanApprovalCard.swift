@@ -41,7 +41,7 @@ struct PlanApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             planBody
             if isReplying {
-                ReplyField(model: model, placeholder: Self.notePlaceholder)
+                ReplyField(model: model, agent: model.agent(ofSession: card.sessionId), placeholder: Self.notePlaceholder)
             }
             actions
         }

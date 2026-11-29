@@ -163,10 +163,10 @@ struct IdeaCard: View {
 
     static func statusChip(_ status: SupervisorIdea.Status) -> (text: String, tone: ChipTone, symbol: String?)? {
         switch status {
-        case .new, .dismissed: nil
+        // Nothing in Octopod snoozes an idea: a snoozed one (from another host) shows as new.
+        case .new, .dismissed, .snoozed: nil
         case .accepted: ("Accepted", .success, "checkmark")
         case .discussing: ("Discussing", .accent, "bubble.left")
-        case .snoozed: ("Snoozed", .neutral, "moon.zzz")
         }
     }
 

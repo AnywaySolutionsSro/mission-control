@@ -33,7 +33,7 @@ struct DecisionCard: View {
                 CommandWell(detail: card.detail, showsPrompt: card.showsPrompt, hostTruncated: card.hostTruncated)
             }
             if isReplying {
-                ReplyField(model: model)
+                ReplyField(model: model, agent: model.agent(ofSession: card.sessionId))
             }
             actions
         }
@@ -240,17 +240,19 @@ private struct WellStyle: ViewModifier {
     }
 }
 
-/// Inline reply: denies the request with a message telling Claude what to do instead.
+/// Inline reply: denies the request with a message telling the session's agent what to do instead.
 struct ReplyField: View {
     @Bindable var model: AppModel
-    var placeholder = "Tell Claude what to do instead"
+    let agent: AgentKind
+    /// The field's own prompt; nil for "Tell <agent> what to do instead".
+    var placeholder: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "arrowshape.turn.up.left")
                 .foregroundStyle(Palette.textTertiary)
-            TextField(placeholder, text: $model.replyDraft)
+            TextField(placeholder ?? Self.placeholder(for: agent), text: $model.replyDraft)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .focused($focused)
@@ -270,6 +272,11 @@ struct ReplyField: View {
                 .strokeBorder(Palette.accent.opacity(0.55), lineWidth: 1.5)
         )
         .onAppear(perform: focus)
+    }
+
+    /// "Tell Codex what to do instead".
+    static func placeholder(for agent: AgentKind) -> String {
+        "Tell \(AgentBadge.name(for: agent)) what to do instead"
     }
 
     func focus() {

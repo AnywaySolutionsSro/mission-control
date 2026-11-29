@@ -103,7 +103,7 @@ struct InlineApprovalCard: View {
                 CommandWell(detail: card.detail, showsPrompt: card.showsPrompt, hostTruncated: card.hostTruncated)
             }
             if isReplying {
-                ReplyField(model: model)
+                ReplyField(model: model, agent: model.agent(ofSession: card.sessionId))
             }
             actions
         }

@@ -198,8 +198,8 @@ import Testing
     }
 
     func call(_ name: String, _ input: JSONValue, _ context: ToolContext) async -> ToolOutcome {
-        var remaining = SupervisorTools.maxRunBytes
-        return await SupervisorTools.registry.call(name, input: input, context: context, remaining: &remaining)
+        var allowance = RunAllowance(kind: .chat)
+        return await SupervisorTools.registry.call(name, input: input, context: context, allowance: &allowance)
     }
 
     @Test func theDiskAndTheLeftoversAreReadForTheModel() async {

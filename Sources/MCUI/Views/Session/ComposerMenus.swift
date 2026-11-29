@@ -15,6 +15,10 @@ struct ComposerMenus {
     let lifecycle: SessionLifecycleModel
     let open: ComposerMenu?
     let actions: ComposerMenuActions
+    /// The model rows are the session catalog's (`AppModel.menuChoices`): a change applies at once.
+    var modelsFromCatalog = false
+    /// The effort rows are the current catalog model's.
+    var effortsFromCatalog = false
 }
 
 /// The chips of a live session with lifecycle state: agent, model and effort are buttons
@@ -79,9 +83,14 @@ struct ChipButton<Label: View>: View {
 /// The open chip menu, above the composer: the agent's models or efforts (the current one
 /// checked), or the agent's actions. Says what a change does before it is made.
 struct ComposerMenuPanel: View {
+    static let appliesAtOnce = "Applies at once. The conversation is kept."
+
     let menu: ComposerMenu
     let lifecycle: SessionLifecycleModel
     let actions: ComposerMenuActions
+    /// The rows are the session's own (`ComposerMenus`): a change applies without a restart.
+    let modelsFromCatalog: Bool
+    let effortsFromCatalog: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -95,7 +104,8 @@ struct ComposerMenuPanel: View {
             items
             Divider().overlay(Palette.stroke).padding(.vertical, Metrics.xs)
             Label {
-                Text(verbatim: Self.note(menu, lifecycle))
+                Text(verbatim: Self.note(
+                    menu, lifecycle, modelsFromCatalog: modelsFromCatalog, effortsFromCatalog: effortsFromCatalog))
             } icon: {
                 Image(systemName: lifecycle.isSettled ? "info.circle" : "hourglass")
             }
@@ -150,11 +160,16 @@ struct ComposerMenuPanel: View {
     }
 
     /// What choosing does, or why nothing can be chosen yet.
-    static func note(_ menu: ComposerMenu, _ lifecycle: SessionLifecycleModel) -> String {
+    static func note(
+        _ menu: ComposerMenu, _ lifecycle: SessionLifecycleModel, modelsFromCatalog: Bool = false,
+        effortsFromCatalog: Bool = false
+    ) -> String {
         if !lifecycle.isSettled {
             return "Available when the session is idle."
         }
         switch (menu, lifecycle.agent) {
+        case (.model, _) where modelsFromCatalog, (.effort, _) where effortsFromCatalog:
+            return appliesAtOnce
         case (.model, .claude):
             return "Switching the model restarts Claude. The conversation is kept."
         case (.effort, .claude):

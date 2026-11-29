@@ -208,8 +208,9 @@ An agent asks before it works in a folder it has not seen. Accepting lets that f
 ## What the user sees
 
 - `decisionCreated` adds a card to the inbox.
-- `decisionResolved` with `decidedBy: .rule` shows in "Decided for you".
-- `DecisionRecord.ruleReason` is the reason on the card.
+- `decisionResolved` with `decidedBy: .rule`, or with no `decidedBy` (expired), shows in "Decided for you". The user's own decisions (`.user`, `.phone`) are kept in `AppModel.decided` but not listed: `DecidedRowModel.isAutomatic` filters `decidedRows`, and the sidebar count is `decidedRows.count` (`Sources/MCUI/Model/AppModel+Derivation.swift`).
+- `AppModel.capped` keeps at most `decidedLimit` (200) of each kind, so the user's decisions never push rule decisions out of the feed.
+- `DecisionRecord.ruleReason` is the reason on the card. A question's is `HostEngine.questionReason(agent)`, "Claude asks you" or "Codex asks you", and its headline names the session's agent too (`Headline.question`). The phone push for a question names no agent: "PROJECT · a question for you · answer in the app".
 
 The manual describes the cards: [../manual/README.md](../manual/README.md).
 

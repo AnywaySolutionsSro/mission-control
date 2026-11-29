@@ -49,7 +49,7 @@ struct ReviewViewTests {
         #expect(bar.draft.wrappedValue == "Rename it")
         bar.draft.wrappedValue = "Rename this"
         bar.send()
-        #expect(sent.all.last == .sendText(sessionId: ReviewFixtures.session, text: "Rename this"))
+        #expect(sent.all.last?.withoutClientId == .sendText(sessionId: ReviewFixtures.session, text: "Rename this"))
         #expect(model.review == nil)
         #expect(ReviewAskBar(model: model, review: ReviewModel(sessionId: "s", sessionName: "n", send: { _ in })).currentDraft() == "")
     }

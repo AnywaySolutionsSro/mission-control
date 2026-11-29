@@ -142,12 +142,12 @@ extension AppModel {
             beginResume(projectPath: session.projectPath)
             return
         }
-        resume(projectPath: session.projectPath, agent: session.agent, conversationId: conversationId)
+        // The ended session's own mode: resuming carries on as it was, whatever was used last.
+        resume(projectPath: session.projectPath, agent: session.agent, conversationId: conversationId, mode: session.permissionMode)
     }
 
-    func resume(projectPath: String, agent: AgentKind, conversationId: String) {
+    func resume(projectPath: String, agent: AgentKind, conversationId: String, mode: PermissionMode) {
         awaitingStart = (projectPath, clock())
-        let mode = newSessionPermissionMode
         sendStart(projectPath: projectPath, mode: mode) { proof in
             .resumeConversation(
                 projectPath: projectPath, agent: agent, conversationId: conversationId, permissionMode: mode, proof: proof)

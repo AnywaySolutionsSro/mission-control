@@ -59,7 +59,7 @@ Its buttons:
 |---|---|---|
 | **Approve** | `a` | Lets the request run. |
 | **Deny** | `d` | Refuses it. |
-| **Reply** | `r` | Refuses it with a message telling the agent what to do instead. Type in **Tell Claude what to do instead**, then Return to send or Escape to cancel. |
+| **Reply** | `r` | Refuses it with a message telling the agent what to do instead. Type in the field, which names the session's agent (**Tell Claude what to do instead**, **Tell Codex what to do instead**), then Return to send or Escape to cancel. |
 | **Open live view** | `o` or Return | Opens the session. |
 
 The keys act on the selected card in the Inbox or on Home, and on the front card of the open session.
@@ -115,7 +115,7 @@ What the phone may do:
 - **Can approve**: test runs only (`npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`), plain, with nothing but test names and relative paths after them. The push shows the command in full.
 - **Deny only**: everything else. The push names the project and the tool only. Open the laptop to approve it.
 
-No setting widens this. Each button is a signed, single-use token for that one command, valid for 10 minutes. Anyone who can read your ntfy topic can press the buttons, so use a private or self-hosted ntfy server. A decision made this way shows **you · phone** in Decided for you.
+No setting widens this. Each button is a signed, single-use token for that one command, valid for 10 minutes. Anyone who can read your ntfy topic can press the buttons, so use a private or self-hosted ntfy server. A decision made this way is recorded as decided from the phone. Like your other decisions, it is not listed in Decided for you.
 
 ## Plans, forms and "for this session"
 
