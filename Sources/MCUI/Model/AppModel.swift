@@ -16,6 +16,8 @@ public enum TextInput: Hashable, Sendable {
     case sessionName, newSessionName, startName
     /// The command palette's field (⌘K) and a command's argument sheet.
     case palette, commandArgument
+    /// The project page's "Add a note" field.
+    case noteText
 }
 
 /// The client's state. Every derived list is computed here when data changes,

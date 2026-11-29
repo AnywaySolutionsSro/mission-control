@@ -28,6 +28,8 @@ public final class ProjectPageStore {
     /// Why this project's last supervisor run failed (sanitized), until the next run starts.
     public private(set) var runFailure: String?
     public private(set) var budget: BudgetPillModel?
+    /// The notes the user saved for the project, oldest first, as the host last sent them.
+    public private(set) var notes: [ProjectNoteModel] = []
 
     /// The thread composer's text.
     public var draft = ""
@@ -111,6 +113,8 @@ public final class ProjectPageStore {
         ideas = visible(listed.map(IdeaCardModel.init))
         thread = Array(state.thread.filter { $0.projectPath == projectPath }.map(ThreadBubbleModel.init).suffix(Self.threadLimit))
         busy = state.busy
+        notes = Array(state.notes.filter { $0.projectPath == projectPath }.prefix(SupervisorNoteLimits.maxNotes)
+            .compactMap(ProjectNoteModel.init))
         if busy {
             runFailure = nil
         }

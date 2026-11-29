@@ -2,7 +2,7 @@
 
 ## The project page
 
-Each project has a page with its sessions, git state, a summary, ideas and a chat thread with the supervisor.
+Each project has a page with its sessions, git state, a summary, notes, ideas and a chat thread with the supervisor.
 
 **Open it** in any of these ways:
 
@@ -23,7 +23,7 @@ The left column holds:
 - **Sessions**: the project's sessions. **Open** watches one live. Each row also has **Review changes (N)**, the artifacts button and the ports chip.
 - **Summary**: the supervisor's summary of the project, with "As of COMMIT · 5m ago". **Refresh** asks for a new one.
 
-The right column holds the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
+The right column holds the project's **Notes**, the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
 
 ## What the supervisor is
 
@@ -67,6 +67,20 @@ On the laptop, Settings › Supervisor says the supervisor is configured on the 
 ## Summary
 
 The supervisor writes a short summary of each project. **Refresh** on the project page asks for a new one; this spends a little API credit. With no summary yet: "No summary yet. Refresh asks the supervisor for one."
+
+## Notes
+
+Notes are short facts about the project that the supervisor should always keep in mind, such as "We release on Fridays". Every later supervisor run of the project reads them, as context, not as orders.
+
+![Notes and proposed notes](../../Tests/MCUITests/__Snapshots__/ProjectNotesTests/theNotesListAndTheCards.project-notes-light.png)
+
+- **Add a note.** Type it in **Add a note…** at the top of the right column, then press **Add** or Return. The note shows in the list once the Studio has saved it.
+- **Save a proposed note.** When you ask the supervisor in the Thread to remember something, it answers with a **Proposed note** card. Nothing is saved until you press **Save note**. A long note opens with **Show all** first. Once the note is saved, the card shows **Saved**.
+- **Delete a note** with its trash button. It leaves the list once the Studio has deleted it.
+- **Limits.** A project keeps at most 20 notes, of at most 500 bytes each. The list shows how many it has ("3 of 20"). With 20 notes, the field and the cards say "20 notes is the limit": delete one first. A note that is already saved, ignoring case and spacing, can't be saved twice.
+- **Where they live.** Notes stay on the Studio, in Octopod's own store. The laptop shows the Studio's notes and can add and delete them; nothing is kept on the laptop. Notes are sent to the supervisor's API with each run of the project, so never put a secret in one.
+- A note is one line: line breaks become spaces.
+- A **Proposed note** marked **Global** is meant for every project. This version shows it but can't save it.
 
 ## Ideas
 
@@ -150,11 +164,10 @@ Newer supervisors can propose more kinds of cards. In this version they show wha
 
 | Card | What it shows |
 |---|---|
-| **Proposed note** | The whole note for this project. |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
 | **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
 
-The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
+The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
 
 ![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
 

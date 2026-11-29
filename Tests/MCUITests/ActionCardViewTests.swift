@@ -92,7 +92,7 @@ struct ActionCardViewTests {
         ReplyProposalCard(model: model, messageId: Fixtures.id(1), proposal: reply).expand()
         let start = try #require(SessionProposalModel(.startSession(ideaId: nil, prompt: long)))
         ProposalCard(model: model, messageId: Fixtures.id(2), proposal: start, ideaTitle: nil).expand()
-        NoteCard(proposal: try #require(NoteProposalModel(.saveNote(projectPath: F.path, text: long), projectPath: F.path))).expand()
+        NoteCard(model: model, messageId: Fixtures.id(3), proposal: try #require(NoteProposalModel(.saveNote(projectPath: F.path, text: long), projectPath: F.path))).expand()
         for control in [SessionControl.compact(instructions: long), .interrupt] {
             let proposal = try #require(SessionControlProposalModel(.sessionControl(sessionId: "s", control: control, reason: "")))
             SessionControlCard(model: model, proposal: proposal).expand()

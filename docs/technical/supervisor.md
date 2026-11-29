@@ -44,6 +44,8 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
+| `addSupervisorNote(projectPath:text:)` | Saves a note for the project ([Notes](#notes)). A text over 500 bytes is refused with "a note is at most 500 bytes" before the store is asked (`SupervisorService.longNoteRefusal`) |
+| `deleteSupervisorNote(projectPath:id:)` | Deletes one of the project's notes ([Notes](#notes)) |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
 | `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
 
@@ -622,7 +624,7 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Note tools
 
-`Tools/NoteTools.swift`, group `notes`. No tools in this group yet.
+`Tools/NoteTools.swift`, group `notes`. It holds no tools: `propose_note` is the memory group's ([Memory tools](#memory-tools)).
 
 ### Session read tools
 
@@ -783,7 +785,7 @@ The gate guards these buttons:
 - `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
 - `StartSessionPicker` lays its mode pills out on one row where they fit, and on two (`StartSessionPicker.rows`) in a narrower column, through `ViewThatFits`.
 - A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
-- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+- `NoteCard` draws through it too; compact's instructions in `SessionControlCard` do, ready for its button.
 
 ### The v2 cards
 
@@ -794,7 +796,7 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+`SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
 
 - the session's name and status (`SessionRowModel`), or "Session ended";
 - the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
@@ -844,7 +846,14 @@ Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCH
 - Runs do not use it: they read the notes with their kinds and dates through `memoryPart` ([Notes in the prompt](#notes-in-the-prompt)), which throws, so a run whose notes cannot be read fails with "store failure" before any request.
 - `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
 
-No client message reaches these methods yet: there is no user-visible behaviour.
+### Notes on the wire and on the page
+
+- **Messages.** `ClientMessage.addSupervisorNote(projectPath:text:)` and `deleteSupervisorNote(projectPath:id:)` (`Sources/MCProtocol/Messages.swift`) join the supervisor line of `HostEngine.handle`; `SupervisorService.handle` calls `addNote` and `deleteNote`. Neither needs a presence proof: a laptop may send both. A note saved this way has no kind, reason or scope of its own: it reads as a project `fact`.
+- **The page's list.** `ProjectPageStore.notes` (`ProjectNoteModel`, `Sources/MCUI/Model/Supervisor/AppModel+SupervisorNotes.swift`) holds the notes of the last `projectState` for this project: at most 20, each one line cleaned by `SupervisorText.line`; a note empty once cleaned is left out. Nothing is added or removed before the host's next state.
+- **Requests.** `AppModel.addNote(_:)` (the list's field) trims the text and sends `addSupervisorNote`. `AppModel.saveProposedNote(messageId:)` (the card) sends the card's text unchanged. `AppModel.deleteNote(_:)` sends `deleteSupervisorNote` for a note the page lists. Nothing is sent while disconnected, for an empty text or one over 500 bytes, or when `ProjectPageStore.noteBlock(_:)` blocks it.
+- **`noteBlock`.** `.saved` when the page lists the same note (whitespace runs as one space, ignoring case, as the store compares), `.full` when it lists 20. Its `label` is "Saved" or "20 notes is the limit".
+- **`NoteCard`** (`Views/Supervisor/Cards/NoteCard.swift`) shows "Proposed note", the text through `ExpandableText` and the full-text gate, and **Save note**. Save is enabled only while the gate allows it and `AppModel.canSaveNote` holds; the click checks that the page's live proposal still has this text. When `noteBlock` blocks the text, the card shows its label as a chip instead of the button. A note proposed with `scope: global` shows a "Global" chip and "Open this in a newer Octopod": this build saves project notes only. `NoteProposalModel.isGlobal` says which.
+- **`ProjectNotes`** (`Views/Project/ProjectNotes.swift`) sits at the top of `ProjectSupervisorColumn`, above Ideas: "Notes" with "n of 20", each note with a Delete button (`ProjectNoteRow`), and `NoteField`, "Add a note…" with **Add** (Return adds too; the field empties once the note is sent). The field reports `TextInput.noteText` while it has the keyboard. With 20 notes the field gives way to "20 notes is the limit".
 
 ## The global thread
 

@@ -147,6 +147,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// marked dismissed. A host that predates it drops it.
     case dismissProposal(messageId: UUID, projectPath: String)
     case sendThreadMessage(projectPath: String, text: String, ideaId: UUID?)
+    /// Saves a note for a listed project (`SupervisorNote`): the user's own words, from the
+    /// page's notes list or a "Proposed note" card. The host cleans and bounds the text and
+    /// answers nothing, or an error; every client on the page gets the new `projectState`.
+    /// A host that predates it answers "unsupported message".
+    case addSupervisorNote(projectPath: String, text: String)
+    /// Deletes one of a listed project's notes; answered like `addSupervisorNote`.
+    case deleteSupervisorNote(projectPath: String, id: UUID)
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
     /// The host answers with `conversations` for this (scanned) project.

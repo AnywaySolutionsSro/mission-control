@@ -309,6 +309,8 @@ An older or newer peer:
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
+`ClientMessage.addSupervisorNote(projectPath:text:)` saves a note for a listed project and `deleteSupervisorNote(projectPath:id:)` deletes one. The host answers nothing on success and pushes `projectState` to every client on the project page; otherwise it answers one error ("unknown project", "a note is at most 500 bytes", "empty note", "that note is already saved", "this project already has 20 notes", "unknown note", "store failure"). A host that predates them answers "unsupported message" (`LineCodec.decodeKnown`). See [supervisor.md](supervisor.md#notes-on-the-wire-and-on-the-page).
+
 `ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason`, `scope` and `confirmedAt`, which no host sends yet: the page still reads notes without them), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
