@@ -291,4 +291,33 @@ struct RewindModelTests {
         model.apply(.timeline(sessionId: Self.id, items: [], reset: false))
         #expect(model.rewind?.canConfirm == true)
     }
+
+    /// An error names no request, so it settles no dry run: after an unrelated error, B is
+    /// still refused while A is owed. Only A's preview, a dropped link or 120 s settle it.
+    @Test func anUnrelatedErrorSettlesNoDryRun() {
+        let model = makeModel()
+        model.rewindFiles(to: "u-a", sessionId: Self.id)
+        model.cancelRewind()
+        model.apply(.error("cannot scan projects"))
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind == nil)
+        #expect(model.toast?.message == AppModel.owedRewindMessage)
+        #expect(commands == [.rewindFiles(itemId: "u-a", dryRun: true)])
+        // A's late preview settles A only.
+        preview(model)
+        #expect(model.rewind == nil)
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind?.itemId == "u-b")
+
+        // Expiry: an answer that never comes blocks for 120 s at most.
+        model.cancelRewind()
+        clock.advance(AppModel.owedDryRunWindow - 1)
+        model.tick()
+        model.rewindFiles(to: "u-c", sessionId: Self.id)
+        #expect(model.rewind == nil)
+        clock.advance(1)
+        model.tick()
+        model.rewindFiles(to: "u-c", sessionId: Self.id)
+        #expect(model.rewind?.itemId == "u-c")
+    }
 }

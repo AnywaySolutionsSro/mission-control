@@ -9,6 +9,8 @@ extension AppModel {
     static let staleRewindMessage = "The conversation moved on: ask again to rewind."
     static let busyRewindMessage = "Rewinding waits until the agent finishes its step."
     static let owedRewindMessage = "Waiting for the agent's answer to the last rewind."
+    /// How long an unanswered dry run blocks the next one when nothing else settles it.
+    static let owedDryRunWindow: TimeInterval = 120
 
     // MARK: Asking
 
@@ -22,11 +24,11 @@ extension AppModel {
             showToast(.info, Self.busyRewindMessage)
             return
         }
-        guard !owedDryRuns.contains(sessionId) else {
+        guard owedDryRuns[sessionId] == nil else {
             showToast(.info, Self.owedRewindMessage)
             return
         }
-        owedDryRuns.append(sessionId)
+        owedDryRuns[sessionId] = clock()
         rewind = RewindRequest(
             kind: .files, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
             phase: .checking(since: clock()), baseline: base)
@@ -99,14 +101,11 @@ extension AppModel {
         return ""
     }
 
-    /// A dry run's answer for `sessionId` settles the oldest one owed. It is taken only when
-    /// it was the only one owed and the shown request is that session's files rewind, still
+    /// A dry run's answer for `sessionId` settles the one it owes (one at most). It is taken
+    /// only when one was owed and the shown request is that session's files rewind, still
     /// checking; the question is then about the conversation as it is at this moment.
     func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview) {
-        guard let index = owedDryRuns.firstIndex(of: sessionId) else { return }
-        let wasOnly = owedDryRuns.filter { $0 == sessionId }.count == 1
-        owedDryRuns.remove(at: index)
-        guard wasOnly, let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
+        guard owedDryRuns.removeValue(forKey: sessionId) != nil, let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
               let base = rewindBaseline(sessionId) else { return }
         rewind = request.with(phase: .preview(preview), baseline: base)
     }

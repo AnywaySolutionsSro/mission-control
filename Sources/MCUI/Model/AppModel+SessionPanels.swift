@@ -118,14 +118,11 @@ extension AppModel {
     }
 
     /// The host's error: errors name no command, so whatever waits for an answer stops
-    /// waiting and says so. An open or return on its way may be pressed again, and the
-    /// oldest dry run owed counts as answered.
+    /// waiting and says so. An open or return on its way may be pressed again. A dry run
+    /// still owed stays owed: the error may be another request's.
     func commandsFailed() {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
-        }
-        if !owedDryRuns.isEmpty {
-            owedDryRuns.removeFirst()
         }
         failCommands(askedBefore: nil, Self.hostErrorMessage)
     }

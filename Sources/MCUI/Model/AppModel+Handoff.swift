@@ -160,8 +160,8 @@ extension AppModel {
         if let request = rewind, !live.contains(request.sessionId) {
             rewind = nil
         }
-        if owedDryRuns.contains(where: { !live.contains($0) }) {
-            owedDryRuns.removeAll { !live.contains($0) }
+        if owedDryRuns.keys.contains(where: { !live.contains($0) }) {
+            owedDryRuns = owedDryRuns.filter { live.contains($0.key) }
         }
         dropStaleRewind()
         focusAfterHandoff(inTerminal: Set(sessions.filter { $0.drive == .terminal }.map(\.id)))
@@ -184,7 +184,7 @@ extension AppModel {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
         }
-        owedDryRuns = []
+        owedDryRuns = [:]
         failCommands(askedBefore: nil, Self.offlineMessage)
     }
 
@@ -200,5 +200,9 @@ extension AppModel {
             terminalFlights = waiting
         }
         failCommands(askedBefore: cutoff, Self.noAnswerMessage)
+        let owedCutoff = now.addingTimeInterval(-Self.owedDryRunWindow)
+        if owedDryRuns.values.contains(where: { $0 <= owedCutoff }) {
+            owedDryRuns = owedDryRuns.filter { $0.value > owedCutoff }
+        }
     }
 }

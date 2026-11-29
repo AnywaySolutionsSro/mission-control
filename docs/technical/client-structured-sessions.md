@@ -251,13 +251,14 @@ list; the list's scroll position and follow state do not change.
     phase `.checking` with the message's excerpt (60 characters, sanitized) and a
     `Baseline` (the session's status, the timeline's `lastId` and row count), and sends
     `rewindFiles(itemId:dryRun: true)`. It is refused while a turn runs, and while the
-    session still owes an answer to an earlier dry run (`owedDryRuns`, session ids oldest
-    first, kept even when that request was cancelled, failed or timed out), with a toast.
-    A `rewindPreview` (only for `rewindFiles`) settles the session's oldest owed dry run; an
-    `.error` settles the oldest overall; a dropped link clears them all. The preview is
-    taken only when exactly one was owed and the shown request is that session's files
-    rewind, still checking; it becomes `.preview`, with a fresh baseline. So a late answer
-    to an abandoned dry run is never taken for another message. `confirmRewind()` sends `dryRun: false` only for a
+    session still owes an answer to an earlier dry run (`owedDryRuns`, session id to the
+    time sent, kept even when that request was cancelled, failed or timed out), with a
+    toast. An owed dry run is settled only by its `rewindPreview` (only for
+    `rewindFiles`), a dropped link, or `owedDryRunWindow` (120 s, on `tick`); an `.error`
+    names no request, so it settles none. The preview is taken only when one was owed and
+    the shown request is that session's files rewind, still checking; it becomes
+    `.preview`, with a fresh baseline. So a late answer to an abandoned dry run is never
+    taken for another message. `confirmRewind()` sends `dryRun: false` only for a
     preview whose baseline still matches, on a live link.
   - **Rewind conversation to here** records a `.conversation` request in `.confirming`;
     refused while a turn runs ("Rewinding waits until the agent finishes its step."). Its

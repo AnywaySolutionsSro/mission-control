@@ -126,9 +126,9 @@ public final class AppModel {
     /// A rewind of files or of the conversation while its dry run or its yes is awaited
     /// (`AppModel+Rewind`).
     public internal(set) var rewind: RewindRequest?
-    /// Dry runs sent and not yet answered, by session id, oldest first: a preview is taken
-    /// only when exactly one is owed and it is the shown request's (`AppModel+Rewind`).
-    var owedDryRuns: [String] = []
+    /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
+    /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
+    var owedDryRuns: [String: Date] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
