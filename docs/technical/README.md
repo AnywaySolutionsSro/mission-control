@@ -31,6 +31,7 @@ Start with [architecture.md](architecture.md).
 | [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions |
 | [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
 | [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: the driver contracts so far, and pointers to the spec |
+| [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, notices and nested tool calls |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
 | [resilience.md](resilience.md) | Start order, restart causes, interrupted sessions, keep-awake, relaunch after a crash, readiness, logging |
 
