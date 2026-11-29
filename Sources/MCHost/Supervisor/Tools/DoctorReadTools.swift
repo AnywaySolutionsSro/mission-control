@@ -155,7 +155,7 @@ enum DoctorReadTools {
     static let problemStates: [McpServerInfo.State] = [.needsAuth, .failed, .unknown, .pending, .disabled]
     /// Bytes of a session id shown on a live line.
     static let shortIdBytes = 8
-    /// Bytes of a name looked at before it is cut: hidden scalars in it are cleaned away first.
+    /// Bytes of a name that is looked at at all; a longer one is withheld.
     static let nameWindowBytes = 16 << 10
 
     /// What the engine holds now for the run's sessions (`SupervisorAppAccess.sessionState`),
@@ -216,15 +216,17 @@ enum DoctorReadTools {
         return [header] + kept + (left > 0 ? ["… \(left) more left out"] : [])
     }
 
-    /// A name from a config or an agent as one host line shows it. Its first `nameWindowBytes`
-    /// are cleaned to one line (`SupervisorText.line`) and cut to `ConfigRedactor.maxLineBytes`,
-    /// so hidden scalars cannot push a secret past the cut; that text is then withheld when it
+    /// A name from a config or an agent as one host line shows it. A name over `nameWindowBytes`
+    /// is withheld whole. Any other is cleaned to one line (`SupervisorText.line`) and cut to
+    /// `ConfigRedactor.maxLineBytes`, so hidden scalars cannot push a secret past the cut; that text is then withheld when it
     /// looks like it holds a credential (`SessionReadTools.touchesSecrets`), shown bare when it
     /// is plain (ASCII letters, digits, single spaces and `_.-@/`, at most `maxPlainBytes`), so
     /// it cannot pass for the line's own separators, and quoted (`SessionReadTools.quoted`)
     /// otherwise.
     static func shownName(_ raw: String) -> String {
-        let name = SupervisorText.line(SupervisorText.bounded(raw, maxBytes: nameWindowBytes), maxBytes: ConfigRedactor.maxLineBytes)
+        // A name longer than the window could hide a secret across its cut: it is withheld whole.
+        guard raw.utf8.count <= nameWindowBytes else { return SessionReadTools.withheld }
+        let name = SupervisorText.line(raw, maxBytes: ConfigRedactor.maxLineBytes)
         guard !SessionReadTools.touchesSecrets(name) else { return SessionReadTools.withheld }
         return isPlain(name) ? name : SessionReadTools.quoted(name)
     }

@@ -107,7 +107,13 @@ import Testing
                 // Hidden scalars before a token: cleaned away before the cut, so the token is still seen.
                 McpServerInfo(name: String(repeating: "\u{200B}", count: 5000) + "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
                               state: .pending, toolCount: nil),
+                // Over 16 KiB of padding: the key would sit at the window's cut, so the whole name is withheld.
+                McpServerInfo(name: String(repeating: "\u{200B}", count: 6000) + "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                              state: .disabled, toolCount: nil),
+                McpServerInfo(name: String(repeating: "\u{200B}", count: 5462) + "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                              state: .unknown, toolCount: nil),
                 McpServerInfo(name: "huge " + String(repeating: "b ", count: 1 << 20), state: .failed, toolCount: nil),
+                McpServerInfo(name: "long " + String(repeating: "b ", count: 4000), state: .failed, toolCount: nil),
             ]
             let titled = Self.session("s1", title: "fix ) · mcp x: connected")
             let secret = Self.session("s2", title: "export API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz")
@@ -125,12 +131,17 @@ import Testing
             #expect(live.contains("mcp (withheld: it touches secrets): unknown" + owner))
             #expect(live.contains("mcp (withheld: it touches secrets): failed" + owner))
             #expect(live.contains("mcp (withheld: it touches secrets): starting" + owner))
+            #expect(live.contains("mcp (withheld: it touches secrets): disabled" + owner))
+            #expect(live.components(separatedBy: "mcp (withheld: it touches secrets): unknown" + owner).count == 3)
+            #expect(!text.contains("ghp_") && !text.contains("abcdefghij"))
             #expect(live.contains("mcp \"\": failed" + owner))
             #expect(live.contains("mcp \"" + String(repeating: "a", count: 100)))
             #expect(!live.contains(String(repeating: "a", count: 121)))
             #expect(live.contains("mcp \"emoji 🐙 é\u{301}\": failed" + owner))
             #expect(live.contains("mcp -rf: failed" + owner))
-            #expect(live.contains("mcp \"huge b b ") && !text.contains(String(repeating: "b ", count: 100)))
+            // Within the window a long name is cleaned, quoted and cut; over it (2 MiB) it is withheld whole.
+            #expect(live.contains("mcp \"long b b ") && !text.contains(String(repeating: "b ", count: 100)))
+            #expect(!live.contains("huge") && live.components(separatedBy: "mcp (withheld: it touches secrets): failed" + owner).count == 3)
             #expect(live.contains("mcp ok: failed (session (withheld: it touches secrets) · id s2)"))
             #expect(!text.contains("ghp_") && !text.contains("hunter2") && !text.contains("sk-proj"))
             #expect(!text.contains("\u{202E}") && !text.contains("\u{200B}"))
