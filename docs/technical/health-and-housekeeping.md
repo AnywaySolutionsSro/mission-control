@@ -105,7 +105,7 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 | `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for 7 days | `trash` |
 | `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for a week; no live session in its project | `trash` |
 | `appCache` | an entry of `OwnedCaches` (below): a real folder in bounds under the app's data folder, of no session the store has, with nothing in it changed for the entry's age. The table is empty today, so nothing is in this class | `permanent` |
-| `brokerJournal` | the journal folder of a broker that has ended (found by a later task) | `permanent` |
+| `brokerJournal` | a session folder under `<app data>/agents` (`OwnedCaches.brokerJournals`, below): of no session the store has, its `meta.json` readable, no process holds its lock, neither its broker nor its agent runs, nothing in it changed for a week | `permanent` |
 | `needsReview` | safe by the rules, but not the app's to take: a clean, merged worktree the user made; a worktree merged locally whose commits are not on the remote; a build folder in a checkout used this week (this day, in an app worktree); a week-old scratchpad of a session the host did not run, such as `claude` in a terminal | never by itself: the user's click |
 | `never` | uncommitted, untracked or unmerged work; a live session uses it; an app worktree whose session has not ended; locked; changed in the last day; out of bounds (below) | not removed |
 
@@ -140,6 +140,17 @@ On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent f
 The engine builds the scanner from what it knows at that moment (`HostEngine.currentScanner`): where every stored session works, the registry's ended worktrees (`appWorktrees`), its other worktrees (`openWorktrees`: the app's, `never`, "its session has not ended") and the stored session ids. When the store cannot be read, the scanner is told the sessions are unknown (`sessionsKnown`), and every item is `never` ("the sessions could not be read"). Exclusions are not passed yet (a later task adds the setting).
 
 `OwnedCaches` (`Sources/MCHost/Housekeeping/OwnedCaches.swift`) is the table of app caches: kinds of `<app data>/<folder>/<session id>` folders that the app remakes. **The table is empty.** Nothing under the host's data folder qualifies today: a session's attachments are removed by `AttachmentService.sweep`, and its settings file by `HostPaths.removeOrphanSettings`. The mechanism is in place and tested with a fixture kind: `LeftoverScanner.caches()` turns entries into leftovers of no stored session, found only on an automatic run and only when the session ids are known; they are never in a report.
+
+`OwnedCaches.brokerJournals(root:liveBrokerSessions:now:)` lists the journals of brokers that ended for good: folders in the brokers' folder (`BrokerPaths.agents`, `<app data>/agents`), each one session's journal and `meta.json`. `LeftoverScanner.caches()` adds them to the cache entries, with class `brokerJournal` (`OwnedCaches.Entry.cleanupClass`), the stored session ids as the live set, and the brokers' folder as the root they are deleted inside. A folder is listed only when every check holds; whatever cannot be established keeps it:
+
+- the brokers' folder is a private directory of this user and not a link (`SystemJournalFiles.isPrivateDirectory`);
+- the entry is named like a session id (`BrokerPaths.isSessionId`) and is not a stored session, compared in any case; sockets and hidden files are not;
+- its `meta.json` reads (`BrokerMeta.read`: the folder is private and not a link, the file is about that same session and valid);
+- no process holds its `broker.lock` (`BrokerScanner.isLocked`, which counts a lock it cannot try as held), so a broker that runs, or is starting, keeps it;
+- neither the broker nor the agent that `meta.json` names still runs (`BrokerScanner.isRunning`: same pid, group and start time);
+- nothing in it changed for a week (`CleanupClass.weekQuiet`, by the bounded walk `LeftoverScanner.age`).
+
+At most `BrokerScanner.maxFolders` names are looked at and `OwnedCaches.maxEntries` listed. Like the other caches, journals are found only on an automatic run and never shown in a report. The removal checks everything again (`LeftoverCleaner.remove` reclassifies through `cache(at:)`), and the session's socket file, if left, stays.
 
 ### Schedule
 
@@ -206,7 +217,7 @@ A session that started between the scan and the removal therefore keeps its chec
 |---|---|
 | `git` | `git worktree remove`, then `git branch -d`, through `GitRunner` (so sandboxed, with `GitHardening`'s overrides, also for the status git runs inside the worktree); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
 | `trash` | the identity is checked once more, then `FileManager.trashItem(at:resultingItemURL:)`; the resulting URL is kept as the record's `trashPath` |
-| `permanent` | `SafeRemover.removeTree`, inside the class's root (`LeftoverCleaner.root`): the app's `worktrees` folder for `appBuildFolder`, the kind's own folder for `appCache`. A folder anywhere else is refused, even if a classifier wrongly called it the app's |
+| `permanent` | `SafeRemover.removeTree`, inside the class's root (`LeftoverCleaner.root`): the app's `worktrees` folder for `appBuildFolder`, the kind's own folder for `appCache`, the brokers' folder for `brokerJournal`. A folder anywhere else is refused, even if a classifier wrongly called it the app's |
 
 A `needsReview` item, which only a click removes, goes through git when it is a worktree and to the Trash otherwise.
 
