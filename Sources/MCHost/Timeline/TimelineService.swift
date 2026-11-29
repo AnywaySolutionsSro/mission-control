@@ -30,8 +30,10 @@ public actor TimelineService {
         /// Items kept per session (the oldest go first, the newest plan stays).
         public var maxItems = 5_000
         public var maxItemsPerMessage = 256
-        /// Encoded items per message; a larger single item is dropped. Well within the line cap.
-        public var maxMessageBytes = 256 * 1_024
+        /// Encoded items per message; a larger single item is dropped. It holds a message at
+        /// `LiveTimeline.maxTextBytes` even when every character encodes as two bytes, and is
+        /// well within the line cap.
+        public var maxMessageBytes = 768 * 1_024
         public var maxLineBytes = TranscriptTailer.defaultMaxLineBytes
         public var readBudget = TranscriptTailer.defaultReadBudget
 
@@ -165,13 +167,46 @@ public actor TimelineService {
         }
     }
 
+    // MARK: - Fed timelines
+
+    /// Stores `items` the engine made from the session's live events (`LiveTimeline`), after
+    /// forgetting every stored item when `reset`, and pushes them to its watchers at once:
+    /// `LiveTimeline` already paces a growing message, and the first token must not wait for
+    /// a tick (spec §8a). Bounds apply as for a transcript: the store keeps at most
+    /// `maxItems`, an oversized or unknown item is dropped.
+    ///
+    /// A session first seen here is fed, not tailed: no transcript is read for it, even when
+    /// a client watches it later.
+    public func ingest(sessionId: String, items: [TimelineItem], reset: Bool) {
+        let timeline = fed(sessionId)
+        if reset { timeline.clear() }
+        for item in items { store(item, in: timeline) }
+        flush(timeline)
+    }
+
+    /// The conversation before the live stream continues (spec §4.5: a relaunch, a terminal
+    /// hand-off, a resumed conversation): it replaces whatever is stored, and watchers get
+    /// it with `reset`. Live items ingested afterwards follow it in order.
+    public func seed(sessionId: String, history: [TimelineItem]) {
+        ingest(sessionId: sessionId, items: history, reset: true)
+    }
+
+    /// The session's timeline; a new one reads no transcript. Its parser only stands in
+    /// until `move` gives it a transcript and that agent's parser.
+    private func fed(_ sessionId: String) -> SessionTimeline {
+        if let existing = sessions[sessionId] { return existing }
+        let created = SessionTimeline(id: sessionId, tailer: nil, parser: ClaudeTranscriptParser(), capacity: settings.maxItems)
+        sessions[sessionId] = created
+        return created
+    }
+
     // MARK: - Reading and pushing
 
     private func timeline(for session: SessionInfo) -> SessionTimeline {
         if let existing = sessions[session.id] { return existing }
         let tailer = roots[session.agent].flatMap { root in locate(session).map { makeTailer($0, root: root) } }
         let created = SessionTimeline(
-            session: session, tailer: tailer, parser: makeParser(session), capacity: settings.maxItems)
+            id: session.id, tailer: tailer, parser: makeParser(session), capacity: settings.maxItems)
         sessions[session.id] = created
         return created
     }
@@ -184,7 +219,7 @@ public actor TimelineService {
 
     private func startLoop(_ timeline: SessionTimeline) {
         guard timeline.loop == nil else { return }
-        let id = timeline.session.id
+        let id = timeline.id
         timeline.loop = Task { await self.run(id) }
     }
 
@@ -212,14 +247,14 @@ public actor TimelineService {
         let outcome = tailer.poll { event in
             switch event {
             case .reset:
-                timeline.restart(tailer: nil, parser: makeParser(timeline.session))
+                timeline.restart(tailer: nil, parser: timeline.freshParser)
             case .line(let line):
                 for item in timeline.parser.consume(line: line) { store(item, in: timeline) }
             }
         }
         timeline.tailer = tailer
         if outcome == .refused, !timeline.refusalLogged {
-            log("timeline: refused to read \(tailer.path) for session \(timeline.session.id)")
+            log("timeline: refused to read \(tailer.path) for session \(timeline.id)")
         }
         timeline.refusalLogged = outcome == .refused
     }
@@ -227,7 +262,7 @@ public actor TimelineService {
     private func store(_ item: TimelineItem, in timeline: SessionTimeline) {
         if case .unknown = item.kind { return }
         guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxMessageBytes else {
-            log("timeline: dropped item \(item.id) of session \(timeline.session.id): too large")
+            log("timeline: dropped item \(item.id) of session \(timeline.id): too large")
             return
         }
         timeline.store.apply(item, bytes: bytes)
@@ -241,7 +276,7 @@ public actor TimelineService {
             if watcher.needsReset {
                 var fresh = watcher
                 fresh.clear()
-                guard sendFirst(timeline.store.all, reset: true, to: &fresh, session: timeline.session.id) else { continue }
+                guard sendFirst(timeline.store.all, reset: true, to: &fresh, session: timeline.id) else { continue }
                 timeline.watchers[id] = fresh
             } else if !watcher.pending.isEmpty {
                 // Ids dropped from the store since they were queued are skipped.
@@ -249,7 +284,7 @@ public actor TimelineService {
                 let batch = firstChunk(of: ArraySlice(ready))
                 let sent = Set(batch.map(\.item.id))
                 timeline.watchers[id]?.removePending { sent.contains($0) || timeline.store.entry($0) == nil }
-                send(Array(batch), reset: false, to: watcher.client, session: timeline.session.id)
+                send(Array(batch), reset: false, to: watcher.client, session: timeline.id)
             }
         }
     }
@@ -301,18 +336,21 @@ public actor TimelineService {
 
 /// One session's reading state, owned by the service actor.
 final class SessionTimeline {
-    let session: SessionInfo
+    let id: String
     var tailer: TranscriptTailer?
     var parser: any TimelineParser
+    /// `parser` as it was made, before it read a line: what a truncated transcript restarts with.
+    private(set) var freshParser: any TimelineParser
     var store: TimelineStore
     var watchers: [UUID: Watcher] = [:]
     var loop: Task<Void, Never>?
     var refusalLogged = false
 
-    init(session: SessionInfo, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int) {
-        self.session = session
+    init(id: String, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int) {
+        self.id = id
         self.tailer = tailer
         self.parser = parser
+        freshParser = parser
         store = TimelineStore(capacity: capacity)
     }
 
@@ -321,6 +359,12 @@ final class SessionTimeline {
     func restart(tailer newTailer: TranscriptTailer?, parser newParser: any TimelineParser) {
         if let newTailer { tailer = newTailer }
         parser = newParser
+        freshParser = newParser
+        clear()
+    }
+
+    /// Forgets every item; every watcher gets the store again with `reset` on the next push.
+    func clear() {
         store = TimelineStore(capacity: store.capacity)
         for id in watchers.keys {
             watchers[id]?.markReset()
