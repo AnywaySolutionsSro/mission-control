@@ -72,24 +72,18 @@ struct ComposerEditorKeepingTests {
         #expect(reports.recalls == [.previous, .next])
     }
 
-    /// A recalled prompt, unedited: ↑ / ↓ keep walking the history from any line.
-    @Test func aRecalledPromptRecallsFromAnyLine() {
+    /// A recalled multi-line prompt: ↑ on its first line and ↓ on its last walk the
+    /// history; its other lines move the caret.
+    @Test func aRecalledMultiLinePromptRecallsOnlyAtItsEdges() {
         let reports = Reports()
-        let editor = ComposerEditor(
-            text: .constant("one\ntwo\nthree"), isFocused: .constant(false), onSubmit: {}, onCommand: { _ in false },
-            onRecall: { step in
-                reports.recalls.append(step)
-                return true
-            },
-            isRecalled: { $0 == "one\ntwo\nthree" })
-        let coordinator = ComposerEditorCoordinator(parent: editor)
-        coordinator.textView.setSelectedRange(NSRange(location: 5, length: 0))
-        #expect(press(#selector(NSResponder.moveUp(_:)), on: coordinator))
-        #expect(press(#selector(NSResponder.moveDown(_:)), on: coordinator))
-        // Edited: the middle line moves the caret again.
-        coordinator.textView.string = "one\ntwo\nthree!"
+        let coordinator = coordinator("one\ntwo\nthree", reports: reports)
         coordinator.textView.setSelectedRange(NSRange(location: 5, length: 0))
         #expect(!press(#selector(NSResponder.moveUp(_:)), on: coordinator))
+        #expect(!press(#selector(NSResponder.moveDown(_:)), on: coordinator))
+        coordinator.textView.setSelectedRange(NSRange(location: 1, length: 0))
+        #expect(press(#selector(NSResponder.moveUp(_:)), on: coordinator))
+        coordinator.textView.setSelectedRange(NSRange(location: 13, length: 0))
+        #expect(press(#selector(NSResponder.moveDown(_:)), on: coordinator))
         #expect(reports.recalls == [.previous, .next])
     }
 

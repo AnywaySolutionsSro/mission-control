@@ -40,10 +40,10 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 
 - **↑** with the cursor on the composer's first line shows the prompt you sent before, in this session. Press it again for older ones. The session's earlier messages from the conversation are there too. Commands you ran and messages sent with attachments are there as you typed them.
 - **↓** with the cursor on the last line goes back toward newer prompts. Past the newest, what you were typing before you pressed ↑ comes back.
-- While a recalled prompt is unchanged, ↑ and ↓ keep moving through your prompts from any line, and a recalled `/command` doesn't open the command list. Typing in it makes it your own text again.
+- In a recalled prompt of several lines, ↑ on its first line and ↓ on its last move through your prompts; on the other lines they move the cursor. A recalled `/command` doesn't open the command list until you type in it. Typing in a recalled prompt makes it your own text: the next ↑ keeps it, and ↓ past the newest prompt brings it back.
 - Sending a recalled prompt puts back what you were typing before you pressed ↑.
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
-- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed.
+- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
 **Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 

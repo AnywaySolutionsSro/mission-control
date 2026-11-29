@@ -121,10 +121,12 @@ extension PromptHistoryTests {
         #expect(!edited.isRecalling)
         #expect(edited.recalledText == nil)
         #expect(edited.parked == "draft")
-        // ↑ from the edit starts at the newest again, and the first draft stays parked.
+        // ↑ from the edit starts at the newest again, and parks the edit: it is not lost.
         let (again, newest) = try #require(edited.previous(draft: "two, edited"))
         #expect(newest == "two")
-        #expect(again.parked == "draft")
+        #expect(again.parked == "two, edited")
+        let (_, back) = try #require(again.next())
+        #expect(back == "two, edited")
         #expect(PromptHistory().editing("x") == PromptHistory())
     }
 }

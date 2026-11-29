@@ -135,4 +135,22 @@ struct DraftCacheTests {
         await second.save(restored)
         #expect(cache.load(host: "studio") == nil)
     }
+
+    /// Control and bidi scalars in a cached draft come back as visible tokens, never raw;
+    /// a clean line and the line breaks stay as they were.
+    @Test func hiddenCharactersInACachedDraftComeBackRevealed() {
+        let model = makeModel()
+        let hostile = "plain line\nrun \u{202E}evil\u{1B}[2J\u{0007}"
+        model.restore(state(drafts: [cached(Self.first, hostile, (2, 4))]))
+        let restored = model.draft(for: Self.first)
+        let lines = restored.text.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(lines.count == 2)
+        #expect(lines[0] == "plain line")
+        #expect(!restored.text.unicodeScalars.contains { $0 == "\u{202E}" || $0 == "\u{1B}" || $0 == "\u{0007}" })
+        #expect(String(lines[1]) == TextSanitizer.reveal("run \u{202E}evil\u{1B}[2J\u{0007}", maxLength: 1_000).text)
+        #expect(restored.selection == (restored.text as NSString).length..<(restored.text as NSString).length)
+        // A clean draft keeps its caret.
+        model.restore(state(drafts: [cached(Self.second, "clean", (1, 3))]))
+        #expect(model.draft(for: Self.second).selection == 1..<3)
+    }
 }

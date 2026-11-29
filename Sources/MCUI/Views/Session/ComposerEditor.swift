@@ -21,9 +21,9 @@ import SwiftUI
 /// `selection` is the draft's caret or selection, restored once when the editor appears
 /// (switching back to a session); `onSelection` hears every later change of it, the
 /// editor's own placements included. ↑ on the first line and ↓ on the last (as laid out,
-/// with no selection) go to `onRecall` when no list took them, and so do ↑ and ↓ on any
-/// line while `isRecalled` says the text is a recalled prompt; `onRecall` returns false
-/// when there is no prompt that way, and the key then moves the caret as usual.
+/// with no selection) go to `onRecall` when no list took them, a recalled multi-line
+/// prompt included; `onRecall` returns false when there is no prompt that way, and the key
+/// then moves the caret as usual.
 struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -39,8 +39,6 @@ struct ComposerEditor: NSViewRepresentable {
     var selection: Range<Int>?
     var onSelection: ((Range<Int>) -> Void)?
     var onRecall: ((PromptRecall) -> Bool)?
-    /// The text is a recalled prompt, unedited: ↑ / ↓ keep walking the history from any line.
-    var isRecalled: ((String) -> Bool)?
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -241,11 +239,10 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     }
 
     /// ↑ on the first line or ↓ on the last: the previous or next prompt, when there is one.
-    /// While a recalled prompt is shown unedited, from any line.
+    /// A recalled multi-line prompt too: its other lines move the caret.
     func recall(_ step: PromptRecall) -> Bool {
-        guard let onRecall = parent.onRecall, let edges = textView.caretEdges() else { return false }
-        let atEdge = step == .previous ? edges.first : edges.last
-        guard atEdge || parent.isRecalled?(textView.string) == true else { return false }
+        guard let onRecall = parent.onRecall, let edges = textView.caretEdges(),
+              step == .previous ? edges.first : edges.last else { return false }
         return onRecall(step)
     }
 }

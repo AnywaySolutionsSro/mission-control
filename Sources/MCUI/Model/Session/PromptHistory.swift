@@ -12,8 +12,9 @@ import MCProtocol
 ///   conversation's place. Seeding ends a recall.
 /// - `previous(draft:)` steps to an older prompt. The first step parks `draft`, the text not
 ///   sent yet; `next()` steps back toward it and hands it back at the bottom. Editing the
-///   shown prompt (`editing`) ends the recall; the parked draft stays parked until it is
-///   handed back or the next prompt is sent (the sender reads `parked` first).
+///   shown prompt (`editing`) ends the recall; the next ↑ parks the edit in place of the
+///   older draft. The parked draft stays until it is handed back or the next prompt is sent
+///   (the sender reads `parked` first).
 public struct PromptHistory: Equatable, Sendable {
     public static let limit = 200
     /// Unicode scalars kept of one prompt: as many as a user row keeps.
@@ -82,7 +83,8 @@ public struct PromptHistory: Equatable, Sendable {
         let index = (cursor ?? entries.count) - 1
         guard entries.indices.contains(index) else { return nil }
         var next = self
-        if cursor == nil, parked == nil {
+        // The composer's own text is parked: the first draft, or an edit of a recalled prompt.
+        if cursor == nil {
             next.parked = draft
         }
         next.cursor = index

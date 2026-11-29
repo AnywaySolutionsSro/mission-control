@@ -147,7 +147,7 @@ struct Composer: View {
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
             caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
             onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges, selection: draftKeeping?.selection,
-            onSelection: draftKeeping?.selectionMoved, onRecall: recallHandler, isRecalled: draftKeeping?.isRecalled)
+            onSelection: draftKeeping?.selectionMoved, onRecall: recallHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)

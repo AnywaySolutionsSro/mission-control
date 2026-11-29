@@ -261,3 +261,18 @@ extension ComposerIsolationTests {
     }
 }
 
+extension ComposerIsolationTests {
+    /// An edit of a recalled prompt is parked by the next ↑ and comes back with ↓.
+    @Test func anEditedRecallIsParkedNotLost() throws {
+        let model = makeModel()
+        _ = try send("one", on: model)
+        _ = try send("two", on: model)
+        #expect(model.recallPrompt(.previous, in: Self.working))
+        model.setComposerDraft("two, edited", for: Self.working)
+        #expect(model.recallPrompt(.previous, in: Self.working))
+        #expect(model.composerDraft(for: Self.working) == "two")
+        #expect(model.recallPrompt(.next, in: Self.working))
+        #expect(model.composerDraft(for: Self.working) == "two, edited")
+    }
+}
+

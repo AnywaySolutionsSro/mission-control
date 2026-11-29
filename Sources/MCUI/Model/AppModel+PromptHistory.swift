@@ -12,8 +12,8 @@ public enum PromptRecall: Equatable, Sendable {
 ///   with attachments (without the host paths added for them), and a command Octopod ran
 ///   itself. Sending a recalled prompt gives back the draft parked by the first ↑.
 /// - While the `@` picker is open over the session, ↑ / ↓ are the picker's: no recall.
-/// - While the composer shows a recalled prompt unchanged, ↑ / ↓ keep walking the history
-///   wherever the caret is, and the `/` list stays closed for it (`isShowingRecalled`).
+/// - A recalled prompt walks on like any text: ↑ on its first line, ↓ on its last. While it
+///   is shown unchanged, the `/` list stays closed for it (`isShowingRecalled`).
 extension AppModel {
     public func promptHistory(for sessionId: String) -> PromptHistory {
         promptHistories[sessionId] ?? PromptHistory()

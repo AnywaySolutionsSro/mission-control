@@ -168,16 +168,17 @@ None of it waits for the host.
     first.
   - Otherwise, with no input-method composition and no selection, ↑ with the caret on the
     first laid-out line (`ComposerTextView.caretEdges()`) or ↓ on the last calls
-    `AppModel.recallPrompt(_:in:)`. While the composer shows a recalled prompt unedited
-    (`isShowingRecalled`), ↑ and ↓ recall from any line, and the `/` list stays closed for
-    that text.
+    `AppModel.recallPrompt(_:in:)`. A recalled multi-line prompt follows the same rule: ↑
+    on its first line and ↓ on its last walk the history, and its other lines move the
+    caret. While the composer shows a recalled prompt unedited (`isShowingRecalled`), the
+    `/` list stays closed for that text.
   - While the session's `@` picker is open, there is no recall at all
     (`Composer.recallHandler` is nil, and `recallPrompt` refuses). A recall closes any other
     picker and cancels its search.
   - The first ↑ parks the unsent draft. ↓ past the newest prompt brings it back. So does
     sending a recalled prompt (the parked draft returns to the emptied composer).
   - Editing a recalled prompt ends the recall (`PromptHistory.editing`): ↓ no longer
-    replaces the edit.
+    replaces the edit, and the next ↑ parks the edit as the draft.
   - The recalled text replaces the draft, and the caret goes to its end.
 - **Drafts across a restart** (`AppModel+DraftCache.swift`, `CachedState.drafts`,
   `Sources/MCClient/Offline/CachedState.swift`):
@@ -188,7 +189,8 @@ None of it waits for the host.
   - At launch, `restore` puts drafts back into listed sessions whose draft is empty, even
     over a live snapshot. It reads the file as untrusted: it drops an id outside 1–128
     bytes, a text over the cap, a mention the picker would refuse, and entries past the
-    cap, and it clamps the selection.
+    cap, and it clamps the selection. A line holding a control, bidi or other hidden scalar
+    comes back revealed (`TextSanitizer.reveal` tokens), with the caret at the end.
   - A file written before drafts were kept reads with none. The cache exists only on the
     MacBook (client role), so drafts on the Studio's own window last until the app quits.
 
