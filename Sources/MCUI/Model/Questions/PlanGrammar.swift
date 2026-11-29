@@ -87,7 +87,7 @@ enum PlanGrammar {
         guard !text.split(separator: " ").contains(where: { $0.count > longestWord }) else { return false }
         var index = text.startIndex
         while index < text.endIndex {
-            if text[index] == "`" {
+            if isBacktick(text[index]) {
                 guard let end = codeSpanEnd(text, from: index) else { return false }
                 index = end
             } else if let end = emphasisEnd(text, from: index) {
@@ -105,25 +105,38 @@ enum PlanGrammar {
     }
 
     /// The index after a code span opening at `start`: the matching run of as many backticks.
+    /// Compared by scalars: Swift's `Character ==` is canonical equivalence, and U+1FEF (which
+    /// decomposes to a backtick) would pass for one where the renderer sees none.
     static func codeSpanEnd(_ text: Substring, from start: Substring.Index) -> Substring.Index? {
-        let run = text[start...].prefix { $0 == "`" }
+        let run = text[start...].prefix(while: isBacktick)
         let body = text[run.endIndex...]
         var search = body.startIndex
-        while let found = body[search...].firstIndex(of: "`") {
-            let closing = body[found...].prefix { $0 == "`" }
+        while let found = body[search...].firstIndex(where: isBacktick) {
+            let closing = body[found...].prefix(while: isBacktick)
             if closing.count == run.count { return closing.endIndex }
             search = closing.endIndex
         }
         return nil
     }
 
+    /// Exactly one U+0060, by scalars.
+    static func isBacktick(_ character: Character) -> Bool {
+        character.unicodeScalars.elementsEqual(["`"])
+    }
+
+    /// Whether `text` starts with `mark`, scalar for scalar.
+    static func startsWith(_ text: Substring, _ mark: String) -> Bool {
+        text.unicodeScalars.starts(with: mark.unicodeScalars)
+    }
+
     /// The index after `**word…**` or `_word…_` opening at `start`, in its plainest shape:
     /// whitespace or the line's edge outside, a letter or digit inside, plain text between.
     static func emphasisEnd(_ text: Substring, from start: Substring.Index) -> Substring.Index? {
-        guard let mark = ["**", "_"].first(where: { text[start...].hasPrefix($0) }) else { return nil }
+        guard let mark = ["**", "_"].first(where: { startsWith(text[start...], $0) }) else { return nil }
         guard start == text.startIndex || text[text.index(before: start)] == " " else { return nil }
         let body = text[text.index(start, offsetBy: mark.count)...]
-        guard let first = body.first, first.isLetter || first.isNumber, let close = body.range(of: mark) else {
+        guard let first = body.first, first.isLetter || first.isNumber, let close = body.range(of: mark, options: .literal)
+        else {
             return nil
         }
         let inner = body[..<close.lowerBound]

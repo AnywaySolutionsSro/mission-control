@@ -247,7 +247,10 @@ Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`)
   16 KiB, 200 lines and 2 000 characters per line; no whitespace but ASCII spaces and line
   breaks; no hidden character (`CardText.revealLines`); no Character that fuses an ASCII scalar
   with others except as a leading letter or digit (`fusesASCII`: a prepended letter or a
-  combining mark joined to `[`, `` ` ``, `\` or `&`); and every line in the allow-listed grammar
+  combining mark joined to `[`, `` ` ``, `\` or `&`); no scalar that canonically stands for
+  ASCII syntax (`decomposesToASCII`: U+1FEF, U+037E, U+212A, U+226E, U+226F, U+2260, which
+  Swift's `Character ==` equates with ASCII and Foundation does not); and every line in the
+  allow-listed grammar
   of `PlanGrammar` (`Sources/MCUI/Model/Questions/PlanGrammar.swift`). The grammar admits blank
   lines, ASCII indentation, `> ` quotes, headings whose text `MarkdownLine.heading` reads back
   unchanged (no empty heading, no closing `#`s), list items as `MarkdownLine.listItem` classifies
@@ -257,12 +260,17 @@ Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`)
   and otherwise only letters, digits, ASCII space and `PlanGrammar.plainPunctuation`, with no
   word over 120 characters.
 - Then the plan is rendered (`MarkdownRenderer.cache`) and `PlanFidelity.showsAll`
-  (`Sources/MCUI/Model/Questions/PlanFidelity.swift`) is the authority: the drawn text (list
-  labels, inline characters, code language and text) must contain, in order, every
-  non-whitespace scalar of the source that is not block or inline markup, and the drawn
-  numbered items' labels must equal the source's `N.`, in order. Answers are remembered per plan
-  text (`PlanFidelityCache`, 32 plans), so a plan is rendered and checked once; a 190-item,
-  13 KiB plan takes about 45 ms in a debug build.
+  (`Sources/MCUI/Model/Questions/PlanFidelity.swift`) is the authority. The drawn text
+  (numbered items' labels, the inline characters of runs the renderer did not mute, and code
+  language and text; a link's muted address, `[image: …]` and the truncation notice are the
+  renderer's own and left out) must equal, scalar for scalar with whitespace aside, the
+  source's non-whitespace scalars without block and inline markup: an exact alignment, where
+  any extra drawn scalar is a miss. The drawn `N.` labels, from lists of either kind, must equal
+  the source's, in order. The grammar and this check compare backticks and emphasis marks by
+  scalars, never by `Character ==`. Answers are remembered by the SHA-256 of the plan's UTF-8
+  (`PlanFidelityCache`, 32 plans), never by `String`, whose `==` merges canonically equivalent
+  texts; a plan is rendered and checked once, and a 190-item, 13 KiB plan takes about 45 ms in a
+  debug build.
 - Everything else (links, references, images, tables, HTML, entities, escapes, other emphasis,
   anything the renderer reshapes) needs **Open full plan**.
 - The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window

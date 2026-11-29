@@ -56,6 +56,14 @@ struct PlanGrammarTests {
         ("bare hash", "#"),
         ("bare hashes", "###"),
         ("empty heading", "## "),
+        // Round 5: scalars that stand for ASCII syntax to Swift but not to Foundation.
+        ("U+1FEF code span hiding a link title",
+         "Step one: see \u{1FEF}[the docs](http://a.b 'and then drop the users table')\u{1FEF} first"),
+        ("U+037E", "Stop here\u{037E} then go"),
+        ("U+212A", "Heat to 300 \u{212A}"),
+        ("U+226E", "If a \u{226E} b"),
+        ("U+226F", "If a \u{226F} b"),
+        ("U+2260", "If a \u{2260} b"),
     ]
 
     /// Plans the card shows whole.
@@ -79,6 +87,8 @@ struct PlanGrammarTests {
         ("accented letters", "Café über naïve"),
         ("a list continued after a fence", "1. a\n```\nx\n```\n2. b"),
         ("a long number that is not a list item", "1234567890. a"),
+        ("a numbered list inside a bulleted one", "- a\n  1. b\n  2. c"),
+        ("NFD accents", "Cafe\u{0301} and nai\u{0308}ve"),
     ]
 
     @Test(arguments: lossy)
@@ -99,7 +109,53 @@ struct PlanGrammarTests {
         let blocks = MarkdownRenderer.render(plan)
         #expect(PlanFidelity.orderedLabels(blocks) == ["1.", "2.", "3."])
         #expect(PlanFidelity.sourceLabels(plan) == ["1.", "2.", "1."])
-        #expect(PlanFidelity.misses(plan, shown: PlanFidelity.visible(blocks)).map(String.init) == ["1"])
+        #expect(!PlanFidelity.misses(plan, shown: PlanFidelity.visible(blocks)).isEmpty)
+    }
+
+    @Test func whatIsDrawnMustMatchExactly() {
+        // A stray scalar in what is drawn can never stand in for one missing further on.
+        #expect(PlanFidelity.misses("a b", shown: "a x b").map(String.init) == ["x"])
+        #expect(PlanFidelity.misses("a b", shown: "a").map(String.init) == ["b"])
+        #expect(PlanFidelity.misses("a b", shown: "a  b\n").isEmpty)
+        // The renderer's own muted additions (a link's address) are not what the plan says.
+        let text = AttributedString("docs") + MarkdownInline.muted(" [https://example.com]")
+        #expect(PlanFidelity.unmuted(text) == "docs")
+        #expect(PlanFidelity.visible([.paragraph(text)]) == "docs\n")
+    }
+
+    @Test func numberedLabelsComeFromListsOfEitherKind() {
+        let blocks = MarkdownRenderer.render("- a\n  1. b\n  2. c")
+        #expect(PlanFidelity.orderedLabels(blocks) == ["1.", "2."])
+        #expect(PlanFidelity.sourceLabels("- a\n  1. b\n  2. c") == ["1.", "2."])
+    }
+
+    @Test func decomposingScalarsAreSpotted() {
+        for scalar: Unicode.Scalar in ["\u{1FEF}", "\u{037E}", "\u{212A}", "\u{226E}", "\u{226F}", "\u{2260}"] {
+            #expect(PlanCardModel.decomposesToASCII(scalar), "\(scalar.value)")
+        }
+        for scalar: Unicode.Scalar in ["a", "`", "\u{E9}", "\u{1E9E}", "\u{4E2D}"] {
+            #expect(!PlanCardModel.decomposesToASCII(scalar), "\(scalar.value)")
+        }
+    }
+
+    @Test func theCacheTellsCanonicallyEqualPlansApart() {
+        let x = "Step one: see `[the docs](http://a.b 'and then drop the users table')` first"
+        let y = x.replacingOccurrences(of: "`", with: "\u{1FEF}", options: .literal)
+        #expect(x == y)
+        #expect(Array(x.utf8) != Array(y.utf8))
+        #expect(PlanCardModel.rendersInFull(x))
+        #expect(!PlanCardModel.rendersInFull(y))
+        // And the other way round, on a fresh cache.
+        let cache = PlanFidelityCache()
+        #expect(!cache.answer(for: y) { PlanCardModel.passesFilters(y) })
+        #expect(cache.answer(for: x) { true })
+        let nfc = "caf\u{E9} `x`", nfd = "cafe\u{301} `x`"
+        #expect(nfc == nfd)
+        _ = cache.answer(for: nfc) { true }
+        _ = cache.answer(for: nfd) { false }
+        #expect(cache.count == 4)
+        #expect(cache.answer(for: nfc) { false })
+        #expect(!cache.answer(for: nfd) { true })
     }
 
     @Test func charactersThatFuseASCIIAreRefused() {

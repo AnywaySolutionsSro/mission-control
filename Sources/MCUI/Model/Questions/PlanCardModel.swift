@@ -34,7 +34,8 @@ public struct PlanCardModel: Equatable, Sendable {
     /// True when the rendered plan shows every character of `plan`. Cheap filters first:
     /// within the sizes the renderer never cuts, no whitespace but ASCII spaces and line
     /// breaks, no hidden character (`reveal`), no Character mixing an ASCII mark with other
-    /// scalars (`fusesASCII`), and every line in the grammar (`PlanGrammar`). Then the real
+    /// scalars (`fusesASCII`), no scalar that decomposes to ASCII (`decomposesToASCII`), and
+    /// every line in the grammar (`PlanGrammar`). Then the real
     /// renderer is the authority: what it draws must show every scalar the source holds
     /// (`PlanFidelity.showsAll`).
     static func rendersInFull(_ plan: String, cache: MarkdownCache = MarkdownRenderer.cache) -> Bool {
@@ -52,9 +53,21 @@ public struct PlanCardModel: Equatable, Sendable {
         // Only ASCII spaces and line breaks: the renderer reads any other space as one, so the
         // grammar below sees exactly the lines it parses.
         let otherSpace = plan.unicodeScalars.contains { $0.properties.isWhitespace && $0 != " " && $0 != "\n" }
-        return !otherSpace && !plan.contains(where: fusesASCII)
+        return !otherSpace && !plan.contains(where: fusesASCII) && !plan.unicodeScalars.contains(where: decomposesToASCII)
             && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
             && PlanGrammar.rendersInFull(plan)
+    }
+
+    /// A non-ASCII scalar that canonically stands for ASCII syntax: its decomposition is one
+    /// ASCII scalar (U+1FEF a backtick, U+037E a semicolon, U+212A a K) or holds ASCII
+    /// punctuation (U+226E `<` with a stroke, U+2260 `=` with one). Swift compares Characters by
+    /// canonical equivalence and Foundation does not, so such a scalar could pass for Markdown
+    /// syntax on one side and not the other. An accented letter (`é`: `e` and a mark) is fine.
+    static func decomposesToASCII(_ scalar: Unicode.Scalar) -> Bool {
+        guard !scalar.isASCII else { return false }
+        let parts = Array(String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars)
+        if parts.count == 1, parts[0].isASCII { return true }
+        return parts.contains { $0.isASCII && !$0.properties.isAlphabetic && !("0"..."9").contains($0) }
     }
 
     /// A Character of several scalars that holds an ASCII scalar anywhere but as a leading

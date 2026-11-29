@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -16,32 +17,38 @@ enum PlanFidelity {
         misses(plan, shown: visible(blocks)).isEmpty && orderedLabels(blocks) == sourceLabels(plan)
     }
 
-    /// The scalars of `expected(plan)` not found, in order, in `shown`.
+    /// Where `shown` and `expected(plan)` part, walked together scalar by scalar (whitespace
+    /// aside): every shown scalar that is not the next expected one, then every expected one
+    /// never reached. Exact, so a stray scalar in what is drawn can never stand in for a
+    /// missing one further on.
     static func misses(_ plan: String, shown: String) -> [Unicode.Scalar] {
-        let hay = Array(shown.unicodeScalars.filter { !$0.properties.isWhitespace })
-        var cursor = 0
+        let want = expected(plan)
+        var next = 0
         var missed: [Unicode.Scalar] = []
-        for scalar in expected(plan) {
-            if let at = hay[cursor...].firstIndex(of: scalar) {
-                cursor = at + 1
+        for scalar in shown.unicodeScalars where !scalar.properties.isWhitespace {
+            if next < want.count, scalar == want[next] {
+                next += 1
             } else {
                 missed.append(scalar)
             }
         }
-        return missed
+        return missed + want[next...]
     }
 
-    /// What the reader sees of `blocks`, one line per block or item.
+    /// What the reader sees of `blocks` that stands for the source, one line per block or item:
+    /// numbered items' labels (a bullet's mark stands for nothing), the text without its muted
+    /// runs (a link's address, `[image: …]`, the truncation notice, all the renderer's own), and
+    /// a code block's language and text.
     static func visible(_ blocks: [MarkdownBlock]) -> String {
         var out = ""
         for block in blocks {
             switch block {
             case .paragraph(let text), .quote(let text), .heading(_, let text):
-                out += String(text.characters) + "\n"
+                out += unmuted(text) + "\n"
             case .bulletList(let items), .numberedList(_, let items):
                 for item in items {
-                    let label = item.runs.first?[MarkdownListMarkerKey.self]?.label ?? ""
-                    out += label + " " + String(item.characters) + "\n"
+                    let label = numberLabel(item) ?? ""
+                    out += label + " " + unmuted(item) + "\n"
                 }
             case .code(let language, let text):
                 out += (language ?? "") + "\n" + text + "\n"
@@ -52,11 +59,28 @@ enum PlanFidelity {
         return out
     }
 
-    /// The labels of every numbered item drawn, in order.
+    /// The labels of every numbered item drawn, in order, from lists of either kind (a
+    /// numbered list may nest in a bulleted one, and the other way round).
     static func orderedLabels(_ blocks: [MarkdownBlock]) -> [String] {
         blocks.flatMap { block -> [String] in
-            guard case .numberedList(_, let items) = block else { return [] }
-            return items.compactMap { $0.runs.first?[MarkdownListMarkerKey.self]?.label }
+            switch block {
+            case .bulletList(let items), .numberedList(_, let items): items.compactMap(numberLabel)
+            default: []
+            }
+        }
+    }
+
+    /// An item's `N.` label; nil for a bullet.
+    static func numberLabel(_ item: AttributedString) -> String? {
+        guard let label = item.runs.first?[MarkdownListMarkerKey.self]?.label, label.hasSuffix(".") else { return nil }
+        return label
+    }
+
+    /// The text of the runs the renderer did not mute (its own additions are muted).
+    static func unmuted(_ text: AttributedString) -> String {
+        text.runs.reduce(into: "") { out, run in
+            guard run.foregroundColor != Palette.textTertiary else { return }
+            out += String(text[run.range].characters)
         }
     }
 
@@ -92,10 +116,10 @@ enum PlanFidelity {
                 continue
             }
             if rest == "-" || rest == "+" || rest == "*" { continue }
-            if let mark = rest.first, mark == "`" || mark == "~" {
-                let run = rest.prefix { $0 == mark }.count
+            if let mark = rest.first, PlanGrammar.isBacktick(mark) || mark.unicodeScalars.elementsEqual(["~"]) {
+                let run = rest.prefix { $0.unicodeScalars.elementsEqual(mark.unicodeScalars) }.count
                 let info = rest.dropFirst(run)
-                if run >= 3, mark == "~" || !info.contains("`") {
+                if run >= 3, !PlanGrammar.isBacktick(mark) || !info.contains(where: PlanGrammar.isBacktick) {
                     fence = (mark, run)
                     out += info
                     continue
@@ -127,16 +151,16 @@ enum PlanFidelity {
         var out = ""
         var index = rest.startIndex
         while index < rest.endIndex {
-            if rest[index] == "`", let span = PlanGrammar.codeSpanEnd(rest, from: index) {
-                let run = rest[index...].prefix { $0 == "`" }
+            if PlanGrammar.isBacktick(rest[index]), let span = PlanGrammar.codeSpanEnd(rest, from: index) {
+                let run = rest[index...].prefix(while: PlanGrammar.isBacktick)
                 out += rest[run.endIndex..<rest.index(span, offsetBy: -run.count)]
                 index = span
                 continue
             }
-            if let mark = ["**", "_"].first(where: { rest[index...].hasPrefix($0) }),
+            if let mark = ["**", "_"].first(where: { PlanGrammar.startsWith(rest[index...], $0) }),
                index == rest.startIndex || rest[rest.index(before: index)] == " " {
                 let body = rest[rest.index(index, offsetBy: mark.count)...]
-                if let close = body.range(of: mark), close.upperBound == rest.endIndex || rest[close.upperBound] == " " {
+                if let close = body.range(of: mark, options: .literal), close.upperBound == rest.endIndex || rest[close.upperBound] == " " {
                     out += body[..<close.lowerBound]
                     index = close.upperBound
                     continue
@@ -149,12 +173,14 @@ enum PlanFidelity {
     }
 }
 
-/// Remembered answers of `PlanCardModel.rendersInFull`, by plan text: the card asks on every
-/// draw, and a plan is rendered and checked once. Bounded; the oldest answer goes first.
+/// Remembered answers of `PlanCardModel.rendersInFull`, by the SHA-256 of the plan's UTF-8
+/// bytes (as `MarkdownCache` keys): never by `String`, whose `==` treats canonically equivalent
+/// texts (a backtick and U+1FEF, NFC and NFD) as one. The card asks on every draw, and a plan is
+/// rendered and checked once. Bounded; the oldest answer goes first.
 final class PlanFidelityCache: Sendable {
     private struct State {
-        var answers: [String: Bool] = [:]
-        var order: [String] = []
+        var answers: [SHA256.Digest: Bool] = [:]
+        var order: [SHA256.Digest] = []
     }
 
     let capacity: Int
@@ -165,11 +191,12 @@ final class PlanFidelityCache: Sendable {
     }
 
     func answer(for plan: String, compute: () -> Bool) -> Bool {
-        if let known = state.withLock({ $0.answers[plan] }) { return known }
+        let key = SHA256.hash(data: Data(plan.utf8))
+        if let known = state.withLock({ $0.answers[key] }) { return known }
         let answer = compute()
         state.withLock { state in
-            guard state.answers.updateValue(answer, forKey: plan) == nil else { return }
-            state.order.append(plan)
+            guard state.answers.updateValue(answer, forKey: key) == nil else { return }
+            state.order.append(key)
             if state.order.count > capacity { state.answers[state.order.removeFirst()] = nil }
         }
         return answer
