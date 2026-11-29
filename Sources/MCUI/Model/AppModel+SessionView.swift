@@ -204,7 +204,7 @@ extension AppModel {
 
     // MARK: Commands
 
-    /// `⌘T`, `⌘.`, `⌘E` and `⌘K`, which work whatever has the keyboard (they are menu
+    /// `⌘T`, `⌘.`, `⌘E`, `⌘K` and `⌘⇧A`, which work whatever has the keyboard (they are menu
     /// commands too); nil for every other intent. `⌘L` is `focusComposerByKey`'s.
     func performSessionCommand(_ intent: KeyIntent) -> Bool? {
         switch intent {
@@ -213,6 +213,7 @@ extension AppModel {
         case .endSession: endSessionKey()
         case .renameSession: renameShown()
         case .openPalette: togglePalette()
+        case .openAgents: toggleAgents()
         case .jumpToLatest: jumpToLatestByKey()
         default: nil
         }
