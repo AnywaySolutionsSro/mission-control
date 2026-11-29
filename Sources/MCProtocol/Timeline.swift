@@ -110,6 +110,10 @@ public struct ToolCall: Codable, Sendable, Hashable {
     public let parentToolUseId: String?
     /// The user changed the tool's input before it ran. `nil` when the agent does not say.
     public let userModified: Bool?
+    /// For a command: the host checked that `summary` is the whole command, byte for byte (it
+    /// had no newline, was not cut and holds no `$'…'` quoting). `nil` when it did not, for
+    /// every other tool, and from an older host: then `summary` may be only part of it.
+    public let summaryIsWhole: Bool?
 
     public init(
         toolUseId: String,
@@ -123,7 +127,8 @@ public struct ToolCall: Codable, Sendable, Hashable {
         linesRemoved: Int? = nil,
         question: QuestionPrompt? = nil,
         parentToolUseId: String? = nil,
-        userModified: Bool? = nil
+        userModified: Bool? = nil,
+        summaryIsWhole: Bool? = nil
     ) {
         self.toolUseId = toolUseId
         self.name = name
@@ -137,11 +142,12 @@ public struct ToolCall: Codable, Sendable, Hashable {
         self.question = question
         self.parentToolUseId = parentToolUseId
         self.userModified = userModified
+        self.summaryIsWhole = summaryIsWhole
     }
 
     private enum CodingKeys: String, CodingKey {
         case toolUseId, name, summary, detail, status, durationMs, filePath, linesAdded, linesRemoved, question
-        case parentToolUseId, userModified
+        case parentToolUseId, userModified, summaryIsWhole
     }
 
     /// The fields an older host also sent decode as before; a `question` that does not
@@ -160,6 +166,7 @@ public struct ToolCall: Codable, Sendable, Hashable {
         question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
         parentToolUseId = (try? container.decodeIfPresent(String.self, forKey: .parentToolUseId)) ?? nil
         userModified = (try? container.decodeIfPresent(Bool.self, forKey: .userModified)) ?? nil
+        summaryIsWhole = (try? container.decodeIfPresent(Bool.self, forKey: .summaryIsWhole)) ?? nil
     }
 }
 

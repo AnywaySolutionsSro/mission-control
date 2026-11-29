@@ -65,7 +65,8 @@ enum CodexItemMapper {
     }
 
     private static func command(_ item: CodexItem, context: CodexItemContext) -> ToolCall {
-        let summary = CodexText.line(commandText(item.command))
+        let command = commandText(item.command)
+        let summary = CodexText.line(command.text)
         let status = item.exitCode.map { $0 == 0 ? ToolCall.Status.succeeded : .failed } ?? status(item.status)
         return ToolCall(
             toolUseId: context.id,
@@ -73,23 +74,25 @@ enum CodexItemMapper {
             summary: summary.isEmpty ? "command" : summary,
             detail: CodexText.optionalBlock(item.aggregatedOutput, maxBytes: CodexText.detailBytes),
             status: status,
-            durationMs: CodexTime.milliseconds(item.duration) ?? context.elapsedMs
+            durationMs: CodexTime.milliseconds(item.duration) ?? context.elapsedMs,
+            summaryIsWhole: command.exact && CommandSummary.isWhole(command.text, summary: summary)
         )
     }
 
     /// `["/bin/zsh", "-lc", "<cmd>"]` → `<cmd>`; other arrays joined by spaces; a string as is.
-    private static func commandText(_ command: JSONValue?) -> String {
+    /// `exact` is false for joined words: their quoting is lost, so they are not the command.
+    private static func commandText(_ command: JSONValue?) -> (text: String, exact: Bool) {
         switch command {
         case .string(let text):
-            return text
+            return (text, true)
         case .array(let parts):
             let words = parts.compactMap(\.stringValue)
             if words.count >= 3, ["-lc", "-c"].contains(words[words.count - 2]) {
-                return words[words.count - 1]
+                return (words[words.count - 1], true)
             }
-            return words.joined(separator: " ")
+            return (words.joined(separator: " "), false)
         default:
-            return ""
+            return ("", false)
         }
     }
 

@@ -46,6 +46,8 @@ public struct ClaudeTranscriptParser: TimelineParser {
         let kind: ClaudeToolKind
         /// An `AskUserQuestion` call's question.
         let question: QuestionPrompt?
+        /// For a `Bash` call: whether `summary` is its whole command.
+        let summaryIsWhole: Bool?
     }
 
     private let maxLineBytes: Int
@@ -104,14 +106,16 @@ public struct ClaudeTranscriptParser: TimelineParser {
     private mutating func toolUse(_ block: ClaudeJSON.Object, at: Date) -> [TimelineItem] {
         guard let id = ClaudeJSON.identifier(block["id"]), let rawName = block["name"] as? String else { return [] }
         let input = block["input"] as? ClaudeJSON.Object ?? [:]
+        let summary = ClaudeToolSummary.summary(toolName: rawName, input: input)
         let call = PendingCall(
             startedAt: at,
             rawName: rawName,
             name: ClaudeToolSummary.displayName(rawName),
-            summary: ClaudeToolSummary.summary(toolName: rawName, input: input),
+            summary: summary,
             filePath: ClaudeToolSummary.filePath(toolName: rawName, input: input),
             kind: ClaudeToolKind.of(toolName: rawName, input: input),
-            question: ClaudeQuestion.prompt(toolName: rawName, input: input)
+            question: ClaudeQuestion.prompt(toolName: rawName, input: input),
+            summaryIsWhole: ClaudeToolSummary.summaryIsWhole(toolName: rawName, input: input, summary: summary)
         )
         let evicted = remember(call, id: id).flatMap(unfinished).map { [$0] } ?? []
         switch call.kind {
@@ -226,7 +230,8 @@ public struct ClaudeTranscriptParser: TimelineParser {
         let toolCall = ToolCall(
             toolUseId: id, name: call.name, summary: call.summary, detail: detail, status: status,
             durationMs: durationMs, filePath: call.filePath,
-            linesAdded: lines?.added, linesRemoved: lines?.removed, question: question ?? call.question
+            linesAdded: lines?.added, linesRemoved: lines?.removed, question: question ?? call.question,
+            summaryIsWhole: call.summaryIsWhole
         )
         return TimelineItem(id: id, at: call.startedAt, kind: .toolCall(toolCall))
     }
