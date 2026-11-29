@@ -100,7 +100,7 @@ struct ScriptedExtractor: ArchiveExtracting {
             replyTimeout: Duration = .seconds(10)
         ) -> ArtifactDownloader {
             // A clock that stands still: every chunk counts as fast, so the sizes asked for
-            // double predictably (64, 128, 256, then 512 KiB).
+            // double predictably (16, 32, 64, 128, 256, then 512 KiB).
             let start = ContinuousClock.now
             let timing = ArtifactDownloader.Timing(
                 replyTimeout: replyTimeout, prepareTimeout: replyTimeout, retryDelay: .milliseconds(1), maxRetries: retries,
@@ -145,7 +145,7 @@ struct ScriptedExtractor: ArchiveExtracting {
             guard case .readArtifactChunk(_, _, _, let length) = message else { return nil }
             return length
         }
-        #expect(lengths == [64, 128, 256, 512, 512].map { $0 * 1024 })
+        #expect(lengths == [16, 32, 64, 128, 256, 512, 512].map { $0 * 1024 })
         #expect(progress.values.withLock { $0.last }?.fraction == 1)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
         #expect(leftovers == ["report.bin"])
@@ -165,7 +165,7 @@ struct ScriptedExtractor: ArchiveExtracting {
             guard case .readArtifactChunk(_, _, _, let length) = message else { return nil }
             return length
         }
-        #expect(lengths.first == 64 * 1024)
+        #expect(lengths.first == 16 * 1024)
         #expect(lengths.allSatisfy { (16 * 1024...ArtifactLimits.maxChunkBytes).contains($0) })
     }
 
@@ -198,8 +198,8 @@ struct ScriptedExtractor: ArchiveExtracting {
             guard case .readArtifactChunk(_, _, let offset, _) = message else { return nil }
             return offset
         }
-        // The second chunk (at 64 KiB) is asked for three times, then the rest follows.
-        #expect(offsets == [0, 64, 64, 64, 192, 448, 960].map { Int64($0 * 1024) })
+        // The second chunk (at 16 KiB) is asked for three times, then the rest follows.
+        #expect(offsets == [0, 16, 16, 16, 48, 112, 240, 496, 1_008].map { Int64($0 * 1024) })
     }
 
     @Test func aStaleChunkForAnotherOffsetIsIgnored() async throws {
@@ -354,7 +354,7 @@ struct ScriptedExtractor: ArchiveExtracting {
             return offset
         }
         // Kept the first chunk: the repacked zip is the same.
-        #expect(reads == [0, 64, 64, 128, 256, 512].map { Int64($0 * 1024) })
+        #expect(reads == [0, 16, 16, 32, 64, 128, 256, 512].map { Int64($0 * 1024) })
     }
 
     @Test func aChangedBundleRestartsFromZeroAndEndlessDropsGiveUp() async throws {
@@ -382,7 +382,7 @@ struct ScriptedExtractor: ArchiveExtracting {
             guard case .readDownloadChunk(_, let offset, _) = message else { return nil }
             return offset
         }
-        #expect(reads == [0, 64, 0, 64, 192, 448].map { Int64($0 * 1024) })
+        #expect(reads == [0, 16, 0, 16, 48, 112, 240, 496].map { Int64($0 * 1024) })
 
         let dropping = FakeArtifactHost { message, _ in
             if case .readDownloadChunk(let id, _, _) = message {

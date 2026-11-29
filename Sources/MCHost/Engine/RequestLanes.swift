@@ -5,48 +5,82 @@ import MCProtocol
 /// loop only hands a request over, so it keeps reading (pings above all) while a slow
 /// request is answered.
 ///
-/// The lane is bounded and `submit` never waits: with `capacity` requests queued it refuses,
-/// and the connection ends (`ControlServer`). The read loop must never wait for a lane: the
-/// client's acknowledgements arrive on it, and without them the lane's own replies could
-/// never leave.
+/// The lane is bounded by count and by the bytes of the queued lines, and `submit` never
+/// waits: the read loop must never wait for a lane, because the client's acknowledgements
+/// arrive on it and the lane's own replies may need them to leave. A request that finds
+/// the lane full is refused (`ControlServer` answers it with an error and the link stays).
+///
+/// A read that only asks for the current state replaces an older one for the same thing
+/// that is still queued (`ClientMessage.coalescingKey`): the client wants the newest answer,
+/// and switching sessions quickly then costs one request, not one per switch.
 actor RequestLane {
     typealias Handler = @Sendable (ClientMessage) async -> Void
 
-    /// More than a client has outstanding in any normal use (uploads and downloads go one
-    /// chunk at a time), and a bound on what a hostile one can make the host hold.
-    static let defaultCapacity = 32
+    /// What became of a submitted request.
+    enum Outcome: Sendable, Equatable {
+        case queued
+        /// It took the place of an older request for the same thing.
+        case replaced
+        /// The lane is full: the request was not taken.
+        case full
+    }
 
-    private let capacity: Int
+    struct Limits: Sendable, Equatable {
+        /// Far more than a client has outstanding in normal use: reconnecting with 40
+        /// projects asks for about 50 things at once.
+        var requests = 256
+        /// The queued lines together. An attachment chunk alone is about 700 KB.
+        var bytes = 4 * 1024 * 1024
+    }
+
+    private struct Queued {
+        var message: ClientMessage
+        var bytes: Int
+        let key: String?
+    }
+
+    private let limits: Limits
     private let handle: Handler
-    private var queue: [ClientMessage] = []
+    private var queue: [Queued] = []
+    private var queuedBytes = 0
     private var running = false
     private var closed = false
     private var waitingForEnd: [CheckedContinuation<Void, Never>] = []
 
-    init(capacity: Int = RequestLane.defaultCapacity, handle: @escaping Handler) {
-        self.capacity = max(capacity, 1)
+    init(limits: Limits = Limits(), handle: @escaping Handler) {
+        self.limits = limits
         self.handle = handle
     }
 
     /// Requests waiting their turn.
     var queued: Int { queue.count }
 
-    /// Queues `message` and returns at once. False when the lane is full; a request
-    /// submitted after `shutdown()` is dropped (true: there is nothing to refuse).
-    func submit(_ message: ClientMessage) -> Bool {
-        guard !closed else { return true }
-        guard queue.count < capacity else { return false }
-        queue.append(message)
-        guard !running else { return true }
+    /// Queues `message`, whose line was `bytes` long, and returns at once. A request
+    /// submitted after `shutdown()` is dropped (`.queued`: there is nothing to refuse).
+    func submit(_ message: ClientMessage, bytes: Int = 0) -> Outcome {
+        guard !closed else { return .queued }
+        let key = message.coalescingKey
+        if let key, let index = queue.firstIndex(where: { $0.key == key }) {
+            queuedBytes += bytes - queue[index].bytes
+            queue[index].message = message
+            queue[index].bytes = bytes
+            return .replaced
+        }
+        // An empty lane takes any request, so one large line is never refused for its size.
+        guard queue.isEmpty || (queue.count < limits.requests && queuedBytes + bytes <= limits.bytes) else { return .full }
+        queue.append(Queued(message: message, bytes: bytes, key: key))
+        queuedBytes += bytes
+        guard !running else { return .queued }
         running = true
         Task { await self.drain() }
-        return true
+        return .queued
     }
 
     private func drain() async {
         while !closed, !queue.isEmpty {
-            let message = queue.removeFirst()
-            await handle(message)
+            let next = queue.removeFirst()
+            queuedBytes -= next.bytes
+            await handle(next.message)
         }
         running = false
         waitingForEnd.forEach { $0.resume() }
@@ -63,6 +97,7 @@ actor RequestLane {
     func shutdown() async {
         closed = true
         queue = []
+        queuedBytes = 0
         guard running else { return }
         await withCheckedContinuation { waitingForEnd.append($0) }
     }
@@ -84,14 +119,14 @@ struct RequestLanes: Sendable {
     let interactive: RequestLane
     let slow: RequestLane
 
-    init(capacity: Int = RequestLane.defaultCapacity, handle: @escaping Handler) {
-        interactive = RequestLane(capacity: capacity) { await handle($0, true) }
-        slow = RequestLane(capacity: capacity) { await handle($0, false) }
+    init(limits: RequestLane.Limits = RequestLane.Limits(), handle: @escaping Handler) {
+        interactive = RequestLane(limits: limits) { await handle($0, true) }
+        slow = RequestLane(limits: limits) { await handle($0, false) }
     }
 
-    /// False when the request's lane is full.
-    func submit(_ message: ClientMessage) async -> Bool {
-        await (message.isSlowRequest ? slow : interactive).submit(message)
+    /// Hands `message` (a line of `bytes`) to its lane.
+    func submit(_ message: ClientMessage, bytes: Int = 0) async -> RequestLane.Outcome {
+        await (message.isSlowRequest ? slow : interactive).submit(message, bytes: bytes)
     }
 
     func shutdown() async {
@@ -115,6 +150,21 @@ extension ClientMessage {
             true
         default:
             false
+        }
+    }
+}
+
+extension ClientMessage {
+    /// For a read that only asks for the current state: what it asks about. A newer request
+    /// with the same key replaces a queued older one (`RequestLane`). Nil for everything
+    /// else: a request that changes something is never dropped or reordered.
+    var coalescingKey: String? {
+        switch self {
+        case .gitStatus(let target): "gitStatus \(target)"
+        case .fileDiff(let sessionId, let path, let base): "fileDiff \(sessionId) \(base) \(path)"
+        case .listChanges(let sessionId, let base): "listChanges \(sessionId) \(base)"
+        case .listArtifacts(let sessionId): "listArtifacts \(sessionId)"
+        default: nil
         }
     }
 }

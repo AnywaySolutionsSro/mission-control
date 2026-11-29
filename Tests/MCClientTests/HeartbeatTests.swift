@@ -354,8 +354,8 @@ actor LinkScript {
         let connection = connection(script)
         _ = await connected(connection)
         let generation = await connection.generation
-        await connection.expireHello(on: channel, generation: generation)
-        await connection.expireHello(on: channel, generation: generation - 1)
+        await connection.expireHello(on: channel, since: clock.now, generation: generation)
+        await connection.expireHello(on: channel, since: clock.now, generation: generation - 1)
         try await Task.sleep(for: .milliseconds(20))
         #expect(!channel.isClosed)
         #expect(await script.calls == 1)
@@ -455,7 +455,7 @@ actor LinkScript {
         channel.set(pongs: .ignore)
         await connection.checkNow()
         await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
-        channel.trickle(1)
+        channel.trickle(Pinger.progressFloorBytes)
         clock.advance(timing.probeTimeout)
         await waitUntil { clock.waiting(for: timing.probeTimeout) == 0 }
         try await Task.sleep(for: .milliseconds(20))
@@ -491,13 +491,80 @@ actor LinkScript {
         await slow.close()
         #expect(await states.next() == .reconnecting(attempt: 1))
         await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
-        stuck.trickle(10)
+        stuck.trickle(10_000)
         clock.advance(timing.helloTimeout)
         await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
         #expect(!stuck.isClosed)
+        // A few bytes more are not enough to renew it again.
+        stuck.trickle(10)
         clock.advance(timing.helloTimeout)
         #expect(await states.next(2) == [.reconnecting(attempt: 2), .connected])
         #expect(stuck.isClosed)
+        await connection.stop()
+    }
+
+    /// Review round 2, N4: the hello phase has an end, however steadily the first line
+    /// trickles in: 60 s in all.
+    @Test func aSnapshotThatNeverFinishesEndsTheHelloPhaseAfterAMinute() async throws {
+        let endless = PingChannel(greets: false)
+        let next = PingChannel()
+        let connection = connection(LinkScript([endless, next]))
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        #expect(timing.helloLimit == .seconds(60))
+        // Renewed at 12, 24, 36 and 48 s while bytes arrive; at 60 s it is over all the same.
+        for _ in 1...5 {
+            await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+            #expect(!endless.isClosed)
+            endless.trickle(50_000)
+            clock.advance(timing.helloTimeout)
+        }
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(endless.isClosed)
+        #expect(clock.elapsed == .seconds(60))
+        await connection.stop()
+    }
+
+    /// N4: a byte now and then is not life. One byte every beat keeps nothing alive, and
+    /// the link dies as if it were silent; 1 KiB a second keeps it.
+    @Test func aByteNowAndThenIsSilenceButAKilobyteASecondIsNot() async throws {
+        let dripping = PingChannel(pongs: .ignore)
+        let slow = PingChannel(pongs: .ignore)
+        let connection = connection(LinkScript([dripping, slow, PingChannel()]))
+        var states = await connected(connection)
+        while !dripping.isClosed {
+            dripping.trickle(1)
+            await passOneBeat { dripping.isClosed }
+        }
+        #expect(clock.elapsed == .seconds(6))
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+
+        await waitUntil { clock.waiting(for: beat) == 1 }
+        for _ in 1...10 {
+            slow.trickle(2_048)
+            await passOneBeat()
+        }
+        #expect(clock.elapsed == .seconds(26))
+        #expect(!slow.isClosed)
+        await connection.stop()
+    }
+
+    /// N4: what arrived before a probe cannot answer it. Bytes that were already there
+    /// when the check began do not count; the link is dead unless something comes after.
+    @Test func bytesFromBeforeAProbeDoNotAnswerIt() async throws {
+        let first = PingChannel()
+        let second = PingChannel()
+        let connection = connection(LinkScript([first, second]))
+        var states = await connected(connection)
+        await waitUntil { await connection.pinger.linesHeard == 2 }
+        first.set(pongs: .ignore)
+        first.trickle(100_000)
+        await connection.checkNow()
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
+        clock.advance(timing.probeTimeout)
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(first.isClosed)
         await connection.stop()
     }
 }

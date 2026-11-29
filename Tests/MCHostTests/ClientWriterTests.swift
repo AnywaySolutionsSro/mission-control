@@ -53,13 +53,25 @@ final class WriteRecorder: Sendable {
     }
 }
 
+/// Values a test collects from another task.
+final class Recorded<Value: Sendable>: Sendable {
+    private let values = Mutex<[Value]>([])
+    var all: [Value] { values.withLock { $0 } }
+    func add(_ value: Value) { values.withLock { $0.append(value) } }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct ClientWriterTests {
     private let recorder = WriteRecorder()
     private let clock = TestInstant()
 
+    private let logs = Recorded<String>()
+    private let backlog = Recorded<Int>()
+
     private func writer() -> (ClientWriter, Task<Void, Never>) {
         let clock = clock
-        let writer = ClientWriter(write: recorder.write, now: { clock.now })
+        let writer = ClientWriter(
+            write: recorder.write, now: { clock.now }, log: { [logs] in logs.add($0) },
+            pushBacklog: { [backlog] in backlog.add($0) })
         return (writer, Task { await writer.run() })
     }
 
@@ -75,6 +87,9 @@ final class WriteRecorder: Sendable {
         #expect(decision(1).lane == .urgent)
         #expect(chunk("a").lane == .bulk)
         #expect(ServerMessage.projects([]).lane == .normal)
+        // A logo is one large line: it yields to everything a person is waiting on.
+        #expect(ServerMessage.projectLogo(ProjectLogo(projectPath: "p", hash: "h", png: Data())).lane == .bulk)
+        #expect(ServerMessage.projectLogoCandidates(projectPath: "p", items: []).lane == .bulk)
         #expect(ServerMessage.timeline(sessionId: "s", items: [], reset: true).lane == .normal)
         #expect(ServerMessage.error("x").lane == .normal)
         #expect(ServerMessage.pong(nonce: 1).lane == .normal)
@@ -236,6 +251,72 @@ final class WriteRecorder: Sendable {
         await running.value
     }
 
+    /// Review round 2, N3: a client whose count runs ahead of the host's. Its
+    /// acknowledgements are taken as "everything written" and the drift is logged once.
+    @Test func aClientThatCountsTooMuchKeepsItsStreamAndIsLoggedOnce() async {
+        let (writer, running) = writer()
+        for round in 1...5 {
+            #expect(await writer.send(chunk("c\(round)", bytes: 30_000)))
+            await writer.answerPing(LinkAck.nonce(received: 1 << 40, sequence: Int64(round)))
+            #expect(await eventually { recorder.messages.filter { if case .artifactChunk = $0 { true } else { false } }.count == round })
+        }
+        // One more acknowledgement, after the last chunk went out: nothing is left on the way
+        // but its own pong.
+        await writer.answerPing(LinkAck.nonce(received: 1 << 40, sequence: 9))
+        #expect(await eventually { await writer.inFlight < 100 })
+        #expect(logs.all.count == 1)
+        #expect(logs.all.first?.contains("count is off") == true)
+        await writer.close()
+        await running.value
+    }
+
+    /// N3: a client whose count fell behind. The window never opens again; rather than
+    /// leave the stream mute, the host ends the connection so the client starts over.
+    @Test func aClientWhoseWindowNeverOpensIsDisconnected() async {
+        let (writer, running) = writer()
+        await writer.answerPing(LinkAck.nonce(received: 0, sequence: 0))
+        #expect(await eventually { recorder.messages.count == 1 })
+        let stuck = Int64(recorder.bytes)
+        #expect(await writer.send(chunk("large", bytes: 30_000)))
+        #expect(await eventually { recorder.messages.count == 2 })
+        #expect(await writer.send(.error("waits for the window")))
+        // The client acknowledges only the first pong, for ever.
+        for ping in 0...OutboundScheduler.stalledPingLimit {
+            await writer.answerPing(LinkAck.nonce(received: stuck, sequence: Int64(ping + 1)))
+        }
+        #expect(await eventually { await writer.send(.error("late")) == false })
+        await running.value
+        #expect(!recorder.messages.contains(.error("waits for the window")))
+        #expect(logs.all.last?.contains("stayed shut") == true)
+    }
+
+    @Test func thePushLanesBacklogIsReported() async {
+        let (writer, running) = writer()
+        recorder.stall()
+        #expect(await writer.send(.error("first")))
+        #expect(await eventually { recorder.stalledWrites == 1 })
+        for index in 1...3 { #expect(await writer.push(.error("p\(index)"), lane: .push)) }
+        #expect(backlog.all.last == 3)
+        recorder.release()
+        #expect(await eventually { backlog.all.last == 0 })
+        await writer.close()
+        await running.value
+    }
+
+    /// What lets the timeline pace itself: half the push lane, less what waits in it.
+    @Test func theOutboxSaysHowMuchRoomTheClientHas() {
+        let outbox = ClientOutbox()
+        let half = OutboundScheduler.Lane.push.capacity / 2
+        #expect(outbox.room == half)
+        outbox.notePushBacklog(100)
+        #expect(outbox.room == half - 100)
+        #expect(outbox.timelineClient.room() == half - 100)
+        outbox.notePushBacklog(half + 50)
+        #expect(outbox.room == 0)
+        outbox.notePushBacklog(0)
+        #expect(outbox.room == half)
+    }
+
     @Test func anOlderClientIsNotHeldBack() async {
         let (writer, running) = writer()
         await writer.answerPing(1)
@@ -300,7 +381,7 @@ final class TestInstant: Sendable {
         let handled = Handled()
         let lane = RequestLane(handle: handled.handler)
         handled.hold()
-        for value in ["a", "b", "c"] { #expect(await lane.submit(text(value))) }
+        for value in ["a", "b", "c"] { #expect(await lane.submit(text(value)) == .queued) }
         #expect(await eventually { handled.held == 1 })
         #expect(handled.messages == [text("a")])
         #expect(await lane.queued == 2)
@@ -310,37 +391,87 @@ final class TestInstant: Sendable {
         await lane.shutdown()
     }
 
-    /// The read loop hands requests over and must never wait: a full lane refuses at once.
+    /// The read loop hands requests over and must never wait: a full lane refuses at once,
+    /// by count or by the bytes of what is queued.
     @Test func aFullLaneRefusesWithoutWaiting() async {
+        #expect(RequestLane.Limits() == RequestLane.Limits(requests: 256, bytes: 4 * 1024 * 1024))
         let handled = Handled()
-        let lane = RequestLane(capacity: 0, handle: handled.handler)
+        let lane = RequestLane(limits: .init(requests: 2, bytes: 1_000), handle: handled.handler)
         handled.hold()
-        #expect(await lane.submit(text("running")))
+        #expect(await lane.submit(text("running"), bytes: 5_000) == .queued)
         #expect(await eventually { handled.held == 1 })
-        #expect(await lane.submit(text("queued")))
-        #expect(await lane.submit(text("refused")) == false)
-        #expect(await lane.queued == 1)
+        // An empty lane takes any line; then the byte bound applies, then the count.
+        #expect(await lane.submit(text("large"), bytes: 5_000) == .queued)
+        #expect(await lane.submit(text("over the bytes"), bytes: 1) == .full)
         handled.release()
         #expect(await eventually { handled.messages.count == 2 })
-        #expect(await lane.submit(text("room again")))
-        #expect(await eventually { handled.messages.count == 3 })
+        handled.hold()
+        #expect(await lane.submit(text("runs"), bytes: 100) == .queued)
+        #expect(await eventually { handled.held == 1 })
+        #expect(await lane.submit(text("one"), bytes: 100) == .queued)
+        #expect(await lane.submit(text("two"), bytes: 100) == .queued)
+        #expect(await lane.submit(text("over the count"), bytes: 100) == .full)
+        #expect(await lane.queued == 2)
+        handled.release()
+        #expect(await eventually { handled.messages.count == 5 })
         await lane.shutdown()
+    }
+
+    /// Review round 2, N2: switching sessions quickly asks for the same state again and
+    /// again. The newest request takes the queued one's place; the answer is the same and
+    /// the lane does not fill.
+    @Test func aNewerReadReplacesTheQueuedOneForTheSameThing() async {
+        let handled = Handled()
+        let lane = RequestLane(limits: .init(requests: 3, bytes: 1_000), handle: handled.handler)
+        handled.hold()
+        let status = ClientMessage.gitStatus(target: .session(id: "a"))
+        let other = ClientMessage.gitStatus(target: .session(id: "b"))
+        #expect(await lane.submit(text("running")) == .queued)
+        #expect(await eventually { handled.held == 1 })
+        #expect(await lane.submit(status, bytes: 400) == .queued)
+        #expect(await lane.submit(other, bytes: 400) == .queued)
+        for _ in 1...50 { #expect(await lane.submit(status, bytes: 400) == .replaced) }
+        #expect(await lane.queued == 2)
+        // The bytes were replaced too: there is still room for 200.
+        #expect(await lane.submit(text("fits"), bytes: 200) == .queued)
+        // What changes something is never coalesced.
+        #expect(await lane.submit(text("fits")) == .full)
+        handled.release()
+        #expect(await eventually { handled.messages.count == 4 })
+        #expect(handled.messages == [text("running"), status, other, text("fits")])
+        await lane.shutdown()
+    }
+
+    @Test func onlyReadsOfTheCurrentStateCoalesce() {
+        let keyed: [ClientMessage] = [
+            .gitStatus(target: .session(id: "s")), .gitStatus(target: .project(path: "/p")),
+            .fileDiff(sessionId: "s", path: "a", base: .head), .fileDiff(sessionId: "s", path: "b", base: .head),
+            .listChanges(sessionId: "s", base: .head), .listChanges(sessionId: "s", base: .upstream),
+            .listArtifacts(sessionId: "s"), .listArtifacts(sessionId: "t"),
+        ]
+        #expect(Set(keyed.compactMap(\.coalescingKey)).count == keyed.count)
+        let never: [ClientMessage] = [
+            .sendText(sessionId: "s", text: "t"), .interrupt(sessionId: "s"), .decide(id: UUID(), verdict: .allow, message: nil),
+            .confirmGitAction(token: UUID()), .attachmentChunk(uploadId: UUID(), index: 0, data: Data()),
+            .readFile(sessionId: "s", path: "a", startLine: 1), .fetchProjectLogo(projectPath: "p"),
+        ]
+        #expect(never.compactMap(\.coalescingKey).isEmpty)
     }
 
     @Test func shutdownDropsWhatIsQueuedAndWaitsForTheRunningRequest() async {
         let handled = Handled()
-        let lane = RequestLane(capacity: 1, handle: handled.handler)
+        let lane = RequestLane(handle: handled.handler)
         handled.hold()
-        #expect(await lane.submit(text("running")))
+        #expect(await lane.submit(text("running")) == .queued)
         #expect(await eventually { handled.held == 1 })
-        #expect(await lane.submit(text("dropped")))
+        #expect(await lane.submit(text("dropped"), bytes: 10) == .queued)
         let ended = Task { await lane.shutdown() }
         try? await Task.sleep(for: .milliseconds(30))
         #expect(handled.held == 1)
         handled.release()
         await ended.value
         // Nothing to refuse once the connection is over: the request is just dropped.
-        #expect(await lane.submit(text("late")))
+        #expect(await lane.submit(text("late")) == .queued)
         #expect(handled.messages == [text("running")])
         await lane.shutdown()
     }
@@ -350,7 +481,6 @@ final class TestInstant: Sendable {
         let lane = RequestLane(handle: handled.handler)
         await lane.handleNow(text("now"))
         #expect(handled.messages == [text("now")])
-        #expect(RequestLane.defaultCapacity == 32)
     }
 
     /// Audit finding 2: a decision or an interrupt sent after a slow request is handled
@@ -358,22 +488,23 @@ final class TestInstant: Sendable {
     @Test func aSlowRequestNeverHoldsUpAnInteractiveOne() async {
         let handled = Handled()
         let kinds = Mutex<[Bool]>([])
-        let lanes = RequestLanes(capacity: 1) { message, isInteractive in
+        let lanes = RequestLanes(limits: .init(requests: 1, bytes: 1_000)) { message, isInteractive in
             kinds.withLock { $0.append(isInteractive) }
             await handled.handler(message)
         }
         handled.hold()
         let slow = ClientMessage.gitStatus(target: .session(id: "s"))
-        #expect(await lanes.submit(slow))
+        #expect(await lanes.submit(slow) == .queued)
         #expect(await eventually { handled.held == 1 })
-        #expect(await lanes.submit(.interrupt(sessionId: "s")))
+        #expect(await lanes.submit(.interrupt(sessionId: "s")) == .queued)
         #expect(await eventually { handled.held == 2 })
         #expect(handled.messages == [slow, .interrupt(sessionId: "s")])
         #expect(kinds.withLock { $0 } == [false, true])
         // Each lane has its own bound: a full slow lane does not refuse an interactive request.
-        #expect(await lanes.submit(slow))
-        #expect(await lanes.submit(slow) == false)
-        #expect(await lanes.submit(.interrupt(sessionId: "s")))
+        let reads = ClientMessage.readFile(sessionId: "s", path: "a", startLine: 1)
+        #expect(await lanes.submit(reads) == .queued)
+        #expect(await lanes.submit(reads) == .full)
+        #expect(await lanes.submit(.interrupt(sessionId: "s")) == .queued)
         handled.release()
         await lanes.shutdown()
     }

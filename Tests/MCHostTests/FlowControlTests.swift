@@ -164,19 +164,89 @@ import Testing
         #expect(second == line(2, bytes: 900_000))
     }
 
-    /// The count comes from the other Mac: one that goes backwards or beyond what was
-    /// written is ignored, so a client can neither stall the host nor open the window.
-    @Test func anAcknowledgementThatCannotBeTrueIsIgnored() {
+    /// The count comes from the other Mac. One that goes backwards is ignored, so a client
+    /// cannot shut the window on the host.
+    @Test func anAcknowledgementThatGoesBackwardsIsIgnored() {
         var scheduler = OutboundScheduler()
         scheduler.enqueue(line(1, bytes: 1_000), in: .normal)
         _ = scheduler.next()
-        let verdicts = [1_001, -1, Int64.max, Int64.min, 600, 599].map { scheduler.acknowledge($0, at: start) }
-        #expect(verdicts == [false, false, false, false, true, false])
+        let verdicts = [-1, Int64.min, 600, 599, 600].map { scheduler.acknowledge($0, at: start) }
+        #expect(verdicts == [.ignored, .ignored, .accepted, .ignored, .accepted])
         #expect(scheduler.acknowledged == 600)
         #expect(scheduler.inFlight == 400)
         var untouched = OutboundScheduler()
-        untouched.acknowledge(5, at: start)
+        untouched.acknowledge(-5, at: start)
         #expect(untouched.window == nil)
+    }
+
+    /// Review round 2, N3, the "unlimited" drift: a client that counts more than was
+    /// written. Ignoring it would shut the window for good and mute the stream, so it is
+    /// taken as "everything written" and reported: events keep flowing.
+    @Test func anAcknowledgementBeyondWhatWasWrittenCountsAsEverything() {
+        var scheduler = OutboundScheduler()
+        scheduler.enqueue(line(1, bytes: 1_000), in: .urgent)
+        _ = scheduler.next()
+        var client: Int64 = 1_000
+        let exact = scheduler.acknowledge(client, at: start)
+        #expect(exact == .accepted)
+        client += 1 // the client now counts one byte the host never wrote
+        var sent = 0
+        var clamped = 0
+        for round in 0..<200 {
+            scheduler.enqueue(line(round + 10, bytes: 600), in: .urgent)
+            if let line = scheduler.next() {
+                client += Int64(line.count)
+                sent += 1
+            }
+            if scheduler.acknowledge(client, at: start + .seconds(round + 1)) == .clamped { clamped += 1 }
+        }
+        #expect(sent == 200)
+        #expect(clamped == 200)
+        #expect(scheduler.inFlight == 0)
+        #expect(!scheduler.isMute)
+        let huge = [Int64.max, 1 << 50].map { scheduler.acknowledge($0, at: start) }
+        #expect(huge == [.clamped, .clamped])
+        #expect(scheduler.acknowledged == scheduler.written)
+    }
+
+    /// N3, the "mute" drift: a client that counts less than was written. Its
+    /// acknowledgements never empty the window, lines wait for good, and after
+    /// `stalledPingLimit` pings that bring nothing new the stream is declared mute.
+    @Test func aWindowThatNeverOpensAgainIsDeclaredMute() {
+        var scheduler = OutboundScheduler()
+        scheduler.acknowledge(0, at: start)
+        scheduler.enqueue(line(1, bytes: 40_000), in: .normal)
+        scheduler.enqueue(line(2), in: .normal)
+        let first = [scheduler.next(), scheduler.next()]
+        #expect(first == [line(1, bytes: 40_000), nil])
+        // The client lost count of 30 KB: it acknowledges 10 KB, again and again.
+        for ping in 1..<OutboundScheduler.stalledPingLimit {
+            let verdict = scheduler.acknowledge(10_000, at: start + .seconds(2 * ping))
+            #expect(verdict == .accepted)
+            #expect(!scheduler.isMute)
+            let held = scheduler.next()
+            #expect(held == nil)
+        }
+        scheduler.acknowledge(10_000, at: start + .seconds(60))
+        scheduler.acknowledge(10_000, at: start + .seconds(62))
+        #expect(scheduler.isMute)
+        // Progress, however late, clears it.
+        scheduler.acknowledge(10_001, at: start + .seconds(64))
+        #expect(!scheduler.isMute)
+    }
+
+    /// The same pings to a window that is merely idle, or full with nothing waiting, are
+    /// not a stall: a quiet link acknowledges the same count for hours.
+    @Test func repeatedAcknowledgementsOnAnIdleLinkAreNotAStall() {
+        var scheduler = OutboundScheduler()
+        scheduler.enqueue(line(1, bytes: 40_000), in: .normal)
+        _ = scheduler.next()
+        for ping in 0..<(3 * OutboundScheduler.stalledPingLimit) {
+            scheduler.acknowledge(10_000, at: start + .seconds(2 * ping))
+            _ = scheduler.next()
+        }
+        #expect(!scheduler.isMute)
+        #expect(scheduler.count(in: .normal) == 0)
     }
 
     @Test func finishingKeepsOnlyTheLastWord() {
@@ -197,12 +267,13 @@ import Testing
     }
 }
 
-/// Measured thresholds over `DegradedLink` (150 ms round trip, 1% loss, about 100 KB/s), for
-/// spec §8a.1's degraded column and the audit's findings 1 and 2: what the user waits for
-/// while megabytes of history or a download are queued. Each case runs over several seeds.
+/// Measured thresholds over `DegradedLink` (150 ms round trip, 1% loss, about 100 KB/s net),
+/// for spec §8a.1's degraded column and the audit's findings 1 and 2: what the user waits
+/// for while megabytes of history or a download are queued. The harness and its cases are
+/// the ones the review of round 1 ran: 20 seeds, 30 s each, a probe every second.
 @Suite struct DegradedLinkFlowTests {
     typealias Lane = OutboundScheduler.Lane
-    static let seeds: [UInt64] = [1, 2, 3, 4, 5]
+    static let seeds: [UInt64] = Array(1...20)
 
     struct Load {
         var lane: Lane
@@ -210,8 +281,8 @@ import Testing
         var text: Bool
     }
 
-    /// History as the host sends it now: timeline messages of at most 64 KiB of JSON.
-    static let history = Load(lane: .push, lineBytes: 64 * 1024, text: true)
+    /// History as the host sends it: timeline messages of at most 32 KiB of JSON.
+    static let history = Load(lane: .push, lineBytes: 32 * 1024, text: true)
     /// A download: binary chunks of the size `ChunkPacer` settles on for this link.
     static let download = Load(lane: .bulk, lineBytes: 20_000, text: false)
 
@@ -247,10 +318,13 @@ import Testing
     }
 
     /// The 95th percentile over every seed's run of 30 s.
-    private func percentile95(of lane: Lane, under load: Load, link: DegradedLink = .degraded) -> Duration {
+    private func percentile95(
+        of lane: Lane, under load: Load, stall: Duration = .milliseconds(225), compression: Int = 3,
+        change: (inout DegradedLink) -> Void = { _ in }
+    ) -> Duration {
         percentile95(Self.seeds.flatMap { seed -> [Duration] in
-            var link = link
-            link.seed = seed
+            var link = DegradedLink.degraded(stall: stall, seed: seed, textCompression: compression)
+            change(&link)
             return latencies(link, of: lane, under: load, for: .seconds(30)).latencies
         })
     }
@@ -273,6 +347,17 @@ import Testing
         #expect(download <= .milliseconds(600), "\(download)")
     }
 
+    /// The budget is asserted at a 225 ms stall and 3x compression. These are the harder
+    /// cases the review asked to have on record: a full retransmission timeout per loss
+    /// (300 ms) and JSON that only halves. The card still makes its 500 ms in each.
+    @Test(arguments: [(300, 3), (225, 2), (300, 2)])
+    func theBudgetAlsoHoldsWithALongerStallOrWeakerCompression(stall: Int, compression: Int) {
+        let history = percentile95(of: .urgent, under: Self.history, stall: .milliseconds(stall), compression: compression)
+        let download = percentile95(of: .urgent, under: Self.download, stall: .milliseconds(stall), compression: compression)
+        #expect(history <= .milliseconds(500), "\(history)")
+        #expect(download <= .milliseconds(500), "\(download)")
+    }
+
     /// What the cap on timeline messages buys: at the old 256 KiB a card waits longer than
     /// the budget, because a line that has started cannot be overtaken.
     @Test func aQuarterMegabyteLineIsWhatTheCapPrevents() {
@@ -280,26 +365,31 @@ import Testing
         #expect(percentile95(of: .urgent, under: old) > .milliseconds(500))
     }
 
+    /// The known exception (N2's work): a diff is one line of up to 512 KiB, and a card
+    /// behind one waits about two seconds.
+    @Test func aCardBehindAHalfMegabyteDiffWaitsAboutTwoSeconds() {
+        let diffs = Load(lane: .bulk, lineBytes: 512 * 1024, text: true)
+        let p95 = percentile95(of: .urgent, under: diffs)
+        #expect(p95 > .seconds(1) && p95 < .seconds(3), "\(p95)")
+    }
+
     /// The control experiment: the same traffic to a client that does not acknowledge sits
     /// in the 2 MiB between the host and the link, and an approval waits behind all of it.
     @Test func withoutAcknowledgementsTheSameApprovalWaitsBehindTheBacklog() {
-        var link = DegradedLink.degraded
-        link.clientAcknowledges = false
-        #expect(percentile95(of: .urgent, under: Self.download, link: link) > .seconds(10))
+        let p95 = percentile95(of: .urgent, under: Self.download) { $0.clientAcknowledges = false }
+        #expect(p95 > .seconds(10))
     }
 
     /// Spec §7a row 4 and the audit's finding 1: no reconnect loop on a slow link. For two
     /// minutes of backlog the real `Pinger` never finds the link silent, and the longest
     /// wait between two pongs stays well under its 6 s limit.
-    @Test(arguments: seeds)
+    @Test(arguments: seeds.prefix(5))
     func noReconnectForTwoMinutesUnderBacklog(seed: UInt64) {
-        var link = DegradedLink.degraded
-        link.seed = seed
-        var run = link.run()
+        var run = DegradedLink.degraded(stall: .milliseconds(225), seed: seed).run()
         var next = 0
         while run.elapsed < .seconds(120) {
             while run.scheduler.hasRoom(in: .push) {
-                run.scheduler.enqueue(DegradedLink.line(next, bytes: 64 * 1024, text: true), in: .push)
+                run.scheduler.enqueue(DegradedLink.line(next, bytes: 32 * 1024, text: true), in: .push)
                 next += 1
             }
             run.step()

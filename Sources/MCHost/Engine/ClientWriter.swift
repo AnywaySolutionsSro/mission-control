@@ -23,6 +23,10 @@ actor ClientWriter {
 
     private let write: Write
     private let now: Now
+    private let log: @Sendable (String) -> Void
+    /// Told how many lines wait in the push lane whenever that changes (`ClientOutbox`).
+    private let pushBacklog: @Sendable (Int) -> Void
+    private var loggedDrift = false
     private var scheduler = OutboundScheduler()
     private var closed = false
     private var finishing = false
@@ -31,13 +35,15 @@ actor ClientWriter {
     /// Senders waiting for room, by lane.
     private var waiting: [[CheckedContinuation<Void, Never>]] = OutboundScheduler.Lane.allCases.map { _ in [] }
 
-    init(write: @escaping Write, now: @escaping Now = { ContinuousClock.now }) {
+    init(
+        write: @escaping Write, now: @escaping Now = { ContinuousClock.now },
+        log: @escaping @Sendable (String) -> Void = { _ in },
+        pushBacklog: @escaping @Sendable (Int) -> Void = { _ in }
+    ) {
         self.write = write
         self.now = now
-    }
-
-    init(connection: LineConnection) {
-        self.init(write: { try await connection.write($0) })
+        self.log = log
+        self.pushBacklog = pushBacklog
     }
 
     /// Bytes written and not yet acknowledged (all bytes written, for an older client).
@@ -79,6 +85,7 @@ actor ClientWriter {
     private func enqueue(_ line: Data, in lane: OutboundScheduler.Lane) -> Bool {
         guard !closed, !finishing else { return false }
         scheduler.enqueue(line, in: lane)
+        pushBacklog(scheduler.count(in: .push))
         wake()
         return true
     }
@@ -88,10 +95,25 @@ actor ClientWriter {
     func answerPing(_ nonce: Int64) {
         guard !closed, !finishing, let line = ControlServer.encode(.pong(nonce: nonce)) else { return }
         if let received = LinkAck.received(in: nonce) {
-            scheduler.acknowledge(received, at: now())
+            acknowledge(received)
         }
         scheduler.enqueuePong(line)
         wake()
+    }
+
+    /// Takes an acknowledgement, and notices when the two sides no longer agree on what
+    /// arrived: a count beyond what was written is logged once (flow control is then off
+    /// for this connection), and a window that never opens again ends the connection, so
+    /// the client reconnects with both counts at zero.
+    private func acknowledge(_ received: Int64) {
+        if scheduler.acknowledge(received, at: now()) == .clamped, !loggedDrift {
+            loggedDrift = true
+            log("link: a client acknowledged \(received) bytes of \(scheduler.written) written; its count is off, flow control is off for this connection")
+        }
+        if scheduler.isMute {
+            log("link: a client's window stayed shut through \(OutboundScheduler.stalledPingLimit) acknowledgements; ending the connection so it starts over")
+            close()
+        }
     }
 
     /// Writes until the connection ends: a failed write, `close()`, or `finish` once its
@@ -104,6 +126,7 @@ actor ClientWriter {
                 continue
             }
             releaseRoom()
+            pushBacklog(scheduler.count(in: .push))
             do {
                 try await write(line)
             } catch {
@@ -160,7 +183,7 @@ extension ServerMessage {
     var lane: OutboundScheduler.Lane {
         switch self {
         case .event: .urgent
-        case .artifactChunk, .fileChunk, .fileDiff: .bulk
+        case .artifactChunk, .fileChunk, .fileDiff, .projectLogo, .projectLogoCandidates: .bulk
         default: .normal
         }
     }

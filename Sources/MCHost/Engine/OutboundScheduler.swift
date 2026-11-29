@@ -47,7 +47,21 @@ struct OutboundScheduler: Sendable {
         }
     }
 
+    /// What became of an acknowledgement.
+    enum Acknowledgement: Sendable, Equatable {
+        case accepted
+        /// It went backwards: ignored.
+        case ignored
+        /// It claimed more than was written: taken as "everything written". The two sides
+        /// count differently, which is worth a log line.
+        case clamped
+    }
+
     static let pongCapacity = 8
+    /// Acknowledging pings in a row that brought nothing new while lines waited for the
+    /// window. A client pings every 2 s, so this is 30 s of a window that does not open:
+    /// the two sides disagree about what arrived, and only a fresh connection fixes that.
+    static let stalledPingLimit = 15
     /// What urgent and interactive lines may add to a full window.
     static let urgentReserveBytes = 16 * 1024
     /// Other lines in a row after which a waiting bulk line goes.
@@ -57,6 +71,7 @@ struct OutboundScheduler: Sendable {
     private var lanes: [[Data]] = Lane.allCases.map { _ in [] }
     private var streak = 0
     private var finishing = false
+    private var stalledPings = 0
     /// Bytes handed out by `next()`.
     private(set) var written: Int64 = 0
     /// Bytes the client says it received.
@@ -83,18 +98,28 @@ struct OutboundScheduler: Sendable {
         pongs = Array(pongs.suffix(Self.pongCapacity))
     }
 
-    /// The client received `received` bytes in all. The value comes from the client, so one
-    /// that goes backwards or beyond what was written is ignored (false).
+    /// True when the window has stayed shut through `stalledPingLimit` acknowledgements
+    /// that brought nothing new: the stream is mute and the connection should end.
+    var isMute: Bool { stalledPings >= Self.stalledPingLimit }
+
+    func count(in lane: Lane) -> Int { lanes[lane.rawValue].count }
+
+    /// The client received `received` bytes in all. The value comes from the client. One
+    /// that goes backwards is ignored. One beyond what was written cannot be true either,
+    /// but ignoring it would shut the window for good, so it counts as "everything
+    /// written": the worst a client gains by lying is no flow control for itself.
     @discardableResult
-    mutating func acknowledge(_ received: Int64, at now: ContinuousClock.Instant) -> Bool {
-        guard received >= acknowledged, received <= written else { return false }
-        acknowledged = received
+    mutating func acknowledge(_ received: Int64, at now: ContinuousClock.Instant) -> Acknowledgement {
+        guard received >= acknowledged else { return .ignored }
+        let value = min(received, written)
+        stalledPings = value == acknowledged && isHeldByWindow ? stalledPings + 1 : 0
+        acknowledged = value
         if window == nil {
-            window = FlowWindow(acknowledged: received, at: now)
+            window = FlowWindow(acknowledged: value, at: now)
         } else {
-            window?.acknowledged(received, at: now)
+            window?.acknowledged(value, at: now)
         }
-        return true
+        return received > written ? .clamped : .accepted
     }
 
     /// Drops everything queued and, with `final`, queues that one line: the connection is
@@ -113,25 +138,33 @@ struct OutboundScheduler: Sendable {
         return line
     }
 
+    /// Lines wait, and none of them may start: the window is what holds them.
+    private var isHeldByWindow: Bool {
+        lanes.contains { !$0.isEmpty } && laneToServe() == nil
+    }
+
     private mutating func take() -> Data? {
         if !pongs.isEmpty { return pongs.removeFirst() }
-        let bulkWaits = !lanes[Lane.bulk.rawValue].isEmpty
+        guard let lane = laneToServe() else { return nil }
+        if lane == .bulk || lanes[Lane.bulk.rawValue].isEmpty {
+            streak = 0
+        } else if lane != .urgent {
+            streak += 1
+        }
+        return lanes[lane.rawValue].removeFirst()
+    }
+
+    /// The lane whose first line starts next, or nil when nothing waits or the window holds
+    /// it back.
+    private func laneToServe() -> Lane? {
         // Bulk takes a turn after `fairness` lines of the lanes it yields to.
+        let bulkWaits = !lanes[Lane.bulk.rawValue].isEmpty
         let order: [Lane] = bulkWaits && streak >= Self.fairness
             ? [.urgent, .bulk, .interactive, .push, .normal] : Lane.allCases
-        for lane in order {
-            guard let line = lanes[lane.rawValue].first else { continue }
-            // A lane whose first line must wait for the window does not let a later lane
-            // overtake it with a line that would fit: the window is for what comes first.
-            guard admits(line, reserve: lane.reserveBytes) else { return nil }
-            if lane == .bulk || !bulkWaits {
-                streak = 0
-            } else if lane != .urgent {
-                streak += 1
-            }
-            return lanes[lane.rawValue].removeFirst()
-        }
-        return nil
+        guard let lane = order.first(where: { !lanes[$0.rawValue].isEmpty }) else { return nil }
+        // A lane whose first line must wait for the window does not let a later lane
+        // overtake it with a line that would fit: the window is for what comes first.
+        return admits(lanes[lane.rawValue][0], reserve: lane.reserveBytes) ? lane : nil
     }
 
     /// A line starts when it fits the window, or when less than one acknowledgement step is

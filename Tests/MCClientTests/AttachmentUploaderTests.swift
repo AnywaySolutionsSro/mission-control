@@ -78,8 +78,8 @@ final class FakeUploadHost: Sendable {
         }
         #expect(stored.path == "/host/shot.png")
         let sent = host.sent
-        // 64, 128, 256 and 512 KiB, then the rest: chunks grow while the link is fast.
-        #expect(sent.count == 7)
+        // 16, 32, 64, 128, 256 and 512 KiB, then the rest: chunks grow while the link is fast.
+        #expect(sent.count == 9)
         guard case .beginAttachment(let id, "s-1", "shot.png", let size, let hash) = sent[0] else {
             Issue.record("expected the begin first")
             return
@@ -88,7 +88,7 @@ final class FakeUploadHost: Sendable {
         #expect(hash == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         var sizes: [Int] = []
         var joined = Data()
-        for (offset, message) in sent[1...5].enumerated() {
+        for (offset, message) in sent[1...7].enumerated() {
             guard case .attachmentChunk(id, let index, let chunk) = message else {
                 Issue.record("expected chunk \(offset)")
                 continue
@@ -98,9 +98,9 @@ final class FakeUploadHost: Sendable {
             joined.append(chunk)
             #expect(try LineCodec.encode(message).count < LineCodec.maxLineBytes)
         }
-        #expect(sizes == [64, 128, 256, 512].map { $0 * 1024 } + [data.count - 960 * 1024])
+        #expect(sizes == [16, 32, 64, 128, 256, 512].map { $0 * 1024 } + [data.count - 1_008 * 1024])
         #expect(joined == data)
-        #expect(sent[6] == .endAttachment(uploadId: id))
+        #expect(sent[8] == .endAttachment(uploadId: id))
         #expect(shares.withLock { $0 }.last == 1)
     }
 

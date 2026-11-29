@@ -14,7 +14,7 @@ public final class ControlServer: Sendable {
     static let unsupportedMessage = "unsupported message"
     /// The answer to a relay hello from a process that is not `mc-relay`; the connection ends.
     static let relayRefused = "relay hello refused"
-    /// The last word to a client with more requests outstanding than a lane holds.
+    /// The answer to a request that found its lane full. The link stays.
     static let tooManyRequests = "too many requests"
 
     private let server: UnixSocketServer
@@ -49,8 +49,9 @@ public final class ControlServer: Sendable {
         /// How long a write to a laptop may make no progress. The same laptop, seen from
         /// the other side: `mc-relay` stops taking bytes when sshd cannot deliver them.
         public var stalledWrite: Duration = .seconds(30)
-        /// Requests one lane holds (`RequestLanes`).
-        public var requestsPerLane = RequestLane.defaultCapacity
+        /// Requests one lane holds, and the bytes of their lines together (`RequestLanes`).
+        public var requestsPerLane = 256
+        public var requestBytesPerLane = 4 * 1024 * 1024
 
         public init() {}
     }
@@ -64,18 +65,21 @@ public final class ControlServer: Sendable {
         _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
         relay: RelayPeerCheck = .nobody, limits: Limits = Limits()
     ) async {
-        let writer = ClientWriter(connection: connection)
+        // What this client is sent later than a reply: timeline pushes and supervisor
+        // updates. A client that falls behind it is disconnected. Its id names this
+        // connection everywhere else too: port watches, artifact downloads and rate limits.
+        let outbox = ClientOutbox()
+        let writer = ClientWriter(
+            write: { try await connection.write($0) }, log: engine.log,
+            pushBacklog: { outbox.notePushBacklog($0) })
         let writing = Task {
             await writer.run()
             // A failed write, or the end: the client reconnects and starts from a snapshot.
             await connection.close()
         }
-        // What this client is sent later than a reply: timeline pushes and supervisor
-        // updates. A client that falls behind it is disconnected. Its id names this
-        // connection everywhere else too: port watches, artifact downloads and rate limits.
-        let outbox = ClientOutbox()
         let pushing = Task { await forward(outbox.messages, to: writer) }
-        let lanes = RequestLanes(capacity: limits.requestsPerLane) { message, isInteractive in
+        let laneLimits = RequestLane.Limits(requests: limits.requestsPerLane, bytes: limits.requestBytesPerLane)
+        let lanes = RequestLanes(limits: laneLimits) { message, isInteractive in
             if let ports, await ports.intercept(message, client: outbox.id, writer: writer) { return }
             for reply in await engine.handle(message, client: outbox) {
                 // What a person waits for never waits for the client to take output.
@@ -88,7 +92,7 @@ public final class ControlServer: Sendable {
             watch: HealthWatch(monitor: health, writer: writer), limits: limits)
         while link.lastWord == nil, let line = try? await connection.readLine() {
             if let message = await decode(line, writer: writer, link: &link) {
-                await link.receive(message)
+                await link.receive(message, bytes: line.count)
             }
             link.isFirstLine = false
         }
@@ -131,7 +135,7 @@ public final class ControlServer: Sendable {
         var lastWord: ServerMessage?
 
         /// Handles one message without waiting for the client to take anything.
-        mutating func receive(_ message: ClientMessage) async {
+        mutating func receive(_ message: ClientMessage, bytes: Int) async {
             switch message {
             case .relayHello(let address, let keyFingerprint, let presenceKey) where isFirstLine:
                 guard relay.admits(connection) else {
@@ -169,10 +173,11 @@ public final class ControlServer: Sendable {
                 if message.answersInBackground {
                     let lanes = lanes
                     Task { await lanes.slow.handleNow(message) }
-                } else if await !lanes.submit(message) {
+                } else if await lanes.submit(message, bytes: bytes) == .full {
                     // Never wait here: this loop is the only way the client's
                     // acknowledgements arrive, and the lane's replies may need them to leave.
-                    lastWord = .error(ControlServer.tooManyRequests)
+                    // The request is refused; the client and its link are fine.
+                    await writer.offer(.error(ControlServer.tooManyRequests), lane: .interactive)
                 }
             }
         }

@@ -3,10 +3,10 @@ import MCProtocol
 
 /// How the client keeps proof that the link works.
 ///
-/// It pings every `interval`. Anything from the host proves the link, not only a pong: a
-/// line, or bytes of a long line still arriving. A link silent for `silenceLimit` is dead,
-/// which is noticed at the next beat, so a dead link is found within
-/// `silenceLimit + interval`.
+/// It pings every `interval`. A line from the host proves the link, not only a pong, and
+/// so do bytes of a long line still arriving, when at least `Pinger.progressFloorBytes` of
+/// them came (a byte now and then does not). A link silent for `silenceLimit` is dead, which
+/// is noticed at the next beat, so a dead link is found within `silenceLimit + interval`.
 public struct Heartbeat: Sendable, Equatable {
     /// For a host that announces `HostFeature.linkAck`: it answers a ping at once, whatever
     /// else it is doing. A dead link is found within 8 s (6 s of silence, checked every 2 s).
@@ -23,15 +23,22 @@ public struct Heartbeat: Sendable, Equatable {
     public let silenceLimit: Duration
     /// How long `HostConnection.checkNow()` waits for anything from the host after its ping.
     public let probeTimeout: Duration
-    /// How long a new channel may deliver nothing at all. ssh's own `ConnectTimeout` covers
-    /// only the TCP connect, not a hung master or key exchange.
+    /// How long a new channel may deliver nothing. ssh's own `ConnectTimeout` covers only
+    /// the TCP connect, not a hung master or key exchange. While the first line is still
+    /// arriving the deadline is renewed, up to `helloLimit` in all.
     public let helloTimeout: Duration
+    /// The longest a new channel may take to deliver its first line, however it trickles.
+    public let helloLimit: Duration
 
-    public init(interval: Duration, silenceLimit: Duration, probeTimeout: Duration, helloTimeout: Duration = .seconds(12)) {
+    public init(
+        interval: Duration, silenceLimit: Duration, probeTimeout: Duration, helloTimeout: Duration = .seconds(12),
+        helloLimit: Duration = .seconds(60)
+    ) {
         self.interval = interval
         self.silenceLimit = silenceLimit
         self.probeTimeout = probeTimeout
         self.helloTimeout = helloTimeout
+        self.helloLimit = helloLimit
     }
 }
 
@@ -79,42 +86,51 @@ extension HostConnection {
         }
     }
 
-    /// Gives the channel being opened `helloTimeout` to deliver something.
-    func startHelloDeadline(on channel: any ByteChannel) {
+    /// Gives the channel being opened `helloTimeout` to deliver something. `since` is when
+    /// the channel was opened (nil: now).
+    func startHelloDeadline(on channel: any ByteChannel, since opened: ContinuousClock.Instant? = nil) {
         let current = generation
+        let opened = opened ?? now()
         helloTask = Task {
             guard (try? await self.tick(self.heartbeat.helloTimeout)) != nil else { return }
-            await self.expireHello(on: channel, generation: current)
+            await self.expireHello(on: channel, since: opened, generation: current)
         }
     }
 
-    /// A channel that delivered nothing since the deadline was set is dead. One whose first
-    /// line (the snapshot, up to 1 MiB) is still arriving gets another deadline.
-    func expireHello(on channel: any ByteChannel, generation current: Int) async {
+    /// A channel that delivered too little since the deadline was set is dead. One whose
+    /// first line (the snapshot, up to 1 MiB) is still arriving gets another deadline, but
+    /// never more than `helloLimit` in all.
+    func expireHello(on channel: any ByteChannel, since opened: ContinuousClock.Instant, generation current: Int) async {
         guard generation == current, liveChannel == nil else { return }
-        if noteProgress(on: channel) {
-            startHelloDeadline(on: channel)
+        if noteProgress(on: channel), now() - opened < heartbeat.helloLimit {
+            startHelloDeadline(on: channel, since: opened)
         } else {
             await closeDeadChannel()
         }
     }
 
-    /// Pings now and declares the link dead unless the host says something (anything, even
-    /// part of a line) within the timeout.
+    /// Pings now and declares the link dead unless the host is heard after this moment and
+    /// within the timeout: a line, or enough of one still arriving.
     func probe(on channel: any ByteChannel) {
+        // What arrived before the probe is settled now, so it cannot answer the probe later.
         _ = noteProgress(on: channel)
         sendPing()
         let current = generation
-        let heard = pinger.linesHeard
+        let (heard, started) = (pinger.linesHeard, now())
         probeTask?.cancel()
         probeTask = Task {
             guard (try? await self.tick(self.timing.probeTimeout)) != nil else { return }
-            await self.expireProbe(on: channel, heardBefore: heard, generation: current)
+            await self.expireProbe(on: channel, heardBefore: heard, since: started, generation: current)
         }
     }
 
-    private func expireProbe(on channel: any ByteChannel, heardBefore heard: Int, generation current: Int) async {
-        guard generation == current, pinger.linesHeard == heard, !noteProgress(on: channel) else { return }
+    private func expireProbe(
+        on channel: any ByteChannel, heardBefore heard: Int, since started: ContinuousClock.Instant, generation current: Int
+    ) async {
+        guard generation == current, pinger.linesHeard == heard else { return }
+        _ = noteProgress(on: channel)
+        // `lastHeard` is set whenever anything was heard; here a line was heard before.
+        guard pinger.lastHeard.map({ $0 <= started }) != false else { return }
         await closeDeadChannel()
     }
 

@@ -52,18 +52,20 @@ import Testing
 }
 
 @Suite struct ChunkPacerTests {
-    @Test func aFastLinkReachesFullChunksInThreeSteps() {
+    /// The first chunk is small, so the first line of a transfer does not hold up a slow
+    /// link either; a fast link is at full size after five.
+    @Test func aFastLinkReachesFullChunksInFiveSteps() {
         var pacer = ChunkPacer(maximumBytes: 512 * 1024)
         var sizes = [pacer.bytes]
-        for _ in 1...4 {
+        for _ in 1...6 {
             pacer.record(bytes: pacer.bytes, took: .milliseconds(5))
             sizes.append(pacer.bytes)
         }
-        #expect(sizes == [64, 128, 256, 512, 512].map { $0 * 1024 })
+        #expect(sizes == [16, 32, 64, 128, 256, 512, 512].map { $0 * 1024 })
         // A clock that did not move counts as fast.
         var frozen = ChunkPacer(maximumBytes: 512 * 1024)
         frozen.record(bytes: frozen.bytes, took: .zero)
-        #expect(frozen.bytes == 128 * 1024)
+        #expect(frozen.bytes == 32 * 1024)
     }
 
     /// The degraded link, about 100 KB/s: chunks settle near a quarter second of it, so an

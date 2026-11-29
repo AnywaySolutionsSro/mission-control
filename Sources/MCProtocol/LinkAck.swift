@@ -74,8 +74,13 @@ public struct Pinger: Sendable {
     public private(set) var lastHeard: ContinuousClock.Instant?
     /// How many lines the host has sent.
     public private(set) var linesHeard = 0
-    /// The channel's byte count at the last look (`progress`).
+    /// Bytes of an unfinished line count as life only this many at a time: a link that
+    /// delivers less within the silence limit (a byte now and then) is as good as dead.
+    public static let progressFloorBytes: Int64 = 2 * 1024
+    /// The channel's byte count at the last look (`progress`), and at the last time it
+    /// counted as life.
     public private(set) var bytesSeen: Int64 = 0
+    private var bytesCredited: Int64 = 0
     private var counter = ReceiveCounter()
     private var plainNonce: Int64 = 0
 
@@ -89,12 +94,14 @@ public struct Pinger: Sendable {
         return counter.receive(lineBytes: lineBytes) && acknowledges
     }
 
-    /// Notes how many bytes the channel has read in all. A count that grew means the host is
-    /// being heard, even in the middle of a long line. True when it grew since the last look.
+    /// Notes how many bytes the channel has read in all. Once `progressFloorBytes` more have
+    /// arrived than at the last time this counted, the host is being heard, even in the
+    /// middle of a long line: true, and `lastHeard` moves. Less is not proof of life.
     @discardableResult
     public mutating func progress(bytes: Int64, at time: ContinuousClock.Instant) -> Bool {
-        guard bytes > bytesSeen else { return false }
-        bytesSeen = bytes
+        bytesSeen = max(bytesSeen, bytes)
+        guard bytes - bytesCredited >= Self.progressFloorBytes else { return false }
+        bytesCredited = bytes
         lastHeard = time
         return true
     }

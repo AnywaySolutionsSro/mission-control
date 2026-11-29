@@ -140,6 +140,32 @@ import Testing
         await connection.stop()
     }
 
+    /// Review round 2, N2: a link the host ended with an error is a failed attempt. If it
+    /// counted as a success the client would reconnect a quarter second later, for ever.
+    @Test func aLinkTheHostEndedWithAnErrorKeepsTheBackoffGrowing() async throws {
+        let sleeper = SleepRecorder()
+        let refused = (0..<3).map { _ in FakeChannel() }
+        let fine = FakeChannel()
+        let connection = connection(ChannelScript(refused.map { .channel($0) } + [.channel(fine)]), sleeper: sleeper)
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        for (attempt, channel) in refused.enumerated() {
+            #expect(await states.next() == .connected)
+            try channel.serve(.error("too many requests"))
+            channel.drop()
+            #expect(await states.next() == .reconnecting(attempt: attempt + 1))
+        }
+        #expect(await states.next() == .connected)
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1)])
+        // A link that ends after anything else starts the backoff over.
+        try fine.serve(.error("only a reply"))
+        try fine.serve(.projects([]))
+        fine.drop()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await connection.stop()
+    }
+
     @Test func hangUpAfterHelloIsNotAConnectionAndBacksOff() async throws {
         let sleeper = SleepRecorder()
         let hangUps = (0..<3).map { _ in ChannelScript.Step.channel(FakeChannel(afterHello: .hangUp)) }

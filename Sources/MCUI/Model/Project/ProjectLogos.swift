@@ -53,6 +53,10 @@ public final class ProjectLogos {
     @ObservationIgnored var cacheLimit = 256
     /// Hashes asked for on this link and not answered yet.
     @ObservationIgnored private(set) var requested: Set<String> = []
+    /// Of those, the ones still expected: at most `batch` at a time, so forty projects do
+    /// not put forty logos on the link at once (a logo is one large line each).
+    @ObservationIgnored private(set) var inFlight: Set<String> = []
+    static let batch = 4
     @ObservationIgnored private var order: [String] = []
 
     init() {}
@@ -71,11 +75,15 @@ public final class ProjectLogos {
     /// The host listed its projects: remember each logo's hash and fetch the ones not held.
     func update(_ projects: [ProjectInfo]) {
         hashes = projects.reduce(into: [:]) { result, project in result[project.path] = project.logoHash }
+        // A fetch the host answered with an error never comes back: a new list frees its place.
+        inFlight = []
         fetchMissing()
     }
 
     func apply(_ logo: ProjectLogo) {
         requested.remove(logo.hash)
+        inFlight.remove(logo.hash)
+        defer { fetchMissing() }
         guard LogoRasterizer.hash(of: logo.png) == logo.hash,
               let image = LogoRasterizer.decodeStored(
                   logo.png, maxPixels: ProjectLogoLimits.maxPixels, maxBytes: ProjectLogoLimits.maxPNGBytes)
@@ -92,11 +100,17 @@ public final class ProjectLogos {
     /// The link came back: whatever was asked for on the old one is asked for again.
     func linkRestored() {
         requested = []
+        inFlight = []
         fetchMissing()
     }
 
+    /// Asks for logos not held and not asked for yet, a few at a time; the next ones go
+    /// when these arrive.
     private func fetchMissing() {
-        for (path, hash) in hashes.sorted(by: { $0.key < $1.key }) where images[hash] == nil && requested.insert(hash).inserted {
+        for (path, hash) in hashes.sorted(by: { $0.key < $1.key }) where images[hash] == nil && !requested.contains(hash) {
+            guard inFlight.count < Self.batch else { return }
+            requested.insert(hash)
+            inFlight.insert(hash)
             send(.fetchProjectLogo(projectPath: path))
         }
     }

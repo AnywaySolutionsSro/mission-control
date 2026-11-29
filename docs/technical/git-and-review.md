@@ -163,7 +163,7 @@ No file is read on the engine's actor. Reads run on `BlockingReads` (`Sources/MC
 | `maxDiffBytes` | 512 KiB |
 | `maxFileBytes` | 1 MiB |
 | `chunkLines` | 4 000 |
-| `chunkBytes` | 384 KiB |
+| `chunkBytes` | 32 KiB (one line on the link; see [remote-link.md](remote-link.md#chunk-sizes)) |
 | `maxLineCharacters` | 2 000 |
 | `maxPathBytes` | 1 024 |
 | `maxAnswerBytes` | 900 KiB, so every answer fits the 1 MiB line cap |

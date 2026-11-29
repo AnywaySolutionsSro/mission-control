@@ -81,6 +81,9 @@ public actor HostConnection {
     private var skipBackoff = false
     /// The current channel was closed because it is (or may be) dead.
     private var linkDead = false
+    /// The last message of the link that just ended was the host's `error`: its last word
+    /// before it closed the connection.
+    private var endedOnError = false
     /// Counts connections, so a heartbeat of an ended one never acts on the next.
     private(set) var generation = 0
     var pinger = Pinger()
@@ -165,7 +168,9 @@ public actor HostConnection {
     private func run() async {
         var attempt = 0
         while !stopped {
-            if await connectOnce() { attempt = 0 }
+            // A link the host ended with an error is a failed attempt too: reconnecting at
+            // once would only be refused again, so the backoff keeps growing.
+            if await connectOnce(), !endedOnError { attempt = 0 }
             if stopped { return }
             if incompatible {
                 stateSink.yield(.failed(Self.updateMessage))
@@ -211,6 +216,7 @@ public actor HostConnection {
         currentChannel = channel
         generation += 1
         pinger = Pinger()
+        endedOnError = false
         outbound = SendQueue(limitBytes: sendLimitBytes)
         var connected = false
         do {
@@ -249,6 +255,7 @@ public actor HostConnection {
                     receivedPong(nonce)
                     continue
                 }
+                if case .error = message { endedOnError = true } else { endedOnError = false }
                 deliver(message)
                 if case .event(_, .snapshot) = message {
                     startHeartbeat(features: HostFeature.announced(in: line), on: channel)

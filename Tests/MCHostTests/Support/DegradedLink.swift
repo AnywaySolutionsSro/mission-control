@@ -8,23 +8,35 @@ import MCProtocol
 /// as TCP shows it, a stall, never a missing byte. The client end runs the real `Pinger`:
 /// its acknowledgements, its heartbeat and its silence rule.
 struct DegradedLink {
-    /// The spec's degraded link: 150 ms round trip and 1% loss. A lost segment in a flowing
-    /// stream is repaired by fast retransmit, about one round trip (150 ms). With that,
-    /// 114 KB/s between stalls leaves the 100 KB/s the audit estimates (§D).
-    static let degraded = DegradedLink(bytesPerSecond: 114_000, oneWayDelay: .milliseconds(75), lossPerSegment: 0.01)
+    /// The spec's degraded link: 150 ms round trip and 1% loss, with the stall a lost segment
+    /// costs that the review ruled realistic (225 ms; one round trip, 150 ms, is the floor).
+    static let degraded = DegradedLink.degraded(stall: .milliseconds(225))
+
+    /// The degraded link with another stall per lost segment, another seed or another
+    /// compression ratio. The rate between stalls is set so that the net rate stays the
+    /// 100 KB/s the audit estimates (§D), whatever the stall.
+    static func degraded(stall: Duration, seed: UInt64 = 1, textCompression: Int = 3) -> DegradedLink {
+        let stalledShare = 100_000.0 / Double(segmentBytes) * 0.01 * (stall / .seconds(1))
+        var link = DegradedLink(bytesPerSecond: 100_000 / (1 - stalledShare), oneWayDelay: .milliseconds(75), lossPerSegment: 0.01)
+        link.retransmitStall = stall
+        link.seed = seed
+        link.textCompression = textCompression
+        return link
+    }
+
     static let good = DegradedLink(bytesPerSecond: 10_000_000, oneWayDelay: .milliseconds(10), lossPerSegment: 0)
 
     static let step: Duration = .milliseconds(1)
     static let segmentBytes = 1_200
-    /// What ssh's compression makes of the JSON stream. `ControlStreamCompressionTests`
-    /// asserts at least this ratio; binary chunks (base64) are counted as they are.
-    static let textCompression = 3
     static let textMark = Data("text ".utf8)
 
     var bytesPerSecond: Double
     var oneWayDelay: Duration
     var lossPerSegment: Double
-    var retransmitStall: Duration = .milliseconds(150)
+    var retransmitStall: Duration = .milliseconds(225)
+    /// What ssh's compression makes of the JSON stream. `ControlStreamCompressionTests`
+    /// asserts at least 3; binary chunks (base64) are counted as they are.
+    var textCompression = 3
     /// Which segments are lost: another seed, another run.
     var seed: UInt64 = 1
     /// What sshd takes from the host before the host's writes block.
@@ -95,7 +107,7 @@ struct DegradedLink {
                 scheduler.enqueuePong(Data("pong \(ack.nonce)\n".utf8))
             }
             while bufferedBytes < link.intermediateBuffer, let line = scheduler.next() {
-                let wire = line.starts(with: DegradedLink.textMark) ? max(line.count / DegradedLink.textCompression, 1) : line.count
+                let wire = line.starts(with: DegradedLink.textMark) ? max(line.count / link.textCompression, 1) : line.count
                 buffered.append((line, wire, wire))
                 bufferedBytes += line.count
             }

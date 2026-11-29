@@ -95,6 +95,36 @@ struct ProjectLogoModelTests {
         #expect(!model.logos.hasLogo(F.path) && model.logos.image(for: F.path) == nil)
     }
 
+    /// Review round 2, N2: forty projects must not put forty logos on the link at once. A
+    /// few are asked for; each answer lets the next one go.
+    @Test func logosAreFetchedAFewAtATime() {
+        let model = makeModel(page: false)
+        let logos = (0..<10).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        model.apply(.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) }))
+        #expect(ProjectLogos.batch == 4)
+        #expect(sent.all == logos.prefix(4).map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        #expect(model.logos.inFlight.count == 4)
+        model.apply(.projectLogo(logos[0]))
+        model.apply(.projectLogo(logos[1]))
+        #expect(sent.all == logos.prefix(6).map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        for logo in logos { model.apply(.projectLogo(logo)) }
+        #expect(sent.all == logos.map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        #expect(model.logos.inFlight.isEmpty)
+        #expect(logos.allSatisfy { model.logos.image(for: $0.projectPath) != nil })
+    }
+
+    /// A fetch the host answers with an error never comes back. The next list frees its
+    /// place, so four such fetches do not stop the rest for good.
+    @Test func anUnansweredBatchIsReleasedByTheNextList() {
+        let model = makeModel(page: false)
+        let logos = (0..<6).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        let list = ServerMessage.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) })
+        model.apply(list)
+        #expect(sent.all.count == 4)
+        model.apply(list)
+        #expect(sent.all == logos.map { .fetchProjectLogo(projectPath: $0.projectPath) })
+    }
+
     @Test func aLogoThatDoesNotCheckOutIsNotShown() {
         let model = makeModel(page: false)
         let logo = LogoFixtures.logo(F.path)

@@ -53,14 +53,21 @@ import Testing
         #expect(!pinger.isSilent(for: .seconds(6), at: start + .milliseconds(5_999)))
         #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(6)))
 
-        // Bytes of a line still arriving count; a count that did not grow does not.
-        let grew = pinger.progress(bytes: 500, at: start + .seconds(5))
-        let same = pinger.progress(bytes: 500, at: start + .seconds(9))
+        // Bytes of a line still arriving count once 2 KiB of them came; fewer do not, and
+        // nor does a count that did not grow.
+        #expect(Pinger.progressFloorBytes == 2_048)
+        let few = pinger.progress(bytes: 2_047, at: start + .seconds(4))
+        let enough = pinger.progress(bytes: 2_048, at: start + .seconds(5))
+        let same = pinger.progress(bytes: 2_048, at: start + .seconds(9))
         let less = pinger.progress(bytes: 400, at: start + .seconds(9))
-        #expect([grew, same, less] == [true, false, false])
-        #expect(pinger.bytesSeen == 500)
+        let fewMore = pinger.progress(bytes: 4_000, at: start + .seconds(9))
+        #expect([few, enough, same, less, fewMore] == [false, true, false, false, false])
+        #expect(pinger.bytesSeen == 4_000)
         #expect(pinger.lastHeard == start + .seconds(5))
         #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(11)))
+        // The floor is counted from the last time bytes counted, not from the last look.
+        let again = pinger.progress(bytes: 4_096, at: start + .seconds(10))
+        #expect(again)
         #expect(pinger.linesHeard == 1)
     }
 

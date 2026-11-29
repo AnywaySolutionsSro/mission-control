@@ -254,17 +254,73 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    /// A client with more requests outstanding than a lane holds is told so and cut off;
-    /// the read loop does not wait for room.
-    @Test func moreOutstandingRequestsThanALaneHoldsEndTheConnection() async throws {
+    /// Review round 2, N2: a full lane must not kill an honest client. The request that
+    /// finds no room is answered with an error; the link stays, the read loop never waits,
+    /// and later requests are served.
+    @Test func aRequestThatFindsItsLaneFullIsRefusedAndTheLinkStays() async throws {
         try await withServers(limits: limits { $0.requestsPerLane = 2 }) { h in
             try addManyProjects(h)
             let client = try await connectControl(h)
             try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 0, sequence: 1)), on: client)
             for _ in 1...10 { try await send(ClientMessage.listProjects, on: client) }
-            _ = try await readUntil(client) { $0 == .error(ControlServer.tooManyRequests) }
-            #expect(try await readMessage(ServerMessage.self, from: client) == nil)
-            #expect(await eventually { await h.engine.subscriberCount == 0 })
+            var refused = 0
+            var served = 0
+            while refused + served < 10 {
+                switch try await readMessage(ServerMessage.self, from: client) {
+                case .error(ControlServer.tooManyRequests)?: refused += 1
+                case .projects?:
+                    served += 1
+                    // Acknowledge generously, as a client that reads: the window stays open.
+                    try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 1 << 40, sequence: Int64(served + 1))), on: client)
+                case nil: Issue.record("the connection ended")
+                    refused = 10
+                default: break
+                }
+            }
+            // One running, two queued at most at a time; the rest were told so.
+            #expect(served >= 3 && refused >= 1 && served + refused == 10, "\(served) served, \(refused) refused")
+            try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
+            _ = try await readUntil(client) { $0 == .error("unknown session") }
+            #expect(await h.engine.subscriberCount == 1)
+            await client.close()
+        }
+    }
+
+    /// N2: what the app really sends when it reconnects with forty projects and a session
+    /// open, all at once: every logo, the lists, and the open session's reads (some twice,
+    /// as after a quick switch). With the default limits nothing is refused and the link
+    /// stays up.
+    @Test func theClientsReconnectBurstFitsTheDefaultLimits() async throws {
+        try await withServers { h in
+            try h.addSession()
+            let client = try await connectControl(h)
+            try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 1 << 40, sequence: 1)), on: client)
+            var burst: [ClientMessage] = [.listAgents, .listProjects, .watchTimeline(sessionId: "s-1", after: nil), .watchPorts(sessionId: "s-1")]
+            burst += (0..<40).map { .fetchProjectLogo(projectPath: "/projects/p\($0)") }
+            for _ in 1...3 {
+                burst += [
+                    .gitStatus(target: .session(id: "s-1")), .listChanges(sessionId: "s-1", base: .head),
+                    .listArtifacts(sessionId: "s-1"), .fileDiff(sessionId: "s-1", path: "a.swift", base: .head),
+                ]
+            }
+            burst.append(.interrupt(sessionId: "nope"))
+            for message in burst { try await send(message, on: client) }
+
+            var logos = 0
+            var sawInterrupt = false
+            while logos < 40 || !sawInterrupt {
+                switch try await readMessage(ServerMessage.self, from: client) {
+                case .error("unknown project")?: logos += 1
+                case .error("unknown session")?: sawInterrupt = true
+                case .error(ControlServer.tooManyRequests)?: Issue.record("a request was refused")
+                case nil: Issue.record("the connection ended")
+                    logos = 40
+                    sawInterrupt = true
+                default: break
+                }
+            }
+            #expect(await h.engine.subscriberCount == 1)
+            await client.close()
         }
     }
 
