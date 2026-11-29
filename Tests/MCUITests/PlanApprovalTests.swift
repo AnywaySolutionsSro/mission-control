@@ -308,6 +308,17 @@ struct PlanApprovalTests {
         #expect(model.canApprove(id: Fixtures.id(1)))
     }
 
+    @Test func aRecordChangeThatKeepsThePlanIsMarkedAgainByTheCard() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
+        card(model).noteShown(in: .key)
+        let same = ApprovalCardFixtures.plan(1, age: 41)
+        model.apply(.event(seq: 2, .decisionCreated(same)))
+        // The record changed: its mark is gone, which the card observes and sets again.
+        #expect(!model.isShowingFullDetail(Fixtures.id(1)))
+        card(model).noteShownIfVisible()
+        #expect(model.canApprove(id: Fixtures.id(1)))
+    }
+
     @Test func theMenuBarNeverApprovesAPlanOrAForm() {
         let model = ApprovalCardFixtures.model(
             [ApprovalCardFixtures.plan(1, "Short plan"), ApprovalCardFixtures.form(2), ApprovalCardFixtures.scoped(3)], sent: sent)

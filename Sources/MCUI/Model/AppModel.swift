@@ -568,7 +568,7 @@ public final class AppModel {
             let unchanged = entry.record == record
             if entry.resent || !entry.resendable || !unchanged
                 || Self.admitted(.empty, for: record, verdict: entry.verdict) == nil {
-                inFlight[record.id] = nil
+                restoreLost(entry)
                 showToast(.error, Self.lostMessage(record))
             } else {
                 inFlight[record.id] = entry.resending()
@@ -577,11 +577,22 @@ public final class AppModel {
         }
     }
 
+    /// Brings a lost verdict's card back as the user left it: its form and question drafts were
+    /// kept while it was in flight, and a note it carried (Keep planning, a reply) is the reply
+    /// draft again, unless the user is replying to something else by now.
+    private func restoreLost(_ entry: InFlightVerdict) {
+        inFlight[entry.record.id] = nil
+        guard let note = entry.message, !isReplying else { return }
+        selection.decisionId = entry.record.id
+        replyDraft = note
+        isReplying = true
+    }
+
     static func newDeviceMessage(_ device: ClientDevice) -> String {
         "A new device connected from \(device.address). Review it in Settings › Security on the Studio."
     }
 
-    private static func lostMessage(_ record: DecisionRecord) -> String {
+    static func lostMessage(_ record: DecisionRecord) -> String {
         "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”: couldn’t send — try again."
     }
 

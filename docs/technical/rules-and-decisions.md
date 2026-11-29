@@ -242,15 +242,23 @@ clicked. The URL text stays visible.
 
 Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`):
 
-- `rendersInFull`: at most 16 KiB, 200 lines, 2 000 characters per line, no hidden characters,
-  and no line the renderer draws with less than it holds (`PlanCardModel.isLossy`): any line
-  with `](`, `]:`, `][`, `![` or `|` (links and their titles, reference definitions, images,
-  tables, which it reads without outer pipes too), a code fence whose info string is more than
-  one language word, or a word longer than `MarkdownRenderer.Limits.url` (120).
+- `rendersInFull` (`PlanCardModel`): at most 16 KiB, 200 lines and 2 000 characters per line;
+  no whitespace but ASCII spaces and line breaks; no hidden character (`CardText.revealLines`);
+  and every line in the allow-listed grammar of `PlanGrammar`
+  (`Sources/MCUI/Model/Questions/PlanGrammar.swift`). The grammar admits blank lines, ASCII
+  indentation, `> ` quotes, `#`–`######` headings, `- `/`* `/`+ ` bullets, `N. ` items whose
+  number the renderer shows as written (1, then one more at the same indentation, at most three
+  levels), code fences whose parsed info string (`MarkdownLine.Fence.info`) is empty or one
+  language word (their lines up to the closing fence verbatim; an unclosed fence is refused),
+  code spans, `**word…**` and `_word…_` in their plainest shape, and otherwise only letters,
+  digits, ASCII space and plain punctuation (`PlanGrammar.plainPunctuation`: never `\ * _ ~ &
+  < > [ ] | !` or a stray backtick), with no word over 120 characters. Everything else (links,
+  references, images, tables, HTML, entities, escapes, other emphasis) needs **Open full plan**.
 - The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window
   (`controlActiveState == .key`, checked on appear, on every change of it, and whenever the
-  plan itself changes). Mounting the card in a background window marks nothing. A record that
-  changes drops the mark (`rebuild` keeps `openedDetails` only for unchanged records).
+  mark is dropped). Mounting the card in a background window marks nothing. A record that
+  changes drops the mark (`rebuild` keeps `openedDetails` only for unchanged records), and a
+  card still on screen in the key window sets it again, even when the plan text is the same.
 - Otherwise the card offers **Open full plan** (the source, revealed line by line), and opening
   it marks it seen.
 - A plan the host cut (`detailTruncated`), or whose source is cut even in the opened well
@@ -270,8 +278,10 @@ of it uncut:
 
 - at most 24 fields, with distinct keys of 1–128 UTF-8 bytes;
 - between 1 and 24 choices per choice field, each value at most 1 KiB;
-- no text the card would cut: the message at most 600 characters, the URL 240, each field
-  label and each choice 120.
+- no text the card would cut where it draws it (message 600, URL 240, each label, the key
+  standing in for an empty label, and each choice 120): decided by the sanitizer's own result
+  (`CardText.plainFits`), so its byte cap (four bytes per Character) and its bounded read of
+  five scalars per Character count as cuts, not just the Character count.
 
 Otherwise it can only be declined.
 
@@ -319,13 +329,18 @@ connection instead of promising to send it later.
 A verdict refused there (one that cannot wait for the link) leaves the reply draft and the
 selection as they were.
 
+A question's draft and a form's draft are kept while their verdict is in flight.
+
 `InFlightVerdict` keeps the record the verdict was given on and whether it is `resendable`: a
 plain verdict with no scope, form values, mode switch or presence proof, on a record that is
 not a plan or a form, and not a question's answers. When a snapshot after a lost link still
 lists the decision, `retryLostVerdicts` re-sends it once only if it is resendable, the record
 is unchanged and `admitted` still accepts it. Otherwise it is never sent again: the card comes
-back, with its form draft, and the toast "couldn't send — try again" asks the user to decide
-again.
+back with its form or question draft, a note it carried (Keep planning, a reply) is the reply
+draft again unless another reply is open, and the toast "couldn't send — try again" asks the
+user to decide again. The offline queue applies the same check when a snapshot arrives
+(`dropChangedVerdicts`): a queued verdict whose record the host now lists changed is dropped
+and its card comes back. A verdict that leaves the queue on a plan or a form is not resendable.
 
 ### Keys
 

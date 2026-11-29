@@ -136,8 +136,10 @@ address, but you can't click them.
   agent goes back to planning with your note.
 
 Approve appears only once the plan card has been on screen in the front window with the whole
-plan visible. A plan the card can't show in full (a table, an image, a very long link, or a
-very long plan) offers **Open full plan** first. A plan too long even for that can only be sent
+plan visible. Only plain plans count as shown on the card: headings, lists, quotes, code,
+**bold** and plain text. A plan with a link, an image, a table, HTML, special characters, or
+anything else the card might not show as written, or a very long plan, offers **Open full
+plan** first, which shows its source exactly. A plan too long even for that can only be sent
 back.
 
 In the Inbox a plan shows **Review in session**, which opens the session where the plan card is.
@@ -160,7 +162,9 @@ form with a required field Octopod can't show yet. The card explains why there i
 
 If an answer of yours may not have reached the Studio (the link dropped while sending), a plan
 approval, a form, an **Approve for this session** or a question's answer is never sent again
-on its own: the card comes back, with what you typed, and a message asks you to decide again.
+on its own: the card comes back with what you typed (your answers, or the note you wrote to
+keep planning), and a message asks you to decide again. The same happens to a decision you
+made while reconnecting if the agent changed the request in the meantime.
 
 ### This time, or for this session
 

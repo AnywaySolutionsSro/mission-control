@@ -323,12 +323,45 @@ struct FormCardTests {
         #expect(!model.canApprove(id: Fixtures.id(1)))
     }
 
+    @Test func fitsTrustsTheSanitizerNotTheCount() {
+        func prompt(label: String = "L", choice: String = "c", message: String = "") -> FormPrompt {
+            FormPrompt(message: message, fields: [FormField(key: "k", label: label, kind: .choice([choice]), required: true)],
+                       url: nil)
+        }
+        let limit = FormCardModel.Limits.label
+        // 120 Thai characters of two scalars each: 120 Characters, but past the byte cap.
+        let thai = String(repeating: "กิ", count: limit)
+        #expect(thai.count == limit)
+        let flags = String(repeating: "🇸🇰", count: 100) + "x"
+        let zwnj = "Name" + String(repeating: "\u{200C}", count: 1_000)
+        for bad in [prompt(label: thai), prompt(label: flags), prompt(label: zwnj), prompt(choice: thai), prompt(choice: zwnj),
+                    prompt(message: "Hi" + String(repeating: "\u{200C}", count: 4_000)),
+                    prompt(label: String(repeating: "a", count: limit + 1)),
+                    prompt(choice: String(repeating: "a", count: limit + 1))] {
+            #expect(!FormCardModel(bad).isComplete)
+        }
+        let edge = prompt(label: String(repeating: "a", count: limit), choice: String(repeating: "b", count: limit),
+                          message: String(repeating: "m", count: FormCardModel.Limits.message))
+        #expect(FormCardModel(edge).isComplete)
+        #expect(CardText.plainFits("ok", maxLength: 2))
+        #expect(!CardText.plainFits("ok!", maxLength: 2))
+        #expect(CardText.plainResult(zwnj, maxLength: 120).text.hasSuffix("…"))
+        // A bounded read that cut only hidden scalars still reads as cut, within the limits.
+        let padded = String(repeating: "a", count: 120) + String(repeating: "\u{200C}", count: 600)
+        let cut = CardText.plainResult(padded, maxLength: 120)
+        #expect(cut.truncated)
+        #expect(cut.text == String(repeating: "a", count: 119) + "…")
+        #expect(CardText.reveal(padded, maxLength: 120).truncated)
+    }
+
     @Test func numbersArePlainDecimalsOnly() {
         #expect(FormCardModel.number("-12") == -12)
         #expect(FormCardModel.number("3.5") == 3.5)
         #expect(FormCardModel.number("9007199254740992") == 9_007_199_254_740_992)
+        #expect(FormCardModel.number("9007199254740992.0") == 9_007_199_254_740_992)
+        #expect(FormCardModel.number("2.50") == 2.5)
         for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", "", "-", "١٢", String(repeating: "9", count: 65),
-                     "9007199254740993", "-9999999999999999"] {
+                     "9007199254740993", "-9999999999999999", "9007199254740993.0", "9007199254740993.00"] {
             #expect(FormCardModel.number(text) == nil)
         }
     }

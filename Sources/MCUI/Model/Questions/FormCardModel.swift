@@ -120,17 +120,22 @@ public struct FormCardModel: Equatable, Sendable {
     }
 
     /// Whether the card shows every part of the form uncut: at most `Limits.fields` fields
-    /// with distinct keys of 1–`Limits.key` bytes, and no message, URL, label or choice longer
-    /// than the card draws. Otherwise the form can only be declined.
+    /// with distinct keys of 1–`Limits.key` bytes, and no message, URL, label (or key standing
+    /// in for one) or choice that the sanitizer would cut where the card draws it
+    /// (`CardText.plainFits`, which also counts its own bounded read). Otherwise the form can
+    /// only be declined.
     static func fits(_ prompt: FormPrompt) -> Bool {
         guard prompt.fields.count <= Limits.fields, Set(prompt.fields.map(\.key)).count == prompt.fields.count,
-              prompt.message.count <= Limits.message, (prompt.url?.count ?? 0) <= Limits.url
+              CardText.plainFits(prompt.message, maxLength: Limits.message),
+              CardText.plainFits(prompt.url ?? "", maxLength: Limits.url)
         else { return false }
         return prompt.fields.allSatisfy { field in
-            guard (1...Limits.key).contains(field.key.utf8.count), field.label.count <= Limits.label else { return false }
+            guard (1...Limits.key).contains(field.key.utf8.count), CardText.plainFits(field.label, maxLength: Limits.label),
+                  CardText.plainFits(field.key, maxLength: Limits.label)
+            else { return false }
             guard case .choice(let options) = field.kind else { return true }
             return !options.isEmpty && options.count <= Limits.choices
-                && options.allSatisfy { $0.utf8.count <= Limits.choiceValue && $0.count <= Limits.label }
+                && options.allSatisfy { $0.utf8.count <= Limits.choiceValue && CardText.plainFits($0, maxLength: Limits.label) }
         }
     }
 
@@ -232,8 +237,14 @@ public struct FormCardModel: Equatable, Sendable {
         guard text.utf8.count <= 64, (try? decimal.wholeMatch(in: text)) != nil, let number = Double(text),
               number.isFinite, abs(number) <= Self.exactIntegers
         else { return nil }
-        // Doubles round 2^53 + 1 down to 2^53: a whole number is checked as an integer.
-        if !text.contains("."), Int64(text).map({ $0.magnitude > UInt64(Self.exactIntegers) }) ?? true { return nil }
+        // Doubles round 2^53 + 1 down to 2^53: a whole number (`7`, or `7.0`) is checked as an
+        // integer, from its digits.
+        let whole = text.split(separator: ".", maxSplits: 1)
+        let fraction = whole.count > 1 ? whole[1] : ""
+        if fraction.allSatisfy({ $0 == "0" }),
+           Int64(whole[0]).map({ $0.magnitude > UInt64(Self.exactIntegers) }) ?? true {
+            return nil
+        }
         return number
     }
 

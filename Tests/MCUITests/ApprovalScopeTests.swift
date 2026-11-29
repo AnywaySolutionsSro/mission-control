@@ -221,6 +221,54 @@ struct ApprovalScopeTests {
         #expect(model.pending.map(\.id) == [record.id])
     }
 
+    @Test func aLostQuestionComesBackWithItsAnswersAndAPlanWithItsNote() {
+        let question = QuestionUIFixtures.record(1, QuestionUIFixtures.targets)
+        let model = ApprovalCardFixtures.model([question], sent: sent)
+        model.pick(option: 1, section: 0, in: question.id)
+        model.submitQuestion(id: question.id)
+        lose(model, pending: [question])
+        #expect(model.questionDraft(for: question.id).picks == [[1]])
+
+        let plan = ApprovalCardFixtures.plan(2)
+        let second = SentMessages()
+        let planModel = ApprovalCardFixtures.model([plan], sent: second)
+        planModel.beginReply()
+        planModel.replyDraft = "Split step 2"
+        planModel.submitReply()
+        #expect(!planModel.isReplying)
+        lose(planModel, pending: [plan])
+        #expect(second.all.count == 1)
+        #expect(planModel.isReplying)
+        #expect(planModel.replyDraft == "Split step 2")
+        #expect(planModel.selection.decisionId == plan.id)
+    }
+
+    @Test func aQueuedDenyOnAPlanIsNeverResent() {
+        let plan = ApprovalCardFixtures.plan(1)
+        let model = ApprovalCardFixtures.model([plan], sent: sent)
+        model.apply(.reconnecting(attempt: 1))
+        model.decide(id: plan.id, verdict: .deny, message: "not yet")
+        model.apply(.connected)
+        model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: [plan])))
+        #expect(model.inFlight[plan.id]?.resendable == false)
+        #expect(sent.all == [.decide(id: plan.id, verdict: .deny, message: "not yet")])
+    }
+
+    @Test func aQueuedVerdictOnAChangedRecordIsNotSent() {
+        let record = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: ls", detail: "ls", age: 5)
+        let changed = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: rm", detail: "rm -rf ~", age: 5)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.apply(.reconnecting(attempt: 1))
+        model.decide(id: record.id, verdict: .allow)
+        #expect(model.queuedActions.count == 1)
+        model.apply(.connected)
+        model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: [changed])))
+        #expect(sent.all.isEmpty)
+        #expect(model.queuedActions.isEmpty)
+        #expect(model.pending.map(\.detail) == ["rm -rf ~"])
+        #expect(model.toast?.message.contains("couldn’t send") == true)
+    }
+
     @Test func aRefusedSendKeepsTheReplyAndTheSelection() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
         model.beginReply()

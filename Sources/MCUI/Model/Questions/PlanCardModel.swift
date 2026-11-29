@@ -8,8 +8,7 @@ import MCProtocol
 ///
 /// Approve needs the user to have seen all of it. `rendersInFull` says when the rendered
 /// plan is the whole plan: small enough that the renderer cuts nothing, no hidden characters,
-/// and none of the Markdown it draws with less than the source holds (`isLossy`): links,
-/// reference definitions, images, tables, fence info beyond one language word, over-long words.
+/// and every line in the allow-listed grammar of `PlanGrammar`.
 /// Any other plan offers "Open full plan" first, and a plan whose source is cut even there
 /// is never approved (`sourceFits`).
 public struct PlanCardModel: Equatable, Sendable {
@@ -29,30 +28,20 @@ public struct PlanCardModel: Equatable, Sendable {
         rendersInFull = Self.rendersInFull(plan)
     }
 
-    /// True when the rendered plan shows every character of `plan`.
+    /// True when the rendered plan shows every character of `plan`: within the sizes the
+    /// renderer never cuts, with no whitespace but ASCII spaces and line breaks, no hidden
+    /// character (`reveal`), and every line in the allow-listed grammar (`PlanGrammar`).
     static func rendersInFull(_ plan: String) -> Bool {
         guard plan.utf8.count <= Limits.renderedBytes else { return false }
         let lines = plan.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count <= Limits.renderedLines else { return false }
-        let fits = lines.allSatisfy { line in line.count <= Limits.renderedLine && !Self.isLossy(line) }
-        return fits && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
-    }
-
-    /// Markdown that the renderer draws with less than the source holds: links and their
-    /// titles or destinations (`](`), reference definitions (`]:`, `][`), images (`![`) and
-    /// tables (any `|`: the renderer reads them without outer pipes too, and cuts cells).
-    static let lossyMarks = ["](", "]:", "][", "![", "|"]
-
-    /// A line the renderer may draw with less than it holds: one of `lossyMarks`, a code
-    /// fence whose info string is more than one language word (only the word is drawn), or a
-    /// word longer than the renderer shows of a URL (`MarkdownRenderer.Limits.url`).
-    static func isLossy(_ line: Substring) -> Bool {
-        guard !lossyMarks.contains(where: { line.contains($0) }) else { return true }
-        if MarkdownLine.fence(line) != nil {
-            let info = MarkdownLine.trimmed(line.drop { $0 == " " || $0 == "`" || $0 == "~" })
-            guard info.isEmpty || MarkdownLine.language(info) == info else { return true }
+        guard lines.count <= Limits.renderedLines, lines.allSatisfy({ $0.count <= Limits.renderedLine }) else {
+            return false
         }
-        return line.split(whereSeparator: \.isWhitespace).contains { $0.count > MarkdownRenderer.Limits.url }
+        // Only ASCII spaces and line breaks: the renderer reads any other space as one, so the
+        // grammar below sees exactly the lines it parses.
+        let otherSpace = plan.unicodeScalars.contains { $0.properties.isWhitespace && $0 != " " && $0 != "\n" }
+        return !otherSpace && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
+            && PlanGrammar.rendersInFull(plan)
     }
 
     /// True when the opened well shows the whole source: otherwise the plan is deny-only.
