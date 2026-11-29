@@ -208,7 +208,7 @@ tool row into text. The mapper remembers the last 4 096 ids.
 |---|---|
 | `userMessage` | a user message. With a UUID `clientId` its id is that UUID in lower case, and `inputState(delivered)` is emitted once |
 | `agentMessage`, `exitedReviewMode` | assistant text |
-| `commandExecution` | tool `Shell`: the command inside the shell wrapper, the end of its output (4 KiB) |
+| `commandExecution` | tool `Shell`: the command inside the shell wrapper, the end of its output (4 KiB), and `summaryIsWhole` (`CommandSummary.isWhole`: one line, no `$'`, the same bytes as the summary). The rollout parser (`CodexItemMapper`) sets it too, never for an argument list it joined with spaces |
 | `fileChange` | tool `Patch`, one row per item: the file or the number of files, the diffs, lines added and removed |
 | `mcpToolCall` | tool `mcp__<server>__<tool>` |
 | `webSearch`, `imageView` | tools `WebSearch`, `ViewImage` |

@@ -28,7 +28,7 @@ extension SupervisorToolGroup {
     static let memory = MemoryTools.group
 
     /// What a session's checks say, what is ready to ship and what needs the user.
-    static let follow = SupervisorToolGroup(name: "follow", tools: [], guidance: "")
+    static let follow = FollowTools.group
 }
 
 extension SupervisorTools {

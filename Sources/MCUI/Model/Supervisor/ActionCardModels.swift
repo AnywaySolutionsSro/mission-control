@@ -87,6 +87,50 @@ public struct DecisionReviewProposalModel: Equatable, Sendable {
     }
 }
 
+/// A test of one of the user's hooks the doctor proposes (spec §15.3): the command (with
+/// anything shaped like a secret redacted) and its config file as the host read them, and the
+/// sample the hook gets on stdin. What the card shows is what the proof signs: a command or
+/// sample that sanitizing would change is shown cleaned and never run (`intact` false).
+public struct HookTestProposalModel: Equatable, Sendable {
+    public let agent: AgentKind
+    public let event: String
+    public let command: String
+    public let source: String
+    public let sample: String
+    /// The hook comes from a project's files, not the user's settings.
+    public let projectFile: Bool
+    /// Sanitizing changed neither the command nor the sample.
+    public let intact: Bool
+    /// The host says this test already ran (its message's `started`).
+    public let ran: Bool
+
+    /// UTF-8 bytes of a command (the host lists none longer) and of a sample.
+    public static let commandBytes = 4 << 10, sampleBytes = 4 << 10
+
+    /// Nil for another action, an unknown agent, or an event or source that is not clean.
+    init?(_ action: ThreadAction, ran: Bool) {
+        guard case .hookTest(let agent, let event, let command, let source, let sample, let projectFile) = action, agent != .unknown,
+              ActionCardText.isCleanId(event), ActionCardText.isClean(source, maxBytes: ActionCardLimits.pathBytes)
+        else { return nil }
+        self.agent = agent
+        self.event = event
+        self.source = source
+        self.projectFile = projectFile
+        self.ran = ran
+        intact = ActionCardText.isCleanText(command, maxBytes: Self.commandBytes)
+            && ActionCardText.isClean(sample, maxBytes: Self.sampleBytes)
+        self.command = intact ? command : ActionCardText.paragraph(command, maxBytes: Self.commandBytes)
+        self.sample = intact ? sample : ActionCardText.paragraph(sample, maxBytes: Self.sampleBytes)
+    }
+
+    /// What a laptop signs to run it: the same fields the host stored.
+    func statement(messageId: UUID) -> PresenceStatement {
+        .hookTest(
+            messageId: messageId, agent: agent, event: event, source: source, command: command, sample: sample,
+            projectFile: projectFile)
+    }
+}
+
 /// The v2 proposals of one message; all nil for a user's message (the caller passes nil)
 /// or another action. A message carries one action, so at most one is set.
 public struct ActionProposals: Equatable, Sendable {
@@ -94,12 +138,15 @@ public struct ActionProposals: Equatable, Sendable {
     public let note: NoteProposalModel?
     public let sessionControl: SessionControlProposalModel?
     public let decisionReview: DecisionReviewProposalModel?
+    public let hookTest: HookTestProposalModel?
 
-    init(_ action: ThreadAction?, projectPath: String) {
+    /// `started`: the host recorded that the message's proposal was acted on.
+    init(_ action: ThreadAction?, projectPath: String, started: Bool = false) {
         gitAction = action.flatMap(GitActionProposalModel.init)
         note = action.flatMap { NoteProposalModel($0, projectPath: projectPath) }
         sessionControl = action.flatMap(SessionControlProposalModel.init)
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
+        hookTest = action.flatMap { HookTestProposalModel($0, ran: started) }
     }
 }
 
@@ -141,7 +188,15 @@ enum ActionCardText {
         return bytes > 0 && bytes <= maxBytes && !result.capped && result.text.utf8.elementsEqual(value.utf8)
     }
 
-    static func isCleanId(_ id: String) -> Bool {
+    /// Text of one or more lines shown and later signed as it is: within its bound, non-empty,
+    /// and unchanged by multi-line sanitizing.
+    static func isCleanText(_ value: String, maxBytes: Int) -> Bool {
+        let bytes = value.utf8.count
+        let result = TextSanitizer.multilineResult(value, maxBytes: bytes + 1)
+        return bytes > 0 && bytes <= maxBytes && !result.capped && result.text.utf8.elementsEqual(value.utf8)
+    }
+
+        static func isCleanId(_ id: String) -> Bool {
         isClean(id, maxBytes: ActionCardLimits.idBytes)
     }
 

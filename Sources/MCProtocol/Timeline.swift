@@ -110,6 +110,10 @@ public struct ToolCall: Codable, Sendable, Hashable {
     public let parentToolUseId: String?
     /// The user changed the tool's input before it ran. `nil` when the agent does not say.
     public let userModified: Bool?
+    /// For a command: the host checked that `summary` is the whole command, byte for byte (it
+    /// had no newline, was not cut and holds no `$'…'` quoting). `nil` when it did not, for
+    /// every other tool, and from an older host: then `summary` may be only part of it.
+    public let summaryIsWhole: Bool?
     /// A subagent call: the tokens its subagent used, as last reported (`TokenCount`). `nil`
     /// for every other tool, when the agent did not say, and from an older host.
     public let tokens: Int?
@@ -127,6 +131,7 @@ public struct ToolCall: Codable, Sendable, Hashable {
         question: QuestionPrompt? = nil,
         parentToolUseId: String? = nil,
         userModified: Bool? = nil,
+        summaryIsWhole: Bool? = nil,
         tokens: Int? = nil
     ) {
         self.toolUseId = toolUseId
@@ -141,12 +146,13 @@ public struct ToolCall: Codable, Sendable, Hashable {
         self.question = question
         self.parentToolUseId = parentToolUseId
         self.userModified = userModified
+        self.summaryIsWhole = summaryIsWhole
         self.tokens = TokenCount.valid(tokens)
     }
 
     private enum CodingKeys: String, CodingKey {
         case toolUseId, name, summary, detail, status, durationMs, filePath, linesAdded, linesRemoved, question
-        case parentToolUseId, userModified, tokens
+        case parentToolUseId, userModified, summaryIsWhole, tokens
     }
 
     /// The fields an older host also sent decode as before; a `question` that does not
@@ -166,6 +172,7 @@ public struct ToolCall: Codable, Sendable, Hashable {
         question = (try? container.decodeIfPresent(QuestionPrompt.self, forKey: .question)) ?? nil
         parentToolUseId = (try? container.decodeIfPresent(String.self, forKey: .parentToolUseId)) ?? nil
         userModified = (try? container.decodeIfPresent(Bool.self, forKey: .userModified)) ?? nil
+        summaryIsWhole = (try? container.decodeIfPresent(Bool.self, forKey: .summaryIsWhole)) ?? nil
         tokens = TokenCount.valid((try? container.decodeIfPresent(Int.self, forKey: .tokens)) ?? nil)
     }
 }

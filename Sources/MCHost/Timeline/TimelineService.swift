@@ -160,7 +160,9 @@ public actor TimelineService {
 
     /// The session is gone: tailing stops and its watchers hear nothing more.
     public func remove(sessionId: String) {
-        sessions.removeValue(forKey: sessionId)?.loop?.cancel()
+        let timeline = sessions.removeValue(forKey: sessionId)
+        timeline?.loop?.cancel()
+        timeline?.pacedPush?.cancel()
     }
 
     /// The session's agent now writes `path` (after `/clear`, a fork or a resume, or the
@@ -219,7 +221,8 @@ public actor TimelineService {
     /// Stores `items` the engine made from the session's live events (`LiveTimeline`), after
     /// forgetting every stored item when `reset`. A watcher that got nothing within
     /// `pushInterval` is sent them at once, so a first token does not wait for a tick
-    /// (spec §8a); the others get them on the tick. Bounds apply as for a transcript: the
+    /// (spec §8a); the others get them the moment their pace runs out (`schedulePacedPush`),
+    /// or on an earlier tick. Bounds apply as for a transcript: the
     /// store keeps at most `maxItems`, an oversized or unknown item is dropped, and a watcher
     /// that falls too far behind is reset.
     ///
@@ -229,6 +232,31 @@ public actor TimelineService {
         if reset { timeline.clear() }
         for item in items { store(item, in: timeline) }
         flush(timeline, by: .ingest)
+        schedulePacedPush(timeline)
+    }
+
+    /// One push at the moment the earliest watcher the pace held back may be sent its items:
+    /// at most `pushInterval` after its last message, never a whole tick (spec §8a.1: a first
+    /// token within 50 ms). It waits with `sleep`. One per session at a time; it sends what
+    /// is then owed and schedules the next while another watcher still waits. A cancelled
+    /// one (the last unwatch, the session's removal) sends nothing.
+    private func schedulePacedPush(_ timeline: SessionTimeline) {
+        guard timeline.pacedPush == nil else { return }
+        let now = now()
+        let ends = timeline.watchers.values.filter(\.isOwed).map { $0.paceEnds(settings.pushInterval) }
+        guard let due = ends.filter({ $0 > now }).min() else { return }
+        let (id, sleep, wait) = (timeline.id, sleep, due - now)
+        timeline.pacedPush = Task {
+            guard (try? await sleep(wait)) != nil, !Task.isCancelled else { return }
+            self.pacedPush(id)
+        }
+    }
+
+    private func pacedPush(_ sessionId: String) {
+        guard let timeline = sessions[sessionId] else { return }
+        timeline.pacedPush = nil
+        flush(timeline, by: .ingest)
+        schedulePacedPush(timeline)
     }
 
     /// The conversation before the live stream continues (spec §4.5: a relaunch, a terminal
@@ -276,6 +304,8 @@ public actor TimelineService {
         guard timeline.watchers.isEmpty else { return }
         timeline.loop?.cancel()
         timeline.loop = nil
+        timeline.pacedPush?.cancel()
+        timeline.pacedPush = nil
     }
 
     private func run(_ sessionId: String) async {
@@ -392,6 +422,7 @@ public actor TimelineService {
     // MARK: - Test hooks
 
     func watcherCount(_ sessionId: String) -> Int { sessions[sessionId]?.watchers.count ?? 0 }
+    func hasPacedPush(_ sessionId: String) -> Bool { sessions[sessionId]?.pacedPush != nil }
     func isTailing(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
     func itemCount(_ sessionId: String) -> Int? { sessions[sessionId]?.store.count }
 }

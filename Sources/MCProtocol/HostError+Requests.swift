@@ -57,7 +57,7 @@ extension ClientMessage {
              .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
              .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
-             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id):
+             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _):
             id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
             id
@@ -90,6 +90,7 @@ public enum RequestName {
     public static let submitLoginCode = "submitLoginCode"
     public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
+    public static let runHookTest = "runHookTest"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"
     public static let addProjectSource = "addProjectSource"

@@ -254,7 +254,7 @@ extension CodexEventMapper {
         ToolCall(
             toolUseId: call.toolUseId, name: call.name, summary: call.summary, detail: detail, status: status ?? call.status,
             durationMs: call.durationMs, filePath: call.filePath, linesAdded: added ?? call.linesAdded,
-            linesRemoved: removed ?? call.linesRemoved, tokens: call.tokens)
+            linesRemoved: removed ?? call.linesRemoved, summaryIsWhole: call.summaryIsWhole, tokens: call.tokens)
     }
 
     /// When the turn started (seconds since 1970), or `now` when it does not say or names a
@@ -294,12 +294,14 @@ extension CodexEventMapper {
     /// A command: its summary is the command inside Codex's shell wrapper, its detail the end
     /// of its output. A command that exited with a status other than zero failed.
     private static func call(_ item: CodexCommandExecution, final: Bool, streamed: String?) -> ToolCall {
-        let summary = CodexShown.line(CodexShown.command(item.command))
+        let command = CodexShown.command(item.command)
+        let summary = CodexShown.line(command)
         var status = status(item.status, final: final)
         if status == .succeeded, let code = item.exitCode, code != 0 { status = .failed }
         return ToolCall(
             toolUseId: item.id, name: shellTool, summary: summary.isEmpty ? unnamedCommand : summary,
-            detail: (item.aggregatedOutput ?? streamed).flatMap(outputDetail), status: status, durationMs: duration(item.durationMs))
+            detail: (item.aggregatedOutput ?? streamed).flatMap(outputDetail), status: status, durationMs: duration(item.durationMs),
+            summaryIsWhole: CommandSummary.isWhole(command, summary: summary))
     }
 
     /// A patch as one row, so the approval that names the item points at it: the file when

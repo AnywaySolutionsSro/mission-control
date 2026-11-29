@@ -70,7 +70,7 @@ private func assertBounded(_ item: TimelineItem) {
         #expect(items[3].kind == .assistantText(text: "There is **one** file:\n\n    README.md"))
         #expect(call(items[2]) == ToolCall(
             toolUseId: "item-cmd-1", name: "Shell", summary: "ls -la",
-            detail: "total 0\n  README.md\n", status: .succeeded, durationMs: 42
+            detail: "total 0\n  README.md\n", status: .succeeded, durationMs: 42, summaryIsWhole: true
         ))
         #expect(items[2].at == date(5))
     }
@@ -82,7 +82,7 @@ private func assertBounded(_ item: TimelineItem) {
             "turn-9#7", "codex#8",
         ])
         let calls = items.compactMap(call)
-        #expect(calls[0] == ToolCall(toolUseId: "cmd-exit-1", name: "Shell", summary: "false", status: .failed, durationMs: 1000))
+        #expect(calls[0] == ToolCall(toolUseId: "cmd-exit-1", name: "Shell", summary: "false", status: .failed, durationMs: 1000, summaryIsWhole: true))
         #expect(calls[1].summary == "make test")
         #expect(calls[1].status == .failed)
         #expect(calls[1].detail == "error: build failed\n\tat step 2\n")

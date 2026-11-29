@@ -13,6 +13,8 @@ struct PendingCall: Sendable {
     let question: QuestionPrompt?
     /// The Task call a subagent made this one under.
     let parentToolUseId: String?
+    /// For a `Bash` call: whether `summary` is its whole command.
+    let summaryIsWhole: Bool?
     /// A subagent's call: the tokens its subagent used, as last reported.
     var tokens: Int?
 
@@ -23,7 +25,7 @@ struct PendingCall: Sendable {
         .item(TimelineItem(id: id, at: startedAt, kind: .toolCall(ToolCall(
             toolUseId: id, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: lines?.added, linesRemoved: lines?.removed, question: answered ?? question,
-            parentToolUseId: parentToolUseId, userModified: userModified, tokens: tokens))))
+            parentToolUseId: parentToolUseId, userModified: userModified, summaryIsWhole: summaryIsWhole, tokens: tokens))))
     }
 }
 
@@ -118,12 +120,13 @@ extension ClaudeEventMapper {
         let kind = ClaudeToolKind.of(toolName: name, input: fields)
         // A subagent's task list is its own, not the session's plan.
         guard kind.isCall || message.parentToolUseId == nil else { return [] }
+        let summary = ClaudeToolSummary.summary(toolName: name, input: fields)
         let call = PendingCall(
-            startedAt: now, rawName: name, name: ClaudeToolSummary.displayName(name),
-            summary: ClaudeToolSummary.summary(toolName: name, input: fields),
+            startedAt: now, rawName: name, name: ClaudeToolSummary.displayName(name), summary: summary,
             filePath: ClaudeToolSummary.filePath(toolName: name, input: fields), kind: kind,
             question: name == QuestionLimits.toolName ? QuestionPrompt.parse(toolInput: input) : nil,
-            parentToolUseId: message.parentToolUseId, tokens: nil)
+            parentToolUseId: message.parentToolUseId,
+            summaryIsWhole: ClaudeToolSummary.summaryIsWhole(toolName: name, input: fields, summary: summary), tokens: nil)
         calls.set(id, call)
         switch kind {
         case .call: return [call.item(id: id, status: .running)]
