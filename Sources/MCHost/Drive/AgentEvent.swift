@@ -84,4 +84,7 @@ public enum AgentEvent: Sendable, Equatable {
     case background([BackgroundTaskInfo]), mcp([McpServerInfo])
     /// `exited` is always the last event.
     case notice(AgentNotice), exited(AgentExit)
+    /// Codex only: what app-server was last told to run with changed; nil when it is not
+    /// known. The host stores it and hands it back in `AgentLaunchSpec.lastAppliedPolicy`.
+    case policy(CodexPolicy?)
 }

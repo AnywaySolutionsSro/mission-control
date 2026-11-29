@@ -27,9 +27,9 @@ two protocols.
 | `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
 | `DurableTransport.swift` | `DurableTransport` (protocol): idempotent writes, `position`, `failure`, pin, checkpoint, `gaps` and `degradation` of a transport behind a broker. See [session-broker.md](session-broker.md#brokertransport) |
 | `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
-| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
+| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice`. `AgentEvent.policy(CodexPolicy?)` is Codex's: what app-server was last told to run with, emitted on every change for the host to store |
 | `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |
-| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure` |
+| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure`. `lastAppliedPolicy` is the Codex policy the host stored, used by a restore whose journal was cut; see [codex-app-server.md](codex-app-server.md#restore) |
 | `AgentCommand.swift` | `AgentCommand`, a type alias for the wire's `SessionCommand` |
 | `AgentRuntime.swift` | `AgentRuntime`: the closures that make transports and sessions, and the clock |
 
@@ -1194,6 +1194,18 @@ the engine does not start one yet.
 - **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
+- **Restore:** over a transport that attached to a running process (`ReplayingTransport`),
+  `start()` folds the journal instead of shaking hands. The handshake, the folder's
+  trust, the policy that runs, the running turn, the queue and the open requests come from
+  the journal. After the fold it may send refusals that are owed, reads of lists, and what
+  holds the process to the spec's policy; never a message or an allow. A
+  dropped line or lost lines emit `notice(.warning("history-incomplete"))`. A restore
+  that fails lets go of the process; only an API key or a sandbox Octopod never asks for
+  stops it.
+- **Under a broker** (`DurableTransport`): every write carries a stable id, `detach()` ends
+  the session and leaves the process running, a stream that ends without `exited` is not an
+  exit (`broker-lost` when the broker was lost), the session pins its handshake and
+  `checkpoint()` cuts the journal at a rest point.
 - **Commands:** `perform` runs the native commands of spec §9.2 through `CodexMethod`
   (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`, and
   an answer that cannot be read throws `refused("unreadable answer")`.
@@ -1209,7 +1221,8 @@ the engine does not start one yet.
   thread, and stops it when the sign-in ends or times out.
 - **Not yet:** a fork at launch throws `unsupported`.
 
-The details are in [codex-app-server.md](codex-app-server.md#session-driver).
+The details are in [codex-app-server.md](codex-app-server.md#session-driver), and for a
+restore in [codex-app-server.md](codex-app-server.md#restore).
 
 ## Approval broker
 

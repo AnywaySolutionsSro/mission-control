@@ -26,6 +26,9 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexUsage.swift` | rate-limit windows and context use |
 | `CodexShown.swift` | the text bounds (`CodexShown`) and the bounded table (`CodexRecentTable`) |
 | `CodexSession.swift` | `CodexSession`: the actor, its line pump, its end and its log |
+| `CodexSession+Start.swift` | `start()`, what a failed start does to the process, and the reads a restore finishes live |
+| `CodexPolicy.swift` | `CodexPolicy`: the policy app-server runs with, as the host stores it |
+| `CodexSession+Resend.swift` | messages an earlier host wrote (`CodexSentMessages`), and its requests that have no answer yet |
 | `CodexSession+Handshake.swift` | the handshake and the folder-trust check |
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Input.swift` | a message as input parts (`/init`, skills, mentions) and the thread's queue |
@@ -37,6 +40,9 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexHistory.swift` | `history()`: `thread/turns/list`, page by page |
 | `CodexLogin.swift` | `CodexLogin`: the ChatGPT sign-in on a short-lived app-server |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
+| `CodexSession+Restore.swift` | restoring a session from its broker's journal (`fold`, `restore(from:)`) |
+| `CodexSession+Durable.swift` | a session under a broker: write ids, `detach`, the pin, `checkpoint`, a full journal; the `DurableSession` conformance |
+| `CodexLaunch+Broker.swift` | the ephemeral prefixes, the checkpoint rule and the end of the handshake, for the broker |
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
 
@@ -523,6 +529,315 @@ request open.
 - The log gets counts and Octopod's own words: never a line's text, an error's message, an
   answer or an account detail.
 
+### Restore
+
+A session whose app-server outlived the app is restored from its broker's journal
+([session-broker.md](session-broker.md#replay-contract)) instead of shaking hands. The code is
+in `CodexSession+Restore.swift`.
+
+`start()` checks the launch spec, starts the transport and then asks it for a replay, when it
+is a `ReplayingTransport`. A broker's transport (`DurableTransport`) bounds its own attach,
+so the session sets no deadline for it; any other transport has `requestTimeout` of real time
+(`timedOut("replay")`). A `stop()` that comes meanwhile fails the start with
+`handshakeFailed("process ended")`. A broker that was never reached (no replay, and
+`failure()` set) fails it with `launchFailed("broker")`: nothing is written.
+
+- **No replay** (a fresh launch): the handshake above runs.
+- **A replay:** `fold` restores the session from it. Nothing is written while it folds:
+  no handshake, no message and no answer. The line pump starts after the last record. A
+  replay that holds an exit ends the session, and nothing more is read.
+
+**What a restore may send**, after the fold and over a live process only:
+
+| Line | When |
+|---|---|
+| a refusal | for a request nobody was shown and the journal holds no answer to (`settle`) |
+| `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list` | the journal ends inside the handshake (`completeReads`) |
+| `thread/backgroundTerminals/list`, `mcpServerStatus/list`, `skills/list` | the journal says the list changed (`followWhatChanged`), as after a live handshake |
+| `thread/queue/delete` | a message waits in the queue under another policy than the spec's (`holdToPolicy`) |
+| `turn/interrupt` | a turn the session did not start runs under another policy than the spec's (`holdToPolicy`) |
+
+It never sends an allow, a message or a second handshake.
+
+**A start that fails** (`refuseStart`):
+
+- A process this start launched is stopped.
+- A `stop()` that comes while the replay is awaited reads the unread stream to its end for
+  its `exited` alone (`readToEnd`): nothing was restored, so no other line is shown.
+- A process that was already running is let go of (`detach`), not stopped: that this host
+  cannot restore it is no reason to end a turn that may be running. This holds for a journal
+  without a handshake, another Codex version, another thread, a sandbox the spec no longer
+  allows and a bypass the folder's trust does not allow.
+- Two failures stop a process that was already running (`mustStop`): `apiKeyInUse`, and
+  `refused("sandbox not launched")`, a journaled thread in a sandbox no load of Octopod's
+  asks for (`dangerFullAccess`, say). The stream is then read to its end, so the `exited`
+  that is emitted is one that was seen.
+
+`restore(from:)` folds a replay into a session that was never started and ends it: for a
+journal read from disk, whose process nobody is attached to. With an exit in the journal,
+`exited` is the last event. Without one nothing was seen to end: the events end with
+`notice(.warning("broker-lost"))`, without `exited`, and nothing is withdrawn
+(`letGo(lost: true)`). The transport is never touched. A session that was started or restored before refuses
+both with `refused("already started")` and changes nothing.
+
+`fold` runs without a suspension. Records, gaps and drops are sorted by number, and a number
+that was already folded is skipped, so a replay delivered twice or out of order restores the
+same session. All its events are queued at once: nothing reads them before `start()` returns.
+
+| In the replay | What the fold does |
+|---|---|
+| an `in` record | the line goes the way a live line goes (`received`), with the record's time |
+| an `out` request | its id is taken; its answer is expected (`journaled`). A `turn/start` marks the next turn as the user's. A `turn/start` or `turn/steer` is remembered by its message's id (`resent`) |
+| an `out` result or error | the request of app-server's with that id is closed, whatever the answer said. An id that is not open closes nothing |
+| any other `out` line | nothing. A line that is not one of Octopod's is counted in the log (`replay-unread`) |
+| a gap | nothing is shown, and the handshake is over: `catalog` is emitted before it when it was not yet. See [Turns across a gap](#turns-across-a-gap) |
+| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long (`dropped`). The earlier host's unanswered requests expire: the line may have been an answer |
+| an exit | the session ends: open requests are withdrawn, the turn is closed, `exited` is the last event |
+
+**The handshake** is read from the journal with the checks of a live start, each answer once
+and in order:
+
+- `initialize`: the supported Codex minor, or `versionUnsupported`.
+- `account/read`, after it: the ChatGPT subscription, or `apiKeyInUse`. No account emits
+  `notice(.authRequired)` and fails with `handshakeFailed("not signed in")`.
+- `config/read`, the first one answered before the thread's reply: whether Codex records the
+  folder as trusted (`CodexTrust.recordsTrust`, so only the user's own layer counts). A later
+  `config/read` changes nothing.
+- `thread/start` or `thread/resume`, after the first two: `threadLoaded` judges it. The folder
+  is trusted only when the launch spec says so **and** the journaled `config/read` recorded
+  it. So a journal without a `config/read` reply restores read-only, and a spec that says
+  "untrusted" never restores a writable thread: that journal is refused with
+  `handshakeFailed("unexpected sandbox")`. Bypass in an untrusted folder is refused, and
+  `acceptEdits` there runs as `rules`, as at a live start.
+- The thread's sandbox: a live start accepts only the one it asked for. The journal's thread
+  was loaded with the mode of that time, so a restore in a trusted folder accepts `readOnly`
+  and `workspaceWrite`. A folder that is not trusted accepts `readOnly` alone. Anything else
+  is refused. Every turn still carries its own sandbox.
+- A spec that resumes a thread must name the journal's thread (`thread mismatch`).
+- The four reads after the thread: the first result of each is kept. `catalog`, the limits
+  and the warnings are emitted when `skills/list` is answered, with that record's time. When
+  that answer is missing, they are emitted at the first gap or before the first request
+  that is not part of a start, from the reads that were answered.
+- A journal that ends inside the handshake, over a live process: `start()` finishes the
+  reads before it returns (`completeReads`). Every read without a journaled answer is sent
+  now, also one an earlier host wrote: its answer may never come. Each has the request
+  deadline and is optional; after one that times out the rest are not sent. Then `catalog`
+  is emitted with the host's time. For a journal alone, or one that holds an exit, `catalog` is emitted at the end of
+  the fold from what was answered.
+
+A replay without an accepted `initialize` reply, `account/read` reply and thread reply fails
+with `handshakeFailed("journal has no handshake")`. A fold stops nothing itself: `start()`
+ends the session as described above.
+
+**Requests of app-server's.** A request with no journaled answer is open after the restore:
+it is emitted as the same `approval` the first host showed, once, and waits for `answer`. So a
+stored decision still matches it (`ApprovalBroker.answer` compares the record with the
+request). A restore never answers one. A request the journal holds an `out` answer for is
+closed: `answer` throws `refused("already answered")` for it, and `answeredRequests` lists
+it, so an engine can resolve its own record. `openRequests` lists the ones that wait.
+
+A request the mapper refuses to show (an unsupported method, say) is owed a refusal. The
+refusal is written after the fold, unless the journal holds an `out` answer for that id. At
+most 128 are owed. A request past that gets no answer from this host, and
+`notice(.warning("unanswerable-request"))` says so once. It never ends the session.
+
+**Requests of Octopod's.** `RPCCorrelator.reserve(through:)` moves the id counter above the
+journal's highest number and above every id an `out` request names. Each request took a
+number of the journal, so an id that a gap may hide is not used again. A request whose answer
+is not in the journal stays in `journaled` (at most 256; past that the lowest id is
+forgotten). When its answer arrives live it is read, not counted as unexpected: a
+`turn/start` answer names the turn a message then steers. Such a request expires
+(`expireJournaled`) `requestTimeout` after the restore, on the injected clock, and at once
+when a line was too long to keep. Whoever waits for it then gets `timedOut(<method>)`.
+
+**A message that is sent again.** The session keeps the last `turn/start`, `turn/steer` or
+`thread/queue/add` of each message, by the client's id, with its JSON-RPC id, its write id
+and its answer (`CodexSentMessages`, the most recent 256). The fold fills it from the
+journal, and every live send adds to it. `send` looks there first (`resend`):
+
+| The journal says | `send` |
+|---|---|
+| nothing of this message | writes it: a steer or a queue add under the client's id, a start under its start id |
+| accepted | returns `startedTurn`, `injected` or `queued`, and writes nothing |
+| no answer yet | waits for that answer, then as the other rows |
+| a steer that found no turn, and no start after it | writes the start under its start id; when a turn runs now, a steer under an id of its own. This also holds after a start that the broker refused to write: the steer's refusal stands again |
+| refused otherwise | throws `refused("rpc error <code>")`, and writes nothing |
+| no answer, and none is waited for any more (it expired, or a live write may have landed) | writes the same line again, under the JSON-RPC id and the write id it had (`Resend.retry`). A broker that has the first one drops this one, so nothing is doubled; the answer to that id is then waited for as ever |
+
+A wait that ends without an answer throws `timedOut(<method>)`, or `notRunning` when the
+session ended. A live write that reached nothing (a refusal of the broker's) is forgotten:
+the next send is a new line.
+
+An answer that arrives after its request timed out or expired is still read for what became
+of the message (`messageAnswered`): the next send of it then writes nothing.
+
+**The policy Codex runs with.** `appliedPolicy` is what app-server was last told to run with.
+It is set when a line is read, in line order: by the thread's reply, and by every accepted
+`turn/start`, to the policy that line carried (`CodexSentMessage.policy`). When a start was
+written again under the same ids with another policy (`Resend.retry` after a mode change),
+which line Codex took is not known, and the policy is nil. Every change is emitted as
+`AgentEvent.policy(CodexPolicy?)`, except while a journal is folded: a fold emits only the
+policy it ends with, once, after the last record's events, so a host that dies during a
+replay cannot have stored one the journal merely passed through. `CodexPolicy` (`CodexPolicy.swift`) is the approval policy,
+the sandbox and the collaboration mode as the wire names them, and is `Codable`. The host
+stores the last one and hands it back in `AgentLaunchSpec.lastAppliedPolicy`.
+
+**The policy across a restore.** In a fold `appliedPolicy` is never taken from the spec's
+mode. It is, in this order:
+
+1. what the journal says: the journaled thread load, then each accepted journaled
+   `turn/start` (`loadPolicy`, `turnPolicy`). A line whose policy is not one Octopod sends
+   makes it unknown (nil);
+2. across a gap, the same policy when the same turn runs after it;
+3. when a gap left it unknown and no later line said it: `spec.lastAppliedPolicy`, the
+   host's own record. A record that is not one Octopod sends reads as none;
+4. otherwise nil.
+
+So an idle session restored from a journal that was cut allows a review when the host hands
+its record back, and refuses it without one. While it is unknown or differs from the
+spec's, the guards of [Turns under an old policy](#turns-under-an-old-policy) hold: a queue
+add and a review are refused, and a turn the session did not start is interrupted. The fold
+itself interrupts and takes back nothing; `holdToPolicy` does that once, after it.
+
+**The queue across a restore.** A journaled `thread/queue/add` with its answer is a message
+that waits in the queue again (`inputState(.queued)`, and Codex's id for the entry), so
+`cancelInput` and the take-back on a mode change work. A journaled `thread/queue/delete`
+that deleted drops it. A message Codex took from the queue starts the user's turn, as live.
+An add without its answer is finished by the answer when it comes live.
+
+While a journaled `turn/start` has no answer, a failed `turn/start` of another message does
+not clear "the next turn is the user's".
+
+**A wider turn.** When the last journaled `turn/start` carried a sandbox or an approval
+policy that this session would not send now (a writable sandbox under plan mode, `never`
+under a mode that asks), and its turn is not over, the fold emits
+`notice(.warning("codex-turn-policy-wider"))`. The turn runs on with what it was given.
+
+**Incomplete history.** `notice(.warning("history-incomplete"))` is emitted once per
+session: with the first line that was too long to keep, live or in a replay, or else with an
+exit whose `lost` is above 0, before that exit's events. A gap does not raise it: a
+checkpoint and the ring of streamed pieces drop only what the complete lines repeat or what
+history holds.
+
+#### Turns across a gap
+
+A journal is cut at whole segments, so what is kept after a gap can begin inside a turn, and
+a turn that ran before the gap may have ended inside it. After a gap, the first line of this
+session's thread about an item (`item/…`) or a turn's end settles which turn runs
+(`reconcileTurn`):
+
+- It names another turn than the one the mapper holds: that turn ended in the gap. It is
+  closed as interrupted, which fails its running tool calls and withdraws its open requests
+  (`approvalCancelled`).
+- No turn runs and the line is about an item: that turn runs. `turnStarted` is emitted for
+  it. Nobody knows who started it, so its end says `startedByAgent: true`.
+- `turn/started` needs none of this: the mapper ends the turn before it by itself.
+
+A gap does not take a turn from the user. A journal is not cut by a checkpoint while a
+`turn/start` waits for its answer or its turn, so a gap there is the ring's. Only when the
+turn a `turn/start` was answered with is not the one the settling line names is that turn
+over: the one that runs then counts as the agent's.
+
+### Under a broker
+
+When the transport is a `DurableTransport` (`BrokerTransport`), the process outlives the
+host. The code is in `CodexSession+Durable.swift`. `CodexSession` conforms to
+`DurableSession` (`detach()`, `checkpoint()`, `brokerFailure()`), the protocol the engine
+reaches both drivers through (`Sources/MCHost/Drive/DurableSession.swift`).
+
+**Write ids.** Every line goes out through `write(_:id:)`, never without an id. The broker
+applies an id once, so a line that is written again is not doubled.
+
+| Line | Its id |
+|---|---|
+| a message steered into a running turn (`turn/steer`), or queued (`thread/queue/add`) | the message's `clientId` |
+| a message's `turn/start`, always | `derivedId("start", <clientId>, "")`. A steer and a start of one message never share a write id, so the broker never takes the second for the first |
+| a steer of a message whose earlier steer found no turn | the id made from its own JSON-RPC id, as any other request |
+| any other request of Octopod's | `derivedId("request", <JSON-RPC id>, "")`. A restore never reuses a JSON-RPC id |
+| an answer or a refusal | `derivedId("answer", <request id>, <SHA-256 of the request's line>)`. Every host that read the line, live or from the journal, makes the same id; a later request under the same JSON-RPC id is another line, so its answer is another write |
+| `initialized` | `derivedId("notification", "initialized", "")` |
+
+`derivedId` is a version-5-shaped UUID from a SHA-256 of its parts.
+
+**Deadlines.** The transport reconnects and waits out a busy broker, so the session sets no
+write deadline over it. `ETIMEDOUT` is written again under the same id, three times in all,
+then the call fails with `timedOut("write")`; the session goes on and the process is not
+stopped. Other failures are mapped by `failure(ofWrite:)` (`refused("journal full")`,
+`refused("disk full")`, `notRunning`, …). A request's own deadline (`requestTimeout`) runs
+from when its line was written.
+
+**An answer that may have landed.** When the write of an answer fails with
+`timedOut("write")` or `notRunning`, the line may still reach the process. The request is
+shown again, and takes only the same answer: it goes out under the same id. Another answer
+throws `refused("answer pending")`. A refused write reached nothing, so any answer fits
+again. A `turn/start` whose write may have landed keeps the next turn the user's.
+
+**Refusals.** A request that got its refusal counts as answered (`answeredRequests`, and
+`already answered` for an `answer`). A refusal the transport can never carry is dropped, and
+`notice(.warning("unanswerable-request"))` says that the request gets no answer. More than
+256 refusals waiting to be written mean the process takes no input: the session emits
+`notice(.warning("unresponsive"))` and lets go (`detach`). It does not stop a process under
+a broker for that.
+
+**Letting go.** `detach()` ends the session and leaves the process running: the events end
+without `exited`, waiting calls fail with `notRunning`, and nothing is interrupted, answered
+or withdrawn. A consumer that cancels the event stream detaches too. For a process of the
+host's own, `detach()` is `stop()`.
+
+**The end of the stream.**
+
+| What the transport says | What the session does |
+|---|---|
+| `exited` | the process ended: `ended`, as ever |
+| `exited` with the bare crash (`lostExit`) while `failure()` is `.gone` | the broker recorded no exit. `letGo(lost: true)`: `notice(.warning("broker-lost"))`, nothing withdrawn, no `exited` |
+| the stream ends without `exited`, `failure()` nil | the host let go: the events end, nothing is said |
+| the stream ends without `exited`, `failure()` set | `broker-lost`, no `exited` |
+
+`stop()` returns an exit in every case, because it must. Under a broker that value is no
+proof: only `exited` among the events is. `brokerFailure()` passes the transport's
+`failure()` on.
+
+**The pin.** After a launch the session pins the journal through the transport's position
+once `catalog` is out, the last event of a start. After a restore it pins through the record
+at which the fold found the handshake to end (`pinSeq`): the answer to `skills/list`, or the
+record before the first request of a started session, or the journal's last record.
+
+**Cutting the journal.** After every live line the session notes the transport's position.
+When it is at rest (`mayCheckpoint`: no turn running or asked for, no request open or being
+answered, no refusal owed or waiting, no request of Octopod's or of an earlier host without
+an answer), that position is a rest point. A fold that ends at rest notes one too.
+`checkpoint()` cuts at the last rest point and returns true. It returns false when there is
+no broker, nothing new to cut, the session does not run, something written has no answer
+yet, or the consumer has not taken every event emitted up to the rest point: a crash would
+then lose those events for good.
+
+**A full journal.** The session reads the transport's `degradation`. While it says
+`journalFull`, the journal is cut at once, again after every line that is read, and again
+when a request got its answer or its refusal was written (`floorMoved`). The cut is at a new
+rest point when there is one, else at the last line the session handled (`handledSeq`):
+never at a line the transport has read ahead and the session has not seen. It is never at or
+past the record of the oldest request of app-server's that has no answer in the journal: one
+that is open, one being answered, and one whose refusal is owed or waits to be written
+(`openSeqs`). A restore needs that line to show or refuse the request. A cut that is not at
+a rest point goes through a turn; `notice(.warning("journal-cut"))` says so once.
+
+**Lines the live stream skips.** The session reads the transport's `gaps`. A gap the fold
+already covered is ignored. Any other one is counted in the log (`gap`) and nothing is said:
+only streamed pieces are skipped, each piece names its item, and the complete item that
+follows replaces what the pieces built.
+
+### The broker's side
+
+`CodexLaunch+Broker.swift` holds what the engine tells a session's broker.
+
+- `CodexLaunch.ephemeralPrefixes`: `{"method":"item/agentMessage/delta"`,
+  `{"method":"item/commandExecution/outputDelta"`, `{"method":"item/plan/delta"` and
+  `{"method":"item/reasoning/`. A line that starts with one is a streamed piece: the
+  `item/completed` that follows repeats it, and the mapper reads no reasoning notification.
+- `CodexLaunch.isCheckpoint(_:openApprovals:)`: true for `turnEnded` when no request is open.
+- `CodexLaunch.endsHandshake(_:)`: true for `catalog`. The handshake to pin ends there, not
+  at `ready`: the four reads are answered after `ready`, and a restore builds the catalog
+  from them. A journal pinned at `ready` restores with an empty catalog once it is cut.
 ## Catalog and parity
 
 ### `CodexParity`
@@ -874,6 +1189,23 @@ followed by `handshake-reads`; `turn`, `steer`, `steer-idle`, `approval-accept`,
 continue from there, and `api-key` and `wrong-version` are starts that fail. Only
 `handshake` is a recording; the others are written by hand from the 0.172 schema. No test
 runs `codex` or reads `~/.codex`.
+
+A session under a broker is tested by `CodexDurableTests`, over `CodexDurableDouble`
+(`CodexDurableHarness.swift`), and by `CodexDurableRoundTripTests`: a `CodexSession` over a
+real `BrokerTransport` and broker on a temporary data root (`RoundTrip`), with a `/bin/sh`
+process that answers as app-server does, through two restarts of the host.
+
+Restore is tested by `CodexRestoreTests`, `CodexRestoreEdgeTests` and
+`CodexRestoreJournalTests`, with `CodexRestoreHarness.swift`. The journals are `journal-idle` (a folder Codex does not trust),
+`journal-mid-turn`, `journal-open-approval`, `journal-answered-approval` and `journal-exited`
+(a trusted folder), in the same fixtures folder, in the journal's on-disk format.
+`theJournalFixturesAreWhatALiveSessionJournals` makes each one again from the scripts above
+through a transport that journals (`CodexJournalingTransport`) and compares the lines.
+`theRestoredStateIsTheLiveOne` feeds each journal to a live session, line by line, and
+requires the same events as the restore gives.
+`aJournalThatWasPinnedCutAndLostItsStreamedPiecesRestores` restores from a journal that a
+real `Journal` wrote to a temp folder with `CodexLaunch.ephemeralPrefixes`, pinned, cut after
+each turn and read back by `JournalReader`.
 
 The suites for commands, catalog, history and sign-in are `CodexCommandsTests`,
 `CodexSessionInputTests`, `CodexRepliesTests`, `CodexCatalogTests`, `CodexHistoryTests`,
