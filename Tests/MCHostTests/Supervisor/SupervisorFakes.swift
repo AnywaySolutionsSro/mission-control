@@ -239,6 +239,8 @@ struct ServiceHarness {
     let project: TempProject
     let clock: TestDate
     let logs = SupervisorLogs()
+    /// A temporary, empty home folder: no service under test is ever given the real one.
+    var home: URL { project.base.appendingPathComponent("home") }
 
     init(
         http: FakeHTTP = FakeHTTP(), keys: FakeKeys = FakeKeys(),
@@ -255,9 +257,11 @@ struct ServiceHarness {
         let clock = clock
         let listed = projects ?? [project.info]
         let logs = logs
+        try FileManager.default.createDirectory(at: project.base.appendingPathComponent("home"), withIntermediateDirectories: true)
         service = SupervisorService(
             store: self.store, keys: keys, budget: budget, projects: { listed }, timeline: timeline, runner: git,
-            http: http, clock: { clock.now }, calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } })
+            http: http, clock: { clock.now }, calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } },
+            home: project.base.appendingPathComponent("home").path)
     }
 
     var path: String { project.root.path }

@@ -284,3 +284,27 @@ struct TimelineWatchTests {
         #expect(sent.all.isEmpty)
     }
 }
+
+/// The model's ties to the stores it made.
+@MainActor
+struct TimelineOwnerTests {
+    /// A conversation kept after its model went asks for nothing when it shows earlier rows.
+    @Test func aTimelineThatOutlivesItsModelReloadsNothing() {
+        var model: AppModel? = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        weak var gone = model
+        let store = model?.timeline(for: "s-e5d2")
+        model = nil
+        #expect(gone == nil)
+        #expect(store?.onReloadEarlier?() == false)
+    }
+
+    /// The session the mention picker belongs to ends: the picker closes with it.
+    @Test func thePickerClosesWhenItsSessionEnds() {
+        let model = MentionModelTests().makeModel(features: [.ping])
+        _ = model.timeline(for: MentionModelTests.id)
+        MentionModelTests().type("@pla", in: model)
+        #expect(model.mentionPicker?.sessionId == MentionModelTests.id)
+        model.apply(.event(seq: 2, .sessionRemoved(id: MentionModelTests.id)))
+        #expect(model.mentionPicker == nil)
+    }
+}

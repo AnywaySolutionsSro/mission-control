@@ -78,8 +78,13 @@ public final class AppModel {
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()
+            reconcileFocus()
         }
     }
+    /// Where the keyboard is, and the shortcut overlay (`AppModel+Focus`).
+    public internal(set) var focusState = KeyboardFocus()
+    /// Focus bookkeeping no view draws.
+    @ObservationIgnored var focusClock = FocusClock()
     /// The open project page's supervisor state (see `AppModel+ProjectPage`).
     public internal(set) var projectPage: ProjectPageStore?
     /// The supervisor's latest budget (its spend this billing period), once the host
@@ -142,6 +147,7 @@ public final class AppModel {
             if isComposerFocused { cardFocusRequest = nil }
             // The composer lost the keyboard: its `@` picker goes.
             if !isComposerFocused { closeMentionPicker() }
+            if isComposerFocused != oldValue { reconcileFocus() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -150,8 +156,12 @@ public final class AppModel {
     /// Settings: tool strips show as one quiet line each, or every call (the shell keeps it
     /// in step with `AppSettings.toolSteps`).
     public var toolSteps: ToolStepsChoice = .collapsed
-    /// The composer's text per session; it survives switching sessions.
-    public var composerDrafts: [String: String] = [:]
+    /// Each session's draft: text, caret and selection, mentions (`AppModel+Drafts`). Not
+    /// observed as a whole: each session's draft is observed on its own, so typing invalidates
+    /// only the composer that shows it.
+    @ObservationIgnored var draftStore = DraftStore()
+    /// Each session's sent prompts for ↑ / ↓ (`AppModel+Drafts`).
+    @ObservationIgnored var promptHistories: [String: PromptHistory] = [:]
     /// Messages sent to a session that its conversation does not show yet (`AppModel+Compose`).
     public internal(set) var sentInputs = SentInputs()
     /// What each structured session offers: commands, models, modes (`AppModel+Modes`).
@@ -175,8 +185,6 @@ public final class AppModel {
     public internal(set) var composerCaret: ComposerCaret?
     /// The `@` picker over the shown session's composer, while a mention is typed (`AppModel+Mentions`).
     public internal(set) var mentionPicker: MentionPicker?
-    /// The mentions accepted into each session's draft (`DraftMentions`).
-    public internal(set) var composerMentions: [String: [Mention]] = [:]
     /// The caret the picker's `@word` was read at (UTF-16).
     @ObservationIgnored var mentionCaret: Int?
     /// Per session, the draft Escape closed the picker on: it stays closed until the draft changes.
@@ -564,6 +572,7 @@ public final class AppModel {
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
+        reconcileFocus()
     }
 
     public func apply(_ state: ConnectionState) {
@@ -595,6 +604,7 @@ public final class AppModel {
         inFlight[record.id] = InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
+        reconcileFocus()
     }
 
     private func resolve(_ record: DecisionRecord) {

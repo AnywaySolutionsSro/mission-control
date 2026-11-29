@@ -38,7 +38,7 @@ The supervisor is an assistant that reads your projects and suggests what to do 
 
 In **Settings › Supervisor**:
 
-1. Turn on **Run the supervisor**.
+1. Turn on **Run the supervisor**. **Suggest ideas on a schedule** (on by default) lets it propose ideas by itself; see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself).
 2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
 3. Under **Monthly limits**, set:
    - **Monthly cap**: the API credit for one billing period (at most $200);
@@ -52,7 +52,7 @@ In **Settings › Supervisor**:
 | State | Meaning |
 |---|---|
 | **Active** | Below the warning line. |
-| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor never runs on its own, so nothing else changes. |
+| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor stops proposing ideas by itself (see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself)). |
 | **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
 | **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
 
@@ -82,6 +82,17 @@ Its buttons:
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
 - **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
+
+### Ideas the supervisor has by itself
+
+The supervisor also proposes ideas without being asked, so you find a few fresh ones on the project page and in the suggestions.
+
+- **When.** At most once a day for each project, and only for a project that is active (a session or a commit in the last 7 days) and has new commits since the supervisor last had ideas for it by itself. It waits for a quiet moment (no session working, the Mac not busy or hot) and works on one project at a time. If you pressed **Ask for ideas** in the last day, it waits.
+- **What it costs.** It uses the cheaper Haiku model, at most $0.30 a run and at most 3 ideas. All of it together spends at most $1.50 a day (about $45 a month), counted in **This period** like everything else. It stops once spending passes **Warn at**.
+- **If a run fails**, it tries again the next day. If one could not finish cleanly, **This period** in Settings says "Scheduled ideas are paused: a scheduled run did not finish cleanly. Restarting Octopod clears it."
+- **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
+- **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). A run already working stops before its next step. Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
+- **Muting.** If you mute ideas in the suggestions ("Don't suggest this again" for the whole kind), the supervisor has no ideas by itself at all, and spends nothing on them.
 
 ## Thread
 
@@ -152,7 +163,7 @@ The supervisor panel shows the session and review cards only; the git action and
 **Start session** on an idea or proposal opens a picker in place:
 
 1. Optionally type a **Name** (it defaults to the idea's title).
-2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once.
+2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once. In a narrow column the four modes show on two rows.
 
 Escape closes the picker without starting anything.
 
@@ -172,12 +183,42 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- It cannot read files whose names hold `auth`, `credential`, `token` or `secret`, or anything in `.codex`, `.claude` or `.mcp.json`. Reading agent settings safely comes in a later version.
-- The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
+- The doctor can list your projects and sessions. It reads and advises; it changes nothing, runs nothing and proposes nothing yet.
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
 ![The supervisor panel in Doctor mode](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/inDoctorMode.panel-doctor-light.png)
+
+#### What it can see
+
+The doctor reads the agents' setup on the Studio, with secrets taken out before anything leaves the Mac:
+
+| It can read | What it gets |
+|---|---|
+| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, a file that is not valid JSON, the same setting in your settings and the project's. It also lists hook events Octopod does not know. That is a hint, not an error: Octopod's list of events can be out of date |
+| Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Of a permission rule only its tool and first word (`Bash(git …)`), and of the status line's command only its first word. Every other value reads `‹redacted›` |
+| Hooks | Each hook's event, matcher, timeout, file and command |
+| Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or a script file (`.sh`, `.js`, `.py` and the like) that a hook command names |
+| MCP servers | Name, where it is set, kind, the command's program name or the server's host, and the names of its environment variables and headers. Never their values |
+| The project's files | As other questions do, and also `.claude/` and `.mcp.json`. `.mcp.json`, and everything in `.claude/` that is not a script or a Markdown file, shows setting names only, without values |
+
+The check-up looks at the project you are on. The doctor can also run it for another of your projects by name.
+
+The paths of the projects that Codex trusts are in `~/.codex/config.toml` as section names, so the doctor sees those paths.
+
+What it never gets:
+
+- Values of environment variables, headers and arguments, and `apiKeyHelper`.
+- Anything that looks like a secret, in whatever it does read as text (hook commands, MCP commands, hook scripts, the project's files): everything after a name like token, key, password, secret or auth, an `Authorization` header, the user and password in a URL, a webhook address, a token by its shape, a long random string, a private key. It reads `‹redacted›`. This also hides some harmless text, such as long ids or the rest of a line after such a name.
+- A hidden value cannot be found by searching for it: the doctor's search shows a line only when the text it searched for is still visible in it.
+- `~/.codex/auth.json`, `~/.claude/.credentials.json`, your keychains, `~/.ssh`, `.env` files, and any file whose name holds `auth`, `credential`, `token` or `secret`. These are never opened.
+- `~/.claude.json`. Only the names of its MCP servers and whether the project's folder is trusted are taken from it.
+- Your shell's startup files (`.zshrc`, `.bashrc`, `.profile` and the like), even when a hook names one.
+- Anything outside your home folder and the project you are on.
+
+The doctor never asks you to paste a secret. If a redacted value matters, it says which setting to look at yourself.
+
+Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
 
 ## Tools
 
@@ -190,7 +231,7 @@ What it can look at today:
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
 | **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
-| **Doctor** (in the panel) | Your projects and sessions, and the files of the project you are on, when there is one |
+| **Doctor** (in the panel) | Your projects and sessions, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.

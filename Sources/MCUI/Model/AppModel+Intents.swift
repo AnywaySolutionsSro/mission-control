@@ -19,8 +19,8 @@ extension AppModel {
         }
     }
 
-    /// `a` today. A plan or a form is never approved by a key: the key focuses its card,
-    /// where the user picks how to go on (or fills the form in).
+    /// Approves the card the decision keys act on. A plan or a form is never approved this
+    /// way: its card takes the keyboard, where the user picks how to go on (or fills it in).
     public func approveSelected() {
         guard let card = decidableCard else { return }
         guard !requiresTheCard(card.id) else { return focusCard(id: card.id) }
@@ -28,7 +28,7 @@ extension AppModel {
     }
 
     public func denySelected(message: String?) {
-        // A question is skipped (Escape or Skip), never denied by a stray `d`.
+        // A question is skipped (Escape or Skip), never denied.
         guard let card = decidableCard, card.question == nil else { return }
         decide(id: card.id, verdict: .deny, message: message)
     }
@@ -179,15 +179,23 @@ extension AppModel {
             // Typing anywhere withdraws a card's request for the keyboard.
             cardFocusRequest = nil
             editingFields.insert(input)
+            // The field has the keyboard, so the composer does not (its own report follows).
+            if isComposerFocused {
+                isComposerFocused = false
+            }
         } else {
             editingFields.remove(input)
         }
+        // A field is a transient: focus returns where it was when the field is left.
+        reconcileFocus()
     }
 
-    /// Replying denies the request and tells Claude what to do instead.
+    /// Return in the note field: the request is denied, with the note when one was typed
+    /// (it tells the agent what to do instead). `n`, Return denies with none.
     public func submitReply() {
-        guard !replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        denySelected(message: replyDraft)
+        guard isReplying else { return }
+        let note = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        denySelected(message: note.isEmpty ? nil : note)
     }
 
     // MARK: Navigation
@@ -294,7 +302,8 @@ extension AppModel {
 
     // MARK: Keyboard
 
-    /// Performs the intent for a key. Returns false when the key is not ours to handle.
+    /// Performs the intent `KeyRouter` gives a key where focus is now. Returns false when
+    /// the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
         // The Review pane handles its own keys; none may reach the decisions under it.
         guard review == nil else { return false }
@@ -304,24 +313,49 @@ extension AppModel {
         if agents.login?.origin == .session {
             return handleLoginKey(input)
         }
-        // Plain keys belong to whatever is taking text: the live terminal, the composer or a
-        // field (the window's shortcut handler still sees them, and swallowed `o`, `j`, `a`…
-        // while typing). Escape still reaches the window from a text input: it is how you
-        // leave it.
-        let leavesTextInput = isTextInputFocused && KeyMap.intent(for: input) == .cancel
-        guard !((showsLiveTerminal || isTextInputFocused) && input.modifiers.isEmpty) || leavesTextInput else {
-            return false
-        }
+        reconcileFocus()
+        let intent = routed(input)
+        // Plain keys belong to whatever is taking text: the live terminal or a field (the
+        // window's shortcut handler still sees them, and swallowed `o`, `j`, `y`… while
+        // typing). Escape still reaches the window from a field: it is how you leave it. The
+        // composer's keys are the router's to judge.
+        let isPlain = input.modifiers.subtracting(.shift).isEmpty
+        let takesText = showsLiveTerminal || isEditingText || supervisorPanel.isFocused
+        guard !(takesText && isPlain) || (isEditingText && intent == .cancel) else { return false }
         if handleQuestionKey(input) { return true }
-        guard let intent = KeyMap.intent(for: input) else { return false }
-        return perform(intent, isCommandChord: input.modifiers.contains(.command))
+        guard let intent else {
+            focusState.armedPlan = nil
+            return typeIntoComposer(input)
+        }
+        let armed = focusState.armedPlan
+        focusClock.isPerformingKey = true
+        let handled = perform(intent, isCommandChord: input.modifiers.contains(.command))
+        focusClock.isPerformingKey = false
+        // Any key but the one that put the keyboard on a plan's Approve button takes it off.
+        if armed != nil, focusState.armedPlan == armed {
+            focusState.armedPlan = nil
+        }
+        reconcileFocus()
+        return handled
+    }
+
+    /// The key's intent where focus is now. An Escape that does nothing is remembered: a
+    /// second one within `KeyRouter.doubleEscape` is Esc Esc.
+    private func routed(_ input: KeyInput) -> KeyIntent? {
+        let now = clock()
+        let intent = KeyRouter.intent(
+            for: input, focus: focus.current, context: keyContext, lastEscapeAt: focusClock.lastEscapeAt, now: now)
+        if input.canonical == .escape {
+            focusClock.lastEscapeAt = intent == nil ? now : nil
+        }
+        return intent
     }
 
     /// `isCommandChord`: the intent came from a ⌘ shortcut (a menu item or ⌘-key). Window
-    /// shortcuts (New session, search, the areas) then run even while a text field has the
-    /// keyboard; the same intents from a plain key (`/`, `n`…) still wait while text is being
-    /// typed. Nothing else is widened: a decision never runs while a field or a reply is open,
-    /// whatever the caller says.
+    /// shortcuts (New session, search, the areas, the shortcut overlay) then run even while a
+    /// text field has the keyboard; the same intents from a plain key (`/`, `?`…) still wait
+    /// while text is being typed. Nothing else is widened: a decision never runs while a field
+    /// or a reply is open, whatever the caller says.
     public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
             return cancel()
@@ -335,13 +369,19 @@ extension AppModel {
             toggleSupervisorDoctor()
             return true
         }
+        if intent == .focusComposer {
+            return focusComposerByKey()
+        }
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
         guard (isCommandChord && intent.isWindowShortcut) || (!isReplying && !isEditingText) else { return false }
+        if let handled = performFocusIntent(intent) {
+            return handled
+        }
         switch intent {
-        case .moveNext: moveCursor(by: 1)
-        case .movePrevious: moveCursor(by: -1)
+        case .moveNext: return scrollShortcuts(by: 1) || moveRewind(by: 1) || moved(by: 1)
+        case .movePrevious: return scrollShortcuts(by: -1) || moveRewind(by: -1) || moved(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
@@ -351,12 +391,18 @@ extension AppModel {
         return true
     }
 
+    private func moved(by offset: Int) -> Bool {
+        moveCursor(by: offset)
+        return true
+    }
+
     private func performOnSelection(_ intent: KeyIntent) -> Bool {
         if selection.area == .sessions {
             switch intent {
             case .openLiveView: return toggleStripAtCursor() || selection.sessionId != nil
             case .reply where decidableCard == nil: return focusComposer()
-            default: return performOnSession(intent)
+            case .reply: return performOnSession(intent)
+            default: return false
             }
         }
         guard selection.area == .inbox || selection.area == .home, let card = selectedCard else { return false }
@@ -364,12 +410,13 @@ extension AppModel {
             return false
         }
         switch intent {
-        case .approve: approveSelected()
-        case .deny: denySelected(message: nil)
-        case .reply: beginReply()
-        default:
+        case .reply:
+            beginReply()
+        case .openLiveView:
             selection.decisionId = card.id
             openLiveView(sessionId: card.sessionId)
+        default:
+            return false
         }
         return true
     }
@@ -389,54 +436,77 @@ extension AppModel {
         return true
     }
 
-    /// Escape: close the command palette or its sheet, else the `@` picker, else the composer, else a command's
-    /// answer card (with no field taking text), else the reply, else "End this session?", else the turn
-    /// cursor, else clear the search, else leave the project page. If a text field had
-    /// focus, focus also returns to the window so the keys work again (and the page stays).
+    // MARK: Escape
+
+    /// What Escape closes, topmost first.
+    enum Cancellable: Equatable {
+        case shortcuts, palette, commandArgument, mentionPicker, newSession, rename, composerMenu, bypass, rewind
+        case commandOutput, reply, endConfirmation, turnCursor, query, question, field, card, projectPage
+    }
+
+    /// The topmost thing Escape closes now: the shortcut overlay, the command palette or its
+    /// sheet, the `@` picker, New session, a rename, a composer menu, "Allow everything?", a
+    /// rewind question, a command's answer card (with no field taking text), the reply, "End
+    /// this session?", the turn cursor, the search, a question card (skipped), a text field
+    /// (left), a focused card of the session (left for the composer), the project page.
+    var cancellable: Cancellable? {
+        if focusState.showsShortcuts { return .shortcuts }
+        if palette != nil { return .palette }
+        if commandArgument != nil { return .commandArgument }
+        if mentionPicker != nil { return .mentionPicker }
+        if isComposingSession { return .newSession }
+        if renamingSessionId != nil { return .rename }
+        if composerMenu != nil { return .composerMenu }
+        if pendingBypassConfirmation != nil { return .bypass }
+        if isShowingSession, let rewind, rewind.sessionId == selection.sessionId { return .rewind }
+        let isEditing = isEditingText
+        if !isEditing, isShowingSession, let id = selection.sessionId, commandOutputs[id] != nil { return .commandOutput }
+        if isReplying { return .reply }
+        if endingSessionId != nil { return .endConfirmation }
+        if turnCursorId != nil { return .turnCursor }
+        if !query.isEmpty { return .query }
+        if !isEditing, focusedQuestionCard != nil { return .question }
+        if isEditing { return .field }
+        if isShowingSession, case .approval = focus.current { return .card }
+        return isShowingProject ? .projectPage : nil
+    }
+
+    /// Escape: closes `cancellable`; false with nothing to close. If a text field had focus,
+    /// focus also returns to the window so the keys work again (and the page stays).
     private func cancel() -> Bool {
-        // The command palette and its sheet are in front of everything else, and give the
-        // keyboard back themselves.
-        if palette != nil {
-            closePalette()
-            return true
-        }
-        if commandArgument != nil {
-            cancelArgument()
-            return true
-        }
-        // The `@` picker closes; the composer keeps the keyboard.
-        if dismissMentionPicker() {
-            return true
-        }
+        guard let target = cancellable else { return false }
         let wasEditing = isEditingText
-        if isComposingSession {
-            cancelNewSession()
-        } else if renamingSessionId != nil {
-            cancelRename()
-        } else if composerMenu != nil {
-            composerMenu = nil
-        } else if !wasEditing, dismissShownOutput() {
-            // A command's answer card closes.
-        } else if isReplying {
-            cancelReply()
-        } else if endingSessionId != nil {
-            cancelEnd()
-        } else if turnCursorId != nil {
-            conversationJumpedToLatest()
-        } else if !query.isEmpty {
-            query = ""
-        } else if !wasEditing, skipFocusedQuestion() {
-            // Escape on a question card skips it: Claude carries on without an answer.
-        } else if !wasEditing {
-            guard isShowingProject else { return false }
-            closeProjectPage()
+        switch target {
+        // These are in front of everything else, and give the keyboard back themselves.
+        case .shortcuts: closeShortcuts()
+        case .palette: closePalette()
+        case .commandArgument: cancelArgument()
+        // The `@` picker closes; the composer keeps the keyboard.
+        case .mentionPicker: _ = dismissMentionPicker()
+        case .newSession: cancelNewSession()
+        case .rename: cancelRename()
+        case .composerMenu: composerMenu = nil
+        case .bypass: cancelBypass()
+        case .rewind: cancelRewind()
+        case .commandOutput: _ = dismissShownOutput()
+        case .reply: cancelReply()
+        case .endConfirmation: cancelEnd()
+        case .turnCursor: conversationJumpedToLatest()
+        case .query: query = ""
+        // Escape on a question card skips it: the agent carries on without an answer.
+        case .question: _ = skipFocusedQuestion()
+        case .field: break
+        case .card: leaveFocusedCard()
+        case .projectPage: closeProjectPage()
         }
-        if wasEditing {
+        let keepsField: Set<Cancellable> = [.shortcuts, .palette, .commandArgument, .mentionPicker]
+        if wasEditing, !keepsField.contains(target) {
             // The field is being left: the window may take the keyboard back at once (the
             // field's own report of losing it follows).
             editingFields = []
             blurToken += 1
         }
+        reconcileFocus()
         return true
     }
 }

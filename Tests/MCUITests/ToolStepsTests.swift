@@ -41,6 +41,8 @@ struct ToolStepsTests {
         model.show(.sessions)
         model.select(session: "s-9b10")
         model.apply(.timeline(sessionId: "s-9b10", items: items, reset: true))
+        // The session opens with its composer focused; these tests drive the conversation.
+        model.isComposerFocused = false
         return model
     }
 

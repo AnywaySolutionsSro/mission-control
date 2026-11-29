@@ -78,6 +78,12 @@ struct HousekeepingUITests {
         #expect(HousekeepingRowModel.summary(Array(shown.safeRows.prefix(1))) == "1 item (4.8 GB)")
     }
 
+    /// A clean-up the user asked for that left nothing alone says only what it removed.
+    @Test func aClickedCleanUpWithoutFailuresSaysWhatItRemoved() {
+        let result = HousekeepingResult(at: Fixtures.ago(60), automatic: false, freedBytes: 1_200_000_000, cleaned: ["/a", "/b", "/c"], failed: [])
+        #expect(HousekeepingCardModel.describe(result) == "Freed 1.2 GB (3 removed)")
+    }
+
     @Test func aCleanUpNeedsTheConfirmationThatListsIt() throws {
         let model = makeModel()
         let card = HousekeepingCard(model: model)
@@ -98,7 +104,7 @@ struct HousekeepingUITests {
         #expect(model.housekeeping.isWorking && !model.housekeeping.isConfirming)
 
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 5_600_000_000, cleaned: ["/a"], failed: [])))
-        #expect(model.toast?.message == "Freed 5.6 GB (1 removed)." && model.toast?.kind == .info)
+        #expect(model.toast?.message == "Freed 5.6 GB: 1 item." && model.toast?.kind == .info)
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 0, cleaned: [], failed: ["/a: busy"])))
         #expect(model.toast?.message == "Freed 0 KB (0 removed, 1 left alone)." && model.toast?.kind == .error)
 
@@ -150,7 +156,7 @@ struct HousekeepingUITests {
         await router.handle(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 1, cleaned: ["/a"], failed: [])))
         #expect(center.added.isEmpty)
         await router.handle(.housekeepingResult(H.result))
-        #expect(center.added.map(\.content.body) == ["Automatically freed 9.4 GB (2 removed, 1 left alone)."])
+        #expect(center.added.map(\.content.body) == ["Freed 9.4 GB: 2 items (1 left alone)."])
         #expect(center.added.first?.content.threadIdentifier == "housekeeping")
         center.failAdd = true
         await router.handle(.housekeepingResult(H.result))

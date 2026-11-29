@@ -162,7 +162,7 @@ struct SessionIsolationTests {
         view.draft.wrappedValue = "late"
         #expect(model.composerDraft(for: row.id) == "late" && model.composerDraft.isEmpty)
         let ended = try #require(model.timelines[row.id])
-        body.scrolled(nearBottom: false)
+        body.scrolled(distanceFromBottom: 600, byUser: true)
         #expect(!ended.follower.isFollowing)
         body.jumpedToLatest()
         #expect(ended.follower.isFollowing)
@@ -186,11 +186,26 @@ struct SessionIsolationTests {
         #expect(first.string == "draft of the first")
         model.select(session: Self.live.id)
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
-        let second = try #require(find(ComposerTextView.self, in: window.contentView))
+        // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while findAll(ComposerTextView.self, in: window.contentView).contains(where: { $0 === first }),
+              ContinuousClock.now < deadline {
+            #expect(window.firstResponder !== first)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let views = findAll(ComposerTextView.self, in: window.contentView)
+        #expect(views.count == 1)
+        let second = try #require(views.first)
         #expect(second !== first)
+        #expect(window.firstResponder === second)
         #expect(second.string.isEmpty)
         #expect(model.composerDraft(for: Self.ended.id) == "draft of the first")
+    }
+
+    func findAll<View: NSView>(_ type: View.Type, in view: NSView?) -> [View] {
+        guard let view else { return [] }
+        if let match = view as? View { return [match] }
+        return view.subviews.flatMap { findAll(type, in: $0) }
     }
 
     func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {

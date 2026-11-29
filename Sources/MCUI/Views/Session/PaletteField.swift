@@ -26,7 +26,8 @@ enum PaletteKeys {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if !isRepeat { actions.onSubmit() }
-        case #selector(NSResponder.cancelOperation(_:)): actions.onCancel()
+        case #selector(NSResponder.cancelOperation(_:)):
+            if !isRepeat { actions.onCancel() }
         case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)): break
         case #selector(NSResponder.moveUp(_:)): return call(actions.onMove, -1)
         case #selector(NSResponder.moveDown(_:)): return call(actions.onMove, 1)

@@ -3,8 +3,9 @@ import MCClient
 import MCProtocol
 
 /// Keeps the laptop's offline cache of one Studio: shows it before the link is up, records
-/// the conversations the host streams, and saves the state on screen when the link drops,
-/// every `saveInterval` while anything changed, and when the role stops.
+/// the conversations the host streams, and saves the state on screen (composer drafts
+/// included) when the link drops, every `saveInterval` while anything changed, and when the
+/// role stops.
 @MainActor
 public final class OfflineCacheKeeper {
     public static let defaultSaveInterval: Duration = .seconds(30)
@@ -15,6 +16,8 @@ public final class OfflineCacheKeeper {
     private let sleep: @Sendable (Duration) async throws -> Void
     private var recorder = TimelineRecorder()
     private var dirty = false
+    /// The drafts in the last state saved or read: a changed draft is a reason to save.
+    private var savedDrafts: [CachedDraft] = []
 
     public init(
         store: OfflineCacheStore,
@@ -33,6 +36,7 @@ public final class OfflineCacheKeeper {
         guard let cached = await store.load(host: host) else { return }
         recorder = TimelineRecorder(timelines: cached.timelines)
         model.restore(cached)
+        savedDrafts = model.cachedDrafts()
     }
 
     /// Notes a message from the host (timelines are recorded).
@@ -41,10 +45,12 @@ public final class OfflineCacheKeeper {
         dirty = true
     }
 
-    /// Saves now when anything changed since the last save.
+    /// Saves now when anything changed since the last save, a draft included.
     func save(_ model: AppModel) async {
-        guard dirty else { return }
+        let drafts = model.cachedDrafts()
+        guard dirty || drafts != savedDrafts else { return }
         dirty = false
+        savedDrafts = drafts
         await store.save(model.cacheState(host: host, timelines: recorder.timelines))
     }
 

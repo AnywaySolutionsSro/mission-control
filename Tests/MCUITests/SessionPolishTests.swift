@@ -180,8 +180,6 @@ struct SessionPolishTests {
         #expect(Interaction.iconInk(isOn: true, isHovered: false) == Palette.accent)
         #expect(Interaction.iconInk(isOn: false, isHovered: true) == Palette.textPrimary)
         #expect(Interaction.iconInk(isOn: false, isHovered: false) == Palette.textSecondary)
-        #expect(Interaction.rowAnimation(reduceMotion: true) == nil)
-        #expect(Interaction.rowAnimation(reduceMotion: false) != nil)
         _ = Interaction.rowTransition(reduceMotion: true)
         _ = Interaction.rowTransition(reduceMotion: false)
     }

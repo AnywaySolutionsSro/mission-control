@@ -139,7 +139,9 @@ struct SessionNameModelTests {
         #expect(!model.handle(KeyInput(key: "j", modifiers: [])))
         #expect(model.handle(KeyInput(key: KeyEquivalent.escape.character, modifiers: [])))
         #expect(model.renamingSessionId == nil)
-        #expect(!model.isTextInputFocused)
+        // The keyboard goes back where it was: the session's composer.
+        #expect(!model.isEditingText)
+        #expect(model.isComposerFocused)
     }
 
     @Test func goneSessionsAndNoConnection() {
@@ -235,7 +237,7 @@ struct SessionNameViewTests {
         // Gone already (Return or Escape): leaving saves nothing more.
         field.focus(false)
         #expect(sent.all.count == count)
-        #expect(!model.isTextInputFocused)
+        #expect(!model.isEditingText)
 
         // A refused name keeps the field, with the reason under it.
         model.beginRename(sessionId: "s-a111")

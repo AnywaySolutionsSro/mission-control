@@ -35,7 +35,7 @@ How notifications behave:
 - An approval notification for a short shell command shows the command and offers **Approve** and **Deny**. Any other request offers only **Open**, so you review it in the window.
 - Other kinds offer **Open**. At most one notification per session and kind is shown every two minutes.
 - A notification disappears when its request is answered elsewhere.
-- You are also told when a new device connects to the Studio, and when the daily housekeeping freed space by itself.
+- You are also told when a new device connects to the Studio, and when automatic housekeeping freed space by itself. That one is silent: one line, no sound and no buttons.
 
 Allow notifications for Octopod in **System Settings › Notifications** if macOS doesn't show them.
 
