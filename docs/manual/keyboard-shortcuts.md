@@ -91,6 +91,8 @@ On the conversation, `j` and `k` move through the turns and `o` or Return opens 
 | Tab | Accept the highlighted completion. It never leaves the composer |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
 | `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |
+| ↑ on the first line | The previous prompt you sent in this session |
+| ↓ on the last line | The next prompt; past the newest, what you were typing |
 | ⌘V | Paste text, or a screenshot as an attachment |
 
 ## Command palette

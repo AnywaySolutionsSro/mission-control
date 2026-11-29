@@ -28,8 +28,13 @@ struct ConversationList: View {
     /// The turn cursor's row (`j`/`k`): marked with an accent hairline and scrolled to the
     /// centre; nil follows the tail again.
     var cursorId: String?
-    /// Messages sent but not yet in the conversation, drawn below its rows.
+    /// Messages sent but not yet confirmed. A message whose echo is among the rows (at
+    /// their tail) is drawn there, dimmed with its chip; one without an echo is drawn below
+    /// the rows.
     var pending: [PendingChip] = []
+    /// The rows that are echoes (`TimelineStore.isLocal`): drawn with their chip while they
+    /// have one, and never offering rewind or fork.
+    var localIds: Set<String> = []
     /// A pending message's "Take back" and "Send again"; nil hides them (read-only).
     var pendingActions: PendingInputActions?
     /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
@@ -54,7 +59,7 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
-                ForEach(pending) { chip in
+                ForEach(Self.unechoed(pending, localIds: localIds)) { chip in
                     PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
                 }
             }
@@ -91,13 +96,33 @@ struct ConversationList: View {
     func row(_ row: TimelineRow) -> TimelineRowView {
         TimelineRowView(
             row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip,
-            userRowActions: userRowActions)
+            userRowActions: localIds.contains(row.id) ? nil : userRowActions)
+    }
+
+    /// The row as drawn: an echo still pending is drawn as its pending bubble.
+    @ViewBuilder func content(_ row: TimelineRow) -> some View {
+        if let chip = Self.echoChip(of: row, in: pending, localIds: localIds) {
+            PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
+        } else {
+            self.row(row).equatable()
+        }
+    }
+
+    /// The pending chip whose echo `row` is; a row the host sent is never drawn as one.
+    static func echoChip(of row: TimelineRow, in pending: [PendingChip], localIds: Set<String>) -> PendingChip? {
+        guard case .user(let id, _, _) = row, localIds.contains(id) else { return nil }
+        return pending.first { $0.input.itemId == id }
+    }
+
+    /// The chips with no echo (their conversation is not held, or the echo went).
+    static func unechoed(_ pending: [PendingChip], localIds: Set<String>) -> [PendingChip] {
+        pending.filter { !localIds.contains($0.input.itemId) }
     }
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
     func markedRow(_ row: TimelineRow) -> some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            self.row(row).equatable()
+            content(row)
             if let rewind, rewind.request.itemId == row.id {
                 RewindConfirmBar(request: rewind.request, onConfirm: rewind.confirm, onCancel: rewind.cancel)
             }

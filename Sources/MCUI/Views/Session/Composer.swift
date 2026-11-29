@@ -47,6 +47,9 @@ struct Composer: View {
     /// A key neither list took, for the key router (`AppModel.composerKey`): Escape, Tab,
     /// ⇧⇥ and the arrows. Nil: the composer's own handling only.
     var onKey: ((EditorCommand) -> Bool)?
+    /// The draft's caret and selection, and the prompt history (`ComposerEditor`); nil:
+    /// neither is kept.
+    var draftKeeping: DraftKeeping?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var memo = SuggestionMemo()
@@ -69,7 +72,8 @@ struct Composer: View {
 
     /// The `/` list for the text, ranked once per change of text, list state or rows.
     var listing: RankedRows {
-        guard isEnabled else { return .none }
+        // A recalled prompt opens no list: ↑ / ↓ keep walking the history until the user types.
+        guard isEnabled, draftKeeping?.isRecalled(text) != true else { return .none }
         return memo.listing(suggestions, text: text, index: commandIndex ?? CommandPalette.fallbackIndex(agent))
     }
 
@@ -145,7 +149,8 @@ struct Composer: View {
             // falls back to a line break.
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
             caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
-            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges)
+            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges, selection: draftKeeping?.selection,
+            onSelection: draftKeeping?.selectionMoved, onRecall: recallHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -156,6 +161,12 @@ struct Composer: View {
             }
             .opacity(isEnabled ? 1 : 0.55)
             .help(disabledReason ?? "")
+    }
+
+    /// ↑ / ↓ through the prompt history: never while the `@` picker is open, whatever it lists.
+    var recallHandler: ((PromptRecall) -> Bool)? {
+        guard isEnabled, mentions?.picker == nil else { return nil }
+        return draftKeeping?.recall
     }
 
     /// A click on the card: the editor takes the keyboard (when it takes text at all).

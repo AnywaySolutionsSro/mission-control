@@ -212,6 +212,7 @@ struct SessionView: View {
             caretRequest: model.composerCaretRequest,
             mentions: mentions,
             onKey: model.composerKey,
+            draftKeeping: DraftKeeping(model: model, sessionId: session.id),
             onSend: model.sendComposer
         )
     }
@@ -411,6 +412,7 @@ struct ConversationBody: View {
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
             pending: model.pendingChips(for: session.id),
+            localIds: Set(store.echoIds),
             pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),

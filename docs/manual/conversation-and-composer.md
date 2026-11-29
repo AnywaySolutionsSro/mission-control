@@ -27,7 +27,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom. It
 Escape in the composer closes what is open; otherwise it interrupts a working agent; otherwise it does nothing, and the keyboard stays. Escape twice within half a second, with the agent idle and the composer empty, asks to rewind the conversation to your last message: ↑ and ↓ pick an earlier or later message, Return confirms, Escape cancels. Tab never leaves the composer.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
-- Until the conversation shows your message, it stays dimmed under the conversation, with one line saying what became of it:
+- Your message appears at the bottom of the conversation the moment you press Return. While the agent works, its new replies appear above your message until the host confirms it; then your message takes its place in the conversation. Until then it is dimmed, with one line saying what became of it. Two exceptions: while the connection is coming back, the message waits with the other queued actions and appears when it is sent; and while the conversation is still loading, it appears together with the conversation. The line under it says:
 
 | The line says | What it means | What you can do |
 |---|---|---|
@@ -38,6 +38,15 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 | Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
+
+### Earlier prompts and drafts
+
+- **↑** with the cursor on the composer's first line shows the prompt you sent before, in this session. Press it again for older ones. The session's earlier messages from the conversation are there too. Commands you ran and messages sent with attachments are there as you typed them.
+- **↓** with the cursor on the last line goes back toward newer prompts. Past the newest, what you were typing before you pressed ↑ comes back.
+- In a recalled prompt of several lines, ↑ on its first line and ↓ on its last move through your prompts; on the other lines they move the cursor. A recalled `/command` doesn't open the command list until you type in it. Typing in a recalled prompt makes it your own text: the next ↑ keeps it, and ↓ past the newest prompt brings it back.
+- Sending a recalled prompt puts back what you were typing before you pressed ↑.
+- While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
+- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
 **Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 
