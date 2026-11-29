@@ -132,8 +132,13 @@ struct Sidebar: View {
     }
 
     private func count(for area: AppArea) -> Int {
+        Self.count(for: area, model: model)
+    }
+
+    /// The badge's number: Home counts the suggestions, quietly (spec §17.3).
+    static func count(for area: AppArea, model: AppModel) -> Int {
         switch area {
-        case .home: 0
+        case .home: model.suggestions.badgeCount
         case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
         case .decided: model.decidedRows.count

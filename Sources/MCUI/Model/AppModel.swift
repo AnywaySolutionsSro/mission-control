@@ -111,6 +111,8 @@ public final class AppModel {
     public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
     public let logos = ProjectLogos()
+    /// The supervisor's suggestions feed (see `AppModel+Suggestions`).
+    public let suggestions = SuggestionsStore()
     public internal(set) var toast: Toast? {
         didSet { commitHeldActionIfGone() }
     }
@@ -439,6 +441,7 @@ public final class AppModel {
         ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
         projectSources.send = { [weak self] in self?.onSend($0) }
+        wireSuggestions()
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -471,13 +474,16 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            suggestionRequestFailed(nil, message: text)
             applyLegacyError(text)
         case .failure(let error):
+            suggestionRequestFailed(error.subject?.request, message: error.message)
             applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
         case .projectState(let state):
             projectPage?.apply(state)
+            applyProjectSuggestions(state)
         case .ideaUpdated(let idea):
             projectPage?.apply(idea)
         case .threadMessage(let message):
@@ -500,7 +506,11 @@ public final class AppModel {
             return
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
-        case .pong, .ports, .forwardAuthorized, .signInLinks, .suggestions, .updateProgress:
+        case .suggestions(let items, let more, let mutes):
+            suggestions.apply(items: items, more: more, mutes: mutes)
+        case .updateProgress(let id, let state, let logTail):
+            applySuggestionProgress(id: id, state: state, logTail: logTail)
+        case .pong, .ports, .forwardAuthorized, .signInLinks:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return
@@ -631,11 +641,13 @@ public final class AppModel {
                 logos.linkRestored()
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
+                resubscribeSuggestions()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
             if case .failed = state { closeMentionPicker() }
             linkLost()
+            suggestionsLinkLost()
             handoffLinkLost()
             housekeepingLinkLost()
             linkReset()
@@ -772,6 +784,7 @@ public final class AppModel {
         pruneQueue()
         rebuildAttention()
         trimTimelines()
+        suggestionsTick()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.
@@ -779,19 +792,5 @@ public final class AppModel {
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }
-    }
-}
-
-/// A verdict sent to the host and not yet confirmed, with the record it was given on.
-struct InFlightVerdict: Equatable {
-    let record: DecisionRecord
-    let verdict: Verdict
-    let message: String?
-    /// A plain verdict that may be re-sent as it is (see `removeOptimistically`).
-    let resendable: Bool
-    var resent = false
-
-    func resending() -> InFlightVerdict {
-        InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable, resent: true)
     }
 }

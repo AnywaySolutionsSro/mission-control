@@ -23,6 +23,9 @@ public final class AppSettings {
     /// Which kinds of attention notify, and when a session counts as stuck.
     public let attention: AttentionSettings
 
+    /// Whether urgent suggestions notify, and which already did (Settings › Supervisor).
+    public let suggestions: SuggestionNoticeSettings
+
     /// Tool strips folded to one line, or every call shown.
     public var toolSteps: ToolStepsChoice {
         didSet {
@@ -72,6 +75,7 @@ public final class AppSettings {
         appearance = preferences.appearance
         showsNotifications = preferences.showsNotifications
         attention = AttentionSettings(preferences: preferences)
+        suggestions = SuggestionNoticeSettings(preferences: preferences)
         terminalFont = preferences.terminalFont
         toolSteps = preferences.toolSteps
         checksForUpdatesAutomatically = updater?.automaticallyChecksForUpdates ?? false

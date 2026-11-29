@@ -5,11 +5,14 @@ import SwiftUI
 // MARK: - Supervisor
 
 /// The project supervisor: its switch, the API key it alone uses, and its monthly limits.
-/// Everything here is the host's: on a laptop the page only says so.
+/// Everything here is the host's: on a laptop the page only says so. Its suggestions'
+/// notifications and mutes are on every Mac.
 struct SupervisorSettingsPage: View {
     let host: HostSettings?
     let key: SupervisorKeySettings?
     let budget: SupervisorBudget?
+    var model: AppModel?
+    var notices: SuggestionNoticeSettings?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
@@ -34,7 +37,66 @@ struct SupervisorSettingsPage: View {
                 }
                 SupervisorSpendCard(budget: budget)
             }
+            if let model, let notices {
+                SuggestionSettingsCard(model: model, notices: notices)
+            }
         }
+    }
+}
+
+/// Suggestions: the urgent-notification switch (this Mac's), and every "Don't suggest this
+/// again", each with its undo (the Studio's, the same on every Mac).
+struct SuggestionSettingsCard: View {
+    let model: AppModel
+    @Bindable var notices: SuggestionNoticeSettings
+
+    var body: some View {
+        SettingsCard(title: "Suggestions") {
+            SettingsRow(
+                title: "Notify me of urgent suggestions",
+                detail: "A security update for macOS, or the disk nearly full: at most once for each, and once a day for each kind. Everything else waits quietly on Home."
+            ) {
+                SettingsSwitch(isOn: $notices.isOn)
+            }
+            let mutes = model.suggestions.muteRows
+            if mutes.isEmpty {
+                SettingsNote(symbol: "speaker.wave.2", text: "Nothing muted. “Don’t suggest this again” on a suggestion lists it here.")
+            }
+            ForEach(mutes) { mute in
+                SuggestionMuteLine(model: model, row: mute)
+            }
+        }
+    }
+}
+
+/// One mute and its undo.
+struct SuggestionMuteLine: View {
+    let model: AppModel
+    let row: SuggestionMuteRow
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Image(systemName: "speaker.slash")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.textTertiary)
+                .frame(width: 18)
+            Text(verbatim: row.title)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: Metrics.md)
+            Button(action: unmute) {
+                PillLabel(title: "Suggest Again", symbol: nil, key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+            .disabled(model.connection != .connected)
+        }
+    }
+
+    func unmute() {
+        model.unmuteSuggestions(row.mute)
     }
 }
 

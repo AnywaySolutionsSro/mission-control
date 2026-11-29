@@ -52,6 +52,8 @@
 
 **Suggestion.** A repository in a project source that isn't a project yet. Adding it makes it one.
 
+**Suggestions (the supervisor's).** The quiet list on Home of updates, problems and ideas the supervisor found by itself. See [Suggestions](suggestions.md).
+
 **Proposal.** A card from the supervisor (a session, a message, a logo or a clean-up) that does nothing until you click.
 
 **Queued message.** A message the agent will read after its current step. Also, an action the laptop holds while it reconnects.
