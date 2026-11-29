@@ -47,9 +47,13 @@ import Testing
         return context
     }
 
+    /// The memory tools with `propose_note_retire` switched on: the chat registry holds it back
+    /// until A6 draws its card (`MemoryTools.retiresNotes`).
+    static let registry = SupervisorToolRegistry(tools: MemoryTools.group(retiring: true).tools)
+
     func call(_ name: String, _ input: [String: JSONValue], _ context: ToolContext = context()) async -> ToolOutcome {
         var allowance = RunAllowance(kind: .chat)
-        return await SupervisorTools.registry.call(name, input: .object(input), context: context, allowance: &allowance)
+        return await Self.registry.call(name, input: .object(input), context: context, allowance: &allowance)
     }
 
     func call(
@@ -70,10 +74,19 @@ import Testing
 
     // MARK: - propose_note
 
-    @Test func theMemoryGroupHoldsBothTools() {
-        #expect(SupervisorToolGroup.memory.tools.map(\.name) == [MemoryTools.proposeNote, MemoryTools.proposeRetire])
-        #expect(SupervisorToolGroup.memory.tools.allSatisfy { !$0.isReadOnly })
+    @Test func theMemoryGroupHoldsBothToolsAndOffersRetiringOnlyOnceItsCardIsDrawn() {
+        // Until A6 draws the retire card, the chat registry offers `propose_note` alone.
+        #expect(!MemoryTools.retiresNotes)
+        #expect(SupervisorToolGroup.memory.tools.map(\.name) == [MemoryTools.proposeNote])
+        #expect(!SupervisorToolGroup.memory.guidance.contains(MemoryTools.proposeRetire))
+        #expect(SupervisorTools.registry.tool(named: MemoryTools.proposeRetire) == nil)
+        let full = MemoryTools.group(retiring: true)
+        #expect(full.tools.map(\.name) == [MemoryTools.proposeNote, MemoryTools.proposeRetire])
+        #expect(full.tools.allSatisfy { !$0.isReadOnly })
+        #expect(full.guidance.contains("state, not memory") && full.guidance.contains(MemoryTools.proposeRetire))
+        #expect(full.guidance.hasSuffix("The note is saved only if the user saves it."))
         #expect(SupervisorToolGroup.memory.guidance.contains("state, not memory"))
+        #expect(SupervisorToolGroup.memory.guidance.hasSuffix("The note is saved only if the user saves it."))
     }
 
     @Test(.timeLimit(.minutes(1))) func aFactIsProposedForTheThreadsProject() async {
