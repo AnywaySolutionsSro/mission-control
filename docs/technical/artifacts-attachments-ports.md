@@ -112,6 +112,7 @@ Images are decoded and written again (`AttachmentImage`):
 - Orientation is applied. The longer side is at most 4 096 pixels.
 - The result is PNG, or JPEG for photos. No metadata survives.
 - A file named as an image that does not decode is refused (`notDecodable`).
+- The header is checked first (`checkHeader`: frames, sides, pixels). Pixels are read in one step only, `Formats.decode`. `AttachmentHardeningTests` counts its calls: a refused header decodes nothing.
 - Conversion runs on its own queue (`StoreJob`), never on the service's actor.
 
 ### Limits
@@ -185,7 +186,7 @@ In every case the local end is a port that is free on both 127.0.0.1 and ::1 (`P
 
 ### Orphaned forwards
 
-After a crash, `ssh -L` processes live on with launchd as their parent. At launch, `OrphanedForwards` (`Sources/MCClient/Ports/OrphanedForwards.swift`) finds them and asks them to exit. A process counts as one of ours only when it belongs to this user, its parent is launchd, and its command line has the exact shape `PortForwardCommand` writes.
+After a crash, `ssh -L` processes live on with launchd as their parent. At launch, `OrphanedForwards` (`Sources/MCClient/Ports/OrphanedForwards.swift`) finds them and asks them to exit. `OrphanedForwards.sweep(listing:terminate:)` runs nothing itself: the composition root (`LiveSystem` in `Sources/Octopod/OctopodApp.swift`) gives it the `ps` listing and the SIGTERM, and tests give it a listing and a recorder. A process counts as one of ours only when it belongs to this user, its parent is launchd, and its command line has the exact shape `PortForwardCommand` writes.
 
 ## Sign-in links
 

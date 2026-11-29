@@ -26,10 +26,10 @@ Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, 
                                            │       │           ├ SupervisorService    │
                                            │       │           ├ GitService …         │
                                            │       │           └ TmuxController       │
-                                           │       └ HookIntake ◄── hook.sock         │
-                                           │                          ▲               │
-                                           │  tmux -L mission-control │               │
-                                           │   └ pane: claude / codex ┴─ mc-hook      │
+                                           │       │  └ SessionRegistry               │
+                                           │       │     └ ClaudeSession / CodexSession│
+                                           │       │        └ SubprocessTransport      │
+                                           │       │           └ claude -p / codex app-server
                                            └──────────────────────────────────────────┘
 ```
 
@@ -49,7 +49,7 @@ Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, 
 
 There is no separate daemon. On the Studio the host runs inside the app's process.
 
-- `HostRuntime` (`Sources/MCUI/App/HostRuntime.swift`) owns it. It builds the `HostEngine`, starts `ControlServer` on `control.sock` and `HookIntake` on `hook.sock`, and runs the maintenance loop.
+- `HostRuntime` (`Sources/MCUI/App/HostRuntime.swift`) owns it. It builds the `HostEngine`, starts `ControlServer` on `control.sock`, and runs the maintenance loop. Each session's agent is a child process the engine drives through its structured protocol ([session-engine-structured.md](session-engine-structured.md)). The host opens no hook socket.
 - `HostEngine` (`Sources/MCHost/Engine/HostEngine.swift`) is one actor. It holds sessions, decisions and the event stream. See [host-engine.md](host-engine.md).
 - The Studio's own window is a client like any other. It connects to `control.sock` through `LocalSocketChannel`.
 

@@ -15,7 +15,6 @@ import Testing
             #expect(session.title == "Login bug")
             // The tmux name is the host's own, never derived from the user's text.
             #expect(session.name == SessionNaming.name(project: "demo", id: session.id))
-            #expect(h.runner.calls.first?.contains(session.name) == true)
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.title == "Login bug" } })
         }
     }

@@ -15,6 +15,8 @@ enum Spawn {
     /// The caller owns the three returned descriptors: `stdin` to write (see
     /// `prepareForWriting`), the other two to read.
     static func process(_ spec: TransportSpec) throws(TransportFailure) -> Child {
+        // A test that did not opt in never runs a real process (`RealProcesses`).
+        guard !RealProcesses.refused else { throw .spawnFailed(errno: EPERM) }
         let path = spec.executable.path(percentEncoded: false)
         guard isExecutableFile(path) else { throw .notExecutable(path) }
         let directory = spec.workingDirectory.path(percentEncoded: false)

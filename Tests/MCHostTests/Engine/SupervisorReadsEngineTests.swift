@@ -6,7 +6,7 @@ import Testing
 /// What the engine answers the supervisor's review tools: a session's changes and diffs
 /// through the review, and an artifact's text through `ArtifactService`. Temporary projects
 /// only.
-@Suite struct SupervisorReadsEngineTests {
+@Suite(.realProcesses) struct SupervisorReadsEngineTests {
     static let limit = 16 << 10
 
     /// The harness's project holding `files`, each listed by the artifact service's git.
@@ -29,7 +29,7 @@ import Testing
     // MARK: Changes and diffs
 
     @Test func aSessionsChangesAndDiffComeFromTheReview() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try HostEngineReviewTests.repository(h)
             try h.addSession()
             try repo.write("a.txt", "one\nTWO\n")
@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func aSessionTheHostDoesNotRunHasNoChanges() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             _ = try HostEngineReviewTests.repository(h)
             #expect(await h.engine.supervisorChanges(sessionId: "nope", base: .head) == nil)
             #expect(await h.engine.supervisorFileDiff(sessionId: "nope", path: "a.txt", base: .head) == nil)
@@ -58,7 +58,7 @@ import Testing
     }
 
     @Test func aSensitiveFilesDiffIsRefusedByTheReview() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try HostEngineReviewTests.repository(h)
             try h.addSession()
             try repo.write(".env", "TOKEN=placeholder\n")
@@ -69,7 +69,7 @@ import Testing
     }
 
     @Test func theSupervisorSeesAFilesOwnPatchAndTheNoteNeverTheOthers() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try HostEngineReviewTests.repository(h)
             let session = try h.addSession()
             try repo.write("conf", "one\n")
@@ -89,7 +89,7 @@ import Testing
     // MARK: Artifacts
 
     @Test func anArtifactIsReadOnlyWhenListedTextualAndNotSecret() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             let id = "s-1"
             try await Self.artifacts(h, [
@@ -114,7 +114,7 @@ import Testing
     }
 
     @Test func aSensitiveComponentIsRefusedBeforeTheServiceIsAsked() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             let runner = ArtifactRunner.standard(paths: ["id_rsa", "secrets.pem", "ok.md"])
             let clock = h.clock
@@ -133,7 +133,7 @@ import Testing
     }
 
     @Test func anArtifactMustFitInOneReadAndBeText() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             try await Self.artifacts(h, [
                 "exact.txt": Data(repeating: UInt8(ascii: "a"), count: 64), "over.txt": Data(repeating: UInt8(ascii: "b"), count: 65),
@@ -157,7 +157,7 @@ import Testing
     }
 
     @Test func aLinkOutOfTheProjectIsNeverRead() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             try await Self.artifacts(h, ["real.md": Data("real\n".utf8)])
             let outside = h.base.appendingPathComponent("outside.md")
@@ -174,7 +174,7 @@ import Testing
     }
 
     @Test func aReadTheServiceRefusesIsNoText() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             // One read allowed, then the service's rate limit refuses.
             try await Self.artifacts(h, ["report.md": Data("# Report\n".utf8)], burst: 1)
@@ -186,7 +186,7 @@ import Testing
     // MARK: Wiring
 
     @Test func theToolsReadThroughTheEngine() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try HostEngineReviewTests.repository(h)
             let session = try h.addSession()
             try repo.write("a.txt", "one\nTWO\n")

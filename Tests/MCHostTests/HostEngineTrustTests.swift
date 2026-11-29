@@ -78,7 +78,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
     /// Starts a Claude session whose pane shows `pane`, and returns it once the host has
     /// seen its trust question.
     private func startAsking(_ h: EngineHarness, mode: PermissionMode = .rules) async throws -> SessionInfo {
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: mode)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: mode, agent: .claude).isEmpty)
         let session = try #require(try h.store.sessions().first)
         #expect(await eventually { await h.engine.dialogState.trust[session.id] == .folder })
         return session
@@ -278,7 +278,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         let bypass = try EngineHarness(
             respond: Pane(dialog, onKey: ["Down": accepted, "Enter": DialogScreens.prompt]).respond, dialogTiming: Self.watching)
         defer { bypass.cleanup() }
-        #expect(await bypass.engine.handle(.startSession(projectPath: bypass.projectPath, prompt: nil, permissionMode: .bypass)).isEmpty)
+        #expect(await bypass.startInTerminal(prompt: nil, mode: .bypass, agent: .claude).isEmpty)
         #expect(await eventually { keys(bypass) == ["Down", "Enter"] })
 
         // The user asked for rules mode, yet the dialog shows (their own Claude settings):
@@ -286,7 +286,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         for mode in [PermissionMode.rules, .acceptEdits] {
             let h = try EngineHarness(respond: Pane(dialog, onKey: ["Down": accepted]).respond, dialogTiming: Self.watching)
             defer { h.cleanup() }
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: mode)).isEmpty)
+            #expect(await h.startInTerminal(prompt: nil, mode: mode, agent: .claude).isEmpty)
             #expect(await eventually { captures(h) == Self.watching.launchPolls })
             #expect(keys(h).isEmpty)
         }
@@ -301,7 +301,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         let pane = Pane("Loading…\n")
         let h = try EngineHarness(respond: pane.respond, dialogTiming: slow)
         defer { h.cleanup() }
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "do the thing", permissionMode: .bypass)).isEmpty)
+        #expect(await h.startInTerminal(prompt: "do the thing", mode: .bypass, agent: .claude).isEmpty)
         let session = try #require(try h.store.sessions().first)
         // Its start and its status line are not a turn.
         _ = await h.engine.handleHook(h.event(.sessionStart, session: session.id))
@@ -396,7 +396,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         let pane = Pane(DialogScreens.chrome, onKey: ["Escape": DialogScreens.prompt])
         let h = try EngineHarness(respond: pane.respond, dialogTiming: Self.watching)
         defer { h.cleanup() }
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: .rules, agent: .claude).isEmpty)
         #expect(await eventually { keys(h) == ["Escape"] })
     }
 
@@ -409,7 +409,7 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         let h = try EngineHarness(respond: pane.respond, dialogTiming: patient, codexPath: "/opt/homebrew/bin/codex")
         defer { h.cleanup() }
         let recorder = await h.subscribe()
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex).isEmpty)
         let session = try #require(try h.store.sessions().first)
         #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.trustPrompt == .folder && $0.updatedSession?.needsTerminal == true } })
         // The card cannot answer it: the user does, in the terminal.

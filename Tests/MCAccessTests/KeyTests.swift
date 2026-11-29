@@ -36,7 +36,7 @@ struct SSHPublicKeyTests {
     }
 }
 
-struct AppKeyStoreTests {
+@Suite(.realProcesses) struct AppKeyStoreTests {
     @Test func thereIsNoKeyUntilOneIsMade() throws {
         let temp = try TempDir()
         defer { temp.cleanUp() }

@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import MCHost
 
-@Suite struct HiddenChangeScanTests {
+@Suite(.realProcesses) struct HiddenChangeScanTests {
     static let cat = URL(fileURLWithPath: "/bin/cat")
 
     /// A file holding `listing`, in a folder of its own.

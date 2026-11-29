@@ -94,7 +94,6 @@ extension HostErrorCode {
         "invalid code": .invalid,
         "invalid conversation": .invalid,
         "tmux failed": .failed,
-        "could not resume session": .failed,
         "could not resume the conversation": .failed,
     ]
 

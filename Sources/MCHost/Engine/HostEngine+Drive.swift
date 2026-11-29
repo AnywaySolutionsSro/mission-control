@@ -1,0 +1,431 @@
+import Foundation
+import MCProtocol
+
+/// What the engine keeps per driven session besides its driver. Everything here is
+/// forgotten with the session (`forgetDrive`).
+struct DriveState {
+    typealias Launch = Task<Result<any AgentSession, AgentFailure>, Never>
+
+    /// Launches under way: a second caller waits for the same one, so a session is never
+    /// spawned twice.
+    var starting: [String: Launch] = [:]
+    /// Each session's live conversation. Kept for as long as the session, not its process,
+    /// so its notice ids go on counting across the session's processes.
+    var timelines: [String: LiveTimeline] = [:]
+    /// The flush of streamed text that is due next, per session.
+    var flushes: [String: Task<Void, Never>] = [:]
+    /// Sessions this run has driven: their timeline is what the engine fed it.
+    var driven: Set<String> = []
+    /// The pump of an agent the engine stopped or let go of: the session gets no new agent
+    /// until the old one's last event was handled, so one driver at a time writes a session.
+    var draining: [String: Task<Void, Never>] = [:]
+    /// Sessions that are being ended: nothing is started for them any more.
+    var ending: Set<String> = []
+    /// Counts launches: each registered driver has its own number (`SessionRegistry`).
+    var launches = 0
+    /// When each session's agent crashed lately (`HostEngine.crashWindow`).
+    var crashes: [String: [Date]] = [:]
+    /// The mode each live agent reported at its handshake. The session keeps the mode the
+    /// user chose; an agent may run a narrower one (Codex in a folder it does not trust).
+    var agentModes: [String: PermissionMode] = [:]
+    /// Sessions whose conversation so far is in the timeline: read from disk for a cold
+    /// one, or seeded from its driver.
+    var seeded: Set<String> = []
+    /// Sessions whose conversation on disk was looked for in this run (`seedColdHistory`).
+    var looked: Set<String> = []
+    var restrictions: [String: SessionRestriction] = [:]
+    /// Sessions whose broker was lost: what their agent does is not known, so nothing is
+    /// started for them until the brokers were scanned.
+    var unreachable: Set<String> = []
+    /// The host is quitting: nothing is started any more.
+    var stopping = false
+}
+
+/// The transport a driver was made over. The runtime hands the engine a driver, not its
+/// transport; the engine needs the transport's process identity and, for a durable one,
+/// why it was lost.
+final class TransportBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: (any AgentTransport)?
+
+    var transport: (any AgentTransport)? { lock.withLock { kept } }
+
+    func keep(_ transport: any AgentTransport) -> any AgentTransport {
+        lock.withLock { kept = transport }
+        return transport
+    }
+}
+
+/// Driving sessions' agents: spawning or resuming one on demand, and stopping it.
+extension HostEngine {
+    /// `AgentFailure.refused` codes of the engine's own.
+    static let stoppingCode = "host is stopping"
+    static let inTerminalCode = "open in a terminal"
+    static let unreachableCode = "agent unreachable"
+    static let conversationInUseCode = "conversation in use"
+    static let conversationIdCode = "conversation id"
+    static let sessionEndedCode = "session ended"
+    static let storeCode = "store"
+    static let alreadyRunningCode = "already running"
+    static let unrecordedCode = "process not recorded"
+    static let crashLoopCode = "crash loop"
+    static let noReadyStep = "no ready"
+    /// Three crashes within this long stop automatic resuming (spec §6.6).
+    static let crashWindow: TimeInterval = 60
+    static let crashLimit = 3
+
+    /// The session's live agent. One that is not running is spawned first: on a new
+    /// conversation, or on the session's own when it has one (spec R6). Callers that arrive
+    /// while a launch is under way wait for that launch, so there is one spawn.
+    ///
+    /// Refused for a session that is open in a terminal, whose agent may still run
+    /// unreachable, or whose conversation another live session holds; and while the host quits.
+    func ensureRunning(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
+        if let live = registry.session(session.id) { return live }
+        let launch: DriveState.Launch
+        if let underway = drive.starting[session.id] {
+            launch = underway
+        } else {
+            launch = Task { await self.launch(session) }
+            drive.starting[session.id] = launch
+        }
+        return try await launch.value.get()
+    }
+
+    private func launch(_ session: SessionInfo) async -> Result<any AgentSession, AgentFailure> {
+        defer { drive.starting[session.id] = nil }
+        do throws(AgentFailure) {
+            return .success(try await spawn(session))
+        } catch {
+            log("host: starting the agent of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            return .failure(error)
+        }
+    }
+
+    /// One launch: admitted, spawned, handshaken, bound, recorded and only then registered
+    /// with its pump. Any failure after the process started stops it before this throws.
+    private func spawn(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
+        try admit(session)
+        // One writer: the last agent's final events are handled before another one starts.
+        if let draining = drive.draining[session.id] {
+            await draining.value
+            if drive.draining[session.id] == draining { drive.draining[session.id] = nil }
+        }
+        let conversation = try launchConversation(of: session)
+        let spec = try await launchSpec(for: session, conversation: conversation)
+        let box = TransportBox()
+        let makeTransport = runtime.makeTransport
+        guard let driver = runtime.makeSession(spec, { box.keep(makeTransport($0)) }) else {
+            throw .unsupported("no driver")
+        }
+        try await driver.start()
+        do throws(AgentFailure) {
+            let greeting = try await greeting(of: driver, for: session.id)
+            try await recordProcess(of: session.id, transport: box.transport)
+            await seedHistory(of: session, from: driver, conversation: conversation)
+            // The waits above let other work in: the session may have been ended, or the host quit.
+            guard isKnown(session.id) else { throw .refused(Self.sessionEndedCode) }
+            try admit(session)
+            try register(driver, transport: box.transport, greeting: greeting, for: session.id)
+        } catch {
+            _ = await driver.stop()
+            if error == .refused(Self.alreadyRunningCode) {
+                // Another agent runs for the session: its process is the recorded one.
+                try? await recordProcess(of: session.id, transport: registry.transport(session.id))
+            } else {
+                forgetProcess(of: session.id)
+            }
+            throw error
+        }
+        log("host: the agent of session \(session.id) runs (\(conversation.isNew ? "new conversation" : "resumed"))")
+        return driver
+    }
+
+    /// Whether anything may be started for the session now.
+    private func admit(_ session: SessionInfo) throws(AgentFailure) {
+        guard !drive.stopping else { throw .refused(Self.stoppingCode) }
+        guard !drive.ending.contains(session.id) else { throw .refused(Self.sessionEndedCode) }
+        // I4 adds the terminal's side of the invariant (tmux has no window for the session).
+        guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
+        guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
+        guard !isCrashLooping(session.id) else { throw .refused(Self.crashLoopCode) }
+    }
+
+    /// What the driver emitted up to its `ready`, which both drivers emit before `start()`
+    /// returns. The conversation it reports must be a conversation id that no other
+    /// session holds, stored or live: the check runs before the pump exists, so a refused
+    /// agent never changes the session. A driver that ends without `ready` is refused too.
+    private func greeting(
+        of driver: any AgentSession, for sessionId: String
+    ) async throws(AgentFailure) -> (events: [AgentEvent], conversation: String) {
+        var events: [AgentEvent] = []
+        for await event in driver.events {
+            events.append(event)
+            guard case .ready(let ready) = event else { continue }
+            guard Self.isConversationId(ready.conversationId) else { throw .refused(Self.conversationIdCode) }
+            guard conversationIsFree(ready.conversationId, for: sessionId) else { throw .refused(Self.conversationInUseCode) }
+            return (events, ready.conversationId)
+        }
+        throw .handshakeFailed(Self.noReadyStep)
+    }
+
+    /// Registers the driver with the pump that feeds its events to the engine, the
+    /// greeting first. A registry that refuses (the session got an agent, or the
+    /// conversation a holder, meanwhile) fails the launch, and the pump handles nothing.
+    private func register(
+        _ driver: any AgentSession, transport: (any AgentTransport)?,
+        greeting: (events: [AgentEvent], conversation: String), for id: String
+    ) throws(AgentFailure) {
+        drive.launches += 1
+        let (generation, early, events) = (drive.launches, greeting.events, driver.events)
+        let pump = Task {
+            guard !Task.isCancelled else { return }
+            for event in early { await self.handle(event, from: id, generation: generation) }
+            for await event in events { await self.handle(event, from: id, generation: generation) }
+        }
+        do {
+            try registry.insert(
+                driver, pump: pump, transport: transport, generation: generation, conversation: greeting.conversation, for: id)
+        } catch {
+            pump.cancel()
+            throw .refused(Self.code(of: error))
+        }
+        drive.driven.insert(id)
+        drive.seeded.insert(id)
+    }
+
+    /// The conversation a launch continues: the session's stored one, else a new one with
+    /// the session's id. A stored id is checked again before it reaches a command line, and
+    /// refused while another session holds the conversation.
+    func launchConversation(of session: SessionInfo) throws(AgentFailure) -> AgentLaunchSpec.Conversation {
+        let stored: String?
+        let owner: String?
+        do {
+            stored = try store.launch(sessionId: session.id)?.conversationId
+            owner = try stored.flatMap { try store.session(conversationId: $0) }
+        } catch {
+            throw .refused(Self.storeCode)
+        }
+        guard let stored else { return .new(id: session.id) }
+        guard Self.isConversationId(stored) else { throw .refused(Self.conversationIdCode) }
+        guard owner == session.id, registry.holder(of: stored) == nil else { throw .refused(Self.conversationInUseCode) }
+        return .resume(id: stored)
+    }
+
+    /// What a driver starts the session's agent with: the agent's executable, the folder the
+    /// session runs in (its worktree, when it has one), the model and effort it was started
+    /// with, and the app's environment scrubbed of API keys with the login shell's `PATH`.
+    ///
+    /// `folderTrusted` only lets a driver ask the agent: the Codex driver loads a folder
+    /// writable only when Codex's own user config records it as trusted. The engine has no
+    /// say of its own, and Octopod's project list is never a statement of trust.
+    func launchSpec(
+        for session: SessionInfo, conversation: AgentLaunchSpec.Conversation
+    ) async throws(AgentFailure) -> AgentLaunchSpec {
+        let executable: String
+        switch session.agent {
+        case .claude: executable = config.claudePath
+        case .codex:
+            // Where the config names none, the one the agent inventory found (the Resume list).
+            let found = await lifecycle?.inventory.probe(.codex)?.path
+            guard let path = config.codexPath ?? found else { throw .unsupported("codex not found") }
+            executable = path
+        case .unknown: throw .unsupported("unknown agent")
+        }
+        let stored: LaunchRecord?
+        do {
+            stored = try store.launchRecord(sessionId: session.id)
+        } catch {
+            throw .refused(Self.storeCode)
+        }
+        // Every stored session has a record: its folder is its project until a launch says otherwise.
+        guard let record = stored else { throw .refused(Self.sessionEndedCode) }
+        let directory = record.workingDirectory
+        guard directory.hasPrefix("/") else { throw .launchFailed("working directory") }
+        return AgentLaunchSpec(
+            sessionId: session.id, agent: session.agent, executable: URL(fileURLWithPath: executable),
+            workingDirectory: URL(fileURLWithPath: directory), conversation: conversation, mode: session.permissionMode,
+            model: record.model, effort: record.effort, extraDirectories: [], folderTrusted: true,
+            environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()),
+            gitRoot: Self.gitRoot(of: session.projectPath))
+    }
+
+    /// Why the registry refused a driver, as the launch's refusal.
+    static func code(of refusal: RegistryError) -> String {
+        switch refusal {
+        case .alreadyRunning: alreadyRunningCode
+        case .conversationInUse: conversationInUseCode
+        }
+    }
+
+    /// Remembers which process runs the session's agent, as the kernel names it now, so a
+    /// later run can find it if this one dies (`reapOrphans`). A process that cannot be
+    /// recorded (its program cannot be read, or the store fails) fails the launch: if the
+    /// host died, nothing could ever find it again. A driver without a process of its own
+    /// has nothing to record.
+    private func recordProcess(of sessionId: String, transport: (any AgentTransport)?) async throws(AgentFailure) {
+        guard let identity = await transport?.identity() else { return }
+        guard let program = orphanProbe.executable(identity.pid) else { throw .refused(Self.unrecordedCode) }
+        do {
+            try store.saveProcess(identity, executable: program, sessionId: sessionId)
+        } catch {
+            log("host: recording the process of session \(sessionId) failed: \(error)")
+            throw .refused(Self.storeCode)
+        }
+    }
+
+    /// The session's agent is gone, or never got as far as running for the engine.
+    func forgetProcess(of sessionId: String) {
+        do {
+            try store.saveProcess(nil, executable: nil, sessionId: sessionId)
+        } catch {
+            log("host: forgetting the process of session \(sessionId) failed: \(error)")
+        }
+    }
+
+    /// The conversation so far, for one this run did not drive (spec §4.5): it replaces what
+    /// the timeline holds before any live event is handled. A driver that has no history
+    /// leaves the timeline as it is.
+    private func seedHistory(
+        of session: SessionInfo, from driver: any AgentSession, conversation: AgentLaunchSpec.Conversation
+    ) async {
+        guard !conversation.isNew, !drive.seeded.contains(session.id), let timeline else { return }
+        do throws(AgentFailure) {
+            let history = try await driver.history()
+            await timeline.seed(sessionId: session.id, history: history)
+        } catch {
+            log("host: no history for session \(session.id) (\(ClaudeSession.code(of: error)))")
+        }
+    }
+
+    /// The session's project when it is a Git repository (it has a `.git` entry), which is
+    /// also the repository a worktree session's checkout belongs to.
+    static func gitRoot(of projectPath: String) -> URL? {
+        let project = URL(fileURLWithPath: projectPath)
+        return FileManager.default.fileExists(atPath: project.appendingPathComponent(".git").path) ? project : nil
+    }
+
+    /// Puts the conversation of a session that has no agent into its timeline, once per
+    /// run: read from what its agent left on disk (`ColdHistory`), off this actor. Nothing
+    /// is read for a session this run has driven or seeded, one without a stored
+    /// conversation, or an engine without a home.
+    func seedColdHistory(of session: SessionInfo) async {
+        guard let timeline, let agentHome, !drive.seeded.contains(session.id), !drive.looked.contains(session.id),
+              registry.session(session.id) == nil,
+              let record = try? store.launchRecord(sessionId: session.id), let conversation = record.conversationId,
+              Self.isConversationId(conversation)
+        else { return }
+        drive.looked.insert(session.id)
+        let (agent, cwd) = (session.agent, record.workingDirectory)
+        let history = await Task.detached {
+            ColdHistory.read(agent: agent, conversationId: conversation, cwd: cwd, home: agentHome)
+        }.value
+        // An agent may have started meanwhile: its driver's history, or its events, win.
+        guard !history.isEmpty, !drive.driven.contains(session.id), isKnown(session.id) else { return }
+        drive.seeded.insert(session.id)
+        await timeline.seed(sessionId: session.id, history: history)
+    }
+
+    // MARK: Conversations
+
+    /// A conversation id as both agents write them: a UUID.
+    static func isConversationId(_ id: String) -> Bool {
+        LaunchRecord.isSafeId(id) && UUID(uuidString: id) != nil
+    }
+
+    /// No other session holds `conversation`: neither a stored one nor a live one. A store
+    /// that cannot answer says "held".
+    func conversationIsFree(_ conversation: String, for sessionId: String) -> Bool {
+        do {
+            if let owner = try store.session(conversationId: conversation), owner != sessionId { return false }
+        } catch {
+            return false
+        }
+        return registry.holder(of: conversation).map { $0 == sessionId } ?? true
+    }
+
+    /// Binds the live session to a conversation its agent reports after its handshake.
+    /// False when it is refused: the id is not a conversation id, or another session, live
+    /// or stored, holds the conversation.
+    func bindConversation(_ conversation: String, to sessionId: String) -> Bool {
+        guard Self.isConversationId(conversation), conversationIsFree(conversation, for: sessionId) else { return false }
+        return (try? registry.bind(conversation: conversation, to: sessionId)) != nil
+    }
+
+    /// Stores the live session's conversation once the agent has taken a message for it (a
+    /// send was accepted, or a turn began): from then on the agent has it on disk, and a
+    /// later launch resumes it. Before that a conversation may not exist for the agent, so a
+    /// launch starts a new one.
+    func keepConversation(of sessionId: String) {
+        guard let conversation = registry.conversation(of: sessionId) else { return }
+        do {
+            guard try store.launch(sessionId: sessionId)?.conversationId?.lowercased() != conversation else { return }
+            try store.setConversation(conversation, sessionId: sessionId)
+        } catch {
+            log("host: storing the conversation of session \(sessionId) failed: \(error)")
+        }
+    }
+
+    // MARK: Stopping
+
+    /// Stops the session's agent, if it has one or is getting one, and returns once its
+    /// last event was handled. Until then the pump is parked in `drive.draining`, so a
+    /// launch that arrives meanwhile waits for it. What `stop()` reports is not used: only
+    /// `exited` says how the process ended. Never called from the session's own pump.
+    func stopAgent(of sessionId: String) async {
+        if let underway = drive.starting[sessionId] { _ = await underway.value }
+        guard let (driver, pump) = registry.remove(sessionId) else { return }
+        drive.draining[sessionId] = pump
+        _ = await driver.stop()
+        await pump.value
+        if drive.draining[sessionId] == pump { drive.draining[sessionId] = nil }
+    }
+
+    /// Lets go of the session's agent from inside its own pump: it is no longer the
+    /// session's, and is stopped without waiting.
+    func dropAgent(of sessionId: String) {
+        let dropped = registry.remove(sessionId)
+        drive.draining[sessionId] = dropped?.1
+        Task { _ = await dropped?.0.stop() }
+    }
+
+    // MARK: Crash loops
+
+    /// The session's agent crashed `crashLimit` times within `crashWindow`: nothing starts
+    /// it again by itself. The user's own Resume clears the count (`resumeInterrupted`).
+    func isCrashLooping(_ sessionId: String) -> Bool {
+        let now = clock()
+        return (drive.crashes[sessionId] ?? []).count { now.timeIntervalSince($0) < Self.crashWindow } >= Self.crashLimit
+    }
+
+    /// Counts a crash of the session's agent, forgetting the ones outside the window.
+    func noteCrash(of sessionId: String) {
+        let now = clock()
+        drive.crashes[sessionId] = (drive.crashes[sessionId] ?? []).filter { now.timeIntervalSince($0) < Self.crashWindow } + [now]
+    }
+
+    /// A removed session's drive state.
+    func forgetDrive(of sessionId: String) {
+        drive.timelines[sessionId] = nil
+        drive.flushes.removeValue(forKey: sessionId)?.cancel()
+        drive.driven.remove(sessionId)
+        drive.draining[sessionId] = nil
+        drive.ending.remove(sessionId)
+        drive.crashes[sessionId] = nil
+        drive.agentModes[sessionId] = nil
+        drive.seeded.remove(sessionId)
+        drive.looked.remove(sessionId)
+        drive.restrictions[sessionId] = nil
+        drive.unreachable.remove(sessionId)
+        backgroundTasks[sessionId] = nil
+        _ = pending.cancelAll(sessionId: sessionId)
+    }
+
+}
+
+extension AgentLaunchSpec.Conversation {
+    var isNew: Bool {
+        if case .new = self { return true }
+        return false
+    }
+}

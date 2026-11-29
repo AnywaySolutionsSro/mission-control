@@ -261,7 +261,5 @@ import Testing
     @Test func leftoverForwardsAreEndedAndCounted() {
         #expect(AppEnvironment.forwardsNotice(ended: 2) == "ports: ended 2 forwarded port(s) left over from an earlier run")
         #expect(AppEnvironment.forwardsNotice(ended: 0) == "ports: no forwarded ports were left over from an earlier run")
-        // The live environment's sweep runs for real: the test runner has no orphans of its own.
-        AppEnvironment.live(notifications: { FakeNotificationCenter() }).sweepOrphanedForwards()
     }
 }

@@ -151,7 +151,7 @@ enum QuestionInputs {
 
     /// Rules and modes never decide a question: even read-only-looking input waits.
     @Test func theRulesNeverTouchAQuestion() async throws {
-        #expect(RuleEngine().evaluate(
+        #expect(RuleEngine(home: HostEngine.noHome).evaluate(
             toolName: "AskUserQuestion", toolInput: QuestionInputs.restore, projectRoot: URL(fileURLWithPath: "/tmp")
         ) == .undecided)
         try await withHarness { h in

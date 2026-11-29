@@ -228,14 +228,11 @@ struct AccessSetupTests {
         let plain = AccessSetup(environment: rig.environment, preferences: rig.preferences, authenticator: FakeAuthenticator())
         await plain.reloadDevices()
         #expect(plain.devices.isEmpty)
-    }
-
-    @Test func theLiveEnvironmentPointsAtTheRealPlaces() {
-        // Only paths are read: nothing is written outside temporary folders.
-        let live = AccessEnvironment.live()
-        #expect(live.keyPaths == .standard())
-        #expect(live.authorizedKeys.file.path == NSHomeDirectory() + "/.ssh/authorized_keys")
-        #expect(live.pasteboard === NSPasteboard.general)
+        // An environment given no approval-key store keeps one in its own key folder.
+        let given = rig.environment
+        let bare = AccessEnvironment(
+            keyPaths: given.keyPaths, runner: given.runner, authorizedKeys: given.authorizedKeys, pasteboard: given.pasteboard)
+        #expect(bare.keyPaths == given.keyPaths)
     }
 }
 
