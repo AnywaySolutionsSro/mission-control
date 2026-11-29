@@ -13,14 +13,17 @@ extension AppModel {
     static let sessionRequestLimit = 64
 
     /// The session a request asks about, when it fails for a session the host forgot.
-    /// Stopping requests (`unwatchPorts`, `unwatchTimeline`) and `retire` always go.
+    /// Stopping requests (`unwatchPorts`, `unwatchTimeline`) and `retire` always go, and so
+    /// does the preview of a kept worktree's removal: its session has ended by definition.
     static func scope(of message: ClientMessage) -> String? {
         switch message {
         case .listArtifacts(let id), .pinArtifact(let id, _), .unpinArtifact(let id, _),
              .readArtifactChunk(let id, _, _, _), .prepareArtifactDownload(let id, _), .watchPorts(let id),
              .listChanges(let id, _), .fileDiff(let id, _, _), .readFile(let id, _, _):
             id
-        case .gitStatus(.session(let id)), .previewGitAction(.session(let id), _), .renameSession(let id, _):
+        case .previewGitAction(.session(let id), let action) where action != .removeWorktree:
+            id
+        case .gitStatus(.session(let id)), .renameSession(let id, _):
             id
         default:
             nil
