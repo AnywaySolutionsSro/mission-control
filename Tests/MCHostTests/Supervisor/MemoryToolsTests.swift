@@ -118,7 +118,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aSecretIsNeverProposed() async {
         #expect(await call("propose_note", text: "the key is sk-ant-abcdefghijk") == .refused("that looks like a secret"))
-        #expect(await call("propose_note", kind: "decision", reason: "Bearer abcdef") == .refused("that looks like a secret"))
+        #expect(await call("propose_note", kind: "decision", reason: "Bearer xyz123token") == .refused("that looks like a secret"))
     }
 
     @Test(.timeLimit(.minutes(1))) func aRepeatOrAFullScopeIsRefusedBeforeTheCard() async {
@@ -133,11 +133,20 @@ import Testing
             == .refused("this scope already has 20 notes"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aProjectNoteNeedsAProjectAndTheGlobalThreadMayProposeAGlobalOne() async {
+    @Test(.timeLimit(.minutes(1))) func thePanelIsNotOfferedTheMemoryToolsYet() async {
         let panel = Self.context(projectThread: false)
-        #expect(await call("propose_note", ["text": .string("Tabs")], panel) == .refused("a project note needs a project thread"))
         #expect(await call("propose_note", ["text": .string("Tabs"), "scope": .string("global")], panel)
-            == .proposal(.saveNote(projectPath: "", text: "Tabs", kind: .fact, reason: nil, scope: .global)))
+            == .refused("unknown tool or missing arguments"))
+        #expect(await call("propose_note_retire", ["noteId": .string(Self.savedGlobal.uuidString), "reason": .string("r")], panel)
+            == .refused("unknown tool or missing arguments"))
+        // Called without a project all the same, a project note is refused and a global one is not.
+        #expect(await MemoryTools.proposeNote(.object(["text": .string("Tabs")]), panel)
+            == .failure(ToolRefusal("a project note needs a project thread")))
+        #expect(await MemoryTools.proposeNote(.object(["text": .string("Tabs"), "scope": .string("global")]), panel)
+            == .success(.saveNote(projectPath: "", text: "Tabs", kind: .fact, reason: nil, scope: .global)))
+        #expect(await MemoryTools.proposeRetire(
+            .object(["noteId": .string(Self.savedGlobal.uuidString), "reason": .string("r")]), panel)
+            == .success(.retireNote(noteId: Self.savedGlobal, reason: "r", replacement: nil)))
     }
 
     // MARK: - propose_note_retire
@@ -187,6 +196,8 @@ import Testing
             id: Self.saved, projectPath: Self.project, text: "x", createdAt: Self.t0, kind: .fact,
             confirmedAt: Self.t0.addingTimeInterval(85 * Self.day))
         #expect(MemoryPrompt.line(confirmed, now: Self.t0.addingTimeInterval(91 * Self.day)) == "- fact: x (2026-11-23)")
+        // A date after now is shown as now.
+        #expect(MemoryPrompt.line(confirmed, now: Self.t0) == "- fact: x (2026-08-30)")
     }
 
     @Test(.timeLimit(.minutes(1))) func everyNoteCarriesItsDateInThePrompt() async throws {

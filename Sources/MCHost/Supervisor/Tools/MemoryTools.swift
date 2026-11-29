@@ -31,7 +31,7 @@ enum MemoryTools {
                  "reason": maxLength(BoardLimits.noteBytes),
                  "scope": .object(["type": .string("string"), "enum": .array(MemoryScope.allCases.map { .string($0.rawValue) })])],
                 required: ["text"]),
-            kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(proposeNote(_:_:))),
+            kinds: [.chat], needsProject: false, handler: .propose(proposeNote(_:_:))),
         SupervisorTool(
             name: proposeRetire,
             description: "Propose retiring a saved note (by its id) that is wrong or outdated, with the reason, and optionally "
@@ -40,7 +40,7 @@ enum MemoryTools {
                 ["noteId": SupervisorTool.string("The id of a saved note"), "reason": maxLength(BoardLimits.noteBytes),
                  "replacement": maxLength(SupervisorNoteLimits.maxBytes)],
                 required: ["noteId", "reason"]),
-            kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(proposeRetire(_:_:))),
+            kinds: [.chat], needsProject: false, handler: .propose(proposeRetire(_:_:))),
     ]
 
     private static func maxLength(_ bytes: Int) -> JSONValue {
@@ -175,7 +175,8 @@ enum MemoryPrompt {
     static func line(_ note: SupervisorNote, now: Date) -> String {
         let text = SupervisorText.line(note.text, maxBytes: SupervisorNoteLimits.maxBytes)
         let reason = note.reason.map { SupervisorText.line($0, maxBytes: BoardLimits.noteBytes) } ?? ""
-        let date = note.vouchedAt.formatted(.iso8601.year().month().day())
+        // A date after `now` (a clock that moved back) is shown as `now`.
+        let date = min(note.vouchedAt, now).formatted(.iso8601.year().month().day())
         let age = SupervisorNotesStore.isStale(note, now: now) ? "(unconfirmed since \(date))" : "(\(date))"
         return "- \((note.kind ?? .fact).rawValue): \(text)" + (reason.isEmpty ? "" : " (because: \(reason))") + " " + age
     }

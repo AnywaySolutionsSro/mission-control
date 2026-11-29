@@ -373,12 +373,11 @@ extension JSONValue {
     /// `list_ideas` only when the run has a project.
     static let selfReads = ["read_decision", "read_summary", "supervisor_budget", "list_suggestions"]
     static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget", "list_suggestions"]
-    /// The memory proposals, offered to a project thread and to the panel.
+    /// The memory proposals, offered to a project thread.
     static let memoryProposals = ["propose_note", "propose_note_retire"]
-    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files, its own
-    /// records and the memory proposals.
+    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
+    /// its own records.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfReads
-        + memoryProposals
 }
 
 /// The registry as the older tests call it: the tools of a run that has a project, and one

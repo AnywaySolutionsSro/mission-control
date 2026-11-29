@@ -10,18 +10,22 @@ import Testing
             text, kind: .preference, reason: nil, scope: SupervisorNotesStore.globalScope, source: nil, id: UUID(), at: h.clock.now)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aGlobalNoteReachesAGlobalRunAndCanBeRetired() async throws {
+    @Test(.timeLimit(.minutes(1))) func aGlobalNoteReachesAGlobalRunAndCanBeRetiredFromAProjectThread() async throws {
         try await withService { h in
             let note = try Self.addGlobal(h, "Prefer short commits")
+            h.http.enqueue(.reply(Responses.text("Noted.")))
+            #expect(await h.sendGlobal("What do you know?") == [])
+            await h.service.waitForRuns()
+            let global = try #require(h.http.requests.first)
+            #expect(global.text.contains("Global notes:"))
+            #expect(global.text.contains("- preference: Prefer short commits ("))
             let retire = SupervisorProposalFlowTests.use(
                 "propose_note_retire", .object(["noteId": .string(note.id.uuidString), "reason": .string("we squash now")]))
             h.http.enqueue(.reply(Responses.message([retire], stop: "tool_use")), .reply(Responses.text("Retire it?")))
-            #expect(await h.sendGlobal("The commits note is wrong") == [])
+            #expect(await h.service.handle(
+                .sendThreadMessage(projectPath: h.path, text: "The commits note is wrong", ideaId: nil), client: nil) == [])
             await h.service.waitForRuns()
-            let request = try #require(h.http.requests.first)
-            #expect(request.text.contains("Global notes:"))
-            #expect(request.text.contains("- preference: Prefer short commits ("))
-            #expect(try await h.service.globalState().last?.action
+            #expect(try await h.service.state(of: h.path).thread.last?.action
                 == .retireNote(noteId: note.id, reason: "we squash now", replacement: nil))
         }
     }

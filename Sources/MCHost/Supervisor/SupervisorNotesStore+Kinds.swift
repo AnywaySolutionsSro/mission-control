@@ -1,10 +1,12 @@
 import Foundation
 import MCProtocol
+import Synchronization
 
 /// Memory on top of the notes table: a kind, a reason, a scope, where a note came from and
-/// when the user last confirmed it. The columns are added on first use by `ALTER TABLE … ADD
-/// COLUMN`, each only when `PRAGMA table_info` does not list it, so a table made before them
-/// keeps its rows: they read as project facts with no reason.
+/// when the user last confirmed it. The columns are added on a store's first memory call in
+/// this process by `ALTER TABLE … ADD COLUMN`, each only when `PRAGMA table_info` does not
+/// list it, so a table made before them keeps its rows: they read as project facts with no
+/// reason.
 ///
 /// A global note is a row whose `project_path` is `globalScope`. It is the authority; the
 /// `scope` column repeats it for queries. Global notes count as one more project for
@@ -37,7 +39,7 @@ extension SupervisorNotesStore {
     /// confirmed or replaced at a time within `validTimes`.
     func memory(projectPath: String) throws -> [SupervisorNote] {
         try store.withDatabase { db in
-            try Self.makeMemorySchema(db)
+            try prepare(db)
             return try Self.memory(db, projectPath: projectPath)
         }
     }
@@ -57,7 +59,7 @@ extension SupervisorNotesStore {
         try Self.checkTime(at)
         let memoryScope: MemoryScope = scope == Self.globalScope ? .global : .project
         try store.withDatabase { db in
-            try Self.makeMemorySchema(db)
+            try prepare(db)
             try db.transaction {
                 try Self.checkRoom(db, projectPath: scope, text: cleaned, except: nil)
                 try db.execute(
@@ -78,7 +80,7 @@ extension SupervisorNotesStore {
     func confirm(_ id: UUID, at: Date) throws -> Bool {
         try Self.checkTime(at)
         return try store.withDatabase { db in
-            try Self.makeMemorySchema(db)
+            try prepare(db)
             return try !db.query(
                 "UPDATE supervisor_notes SET confirmed_at = ? WHERE id = ? RETURNING id",
                 [.real(at.timeIntervalSince1970), .text(id.uuidString)]
@@ -93,7 +95,7 @@ extension SupervisorNotesStore {
         let cleaned = try Self.checkedText(text)
         try Self.checkTime(at)
         return try store.withDatabase { db in
-            try Self.makeMemorySchema(db)
+            try prepare(db)
             return try db.transaction {
                 let paths = try db.query("SELECT project_path FROM supervisor_notes WHERE id = ?", [.text(id.uuidString)]) {
                     try $0.text(0)
@@ -114,44 +116,45 @@ extension SupervisorNotesStore {
     /// True when the note's `vouchedAt` (its last confirmation, else when it was saved) is at
     /// least `staleAfter` before `now`.
     static func isStale(_ note: SupervisorNote, now: Date) -> Bool {
-        now.timeIntervalSince(note.vouchedAt) >= staleAfter
+        // A date after `now` (a clock that moved back) counts as `now`: never stale.
+        now.timeIntervalSince(min(note.vouchedAt, now)) >= staleAfter
     }
 
     /// True when the text names state the app can read for itself, which a note must not
     /// keep: a run of 7 or more hex characters with a digit and a letter among them (a commit
-    /// hash), a UUID (a session id), or a branch that "is ahead" or "is behind".
+    /// hash, also after `git describe`'s `-g`), a UUID (a session id), or a branch that "is
+    /// ahead" or "is behind".
     static func looksDerivable(_ text: String) -> Bool {
-        matches(derivablePatterns, text)
+        let range = NSRange(text.startIndex..., in: text)
+        return derivablePatterns.contains { $0.firstMatch(in: text, range: range) != nil }
     }
 
-    /// True when the text has the shape of a credential: a bearer token, an Anthropic or
-    /// OpenAI (`sk-`), GitHub, Slack or AWS key, a JWT, or a run of 32 or more letters and
-    /// digits. Words such as "key" or "token" on their own are not.
+    /// True when the doctor's redaction would hide part of the text: a token by its shape
+    /// (`ConfigRedactor.hideTokens`: bearer values, URL credentials, webhook paths, known
+    /// prefixes, JWTs, long random runs), or the value of a `NAME=value` whose name is secret
+    /// (`ConfigRedactor.redactLine`). "Bearer" followed by a plain lower-case word is prose
+    /// ("bearer token lives in the keychain"), not a token.
     static func looksSecret(_ text: String) -> Bool {
-        matches(secretPatterns, text)
+        let bounded = SupervisorText.bounded(text, maxBytes: ConfigRedactor.maxLineBytes)
+        let range = NSRange(bounded.startIndex..., in: bounded)
+        let prose = proseBearer.stringByReplacingMatches(in: bounded, range: range, withTemplate: "")
+        if ConfigRedactor.hideTokens(prose) != prose { return true }
+        return assignment.matches(in: bounded, range: range).contains { match in
+            let word = (bounded as NSString).substring(with: match.range)
+            return ConfigRedactor.redactLine(word) != word
+        }
     }
 
     private static let derivablePatterns: [NSRegularExpression] = [
-        #"(?i)(?<![0-9a-z])(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])"#,
+        #"(?i)(?:(?<![0-9a-z])|(?<=-g))(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])"#,
         #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#,
         #"(?i)\bbranch\b.*?\bis\s+(?:ahead|behind)\b"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 
-    private static let secretPatterns: [NSRegularExpression] = [
-        #"(?i)\bbearer\s+\S+"#,
-        #"\bsk-[A-Za-z0-9_-]{8,}"#,
-        #"\bgh[pousr]_[A-Za-z0-9]{16,}"#,
-        #"\bgithub_pat_[A-Za-z0-9_]{16,}"#,
-        #"\bxox[abposr]-[A-Za-z0-9-]{8,}"#,
-        #"\bAKIA[0-9A-Z]{16}\b"#,
-        #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"#,
-        #"\b[A-Za-z0-9]{32,}\b"#,
-    ].map { try! NSRegularExpression(pattern: $0) }
-
-    private static func matches(_ patterns: [NSRegularExpression], _ text: String) -> Bool {
-        let range = NSRange(text.startIndex..., in: text)
-        return patterns.contains { $0.firstMatch(in: text, range: range) != nil }
-    }
+    /// "bearer " before a lower-case word that ends at a space or the end.
+    private static let proseBearer = try! NSRegularExpression(pattern: #"\b(?i:bearer)\s+(?=[a-z]+(?:\s|$))"#)
+    /// A `NAME=value` word.
+    private static let assignment = try! NSRegularExpression(pattern: #"[A-Za-z_][A-Za-z0-9_.-]*=\S+"#)
 
     // MARK: - Private
 
@@ -180,15 +183,17 @@ extension SupervisorNotesStore {
         else { throw Failure.duplicate }
     }
 
-    /// The table, then each memory column `PRAGMA table_info` does not list yet.
-    private static func makeMemorySchema(_ db: SQLiteDatabase) throws {
-        for statement in schema {
+    /// The table and its memory columns, once per store in this process (`MemoryColumns`).
+    private func prepare(_ db: SQLiteDatabase) throws {
+        guard !MemoryColumns.added(to: store) else { return }
+        for statement in Self.schema {
             try db.execute(statement)
         }
         let present = Set(try db.query("PRAGMA table_info(supervisor_notes)") { try $0.text(1) })
-        for column in memoryColumns where !present.contains(column.name) {
+        for column in Self.memoryColumns where !present.contains(column.name) {
             try db.execute("ALTER TABLE supervisor_notes ADD COLUMN \(column.name) \(column.type)")
         }
+        MemoryColumns.mark(store)
     }
 
     private static func memory(_ db: SQLiteDatabase, projectPath: String) throws -> [SupervisorNote] {
@@ -214,5 +219,31 @@ extension SupervisorNotesStore {
                 reason: reason?.isEmpty == false ? reason : nil, scope: scope,
                 confirmedAt: row.optionalReal(5).map(Date.init(timeIntervalSince1970:)))
         }.compactMap { $0 }
+    }
+}
+
+/// The stores whose notes table has had its memory columns checked in this process, so the
+/// check runs once per store, not on every read. Each is held weakly: a later store at the
+/// same address is not taken for one that is gone.
+private enum MemoryColumns {
+    private final class Entry: Sendable {
+        weak let store: Store?
+
+        init(_ store: Store) {
+            self.store = store
+        }
+    }
+
+    private static let entries = Mutex<[ObjectIdentifier: Entry]>([:])
+
+    static func added(to store: Store) -> Bool {
+        entries.withLock { $0[ObjectIdentifier(store)]?.store === store }
+    }
+
+    static func mark(_ store: Store) {
+        entries.withLock { entries in
+            entries = entries.filter { $0.value.store != nil }
+            entries[ObjectIdentifier(store)] = Entry(store)
+        }
     }
 }

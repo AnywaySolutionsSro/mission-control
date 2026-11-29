@@ -363,7 +363,7 @@ import Testing
             #expect(
                 panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject + JSONValue.memoryProposals)
+                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

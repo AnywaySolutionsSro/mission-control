@@ -60,6 +60,16 @@ import Testing
         #expect(try columns() == ["id", "project_path", "text", "created_at", "kind", "scope", "reason", "source_message", "confirmed_at"])
     }
 
+    @Test func theColumnsAreCheckedOncePerStore() throws {
+        _ = try notes.memory(projectPath: "/p")
+        try store.rawDatabase.execute("ALTER TABLE supervisor_notes DROP COLUMN confirmed_at")
+        // No second check: the read fails rather than adding the column again.
+        #expect(throws: (any Error).self) { try notes.memory(projectPath: "/p") }
+        // Another store is checked on its own.
+        let fresh = try Store(path: ":memory:")
+        #expect(try SupervisorNotesStore(store: fresh).memory(projectPath: "/p").isEmpty)
+    }
+
     @Test func aNoteKeepsItsKindReasonScopeAndSource() throws {
         let saved = try notes.add(
             "  Use in-stream\nMCP\u{202E} ", kind: .decision, reason: " no socket\u{1B}[2J is exposed ", scope: "/p", source: source,
@@ -132,6 +142,24 @@ import Testing
         #expect(try notes.memory(projectPath: "/p").isEmpty)
         // Plain prose with words like "key" or "token" is not a secret.
         #expect(!SupervisorNotesStore.looksSecret("The key decision: tokens are counted per turn, auth is OAuth."))
+    }
+
+    @Test func theDoctorsRedactionDecidesWhatIsASecret() {
+        for text in [
+            "deploy from https://deployer:hunter2@example.com/repo.git",
+            "alerts go to https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXX",
+            "npm_abcdefghijklmnopqrstuvwxyz0123456789", "hf_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefgh1234",
+            "glpat-abcdefgh12345", "rk-abcdefgh1234", "eyJhbGci.eyJzdWIi.sig", "OPENAI_API_KEY=x",
+            "Authorization: Bearer abc.def", "Bearer abc123def",
+        ] {
+            #expect(SupervisorNotesStore.looksSecret(text), "\(text)")
+        }
+        for text in [
+            "SupervisorNotesStoreKindsExtensionTestsAreLong", "the bearer token lives in the keychain", "Bearer tokens expire",
+            "LOG_LEVEL=debug", "We release on Fridays",
+        ] {
+            #expect(!SupervisorNotesStore.looksSecret(text), "\(text)")
+        }
     }
 
     // MARK: - Scopes
@@ -228,7 +256,7 @@ import Testing
         for text in [
             "HEAD is 0c4da47", "fixed in 0C4DA47E", "commit 1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d",
             "session 00000000-0000-0000-0000-0000000000AB ended", "branch main is ahead of origin by 3",
-            "The Branch features/x IS behind", "sha=abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            "The Branch features/x IS behind", "built from v1.4.2-g0c4da47", "sha=abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
         ] {
             #expect(SupervisorNotesStore.looksDerivable(text), "\(text)")
         }
