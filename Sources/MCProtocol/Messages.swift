@@ -253,6 +253,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// host scans again and removes only those its own rules still call safe; answered with
     /// `housekeepingResult`, then `housekeeping`.
     case cleanUpLeftovers(ids: [String])
+    /// Puts the item of the cleanup log's record `id` back from the Trash to where it was
+    /// (Recent cleanups' Restore): never over anything, never through a link, never while a
+    /// session works there. Answered with `housekeeping` to every client, or an error that
+    /// says why not.
+    case restoreCleanup(id: UUID)
+    /// Deletes the item of the cleanup log's record `id` from the Trash for good, and nothing
+    /// else there. From a laptop it needs a presence proof (`PresenceStatement.purgeCleanup`).
+    /// Answered with `housekeeping` to every client, or an error that says why not.
+    case purgeCleanup(id: UUID, proof: PresenceProof? = nil)
     // Project sources (`ProjectSources.swift`, W4-ROOTS). A host that predates them drops
     // these. Every change is answered with `projectSources` and `projects` to every client.
     /// The host answers with `projectSources`.

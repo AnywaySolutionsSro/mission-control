@@ -53,6 +53,9 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Deleting the item of cleanup record `id` from the Studio's Trash for good
+    /// (`ClientMessage.purgeCleanup`): it cannot be undone.
+    case purgeCleanup(id: UUID)
 
     static let version = "mc-presence-1"
 
@@ -109,6 +112,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

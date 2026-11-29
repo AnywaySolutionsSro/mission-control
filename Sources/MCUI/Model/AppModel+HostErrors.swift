@@ -65,6 +65,7 @@ extension AppModel {
         endMentionSearch()
         revertModeChanges(namedIn: text)
         supervisorPanel.noteError()
+        housekeepingRequestFailed()
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.
         guard !logos.noteError(text) else { return }

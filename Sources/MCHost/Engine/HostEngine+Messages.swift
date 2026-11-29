@@ -60,7 +60,7 @@ extension HostEngine {
             return await supervisor.handle(message, client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
-        case .scanLeftovers, .cleanUpLeftovers:
+        case .scanLeftovers, .cleanUpLeftovers, .restoreCleanup, .purgeCleanup:
             return await handleHousekeeping(message)
         case .listProjectSources, .previewProjectSource, .browseDirectory, .addProjectSource, .removeProjectSource:
             return await handleSources(message)
