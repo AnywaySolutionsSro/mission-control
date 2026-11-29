@@ -248,7 +248,7 @@ struct EngineHarness {
             dialogTiming: dialogTiming,
             timeline: timeline,
             // No git runs unless the test brings its own service (and opts in to real processes).
-            gitTools: .none, git: git?(paths.root) ?? .none(hostRoot: paths.root),
+            gitTools: .none, hookProcesses: FakeHookProcesses(), git: git?(paths.root) ?? .none(hostRoot: paths.root),
             review: review,
             home: agentHome,
             runtime: given ?? runtime,

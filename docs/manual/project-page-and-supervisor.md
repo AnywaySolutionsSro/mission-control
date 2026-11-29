@@ -214,7 +214,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing, runs nothing and proposes nothing yet. Reading a session never starts it or sends it anything.
+- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)).
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -254,6 +254,29 @@ The doctor never asks you to paste a secret. If a redacted value matters, it say
 
 Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
 
+#### Testing a hook
+
+When a hook fails, the doctor can propose running it once with a sample input, as Claude Code or Codex would. It arrives as a **Proposed test · runs your hook on the Studio** card in the panel:
+
+- the agent and the hook's event;
+- the command as your settings file has it, with anything that looks like a secret shown as `‹redacted›`, and **From** that file. The test runs the real command from the file;
+- for a hook from the project's own settings: "This command comes from the project's files, not your settings." Such a hook is offered only when Claude Code or Codex trusts that project's folder;
+- **Sample input (stdin)**: the whole JSON the hook gets. The doctor writes it, or Octopod uses a made-up sample for that event. "Paths in the sample are real: the hook may act on them. Its cwd becomes the working folder." The doctor can only use relative paths, which point into that new empty folder;
+- **Working folder: an empty temporary folder** and **Timeout: 10 s, then it is stopped**;
+- **This is not a sandbox: the hook runs as you.**
+
+Press **Run test and continue** to run it. A long command or sample opens with **Show all** first; the button stays disabled until it is open. From a laptop, Touch ID confirms exactly what the card shows. While it runs the card reads **Running on the Studio…**. The test runs on the Studio:
+
+- only if your settings still have that hook for that event in that file (and, for a project's hook, the project is still trusted). If you changed the hook since, it says "the hook changed since this was proposed" and nothing runs, and the card can be pressed again;
+- once. The card then reads **Ran: the result follows in this thread**;
+- with Octopod's own environment for agents: without API keys, but with the rest of the app's environment, as a session gets it. In a new empty folder in Octopod's own folder on the Studio, deleted afterwards; never in your project. After 10 seconds it is stopped, with anything still running in its process group.
+
+The result appears in the thread under **Hook test**: the exit status and time (or that it was stopped), Octopod's verdict on the reply (for example "Codex expects one JSON reply object; this printed its input back."), and what the hook printed, up to 8 KiB of each, with anything that looks like a secret replaced by `‹redacted›`. The doctor then reads the result and goes on with its diagnosis. It does that at most 3 times after your last message; a fourth result is only shown. Each follow-up costs at most $1.50 like any doctor question.
+
+The hook is your own code, and it may do anything you can do: read and write your files, use the network. Read the command before you run it.
+
+![Hook test cards](../../Tests/MCUITests/__Snapshots__/HookTestCardTests/theCardShowsCommandSourceWholeSampleFolderTimeoutAndTheNotASandboxLine.hook-test-cards-light.png)
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -264,11 +287,11 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
-| **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 
@@ -337,6 +360,18 @@ In the Thread and in the supervisor panel you can ask what a session is doing ri
 - **The agents.** It can tell you which version of Claude Code and Codex the Studio has, whether Octopod can use that version (and why not), and whether each is signed in.
 
 Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
+
+### What needs me? Is this ready to ship?
+
+In the Thread and in the supervisor panel you can ask two ready-made questions. The answers come from what the Studio itself saw, not from what a session says about its own work.
+
+- **"What needs me?"** One list, most urgent first: approval requests (oldest first), sessions waiting on you or needing the terminal, sessions that errored or were interrupted, plan steps whose work is ready for you to review (once plans can be followed on the board; not yet), and sessions that may be stuck (working for 30 minutes or more with nothing new for 10). The panel lists every project; a project's Thread lists that project only. When nothing waits, the answer is "Nothing needs you." A request that touches secrets is named by its tool only.
+- **"Is this ready to ship?"** For a session, or for the project's own checkout: whether there are uncommitted files, how many commits it is ahead of and behind its upstream, whether the newest check after the last change a session made passed, and whether you opened the session's review since. It names what is missing. It does not ask GitHub, so it does not show the pull request; ask about the pull request for that.
+- **Checks a session ran.** Ask "Did the tests pass?" and the supervisor sees the session's last 20 checks (`scripts/check.sh`, `swift test`, `npm test`, `pytest`, `cargo test`, `go test`, `make test`): when each ran, how long it took, whether it passed, and whether files changed after it. A check piped or chained into another command (`swift test | tail`, `npm test || true`) shows "status unknown (piped)" and never counts as passing. So does a check in a command of several lines, a very long command, or one the Studio cannot show in full ("status unknown (command not seen whole)"). A project can add its own check command in a note, written in backquotes in a note that says "check" or "test", for example: "To check, run `just verify`." It needs at least two words, and commands such as `rm`, `git` or `echo` are never taken as checks. The supervisor never sees what a check printed, and a command that looks like it holds a secret is shown as "withheld".
+
+"Opened the review" means the review showed one of the session's files to you, in any window. A review you leave open keeps counting from the last time it showed a file, for example when you pick a file or it refreshes. A session's checks show only once its conversation was opened since Octopod started.
+
+Nothing here runs a check, pushes, merges or publishes. Shipping stays a proposal you click.
 
 ### Requests, ideas, summaries, its budget and suggestions
 

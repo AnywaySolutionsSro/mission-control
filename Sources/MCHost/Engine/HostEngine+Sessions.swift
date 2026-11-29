@@ -173,6 +173,7 @@ extension HostEngine {
             paths.removeSettings(sessionId: session.id)
             endedSessions.remove(session.id)
             reviewStarts.remove(session.id)
+            reviewOpenings.remove(session.id)
             await removeAttachments(of: session.id)
             log("host: session \(session.id) removed")
             try emit(.sessionRemoved(id: session.id))

@@ -188,7 +188,7 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 | `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:conversation:)`); `ready` again, with `item(.notice)` "New conversation" and `metrics` with a context share of 0, when it names another conversation than the one before (`/clear`); otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
 | `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
-| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
+| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)`. A `Bash` call carries `summaryIsWhole` (`ClaudeToolSummary.summaryIsWhole`, `Sources/MCHost/Agents/CommandSummary.swift`): true only when the command is one line, holds no `$'`, and its trimmed bytes equal the summary. The transcript parser (`ClaudeTranscriptParser`) sets it the same way |
 | `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
 | `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
 | `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
