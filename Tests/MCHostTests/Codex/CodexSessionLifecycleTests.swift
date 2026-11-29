@@ -134,18 +134,65 @@ import Testing
         #expect(!harness.methods.contains("turn/interrupt"))
     }
 
-    /// Once `stop()` began, only the ends are still told: what the interrupted turn wrote
-    /// meanwhile is not kept for a consumer that may never read it.
-    @Test func afterStopBeganOnlyTheEndsAreTold() async throws {
-        let harness = try await H.started(["codex/interrupt"])
-        _ = try await harness.session.send(codexInput("sleep"))
-        await harness.events.wait { $0.contains { $0.codexToolCall != nil } }
-        let before = harness.events.all.count
-        _ = await harness.session.stop()
-        await harness.events.waitForEnd()
-        #expect(Array(harness.events.all.dropFirst(before)) == [
-            .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(ScriptedTransport.requestedExit),
+    /// After `stop()` began a reading consumer still gets everything: the closing of the
+    /// running command, the withdrawn approval, the turn's end and the exit.
+    @Test func afterStopBeganAReadingConsumerStillGetsTheTurnsEnd() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started()
+        _ = try await session.send(codexInput("sleep"))
+        transport.feed(["method": "item/started", "params": ["item": CodexMapping.command("exec-1"), "turnId": "turn-1"]])
+        transport.feed(["id": 0, "method": "item/commandExecution/requestApproval", "params": [
+            "threadId": .string(H.thread), "turnId": "turn-1", "itemId": "exec-1", "command": "sleep 60", "cwd": .string(H.cwd),
+        ]])
+        await events.wait { !$0.compactMap(\.codexApproval).isEmpty }
+        let before = events.all.count
+        _ = await session.stop()
+        await events.waitForEnd()
+        let after = Array(events.all.dropFirst(before))
+        #expect(after.count == 4)
+        #expect(after.first?.codexToolCall?.status == .failed)
+        #expect(after.dropFirst() == [
+            .approvalCancelled(AgentRequestID(raw: "0")), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)),
+            .exited(CodexHandTransport.stoppedExit),
         ])
+    }
+
+    /// With a consumer that does not read, the queue is full when `stop()` begins: streamed
+    /// text and rows are then left out and counted, and everything else is still kept.
+    @Test func afterStopBeganAFullQueueTakesNoMoreTextOrRows() async throws {
+        let transport = CodexHandTransport()
+        let log = CodexLog()
+        let session = CodexSession(spec: H.spec(), transport: transport, clock: { CodexMapping.t0 }, log: { log.add($0) })
+        try await session.start()
+        _ = try await session.send(codexInput("go"))
+        let limit = CodexSession.maxQueuedEvents
+        for index in 0..<(limit + 50) {
+            transport.feed(["method": "item/agentMessage/delta", "params": ["itemId": "msg-1", "delta": .string("d\(index)")]])
+        }
+        transport.feed(["method": "item/started", "params": ["item": CodexMapping.command("exec-1"), "turnId": "turn-1"]])
+        transport.feed(["method": "item/completed", "params": ["item": ["type": "agentMessage", "id": "msg-2", "text": "late"], "turnId": "turn-1"]])
+        transport.feed(["id": 0, "method": "item/commandExecution/requestApproval", "params": [
+            "threadId": .string(H.thread), "turnId": "turn-1", "itemId": "exec-1", "command": "sleep 60", "cwd": .string(H.cwd),
+        ]])
+        transport.feed(["method": "warning", "params": ["message": "careful"]])
+        #expect(await codexEventually { session.queue.waitingWriters == 1 })
+        _ = await session.stop()
+        let events = CodexEvents(session.events)
+        await events.waitForEnd()
+        let tail = Array(events.all.dropFirst(limit))
+        // The deltas that did not fit, the running command's row and the late message were left out.
+        #expect(!tail.contains { if case .textDelta = $0 { true } else { false } })
+        #expect(!tail.contains { $0.codexItem?.id == "msg-2" })
+        #expect(tail.compactMap(\.codexToolCall).map(\.status) == [.failed])
+        #expect(tail.contains { $0.codexApproval != nil })
+        #expect(tail.contains(.notice(.warning("careful"))))
+        #expect(tail.suffix(3) == [
+            .approvalCancelled(AgentRequestID(raw: "0")), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)),
+            .exited(CodexHandTransport.stoppedExit),
+        ])
+        // Every delta is either delivered or counted as left out, with the two rows.
+        let delivered = events.all.filter { if case .textDelta = $0 { true } else { false } }.count
+        #expect(delivered < limit)
+        #expect(log.lines.last?.contains("dropped-after-stop=\(limit + 50 - delivered + 2) ") == true)
     }
 
     @Test func aConsumerThatCancelsTakesTheProcessWithIt() async throws {

@@ -98,7 +98,7 @@ public actor CodexSession: AgentSession {
     var resumedThread: String?
     var threadFailure: AgentFailure?
     var warnedAboutMentions = false
-    /// `stop()` began: only the end of the turn and of the process is still told.
+    /// `stop()` began: the consumer no longer holds the reading back (`publish`).
     private var isDraining = false
     /// One message or interrupt is sent at a time; the others wait here, in order.
     var sending = false
@@ -333,14 +333,23 @@ public actor CodexSession: AgentSession {
     /// requests that are open, the turn that runs, and who started it.
     func publish(_ events: [AgentEvent]) {
         let tracked = events.map(track)
-        // Once `stop()` began nobody is held back any more, so only the ends are kept.
-        queue.append(isDraining ? tracked.filter(Self.isAnEnd) : tracked)
+        // Once `stop()` began the consumer no longer holds the reading back. Everything is
+        // still told while there is room; past it, streamed text and rows are left out.
+        guard isDraining, queue.count >= Self.maxQueuedEvents else { return queue.append(tracked) }
+        let kept = tracked.filter(Self.isKeptWhenFull)
+        for _ in kept.count..<tracked.count { count("dropped-after-stop") }
+        queue.append(kept)
     }
 
-    private static func isAnEnd(_ event: AgentEvent) -> Bool {
+    /// What is told even when the queue is full after `stop()` began: everything but
+    /// streamed text and rows. A row that closes a tool call is kept.
+    private static func isKeptWhenFull(_ event: AgentEvent) -> Bool {
         switch event {
-        case .turnEnded, .exited: true
-        default: false
+        case .textDelta: return false
+        case .item(let item):
+            guard case .toolCall(let call) = item.kind else { return false }
+            return call.status != .running
+        default: return true
         }
     }
 

@@ -493,8 +493,10 @@ request open.
 - Before each line the session waits for room in `AgentEventQueue` (4 096 events). A
   consumer that does not read therefore stops the reading, and the transport's own bounds
   push back on the process.
-- `stop()` first lets the reading run free of the consumer (`drain`); from then on only
-  `turnEnded` and `exited` are still emitted. It sends `turn/interrupt` for a running turn
+- `stop()` first lets the reading run free of the consumer (`drain`). Everything is still
+  emitted while fewer than 4 096 events wait. Past that, streamed text and rows are left out
+  and counted in the log (`dropped-after-stop`); a row that closes a tool call,
+  `approvalCancelled`, notices, `turnEnded` and `exited` are always kept. It sends `turn/interrupt` for a running turn
   from a task of its own, and waits at most `stopWait` (5 s by default) for the turn to end,
   on the injected clock and in real time. It then always stops the transport, with a 5 s
   grace. It is safe to call at any time and more than once. A consumer that cancels the
