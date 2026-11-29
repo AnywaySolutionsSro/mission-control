@@ -5,10 +5,6 @@ import MCProtocol
 /// runs `npm install -g <name>@<version>`. npm exits 1 when something is outdated.
 struct NpmCheck: InitiativeCheck {
     static let arguments = ["outdated", "-g", "--json"]
-    /// Left out: the agent inventory reports Claude Code and Codex, and a Codex beyond the
-    /// supported minor must be a warning, never a nudge (ruling R37).
-    static let agentCLIs: Set<String> = ["@anthropic-ai/claude-code", "@openai/codex"]
-
     let id = "npm"
     let kinds: [Suggestion.Kind] = [.npmGlobal]
     let interval = CheckLimits.daily
@@ -30,11 +26,10 @@ struct NpmCheck: InitiativeCheck {
     static func parseNode(_ json: Any, label: String, fact: (OutdatedPackage) -> SuggestionFact) -> CheckResult {
         guard let root = json as? [String: Any] else { return PackageCheckRun.unexpectedShape(label) }
         if let error = root["error"] as? [String: Any], error["current"] == nil { return .failed("\(label) reported an error") }
-        let entries = root.sorted { $0.key < $1.key }.map { name, value in
+        return .tally(root.sorted { $0.key < $1.key }, label: label) { name, value in
             let object = value as? [String: Any]
-            let package = OutdatedPackage(name: name, installed: object?["current"], target: object?["latest"])
-            return PackageEntry.of(package, excluding: agentCLIs, fact: fact)
+            let package = OutdatedPackage(name: name, installed: object?["current"], target: object?["latest"], manager: .node)
+            return PackageEntry.of(package, fact: fact)
         }
-        return .tally(entries)
     }
 }

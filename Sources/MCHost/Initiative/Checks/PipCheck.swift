@@ -24,17 +24,16 @@ struct PipCheck: InitiativeCheck {
 
     static func parse(_ json: Any, python: URL) -> CheckResult {
         guard let list = json as? [Any] else { return PackageCheckRun.unexpectedShape("pip") }
-        let entries = list.map { value in
+        return .tally(list, label: "pip") { value in
             let object = value as? [String: Any]
             let package = OutdatedPackage(
                 name: (object?["name"] as? String).map(lowercasedASCII), installed: object?["version"],
-                target: object?["latest_version"])
-            return PackageEntry.of(package, excluding: []) { package in
+                target: object?["latest_version"], manager: .pip)
+            return PackageEntry.of(package) { package in
                 package.fact(.pipUser, source: "pip",
                              action: .runUpdate(command: [python.path] + upgrade(package.name, package.target)))
             }
         }
-        return .tally(entries)
     }
 
     /// pip names are case-insensitive (`PyYAML` is `pyyaml`). Only ASCII letters are folded,

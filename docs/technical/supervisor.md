@@ -223,7 +223,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the package checks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the checks.
 
 ### Model
 
@@ -291,25 +291,28 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
 | `PnpmCheck` | `pnpm` | `pnpm outdated -g --format json` | `runUpdate` of `<pnpm> add -g <name>@<latest>` |
 | `PipCheck` | `pip` | `python3 -m pip list --user --outdated --format=json` | `runUpdate` of `<python3> -m pip install --user --upgrade <name>==<latest>` |
 
-- **Where the tools come from.** `ToolLocator` (`Sources/MCHost/Initiative/ToolLocator.swift`) takes the first executable of fixed paths: `/opt/homebrew/bin`, then `/usr/local/bin` (and `/usr/bin/python3` for pip). Never `PATH` or a search a repository could influence.
-- **How they run.** `PackageCheckRun` runs the fixed argument array through `ProcessRunning`, with no shell and no stdin. The runner is built with `CheckLimits`: a 60 s timeout and 1 MiB of output.
+- **Where the tools come from.** `ToolLocator` (`Sources/MCHost/Initiative/ToolLocator.swift`) takes the first executable of fixed paths: `/opt/homebrew/bin`, then `/usr/local/bin`. For pip it then tries `/Library/Developer/CommandLineTools/usr/bin/python3`, which is found only when the Command Line Tools are installed. It never uses `/usr/bin/python3`, a stub that opens an install dialog without them. It never uses `PATH` or a search a repository could influence.
+- **How they run.** `PackageCheckRun` (`Sources/MCHost/Initiative/PackageCheckRun.swift`, with `OutdatedPackage` and `PackageEntry`) runs the fixed argument array through `ProcessRunning`, with no shell and no stdin. The runner is built with `CheckLimits`: a 60 s timeout and 1 MiB of output.
 - **What fails a run.** Each of these fails the whole run, with nothing suggested:
   - an unexpected exit status (npm and pnpm exit 1 when something is outdated, so 0 and 1 are accepted there; brew and pip need 0);
-  - a timeout, or more than 1 MiB of output;
+  - a timeout, or more than `CheckLimits.outputLimit` bytes of output;
+  - more than 2 000 entries (`CheckLimits.maxEntries`; for brew, formulae and casks together), before any is validated;
   - text before the JSON (a warning on stdout), or anything that is not JSON of the expected shape;
   - npm's own error report (`{"error": {…}}`).
 
-  Output that is only whitespace means nothing is outdated.
+  Output that is only whitespace means nothing is outdated, but only with status 0: npm or pnpm exiting 1 with no output fails.
 - **Validation.** Every name passes `PackageName.parse` and both versions pass `PackageVersion.parse` (`Sources/MCHost/Initiative/PackageIdentifiers.swift`), or the entry is dropped and counted in `skipped`.
   - A name: `^(@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9+._@-]{0,127}$`. Homebrew names may also have one or two `owner/tap/` segments, each starting with a letter or digit.
   - A version: `^[0-9A-Za-z][0-9A-Za-z+._~-]{0,63}$`.
-  - Both must be ASCII and at most 256 bytes before any pattern is tried.
+  - Each manager narrows the name (`PackageName.parse(_:for:)`): brew allows no `@scope/`; npm and pnpm allow no `@` or `+` after the optional scope; pip names must match `[a-z0-9][a-z0-9._-]*`.
+  - A cask's versions may also hold `,` (`4.30.0,149282`). They are only shown; a cask's command uses only its name.
+  - The patterns are byte scans built once, not regular expressions, and a value longer than any match is rejected before it is split. A hostile entry costs time linear in its length (a test bounds 2 000 entries at under 3 times 1 000).
   - A value that passes never starts with `-`, so it cannot be read as an option.
   - pip names are folded to lower case (ASCII letters only) before validation.
 - **What is left out without counting:**
   - a package already at its target;
   - a pinned formula (`brew upgrade` would not touch it);
-  - the agent CLIs: the `codex` and `claude-code` formulae and casks, and `@anthropic-ai/claude-code` and `@openai/codex` on npm and pnpm. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
+  - the agent CLIs: any name whose last `/` part, with any `@…` suffix removed, is `codex` or `claude-code` (`PackageEntry.isAgentCLI`), so `@openai/codex`, `openai/tap/codex` and `codex@0.172` too. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
 - **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
 - **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
 - **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.

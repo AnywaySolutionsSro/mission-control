@@ -43,12 +43,45 @@ import Testing
         #expect(PackageVersion.parse("1.\u{0661}") == nil)
     }
 
+    @Test func eachManagerNarrowsTheSharedPattern() {
+        // brew: no scope; taps, `@` and `+` allowed.
+        #expect(PackageName.parse("@x/y", for: .brew) == nil)
+        for name in ["python@3.12", "c++", "a@b", "a+b", "hashicorp/tap/terraform"] { #expect(PackageName.parse(name, for: .brew) == name) }
+        // npm and pnpm: an optional scope, then no `@` or `+`.
+        for bad in ["a@b", "a+b", "@x/a@b", "@x/a+b", "", "owner/tap/x"] { #expect(PackageName.parse(bad, for: .node) == nil) }
+        for name in ["@x/y", "node-gyp", "@anthropic-ai/claude-code"] { #expect(PackageName.parse(name, for: .node) == name) }
+        // pip: `[a-z0-9][a-z0-9._-]*`.
+        for bad in ["a@b", "a+b", "@x/y", "", "x/y", "-a"] { #expect(PackageName.parse(bad, for: .pip) == nil) }
+        #expect(PackageName.parse("py.yaml_x-1", for: .pip) == "py.yaml_x-1")
+    }
+
+    @Test func aTrailingOrLeadingNewlineIsHostile() {
+        for bad in ["ripgrep\n", "\nripgrep", "ripgrep\r\n", "ripgrep\r", "ripgrep "] {
+            #expect(PackageName.parse(bad) == nil)
+            #expect(PackageName.parse(bad, allowsTap: true) == nil)
+            for manager in [PackageName.Manager.brew, .node, .pip] { #expect(PackageName.parse(bad, for: manager) == nil) }
+        }
+        for bad in ["1.0\n", "\n1.0", "1.0\r\n", "1.0 "] {
+            #expect(PackageVersion.parse(bad) == nil)
+            #expect(PackageVersion.parse(bad, allowsComma: true) == nil)
+        }
+    }
+
+    @Test func onlyACaskVersionMayHoldAComma() {
+        #expect(PackageVersion.parse("4.30.0,149282", allowsComma: true) == "4.30.0,149282")
+        #expect(PackageVersion.parse("4.30.0,149282") == nil)
+        #expect(PackageVersion.parse(",1", allowsComma: true) == nil)
+        #expect(PackageVersion.parse("1.0 && x", allowsComma: true) == nil)
+    }
+
     @Test func toolsComeOnlyFromFixedCandidatePaths() {
         #expect(ToolLocator.candidates["brew"] == ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"])
         for paths in ToolLocator.candidates.values { #expect(paths.allSatisfy { $0.hasPrefix("/") }) }
         let intel = ToolLocator(isExecutable: { $0.hasPrefix("/usr/local/") })
         #expect(intel.locate("brew") == URL(fileURLWithPath: "/usr/local/bin/brew"))
         #expect(intel.locate("python3") == URL(fileURLWithPath: "/usr/local/bin/python3"))
+        // Never the `/usr/bin/python3` stub, which opens an install dialog without the CLTs.
+        #expect(!ToolLocator.candidates.values.joined().contains("/usr/bin/python3"))
         #expect(intel.locate("git") == nil)
         #expect(ToolLocator(isExecutable: { _ in false }).locate("npm") == nil)
         // The default only asks the file system whether the file is executable; it runs nothing.

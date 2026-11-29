@@ -134,9 +134,9 @@ enum InitiativeFixtures {
             (.output(status: 0, stdout: Data([0xFF, 0x00, 0x7B])), "brew printed something that is not JSON"),
             (.output(status: 0, stdout: Data("[1, 2]".utf8)), "brew printed an unexpected shape"),
             (.output(status: 0, stdout: Data("{\"formulae\": 3}".utf8)), "brew printed an unexpected shape"),
-            (.error(ProcessRunnerError.outputTooLarge), "brew printed more than 1 MiB"),
+            (.error(ProcessRunnerError.outputTooLarge), "brew printed more than \(CheckLimits.outputLimit) bytes"),
             (.error(CocoaError(.fileNoSuchFile)), "brew could not run"),
-            (.output(status: 0, stdout: Data(repeating: 0x20, count: CheckLimits.outputLimit + 1)), "brew printed more than 1 MiB"),
+            (.output(status: 0, stdout: Data(repeating: 0x20, count: CheckLimits.outputLimit + 1)), "brew printed more than \(CheckLimits.outputLimit) bytes"),
         ]
         for (reply, message) in replies {
             #expect(await BrewCheck().run(CheckRunner(reply), tools: InitiativeFixtures.homebrew) == .failed(message))
@@ -247,8 +247,8 @@ enum InitiativeFixtures {
 
     @Test func pipUsesTheFirstPythonCandidateFound() async {
         let runner = CheckRunner("[]")
-        let system = ToolLocator(isExecutable: { $0 == "/usr/bin/python3" })
-        #expect(await PipCheck().run(runner, tools: system) == .facts([], skipped: 0))
-        #expect(runner.calls.map(\.executable) == ["/usr/bin/python3"])
+        let tools = ToolLocator(isExecutable: { $0 == "/Library/Developer/CommandLineTools/usr/bin/python3" })
+        #expect(await PipCheck().run(runner, tools: tools) == .facts([], skipped: 0))
+        #expect(runner.calls.map(\.executable) == ["/Library/Developer/CommandLineTools/usr/bin/python3"])
     }
 }
