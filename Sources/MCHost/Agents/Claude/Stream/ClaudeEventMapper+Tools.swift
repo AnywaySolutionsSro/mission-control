@@ -78,10 +78,13 @@ extension ClaudeEventMapper {
 
     /// A streamed piece of assistant text. Only `text_delta` is text: a tool's input (a plan
     /// among them) streams as `input_json_delta` and is never shown as the assistant's words.
-    /// The piece is bounded and otherwise passed on as sent (see the type's note).
+    /// The piece is bounded and otherwise passed on as sent (see the type's note). A delta
+    /// that names no message belongs to the main thread's last `message_start`.
     mutating func streamed(_ event: ClaudeStreamEvent) -> [AgentEvent] {
+        guard event.parentToolUseId == nil else { return [] }
+        if event.type == "message_start" { streamingMessage = event.messageId ?? streamingMessage }
         guard event.type == "content_block_delta", case .text(let raw)? = event.delta, !raw.isEmpty,
-              event.parentToolUseId == nil, let key = event.messageId, let index = event.index
+              let key = event.messageId ?? streamingMessage, let index = event.index
         else { return [] }
         turnHasOutput = true
         var blocks = texts.remove(key) ?? TextBlocks()
@@ -105,7 +108,8 @@ extension ClaudeEventMapper {
     }
 
     private mutating func toolUse(id: String, name: String, input: JSONValue, in message: ClaudeMessage, at now: Date) -> [AgentEvent] {
-        guard Self.isToolItemId(id) else { return [] }
+        // The parent is a tool call too: an id of another kind is not passed on.
+        guard Self.isToolItemId(id), message.parentToolUseId.map(Self.isToolItemId) ?? true else { return [] }
         let fields = input.foundationValue as? ClaudeJSON.Object ?? [:]
         let kind = ClaudeToolKind.of(toolName: name, input: fields)
         // A subagent's task list is its own, not the session's plan.
@@ -202,6 +206,12 @@ struct RecentMap<Value: Sendable>: Sendable {
         if keys.count > limit {
             values[keys.removeFirst()] = nil
         }
+    }
+
+    /// Forgets every entry `isKept` refuses.
+    mutating func keep(_ isKept: (Value) -> Bool) {
+        values = values.filter { isKept($0.value) }
+        keys.removeAll { values[$0] == nil }
     }
 
     mutating func remove(_ key: String) -> Value? {

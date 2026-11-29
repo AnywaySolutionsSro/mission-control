@@ -48,7 +48,7 @@ struct ClaudeWireTests {
         #expect(initial.apiKeySource == "none")
         #expect(initial.cwd == "/tmp/octopod-fixture/work")
         #expect(initial.version == "2.1.332")
-        #expect(initial.mcpServers == [ClaudeMcpServerState(name: "cloudflare", status: "pending")])
+        #expect(initial.mcpServers == [ClaudeMcpServerState(name: "example-server", status: "pending")])
         #expect(initial.capabilities.contains("interrupt_cancel_queued_v1"))
     }
 
@@ -56,19 +56,19 @@ struct ClaudeWireTests {
         let lines = try ClaudeFixtures.decoded("claude/lines-basic")
         #expect(lines[1] == .streamEvent(ClaudeStreamEvent(
             type: "content_block_delta", index: 0, delta: .text("started"), block: nil,
-            messageId: "msg_011ChW1ZvRmCFaaezRP8toer", parentToolUseId: nil,
+            messageId: "msg_000000000000000000000001", parentToolUseId: nil,
             uuid: "00000000-0000-4000-8000-000000000004")))
         guard case .assistant(let assistant) = try #require(lines[2]),
               case .user(let user) = try #require(lines[3]),
               case .result(let result) = try #require(lines[4])
         else { Issue.record("wrong kinds"); return }
         let input = JSONValue.object(["command": .string("echo hi"), "description": .string("Print hi via echo")])
-        #expect(assistant.content == [.toolUse(id: "toolu_01UFcKH91DrHMTJFjmAy8L2K", name: "Bash", input: input)])
-        #expect(assistant.messageId == "msg_011ChW1Ph4Zbk9sFJVLDvy2v")
+        #expect(assistant.content == [.toolUse(id: "toolu_000000000000000000000001", name: "Bash", input: input)])
+        #expect(assistant.messageId == "msg_000000000000000000000002")
         #expect(assistant.model == "claude-haiku-5-5")
         #expect(assistant.uuid == "00000000-0000-4000-8000-000000000005")
         #expect(assistant.parentToolUseId == nil)
-        #expect(user.content == [.toolResult(toolUseId: "toolu_01UFcKH91DrHMTJFjmAy8L2K", content: .string("hi"), isError: false)])
+        #expect(user.content == [.toolResult(toolUseId: "toolu_000000000000000000000001", content: .string("hi"), isError: false)])
         #expect(user.toolUseResult?["stdout"] == .string("hi"))
         #expect(!user.isReplay)
         #expect(result.subtype == "success")
@@ -96,7 +96,7 @@ struct ClaudeWireTests {
         #expect(write.toolName == "Write")
         #expect(write.displayName == "Write")
         #expect(write.description == "a.txt")
-        #expect(write.toolUseId == "toolu_01DcmjUSK1qPEvUvjmvLyksX")
+        #expect(write.toolUseId == "toolu_000000000000000000000002")
         #expect(write.input["content"] == .string("ORIGINAL"))
         #expect(write.suggestions == [.object([
             "type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("session"),
@@ -137,7 +137,7 @@ struct ClaudeWireTests {
         #expect(subtype == "background_tasks_changed")
         #expect(body["tasks"] != nil)
         #expect(lines[6] == .commandLifecycle(
-            uuid: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!, state: "queued"))
+            uuid: UUID(uuidString: "00000000-0000-4000-8000-000000000028")!, state: "queued"))
         #expect(lines[7] == .rateLimit(ClaudeRateLimit(
             status: "allowed_warning", kind: "seven_day", utilization: 0.44,
             resetsAt: Date(timeIntervalSince1970: 1_796_446_800), isUsingOverage: false)))
@@ -266,7 +266,7 @@ struct ClaudeWireTests {
             == .rateLimit(ClaudeRateLimit(status: "rejected", kind: nil, utilization: nil, resetsAt: nil, isUsingOverage: false)))
     }
 
-    @Test(arguments: ["..", "--resume", "-p", "s1", "c74b48ff-ab1b-4236-a168-2da670c81cbX", "a b"])
+    @Test(arguments: ["..", "--resume", "-p", "s1", "00000000-0000-4000-8000-00000000000X", "a b"])
     func aSessionIdThatIsNotAUuidIsNotKept(_ id: String) {
         #expect(Self.decode("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"\(id)\"}") == .unknown(type: "system"))
         guard case .result(let result) = Self.decode("{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"\(id)\"}")
@@ -403,11 +403,11 @@ struct ClaudeWireTests {
         let reply = try #require(ClaudeInitializeReply.decode(ClaudeFixtures.data("claude/initialize-reply.json")))
         #expect(reply.version == "2.1.332")
         #expect(reply.permissionMode == "default")
-        #expect(reply.commands.map(\.name) == ["agent-harness-construction", "compact", "superpowers:brainstorming"])
+        #expect(reply.commands.map(\.name) == ["example-skill", "compact", "example-plugin:example-skill"])
         #expect(reply.commands[1].builtin)
         #expect(reply.commands[1].argumentHint == "<optional custom summarization instructions>")
-        #expect(reply.commands[2].aliases == ["brainstorming"])
-        #expect(reply.agents.map(\.name) == ["architect", "build-error-resolver"])
+        #expect(reply.commands[2].aliases == ["example-alias"])
+        #expect(reply.agents.map(\.name) == ["example-agent", "example-agent-two"])
         #expect(reply.agents[0].model == "opus")
         #expect(reply.models.map(\.value) == ["default", "opus"])
         #expect(reply.models[1].displayName == "Opus 5.5")

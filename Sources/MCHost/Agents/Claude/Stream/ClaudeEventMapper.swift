@@ -71,11 +71,21 @@ struct ClaudeEventMapper: Sendable {
     var calls = RecentMap<PendingCall>(limit: maxPendingCalls)
     var texts = RecentMap<TextBlocks>(limit: maxTrackedMessages)
     var plan = ClaudePlan()
+    /// The main thread's message that last began streaming: where a delta without a message
+    /// id of its own belongs.
+    var streamingMessage: String?
 
     /// `ourMessageIds` says whether a `uuid` is one Octopod chose for a message it sent.
     init(sessionId: String, ourMessageIds: @escaping @Sendable (UUID) -> Bool) {
         self.sessionId = sessionId
         self.ourMessageIds = ourMessageIds
+    }
+
+    /// The session already announced `ready` (from the `initialize` reply) with this model:
+    /// the first `system/init` is then no `ready`, and a different model goes out as `metrics`.
+    mutating func readyAnnounced(model announced: String?) {
+        isReady = true
+        model = announced.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
     }
 
     /// The events one line means, in order. Nothing follows `processEnded`.
@@ -128,7 +138,7 @@ struct ClaudeEventMapper: Sendable {
         if initial.apiKeySource != Self.subscriptionKeySource {
             events.append(.notice(.warning(Self.apiKeyWarning)))
         }
-        lastCwd = initial.cwd.flatMap { $0.hasPrefix("/") && Self.isClean($0, maxLength: Self.maxPathLength) ? $0 : nil }
+        lastCwd = initial.cwd.flatMap { Self.isPlainAbsolutePath($0) ? $0 : nil }
         if !turnIsRunning {
             turnIsRunning = true
             startedByAgent = agentWake
@@ -175,7 +185,8 @@ struct ClaudeEventMapper: Sendable {
         metrics = updated
         guard turnIsRunning else { return [.metrics(updated)] }
         turnIsRunning = false
-        calls = RecentMap(limit: Self.maxPendingCalls)
+        // A background subagent goes on after the turn: its calls still get their results.
+        calls.keep { $0.parentToolUseId != nil }
         let outcome = outcome(of: result)
         var events: [AgentEvent] = []
         if outcome == .interrupted {
@@ -266,8 +277,9 @@ struct ClaudeEventMapper: Sendable {
     }
 
     /// A task ended. One that ran in the background, or any while no turn runs, wakes the
-    /// agent: the turn that follows is its own.
+    /// agent: the turn that follows is its own. A notification that names no task says nothing.
     private mutating func taskEnded(_ id: String?) -> [AgentEvent] {
+        guard let id else { return [] }
         let wasBackground = background.contains { $0.id == id }
         if wasBackground || !turnIsRunning { agentWake = true }
         guard wasBackground else { return [] }
@@ -292,6 +304,12 @@ struct ClaudeEventMapper: Sendable {
     static func isClean(_ text: String, maxLength: Int) -> Bool {
         let shown = TextSanitizer.reveal(text, maxLength: maxLength)
         return !text.isEmpty && !shown.hadHiddenCharacters && !shown.truncated
+    }
+
+    /// An absolute path with nothing hidden in it and no `.` or `..` component.
+    private static func isPlainAbsolutePath(_ path: String) -> Bool {
+        path.hasPrefix("/") && isClean(path, maxLength: maxPathLength)
+            && !path.split(separator: "/").contains { $0 == "." || $0 == ".." }
     }
 
     private static func serverList(_ states: [ClaudeMcpServerState]) -> [McpServerInfo] {

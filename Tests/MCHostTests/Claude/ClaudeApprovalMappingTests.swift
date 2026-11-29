@@ -73,17 +73,24 @@ struct ClaudeApprovalMappingTests {
         #expect(raw["planFilePath"] != nil)
         #expect(request.readable)
         #expect(!request.offersSessionScope)
-        #expect(request.toolUseId == "toolu_01XrWUtDYUSaXTDXDFXyEVXy")
+        #expect(request.toolUseId == "toolu_000000000000000000000007")
     }
 
     @Test func aPlanIsCleanedAndMustFitToBeApproved() {
-        let hostile = asked(Self.canUseTool("ExitPlanMode", #"{"plan":"\u001b[31mStep 1‮\nStep 2"}"#))
-        #expect(hostile?.kind == .plan(text: "Step 1\nStep 2", raw: Self.json(#"{"plan":"\u001b[31mStep 1‮\nStep 2"}"#)))
+        let hostile = asked(Self.canUseTool("ExitPlanMode", #"{"plan":"\u001b[31mStep 1\u202e\nStep 2"}"#))
+        #expect(hostile?.kind == .plan(text: "Step 1\nStep 2", raw: Self.json(#"{"plan":"\u001b[31mStep 1\u202e\nStep 2"}"#)))
         #expect(hostile?.readable == true)
 
         let missing = asked(Self.canUseTool("ExitPlanMode", #"{"planFilePath":"/x"}"#))
         #expect(missing?.kind == .plan(text: "", raw: Self.json(#"{"planFilePath":"/x"}"#)))
         #expect(missing?.readable == false)
+
+        // A member the card would not show (prompts the plan asks to pre-allow) makes it deny-only.
+        let extra = asked(Self.canUseTool("ExitPlanMode", #"{"plan":"Step 1","planFilePath":"/x","allowedPrompts":[{"tool":"Bash","prompt":"run anything"}]}"#))
+        #expect(extra?.readable == false)
+        #expect(asked(Self.canUseTool("ExitPlanMode", #"{"plan":"Step 1","planFilePath":"/x"}"#))?.readable == true)
+
+        #expect(asked(Self.canUseTool("ExitPlanMode", #"["plan"]"#))?.readable == false)
 
         let long = String(repeating: "p", count: ClaudeEventMapper.maxPlanBytes + 1)
         guard case .plan(let text, _)? = asked(Self.canUseTool("ExitPlanMode", #"{"plan":"\#(long)"}"#))?.kind else {
@@ -119,7 +126,7 @@ struct ClaudeApprovalMappingTests {
 
     @Test func aToolNameWithHiddenCharactersCanOnlyBeDenied() {
         let session = #"[{"type":"addDirectories","destination":"session"}]"#
-        let request = asked(Self.canUseTool(#"mcp__x__safe​"#, suggestions: session))
+        let request = asked(Self.canUseTool(#"mcp__x__safe\u200b"#, suggestions: session))
         // The cleaned name could match a rule written for another tool.
         #expect(request?.kind == .tool(name: "mcp__x__safe", input: .object([:])))
         #expect(request?.readable == false)
@@ -182,7 +189,7 @@ struct ClaudeApprovalMappingTests {
 
     @Test func aFlatFormBecomesFields() {
         let schema = #""requested_schema":{"type":"object","properties":{"name":{"type":"string","title":"Your \u001b[1mname"},"#
-            + #""age":{"type":"integer"},"ratio":{"type":"number"},"ok":{"type":"boolean","title":"‮"},"#
+            + #""age":{"type":"integer"},"ratio":{"type":"number"},"ok":{"type":"boolean","title":"\u202e"},"#
             + #""size":{"type":"string","enum":["S","M"]},"blob":{"type":"array"}},"required":["name","blob",7]},"#
             + #""property_order":["size","name","missing","size"]"#
         let form = FormPrompt(
@@ -207,7 +214,7 @@ struct ClaudeApprovalMappingTests {
         }
         let many = "[" + (0...ClaudeEventMapper.maxFormChoices).map { #""o\#($0)""# }.joined(separator: ",") + "]"
         #expect(kind(#"["a","b"]"#) == .choice(["a", "b"]))
-        for bad in ["[]", #"["a",1]"#, #"["a‮"]"#, #"[""]"#, many, #""a""#] {
+        for bad in ["[]", #"["a",1]"#, #"["a\u202e"]"#, #"[""]"#, many, #""a""#] {
             #expect(kind(bad) == .unknown)
         }
     }
@@ -218,7 +225,7 @@ struct ClaudeApprovalMappingTests {
             "",
             #""mode":"form""#,
             #""requested_schema":{"properties":[]}"#,
-            #""requested_schema":{"properties":{"na‮me":{"type":"string"}}}"#,
+            #""requested_schema":{"properties":{"na\u202eme":{"type":"string"}}}"#,
             #""requested_schema":{"properties":{\#(many)}}"#,
         ]
         for members in unreadable {
@@ -241,8 +248,9 @@ struct ClaudeApprovalMappingTests {
         let long = "https://example.com/" + String(repeating: "a", count: ClaudeEventMapper.maxURLLength)
         let bad = [
             #""mode":"url""#, #""mode":"url","url":"javascript:alert(1)""#, #""mode":"url","url":"example.com/auth""#,
-            #""mode":"url","url":"https://exa mple.com""#, #""mode":"url","url":"https://example.com/‮""#,
+            #""mode":"url","url":"https://exa mple.com""#, #""mode":"url","url":"https://example.com/\u202e""#,
             #""mode":"url","url":"https:///nohost""#, #""mode":"url","url":"\#(long)""#,
+            #""mode":"url","url":"https://example.com@evil.test/auth""#, #""mode":"url","url":"https://user:pw@example.com/""#,
         ]
         for members in bad {
             let request = asked(Self.elicitation(members))
@@ -253,10 +261,10 @@ struct ClaudeApprovalMappingTests {
 
     @Test func theServersWordsAreCleaned() {
         let request = asked(Self.elicitation(
-            #""requested_schema":{"properties":{}}"#, server: #"git\u001b[1mhub"#, message: #"Line ‮one\r\ntwo"#))
+            #""requested_schema":{"properties":{}}"#, server: #"git\u001b[1mhub"#, message: #"Line \u202eone\r\ntwo"#))
         #expect(request?.kind == .elicitation(
             server: "github", message: "Line one\ntwo", form: FormPrompt(message: "Line one\ntwo", fields: [], url: nil), url: nil))
-        guard case .elicitation(let server, _, _, _)? = asked(Self.elicitation("", server: #"‮"#))?.kind else {
+        guard case .elicitation(let server, _, _, _)? = asked(Self.elicitation("", server: #"\u202e"#))?.kind else {
             Issue.record("not an elicitation"); return
         }
         #expect(server == ClaudeEventMapper.unnamedServer)

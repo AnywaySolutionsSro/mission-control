@@ -177,8 +177,8 @@ No session uses it yet.
 
 | Line | Events |
 |---|---|
-| `system/init` | `turnStarted`; `ready` the first time, later `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
-| `stream_event` `text_delta` | `textDelta` on the text item of that message block |
+| `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:)`), otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
+| `stream_event` `text_delta` | `textDelta` on the text item of that message block; a delta without a message id belongs to the main thread's last `message_start` |
 | `assistant` text | `item(.assistantText)` |
 | `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
 | `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
@@ -188,7 +188,7 @@ No session uses it yet.
 | `control_cancel_request` | `approvalCancelled`, for an open request |
 | `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it |
 | `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
-| `hook_response` that failed | `notice(.warning("hook-failed: <name>"))`, never the hook's output |
+| `hook_response` with `outcome: "error"` or a non-zero `exit_code` | `notice(.warning("hook-failed: <name>"))`, never the hook's output. The CLI writes `hook_started` and `hook_response` lines without `--include-hook-events` too |
 | `rate_limit_event` | `limits` |
 | `result` | `metrics`, then `turnEnded` |
 | assistant `error`, `auth_status` | `notice(.authRequired)` for a sign-in error |
@@ -202,8 +202,10 @@ Anything else adds no event: control responses, unknown lines, `commands_changed
 - Otherwise `error_during_execution` is `interrupted`, and any other result is `failed(.other)`.
   The failure text is the result's text, cleaned and cut to 300 characters, or the subtype.
 - An interrupted turn first reports every message still queued as `dropped`.
-- `startedByAgent` is true when a background task ended (or any task ended while no turn ran)
-  and no message of Octopod's arrived before the turn said anything.
+- `startedByAgent` is true when a background task ended (or any named task ended while no
+  turn ran) and no message of Octopod's arrived before the turn said anything.
+- At `result` the mapper forgets the calls still waiting for a result, except a subagent's
+  (one with a parent), which may finish after the turn.
 - `metrics` carries the model and the list-price cost. It carries no context share:
   `modelUsage` adds up every request of the session, so it is not the context in use.
 
@@ -218,27 +220,32 @@ nothing. Running tool calls are not closed here: `LiveTimeline` closes them.
 - A streamed delta is cut to 65 536 characters and otherwise passed on as sent, because an
   escape sequence may span two deltas. `LiveTimeline` cleans the joined text.
 - A subagent's lines (`parent_tool_use_id` set) show only its tool calls, each with its
-  parent. Its text and its task list are dropped.
+  parent. Its text and its task list are dropped. A call whose parent is not a tool id (see
+  below) is dropped.
 - Item ids have one shape per kind: the message's UUID for a message of Octopod's,
   `<message id>:t<n>` for the n-th text block of a message (streamed and final blocks are
   counted alike), `plan`, `notice:claude:<n>`, and the tool id for a call. A tool id that is a
   UUID, contains `:` or is `plan` is not mapped.
 - The model and the CLI version must pass `LaunchRecord.isSafeOption`. The working directory
-  (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character.
+  (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character
+  and no `.` or `..` component.
 - Bounds: 1 024 calls waiting for a result, 256 open requests, 256 queued messages, 128 MCP
   servers, 64 background tasks, 512 streamed text blocks per message.
 
 **Approvals** (`ClaudeEventMapper+Approvals.swift`). `readable` is false when a request cannot
 be shown in full, so it can only be denied.
 - `AskUserQuestion` is `.question`, readable when `QuestionPrompt.parse` reads it.
-- `ExitPlanMode` is `.plan` with the cleaned plan text, readable when the plan is not empty and
-  at most 64 KiB.
+- `ExitPlanMode` is `.plan` with the cleaned plan text. It is readable when the plan is not
+  empty, is at most 64 KiB, and the input has no member other than `plan` and `planFilePath`.
+  Approving sends the whole input back, so a member the card does not show (`allowedPrompts`)
+  makes the plan deny-only.
 - Any other tool is `.tool` with its input as sent. It is readable only when its name needed
   no cleaning, because a cleaned name could match a rule written for another tool.
 - `offersSessionScope` is true for a readable tool request with a suggestion whose destination
-  is `session` and that does not set the mode to `bypassPermissions`.
-- An elicitation in `url` mode is readable when the URL is `http` or `https`, has a host and
-  no hidden character, and is at most 2 048 characters.
+  is `session` and that does not set the mode to `bypassPermissions` (`ClaudeOutbound.isEchoable`,
+  the same test the allow uses).
+- An elicitation in `url` mode is readable when the URL is `http` or `https`, has a host, no
+  user or password part and no hidden character, and is at most 2 048 characters.
 - An elicitation form is readable when the schema has `properties`, at most 32 of them, and
   every property name is clean. Fields are text, number, boolean or choice (an `enum` of 1 to
   64 clean strings); any other kind is `unknown`.
@@ -252,8 +259,11 @@ be shown in full, so it can only be denied.
 - A reset time that is not in the future, or more than 31 days ahead, is left out.
 - `rejected` is true when the status is `rejected` and overage is not in use.
 
-Tests: `ClaudeEventMapperTests` (with `ClaudeToolMappingTests`), `ClaudeApprovalMappingTests`
-and `ClaudeUsageTests` in `Tests/MCHostTests/Claude/`.
+Tests: `ClaudeEventMapperTests`, `ClaudeToolMappingTests`, `ClaudeApprovalMappingTests` and
+`ClaudeUsageTests` in `Tests/MCHostTests/Claude/`, with `ClaudeMapperHarness.swift`.
+`lines-live-turn.jsonl` is one recorded turn, redacted: it shows that a turn's deltas and its
+final `assistant` line carry the same message id. `theRecordedLinesNameNoPersonalData` scans
+every `.jsonl` and `.json` fixture of the folder.
 
 ## Subprocess transport
 

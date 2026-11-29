@@ -13,6 +13,8 @@ extension ClaudeEventMapper {
     static let maxFieldKeyLength = 64
     static let maxFieldLabelLength = 120
     static let planTool = "ExitPlanMode"
+    /// What a plan card shows of an `ExitPlanMode` input: the plan, and where it was saved.
+    static let planMembers: Set<String> = ["plan", "planFilePath"]
     static let unnamedServer = "MCP server"
     private static let webSchemes: Set<String> = ["https", "http"]
 
@@ -63,23 +65,23 @@ extension ClaudeEventMapper {
         case planTool:
             let raw = tool.input["plan"]?.stringValue ?? ""
             let text = TextSanitizer.multiline(raw, maxBytes: maxPlanBytes)
-            return Asked(
-                kind: .plan(text: text, raw: tool.input), readable: !text.isEmpty && raw.utf8.count <= maxPlanBytes,
-                toolUseId: tool.toolUseId)
+            // Approving sends the whole input back, so a member the card does not show
+            // (`allowedPrompts`, anything new) makes the plan deny-only.
+            let shown = hasOnly(planMembers, tool.input) && !text.isEmpty && raw.utf8.count <= maxPlanBytes
+            return Asked(kind: .plan(text: text, raw: tool.input), readable: shown, toolUseId: tool.toolUseId)
         default:
             // A name that had to be cleaned could read as another tool's: deny only.
             let name = ClaudeToolSummary.displayName(tool.toolName)
             return Asked(
                 kind: .tool(name: name, input: tool.input), readable: name == tool.toolName, toolUseId: tool.toolUseId,
-                offersSessionScope: tool.suggestions.contains(where: staysInSession))
+                offersSessionScope: tool.suggestions.contains(where: ClaudeOutbound.isEchoable))
         }
     }
 
-    /// The suggestion `ClaudeOutbound.allow` would echo: it lasts for the session only, and
-    /// it does not switch the session into bypass.
-    private static func staysInSession(_ suggestion: JSONValue) -> Bool {
-        suggestion["destination"] == .string("session")
-            && !(suggestion["type"] == .string("setMode") && suggestion["mode"] == .string("bypassPermissions"))
+    /// True when `input` is an object with no member outside `members`.
+    private static func hasOnly(_ members: Set<String>, _ input: JSONValue) -> Bool {
+        guard case .object(let fields) = input else { return false }
+        return fields.keys.allSatisfy(members.contains)
     }
 
     // MARK: Elicitations
@@ -96,10 +98,12 @@ extension ClaudeEventMapper {
         return Asked(kind: .elicitation(server: server, message: message, form: form, url: nil), readable: form != nil)
     }
 
-    /// An `http` or `https` address with a host and nothing hidden in it, else `nil`.
+    /// An `http` or `https` address with a host, no user or password part (which can make
+    /// one host read as another) and nothing hidden in it, else `nil`.
     private static func webURL(_ raw: String) -> String? {
         guard isClean(raw, maxLength: maxURLLength), !raw.contains(" "), let parts = URLComponents(string: raw),
-              let scheme = parts.scheme?.lowercased(), webSchemes.contains(scheme), parts.host?.isEmpty == false
+              let scheme = parts.scheme?.lowercased(), webSchemes.contains(scheme), parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil
         else { return nil }
         return raw
     }
