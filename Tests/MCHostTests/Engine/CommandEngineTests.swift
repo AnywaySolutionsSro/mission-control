@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The palette's native commands and the `@` picker's file search, over the drivers.
-@Suite struct CommandEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct CommandEngineTests {
     private func remote(_ key: LaptopKey?) -> ClientOutbox {
         let outbox = ClientOutbox()
         outbox.setPresence(.remote(key: key?.raw))
@@ -115,6 +115,7 @@ import Testing
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
         let parent = try await h.start(agent: .codex)
+        await h.engine.enableCodexFork()
         let forked = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b"
         drivers.last?.outputs[.fork] = .forked(conversationId: forked.uppercased())
         let before = Set(await h.sessions().map(\.id))
@@ -135,10 +136,23 @@ import Testing
         #expect(await run(h, parent, .fork(itemId: nil)) == [.commandOutput(sessionId: parent, command: .fork, output: .done)])
     }
 
+    /// Ruling: Codex fork stays off until a forked thread can be unloaded (Z1).
+    @Test func codexForkIsOffForNow() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let parent = try await h.start(agent: .codex)
+        drivers.last?.outputs[.fork] = .forked(conversationId: "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b")
+        #expect(await run(h, parent, .fork(itemId: nil)) == [.error(HostEngine.codexForkUnavailable)])
+        #expect(drivers.last?.calls.performed.isEmpty == true)
+        #expect(await h.sessions().count == 1)
+        #expect(HostErrorCode(hostText: HostEngine.codexForkUnavailable) == .unavailable)
+    }
+
     @Test func aForkThatCannotStartLeavesNoSession() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
         let parent = try await h.start(agent: .codex)
+        await h.engine.enableCodexFork()
         drivers.last?.outputs[.fork] = .forked(conversationId: "not-a-conversation")
         #expect(await run(h, parent, .fork(itemId: nil)) == [.error("The agent refused the request.")])
         drivers.last?.outputs[.fork] = .forked(conversationId: "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b")
@@ -195,6 +209,17 @@ import Testing
         #expect(await h.engine.addableFolder(home) == nil)
         #expect(await h.engine.addableFolder(try h.makeFolder("home")) == nil)
         #expect(await h.engine.addableFolder(try h.makeFolder("home/someone/work")) != nil)
+        // The agents' and the user's private folders, and Octopod's own data.
+        for folder in ["home/someone/.claude", "home/someone/.codex/sessions", "home/someone/.ssh", "home/someone/Library/Keychains"] {
+            #expect(await h.engine.addableFolder(try h.makeFolder(folder)) == nil, "\(folder)")
+        }
+        #expect(await h.engine.addableFolder(h.paths.root.path) == nil)
+        #expect(HostEngine.isOtherUsersHome("/Users/someone-else/code", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Users/someone/code", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Users/someone", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Volumes/work/code", home: "/Users/someone"))
+        try FileManager.default.createDirectory(at: h.paths.root.appendingPathComponent("attachments/s-1"), withIntermediateDirectories: true)
+        #expect(await h.engine.addableFolder(h.paths.root.appendingPathComponent("attachments/s-1").path) == nil)
         let file = h.base.appendingPathComponent("file.txt")
         try Data("x".utf8).write(to: file)
         #expect(await h.engine.addableFolder(file.path) == nil)
@@ -257,5 +282,53 @@ import Testing
         h.clock.advance(by: 2)
         _ = await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: fast)
         #expect(await h.engine.searchClientCount == 1)
+    }
+}
+
+/// Task I3 fix round: a command's output names the request it answers.
+@Suite(.timeLimit(.minutes(1))) struct CommandRequestIdTests {
+    @Test func theOutputEchoesTheRequestId() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        drivers.last?.outputs[.context] = .text("12%")
+        let requestId = UUID()
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: .context, requestId: requestId))
+            == [.commandOutput(sessionId: id, command: .context, output: .text("12%"), requestId: requestId)])
+        let line = try LineCodec.encode(ServerMessage.commandOutput(sessionId: id, command: .context, output: .done))
+        #expect(try LineCodec.decode(ServerMessage.self, from: line) == .commandOutput(sessionId: id, command: .context, output: .done))
+    }
+}
+
+/// Review minor: the `@` picker of a session whose agent is not running is answered from the
+/// session's folder; no agent is started for it.
+@Suite(.timeLimit(.minutes(1))) struct ColdFileSearchTests {
+    @Test func aColdSessionIsSearchedByTheHost() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        await h.engine.stopAgent(of: id)
+        try h.makeFolder("projects/demo/Sources/Parser")
+        try Data("x".utf8).write(to: URL(fileURLWithPath: h.project + "/Sources/Parser/Lexer.swift"))
+        try h.makeFolder("projects/demo/node_modules/lexer")
+        let requestId = UUID()
+        let reply = await h.engine.handle(.searchFiles(sessionId: id, query: "LEXER", requestId: requestId))
+        #expect(reply == [.fileMatches(sessionId: id, requestId: requestId, items: [
+            FileMatch(path: "Sources/Parser/Lexer.swift", isDirectory: false)
+        ])])
+        #expect(drivers.launched.count == 1)
+    }
+
+    @Test func theWalkIsBounded() throws {
+        let base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-find-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: base) }
+        var deep = base
+        for level in 0..<12 { deep = deep.appendingPathComponent("d\(level)") }
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        let all = FileSearch.matches("", in: base.path, limit: 100)
+        #expect(all.first == FileMatch(path: "d0/", isDirectory: true))
+        #expect(all.count <= FileSearch.maxDepth + 1)
+        #expect(FileSearch.matches("d1", in: base.path, limit: 1).count == 1)
+        #expect(FileSearch.matches("x", in: "/nowhere/at/all", limit: 10).isEmpty)
     }
 }

@@ -63,13 +63,13 @@ extension AppModel {
 
     /// Sends `runCommand`: signed when the command needs presence (`SessionCommand.needsPresence`),
     /// as the host checks with the agent's own table.
-    func sendCommand(_ command: SessionCommand, sessionId: String) {
+    func sendCommand(_ command: SessionCommand, sessionId: String, requestId: UUID? = nil) {
         guard command.needsPresence else {
-            onSend(.runCommand(sessionId: sessionId, command: command))
+            onSend(.runCommand(sessionId: sessionId, command: command, requestId: requestId))
             return
         }
         sendProven(.command(sessionId: sessionId, command: command), reason: Self.commandReason) { proof in
-            .runCommand(sessionId: sessionId, command: command, proof: proof)
+            .runCommand(sessionId: sessionId, command: command, proof: proof, requestId: requestId)
         }
     }
 }

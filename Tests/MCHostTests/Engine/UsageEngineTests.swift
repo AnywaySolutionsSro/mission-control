@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The subscriptions' windows as the drivers report them, and the sign-in they need.
-@Suite struct UsageEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct UsageEngineTests {
     private func window(_ percent: Double, minutes: Int, resets: Date? = nil, at now: Date) throws -> UsageWindow {
         try #require(UsageWindow(usedPercent: percent, resetsAt: resets, windowMinutes: minutes, observedAt: now))
     }
@@ -46,6 +46,13 @@ import Testing
         let now = h.clock.now
         drivers.last?.emit(.limits(AgentLimits(windows: [try window(10, minutes: 300, at: now)], rejected: false, observedAt: now)))
         #expect(await eventually { lines.contains("announcing subscription usage failed") })
+    }
+
+    @Test func aWindowOverItsLimitReadsAHundred() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let over = try #require(UsageWindow(usedPercent: 250, resetsAt: nil, windowMinutes: 300, observedAt: now))
+        #expect(HostEngine.subscriptionUsage(AgentLimits(windows: [over], rejected: true, observedAt: now)).fiveHourPercent == 100)
+        #expect(UsageWindow(usedPercent: -1, resetsAt: nil, windowMinutes: 300, observedAt: now) == nil)
     }
 
     @Test func codexLimitsReachHealth() async throws {

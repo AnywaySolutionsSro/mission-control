@@ -98,15 +98,15 @@ extension HostEngine {
             return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
         case .beginAttachment, .attachmentChunk, .endAttachment, .cancelAttachment:
             return await attachmentReplies(message, client: client?.id ?? ArtifactService.sharedClient)
-        case .runCommand(_, let command, _) where command.isUnknown:
+        case .runCommand(_, let command, _, _) where command.isUnknown:
             // A newer client's command, or one with an argument this host cannot read.
             return [.error(Self.unsupportedCommand)]
         case .openInTerminal(let sessionId, let interrupt, let proof):
             return await openInTerminal(sessionId, interrupt: interrupt, proof: proof, client: client)
         case .returnFromTerminal(let sessionId, let proof):
             return await returnFromTerminal(sessionId, proof: proof, client: client)
-        case .runCommand(let sessionId, let command, _):
-            return await runCommand(command, in: sessionId, client: client)
+        case .runCommand(let sessionId, let command, _, let requestId):
+            return await runCommand(command, in: sessionId, requestId: requestId, client: client)
         case .setSessionMode(let sessionId, let mode, _):
             return await setSessionMode(mode, of: sessionId)
         case .searchFiles(let sessionId, let query, let requestId):

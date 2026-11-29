@@ -43,7 +43,9 @@ extension AppModel {
             return applyTimelineError(sessionId: subject.sessionId, error.message)
         }
         guard !isQuiet(error) else { return }
-        showToast(.error, CardText.plain(error.message, maxLength: Limits.toast))
+        // A decision that was applied, but more narrowly than asked ("this time only").
+        let notice = subject.answers(RequestName.decide) && error.code == .unsupported
+        showToast(notice ? .info : .error, CardText.plain(error.message, maxLength: Limits.toast))
     }
 
     /// An older host's error, which names no request: every handler that may be waiting

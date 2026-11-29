@@ -30,10 +30,16 @@ extension HostEngine {
             return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
         case .removeProjectSource(let path, let proof):
             return (.removeSource(path: path), proof)
-        case .runCommand(let sessionId, let command, let proof):
-            guard let agent = ((try? session(sessionId)) ?? nil)?.agent,
-                  Self.commandNeedsPresence(command, agent: agent)
-            else { return nil }
+        case .runCommand(let sessionId, let command, let proof, _):
+            // A store that cannot say which agent it is asks for a proof all the same.
+            let agent: AgentKind
+            do {
+                guard let found = try session(sessionId) else { return nil }
+                agent = found.agent
+            } catch {
+                agent = .unknown
+            }
+            guard Self.commandNeedsPresence(command, agent: agent) else { return nil }
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }

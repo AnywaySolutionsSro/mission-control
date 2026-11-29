@@ -53,7 +53,7 @@ The store keeps how each session was launched in the session's own row of `sessi
 | Request | What happens |
 |---|---|
 | `restartSession(sessionId:)` | Only between turns (`isSettled`, else "session is busy"). The engine stops the session's agent (`stopAgent`) and starts it again on its own conversation (`ensureRunning`, which resumes it). An installed update applies |
-| `setSessionModel(sessionId:model:effort:)` | Checked against the session's models (above). A live agent is told at once with `AgentSession.apply(.model)` and `apply(.effort)`, also while a turn runs. The stored choice (`SessionLaunch`) is what every later launch repeats. A session without a live agent only stores it |
+| `setSessionModel(sessionId:model:effort:)` | Checked against the session's models (above). A live agent is told at once with `AgentSession.apply(.model)` and `apply(.effort)`, also while a turn runs. Each part is stored once the agent took it (a model taken and an effort refused store the model only, and answer the failure). The stored choice (`SessionLaunch`) is what every later launch repeats. A session without a live agent only stores it |
 | `resumeConversation(projectPath:agent:conversationId:…)` | Starts a new session that continues a saved conversation |
 | `listConversations(projectPath:)` | Answered with `conversations(projectPath:items:)` |
 

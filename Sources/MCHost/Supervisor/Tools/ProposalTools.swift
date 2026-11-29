@@ -9,6 +9,8 @@ enum ProposalTools {
     static let proposeLogo = "propose_project_logo"
     static let proposeReply = "propose_session_reply"
     static let maxReplyBytes = 4 << 10
+    static let replyCommand = "refused: a reply cannot start with a command"
+    static let replyMark = "refused: a reply cannot start with a combining mark"
 
     static let group = SupervisorToolGroup(
         name: "proposals", tools: all,
@@ -89,7 +91,11 @@ enum ProposalTools {
         }
         let text = SupervisorText.clean(input["text"]?.stringValue ?? "", maxBytes: maxReplyBytes)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return .failure(ToolRefusal("refused: give the text to send")) }
+        guard let first = text.unicodeScalars.first else { return .failure(ToolRefusal("refused: give the text to send")) }
+        // As a session's brief (`SessionBriefCheck`): no command, even with a mark joined to
+        // it, and no leading mark. A reply is the user's message, never a slash command.
+        guard first != "/" else { return .failure(ToolRefusal(replyCommand)) }
+        guard first.properties.generalCategory != .nonspacingMark else { return .failure(ToolRefusal(replyMark)) }
         return .success(.replyToSession(sessionId: session.id, text: text))
     }
 }

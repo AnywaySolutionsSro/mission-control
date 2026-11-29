@@ -1766,47 +1766,50 @@ The client messages of a structured session reach its driver through these files
 
 1. The text is normalised (`normalizeLineBreaks`), capped at `HostEngine.maxTextBytes` ("text too long") and refused with control characters ("invalid characters").
 2. Mentions (`checkedMentions`): only known kinds (`[Mention].known`), at most 64, names up to 256 bytes without control characters, paths up to 4 096 bytes. A path is relative (`ClaudeReplies.isRelativePath`: no `..`, `.`, empty part or hidden character), except an image of the session's upload folder, named by its absolute path (`isUpload`: a file directly in `<root>/attachments/<sessionId>/`). Anything else is "invalid mention".
-3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal".
+3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal". A session the old engine runs (no `drive`) that still needs its terminal (a Codex session before its first hook) answers "session needs the terminal", and nothing is sent.
 4. A `clientId` the engine already tracks is acknowledged with its last known `inputState` and not sent again. The same id for another session is "invalid message".
 5. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
 6. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
 
 A failed send:
 
-- `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id is acknowledged as `queued`.
+- `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id says the same, unless the agent has reported the message since; a repeat while the first send is still under way is acknowledged as `queued`.
 - Any other failure answers `inputState(.dropped)` and an error. A driver's refusal "Use the command palette for /x" (a typed palette-only command) is passed on as that hint (`paletteHint`); every other failure says `AgentFailure.message`.
 
 A message without a `clientId` (an older client) gets no `inputState`.
 
-`ComposeState` keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
+`ComposeState` holds each sender's `ClientOutbox` weakly, so a connection that went is released. It keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
 
 ### Input states, taking back and interrupting
 
 - `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
-- `interrupt` calls `AgentSession.interrupt` on the live agent. A session without one has nothing to interrupt; nothing is started for it.
+- `interrupt` first goes through I4's `paneInterruptReply` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
+- Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`, the counterpart of the pane handlers' `paneRefusal(for:)`.
 
 ### Commands: `runCommand`
 
 - **Presence first.** `presenceStatement` (`HostEngine+Presence.swift`) asks the driver's own table, `ClaudeParity.needsPresence` or `CodexParity.needsPresence` (`HostEngine.commandNeedsPresence`), before anything runs. A laptop then needs a proof of `PresenceStatement.command(sessionId:command:)`, bound to the whole command. `CommandEngineTests.presenceIsCheckedBeforeEveryCommandRuns` fails if the check is removed.
-- **The asking client only.** The output is the reply: `commandOutput(sessionId:command:output:)`. No other client sees it.
+- **The asking client only.** The output is the reply: `commandOutput(sessionId:command:output:requestId:)`, with the request's own `requestId`. No other client sees it.
 - **The host's own commands:**
-  - `export`: `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The checkout is the session's worktree when it has one (`checkoutRoot`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
-  - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, and not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`. Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
-  - `fork` (Codex): the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
+  - `export`: the first export also writes `.octopod/.gitignore` with `*` (an existing one is kept). `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The checkout is the session's worktree when it has one (`checkoutRoot`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
+  - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`, not in or under the home's `.claude`, `.codex`, `.ssh` or `Library` (`privateHomeFolders`), Octopod's data folder or its upload folder, and not in another user's home (`isOtherUsersHome`). Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
+  - `fork` (Codex): off for now (ruling, until Z1 confirms a forked thread can be unloaded from the process that made it): answered "Fork is not available for Codex yet." (`codexForkUnavailable`, code `unavailable`). The code stays behind `ComposeState.codexForkEnabled`: when on, the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
 - Every other command is `AgentSession.perform` on the session's agent, started first when it has none.
 - A failure: the palette hint, "This needs the agent's own terminal: use Open in terminal." for `unsupported`, else `AgentFailure.message`. The host's own refusals use fixed words.
 
 ### Modes: `setSessionMode`
 
 - A switch that is not to a narrower mode (`PermissionMode.breadth`: plan, rules, accept edits, bypass) needs a laptop's proof of `PresenceStatement.setMode(sessionId:mode:)` (`modeStatement`).
-- A live agent is told with `AgentSession.apply(.mode)`; the mode is stored only after it agreed. Claude refuses to enter bypass unless launched in it (`unsupported`): the engine stores the mode, stops the agent and starts it again on its conversation in bypass.
+- One switch per session at a time (`ComposeState.modeSwitches`); a second one meanwhile is refused with "session is busy". The presence check and the first read of the session run without a suspension in between.
+- A live agent is told with `AgentSession.apply(.mode)`. The mode is stored only after it agreed (`storeMode`), onto the session as it is read again then: only `permissionMode` changes, the status and background work that changed meanwhile are kept, and a session ended meanwhile is not written back. Claude refuses to enter bypass unless launched in it (`unsupported`): between turns only ("Wait for the turn to end first." otherwise), the engine stops the agent, starts it again on its conversation in bypass, and stores the mode once that start succeeded.
+- A store that cannot read the session when the presence statement is made asks a laptop for a proof (`modeStatement`); so does a `runCommand` whose session's agent cannot be read.
 - A session without a live agent only stores the mode.
 - Every refusal ends with "(session <id>)", so a client that reads errors as text puts back exactly that switch.
 
 ### File search
 
-`searchFiles` asks `AgentSession.searchFiles` of the session's agent (started when it has none) and answers `fileMatches` with at most 200 matches. A query over 256 bytes or with control characters is refused. Each client may search 20 times in a rolling second; past that the answer is "slow down". Past 64 clients, those that did not search in the last second are forgotten.
+`searchFiles` asks `AgentSession.searchFiles` of the session's live agent and answers `fileMatches` with at most 200 matches. A session without a live agent is searched by the host itself (`FileSearch`, off the actor): no agent is started for it. The walk looks at most at 20 000 entries, 8 folders deep, skips hidden entries and build folders (`node_modules`, `.build`, …), follows no symlink, and matches paths that contain the query, letters folded; a folder ends with `/`. A query over 256 bytes or with control characters is refused. Each client may search 20 times in a rolling second; past that the answer is "slow down". Past 64 clients, those that did not search in the last second are forgotten.
 
 ### Catalog
 
@@ -1815,7 +1818,7 @@ A message without a `clientId` (an older client) gets no `inputState`.
 - sets the catalog's `sessionId` to the session's own;
 - keeps each name once, the first row with it;
 - lets a row the agent's files define (`custom`, `skill`, or an unknown source) through only as `passthrough`, never with a name or alias of a built-in or Octopod row;
-- caps commands at 512, agents and apps at 512 names of up to 128 bytes, models at 64 and MCP servers at 128.
+- caps commands at 512, agents and apps at 512 names of up to 128 bytes with no control or format character, models at 64 (ids and efforts that can be passed as they are, labels cleaned) and MCP servers at 128.
 
 MCP servers reported after the catalog replace its list. The same catalog again is not broadcast. A new subscriber gets every live session's catalog after its snapshot (`lifecycleGreeting`). A session is announced before its agent starts, so its catalog never arrives first.
 
@@ -1823,7 +1826,7 @@ MCP servers reported after the catalog replace its list. The same catalog again 
 
 ### Usage
 
-- `AgentEvent.limits` is kept per agent (`limits`). Claude's five-hour (300 minutes) and seven-day (10 080 minutes) windows become `SubscriptionUsage`, rounded to a tenth, and are broadcast as `usage` when they change (`limitsArrived`). A new subscriber gets the last one.
+- `AgentEvent.limits` is kept per agent (`limits`). A window's `usedPercent` is 0 to 100 (`UsageWindow` clamps it; a negative or non-finite one is no window). Claude's five-hour (300 minutes) and seven-day (10 080 minutes) windows become `SubscriptionUsage`, rounded to a tenth, and are broadcast as `usage` when they change (`limitsArrived`). A new subscriber gets the last one.
 - `codexLimits()` gives Codex's windows (primary, secondary) to the health sample (`HealthSampler.codexLimits`, `HealthMonitor.forHost`). Nil before a Codex session has reported.
 
 ### Tests

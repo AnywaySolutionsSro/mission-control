@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// Each session's catalog as the host lets it reach clients.
-@Suite struct CatalogEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct CatalogEngineTests {
     private func row(
         _ name: String, _ source: AgentCommandInfo.Source, _ route: AgentCommandInfo.Route = .passthrough, aliases: [String] = []
     ) -> AgentCommandInfo {
@@ -32,6 +32,23 @@ import Testing
         // The servers the agent reported later win over the catalog's own.
         let servers = [McpServerInfo(name: "linear", state: .needsAuth, toolCount: nil)]
         #expect(HostEngine.checked(catalog([]), sessionId: "s-1", mcp: servers).mcp == servers)
+    }
+
+    @Test func appsAndModelsAreCleaned() {
+        let models = [
+            AgentModelOption(id: "opus", label: "Opus\u{202E}\u{1B}[31m", efforts: ["high", "a b"], defaultEffort: "a b"),
+            AgentModelOption(id: "-bad", label: "x", efforts: [], defaultEffort: nil),
+        ]
+        let catalog = SessionCatalog(
+            sessionId: "s", commands: [], agents: ["plan\u{0}ner"], models: models, modes: [], mcp: [],
+            apps: ["Linear", "Dri\u{202E}ve", "Gi\u{7}t"])
+        let checked = HostEngine.checked(catalog, sessionId: "s", mcp: nil)
+        #expect(checked.apps == ["Linear"])
+        #expect(checked.agents.isEmpty)
+        #expect(checked.models.map(\.id) == ["opus"])
+        #expect(checked.models.first?.efforts == ["high"])
+        #expect(checked.models.first?.defaultEffort == nil)
+        #expect(checked.models.first.map { !$0.label.contains("\u{202E}") && !$0.label.contains("\u{1B}") } == true)
     }
 
     @Test func everyListIsCapped() {

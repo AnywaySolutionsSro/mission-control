@@ -5,7 +5,7 @@ import Testing
 
 /// Images uploaded through the composer live in the host's own upload folder, not in the
 /// session's: both drivers read them from there, by absolute path, and from nowhere else.
-@Suite struct UploadImageTests {
+@Suite(.timeLimit(.minutes(1))) struct UploadImageTests {
     private func image(_ path: String?) -> Mention { Mention(kind: .image, name: "shot", path: path) }
 
     @Test func anUploadIsReadByItsAbsolutePathOnly() throws {

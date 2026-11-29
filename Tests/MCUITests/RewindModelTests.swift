@@ -24,7 +24,7 @@ struct RewindModelTests {
     }
 
     var commands: [SessionCommand] {
-        sent.all.compactMap { if case .runCommand(_, let command, _) = $0 { command } else { nil } }
+        sent.all.compactMap { if case .runCommand(_, let command, _, _) = $0 { command } else { nil } }
     }
 
     func preview(_ model: AppModel, files: [String] = ["a.swift"]) {
@@ -41,6 +41,24 @@ struct RewindModelTests {
     }
 
     // MARK: Files
+
+    /// A preview that names another request settles nothing; the one that names this dry run
+    /// is shown (task I3: `commandOutput` carries the request id).
+    @Test func aPreviewIsMatchedByItsRequestId() throws {
+        let model = makeModel()
+        let user = try firstUser(model)
+        model.rewindFiles(to: user.id, sessionId: Self.id)
+        let requestId = try #require(sent.all.compactMap { if case .runCommand(_, _, _, let id) = $0 { id } else { nil } }.last)
+        let output = CommandOutput.rewindPreview(files: ["a.swift"], added: 1, removed: 0)
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: output, requestId: UUID()))
+        #expect(model.rewind?.isChecking == true)
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: output, requestId: requestId))
+        guard case .preview = model.rewind?.phase else {
+            Issue.record("a preview")
+            return
+        }
+        #expect(model.dryRunRequests[Self.id] == nil)
+    }
 
     @Test func rewindingFilesAsksForADryRunFirstAndNamesTheMessage() throws {
         let model = makeModel()

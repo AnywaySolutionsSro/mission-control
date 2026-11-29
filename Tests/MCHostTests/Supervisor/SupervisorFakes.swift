@@ -381,10 +381,10 @@ extension JSONValue {
     static let selfAndSessionReadsWithProject = Array(selfReadsWithProject.dropLast()) + liveSessionReads + ["list_suggestions"]
     /// The memory proposals, offered to a project thread.
     static let memoryProposals = ["propose_note", "propose_note_retire"]
-    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
-    /// its own records.
-    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfAndSessionReads
-        + planTools
+    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
+    /// its own records, the live session reads, the decision review proposal and the board.
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
+        + selfReads.dropLast() + liveSessionReads + ["propose_decision_review", "list_suggestions"] + planTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
 }
