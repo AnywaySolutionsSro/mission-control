@@ -70,6 +70,7 @@ struct SessionBannerTests {
         #expect(names.count == SessionBanner.maxServers)
         #expect(names.first == "m0")
         #expect(SessionBanner.mcpNeedsAuth(names).title(agentName: "Codex") == "MCP servers need you to sign in")
+        #expect(SessionBanner.mcpNeedsAuth(["m0", "m1"]).message(now: Self.now) == "m0, m1: their tools are off until you sign in.")
     }
 
     @Test func everyOtherFactHasItsBannerInOrder() {

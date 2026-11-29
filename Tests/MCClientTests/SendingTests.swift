@@ -230,6 +230,27 @@ import Testing
         await connection.stop()
     }
 
+    /// A write still hanging when the host ends the link fails once the link is closed; the
+    /// link is over by then, so that failure closes nothing again and resets nothing.
+    @Test func aWriteThatFailsAfterTheLinkEndedChangesNothing() async throws {
+        let channel = PingChannel()
+        let script = LinkScript([channel])
+        let connection = connection(script)
+        var states = await connected(connection, channel)
+        channel.stallWrites()
+        try await connection.send(.interrupt(sessionId: "s"))
+        await waitUntil { channel.stalledWrites == 1 }
+        channel.hangUp()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await waitUntil {
+            let calls = await script.calls
+            return channel.stalledWrites == 0 && calls == 2
+        }
+        await connection.stop()
+        #expect(channel.closes == 1)
+        #expect(resets.value == 0)
+    }
+
     @Test func aChannelThatRefusesHelloIsNotADeadLinkAndBacksOff() async throws {
         let refusing = FakeChannel(write: .fail)
         let channel = PingChannel()
