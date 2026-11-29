@@ -93,7 +93,7 @@ import Testing
         #expect(text.split(separator: "\n").allSatisfy { $0.dropFirst(2).hasPrefix(":") && $0.dropFirst(5).hasPrefix(" \"") })
         #expect(lines == [
             "\"swift test --filter Login\" · 2m 14s · failed", "\"npm test\" · 41s · passed",
-            "\"scripts/check.sh 2>&1\" · under 1s · passed", "\"go test ./...\" · duration unknown · running",
+            "\"scripts/check.sh 2>&1\" · under 1s · status unknown (piped)", "\"go test ./...\" · duration unknown · running",
         ])
     }
 
@@ -130,10 +130,16 @@ import Testing
         let text = await read("session_checks", context(work(calls), reads: reads))
         #expect(text.contains("\"just verify\"") && text.contains("\"bin/ci --fast\""))
         #expect(!text.contains("deploy") && !text.contains("a b c"))
-        let many = (0..<12).map { "`check\($0)`" }.joined(separator: " ")
+        let many = (0..<12).map { "`run check\($0)`" }.joined(separator: " ")
         let runners = FollowTools.noteRunners([SupervisorNote(id: UUID(), projectPath: "/p", text: many, createdAt: Self.base)])
-        #expect(runners.count == FollowTools.maxNoteRunners && runners.first == ["check0"])
-        #expect(FollowTools.noteRunners([SupervisorNote(id: UUID(), projectPath: "/p", text: "test `x` `x`", createdAt: Self.base)]) == [["x"]])
+        #expect(runners.count == FollowTools.maxNoteRunners && runners.first == ["run", "check0"])
+        func noted(_ text: String) -> [[String]] {
+            FollowTools.noteRunners([SupervisorNote(id: UUID(), projectPath: "/p", text: text, createdAt: Self.base)])
+        }
+        #expect(noted("test `make lint` `make lint`") == [["make", "lint"]])
+        // One word is too little to be a project's own check; commands that change things or
+        // only print are never checks.
+        #expect(noted("test `x` `rm -rf build` `git push origin` `Echo test` `curl -s x` `sudo make test`").isEmpty)
     }
 
     @Test func checksAreTheLastTwentyWithinTheirBytes() async {
@@ -176,6 +182,42 @@ import Testing
         #expect(FollowTools.age(.distantPast, now: now).hasSuffix("d"))
     }
 
+    @Test func aCheckPipedOrChainedIntoAnotherCommandHasNoStatusOfItsOwn() async {
+        let calls = [
+            call("Bash", "swift test | tail -20", at: 1), call("Bash", "swift test || true", at: 2),
+            call("Bash", "swift test; echo done", at: 3), call("Bash", "swift test & sleep 1", at: 4),
+            call("Bash", "cd a && CI=1 swift test", at: 5), call("Bash", "make build; swift test", at: 6),
+            call("Bash", "swift test 2>&1", at: 7),
+        ]
+        let lines = await read("session_checks", context(work(calls))).split(separator: "\n").map { String($0.dropFirst(6)) }
+        #expect(lines == [
+            "\"swift test\" · duration unknown · status unknown (piped)",
+            "\"swift test\" · duration unknown · status unknown (piped)",
+            "\"swift test\" · duration unknown · status unknown (piped)",
+            "\"swift test\" · duration unknown · status unknown (piped)",
+            "\"swift test\" · duration unknown · passed",
+            "\"swift test\" · duration unknown · status unknown (piped)",
+            "\"swift test 2>&1\" · duration unknown · passed",
+        ])
+        // A piped check never makes a checkout ready.
+        let piped = await read("ship_readiness", context(readinessApp(git(), calls: [call("Bash", "npm test | tee log", at: 1)])))
+        #expect(piped.hasPrefix("not ready: the newest check after the last change did not pass (status unknown (piped))"))
+    }
+
+    @Test func commandsAreSplitOutsideQuotesOnly() {
+        func ops(_ command: String) -> [String?] {
+            FollowTools.segments(command).map(\.joinedBy)
+        }
+        #expect(ops("a && b || c ; d | e & f\ng") == [nil, "&&", "||", ";", "|", "&", ";"])
+        #expect(ops("swift test --filter 'a|b;c' && echo \"x && y\"") == [nil, "&&"])
+        #expect(ops("echo a\\;b 2>&1 <&3") == [nil])
+        // In single quotes a backslash is a plain character: the quote ends at the next `'`.
+        #expect(ops("echo 'it\\'s' ; x") == [nil])
+        #expect(ops("echo \"a\\\"b|c\" | d") == [nil, "|"])
+        #expect(FollowTools.check("npm test -- --grep 'a | b'", runners: FollowTools.knownRunners)?.ownStatus == true)
+        #expect(FollowTools.segments("") == [FollowTools.Segment(text: "", joinedBy: nil)])
+    }
+
     // MARK: ship_readiness
 
     func readinessApp(_ git: GitInfo?, calls: [TimelineItem], opened: Date? = nil) -> SupervisorAppAccess {
@@ -207,12 +249,36 @@ import Testing
         #expect(lines.contains("pull request: #7 \"Fix login\" · open · review approved · mergeable"))
     }
 
+    @Test func aNewerFailingCheckBlocksAnOlderPass() async {
+        let calls = [call("Edit", "a.swift", at: 1), call("Bash", "swift test", at: 2), call("Bash", "swift test", at: 3, status: .failed)]
+        let text = await read("ship_readiness", context(readinessApp(git(), calls: calls)))
+        #expect(text.hasPrefix("not ready: the newest check after the last change did not pass (failed)"))
+        #expect(text.contains("checks: \"swift test\" failed at "))
+        let fixed = calls + [call("Bash", "swift test", at: 4)]
+        #expect(await read("ship_readiness", context(readinessApp(git(), calls: fixed))).hasPrefix("ready"))
+    }
+
+    @Test func gitTextThatLooksLikeASecretIsWithheld() async {
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+        let pull = PullRequestInfo(number: 2, title: "rotate " + token, state: .open, url: nil, reviewDecision: .none, mergeable: .unknown)
+        let info = git(
+            upstream: "https://user:" + token + "@github.com/o/r", branch: "fix-" + token, pull: pull,
+            checks: [CICheck(name: "deploy " + token, state: .failed, url: nil)], github: .available)
+        let text = await read("ship_readiness", context(readinessApp(info, calls: [])))
+        #expect(!text.contains("ghp_") && !text.contains("user:"))
+        #expect(text.contains("branch " + SessionReadTools.withheld) && text.contains("#2 " + SessionReadTools.withheld))
+        #expect(text.contains("failing CI checks: " + SessionReadTools.withheld))
+        let problem = await read("ship_readiness", context(readinessApp(git(problem: "fatal: token " + token), calls: [])))
+        #expect(problem == "not ready: git could not be read: " + SessionReadTools.withheld)
+    }
+
     @Test func readinessNamesEveryBlocker() async {
         let failing = (0..<10).map { CICheck(name: "ci\($0)", state: .failed, url: nil) }
         let calls = [call("Edit", "a.swift", at: 1), call("Bash", "npm test", at: 2, status: .failed)]
         let text = await read("ship_readiness", context(readinessApp(
             git(behind: 3, upstream: nil, branch: nil, checks: failing, github: .available), calls: calls)))
-        #expect(text.hasPrefix("not ready: behind its upstream by 3; no check passed after the last change; 10 failing CI checks"))
+        #expect(text.hasPrefix(
+            "not ready: behind its upstream by 3; the newest check after the last change did not pass (failed); 10 failing CI checks"))
         #expect(text.contains("detached at \"abc1234\" · no upstream") && text.contains("checks: \"npm test\" failed at "))
         #expect(text.contains("review: never opened") && text.contains("pull request: none"))
         #expect(text.contains("failing CI checks: \"ci0\"") && !text.contains("\"ci8\""))
@@ -293,6 +359,14 @@ import Testing
         ])
     }
 
+    @Test func aDecisionAnsweredSinceTheRunStartedIsLeftOut() async {
+        let open = decision("s", "demo · Bash: a", at: 1), answered = decision("s", "demo · Bash: b", at: 2)
+        var app = SupervisorAppAccess()
+        app.attentionFacts = { SupervisorAttentionFacts(now: Self.at(60), working: [:], pendingDecisions: [open.id]) }
+        let text = await read("attention", [:], context(app, sessions: [session(status: .idle)], decisions: [open, answered]))
+        #expect(text == "decision · \"demo · Bash: a\" · \"Login fix\" in \"demo\" · waiting 59m")
+    }
+
     @Test func aSilentWorkingSessionIsListedAsPossiblyStuck() async {
         let spans = [
             "stuck": SupervisorWorkingSpan(since: Self.at(10), lastItem: Self.at(45)),
@@ -366,7 +440,10 @@ import Testing
         #expect(lines.first?.hasPrefix("needs the terminal · ") == true)
         let small = (0..<40).map { session("s\($0)", status: .errored, title: "x") }
         let capped = await read("attention", [:], context(attentionApp(), sessions: small)).split(separator: "\n")
-        #expect(capped.count == FollowTools.maxRows + 1 && capped.last == "… 10 more")
+        #expect(capped.count == FollowTools.maxRows && capped.last == "… 11 more")
+        let exact = (0..<30).map { session("s\($0)", status: .errored, title: "x") }
+        let all = await read("attention", [:], context(attentionApp(), sessions: exact)).split(separator: "\n")
+        #expect(all.count == FollowTools.maxRows && !all.contains { $0.hasPrefix("…") })
     }
 
     // MARK: The group

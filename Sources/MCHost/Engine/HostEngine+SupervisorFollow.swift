@@ -26,14 +26,15 @@ extension HostEngine {
 
     /// The engine's clock, and for each working session (at most `SessionReadTools.maxListed`)
     /// when its turn began and when it last showed something new (`workingSpan`). A store that
-    /// cannot be read has no working sessions.
+    /// cannot be read has no working sessions and no pending decisions it can vouch for (nil).
     public func supervisorAttentionFacts() async -> SupervisorAttentionFacts {
         let working = ((try? store.sessions()) ?? []).filter { $0.status == .working }.prefix(SessionReadTools.maxListed)
         var spans: [String: SupervisorWorkingSpan] = [:]
         for session in working {
             spans[session.id] = Self.workingSpan(session, items: await timeline?.heldItems(session.id) ?? [])
         }
-        return SupervisorAttentionFacts(now: clock(), working: spans)
+        let pending = (try? store.pendingDecisions()).map { Set($0.map(\.id)) }
+        return SupervisorAttentionFacts(now: clock(), working: spans, pendingDecisions: pending)
     }
 
     /// The turn began at the latest user message the timeline holds (else its first item,
@@ -52,6 +53,7 @@ extension HostEngine {
     }
 
     /// Records that a client opened the review of a session the store holds. Best effort.
+    /// Called once a diff was served to a client.
     func noteReviewOpened(_ sessionId: String) {
         guard ((try? session(sessionId)) ?? nil) != nil else { return }
         if !reviewOpenings.record(clock(), for: sessionId) {
@@ -75,6 +77,12 @@ struct ReviewOpenedStore: Sendable {
               (try? HostPaths.secureDirectory(directory.path(percentEncoded: false))) != nil,
               (try? Data(String(ms).utf8).write(to: url, options: [.atomic])) != nil else { return false }
         return true
+    }
+
+    /// Forgets the session's record.
+    func remove(_ sessionId: String) {
+        guard let url = ReviewStartStore(directory: directory).url(for: sessionId) else { return }
+        unlink(url.path(percentEncoded: false))
     }
 
     /// The recorded date, if a valid one is recorded.

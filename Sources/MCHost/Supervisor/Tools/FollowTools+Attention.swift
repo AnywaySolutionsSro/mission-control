@@ -5,7 +5,7 @@ import MCProtocol
 /// thread: its project only). Built from the run's sessions and decisions, the board and the
 /// engine's working spans; every row is a host line.
 extension FollowTools {
-    /// Rows listed at most, and the bytes of the answer.
+    /// Lines listed at most (rows, or rows and a count of the rest), and the bytes of the answer.
     static let maxRows = 30, maxAttentionBytes = 6 << 10
     /// A session working this long, with nothing new for `quietFor`, may be stuck.
     static let workingFor: TimeInterval = 30 * 60, quietFor: TimeInterval = 10 * 60
@@ -22,7 +22,7 @@ extension FollowTools {
     /// line counts the rest) and `maxAttentionBytes`; `nothing` when the list is empty.
     static func describe(attention context: ToolContext, board: [GoalWithSteps], facts: SupervisorAttentionFacts) -> String {
         let sessions = context.readableSessions
-        let decisions = pendingDecisions(context)
+        let decisions = pendingDecisions(context, now: facts.pendingDecisions)
         let deciding = Set(decisions.map(\.sessionId))
         let rows = decisions.map { decisionRow($0, context: context, now: facts.now) }
             + sessions.filter { !deciding.contains($0.id) && ($0.status == .waitingOnMe || $0.needsTerminal == true) }.map(waitingRow)
@@ -30,14 +30,19 @@ extension FollowTools {
             + reviewRows(board, sessions: sessions)
             + sessions.compactMap { stuckRow($0, facts: facts) }
         guard !rows.isEmpty else { return nothing }
-        let more = rows.count > maxRows ? ["… \(rows.count - maxRows) more"] : []
-        return SupervisorText.bounded((rows.prefix(maxRows) + more).joined(separator: "\n"), maxBytes: maxAttentionBytes)
+        // Over `maxRows`: the first rows and a last line counting the rest, `maxRows` lines in all.
+        let shown = rows.count > maxRows ? Array(rows.prefix(maxRows - 1)) + ["… \(rows.count - maxRows + 1) more"] : rows
+        return SupervisorText.bounded(shown.joined(separator: "\n"), maxBytes: maxAttentionBytes)
     }
 
-    /// The run's pending decisions, oldest first: a project's thread sees its sessions' only.
-    private static func pendingDecisions(_ context: ToolContext) -> [DecisionRecord] {
+    /// The run's pending decisions that are still pending `now` (when the store said),
+    /// oldest first: a project's thread sees its sessions' only.
+    private static func pendingDecisions(_ context: ToolContext, now pending: Set<UUID>?) -> [DecisionRecord] {
         let readable = Set(context.readableSessions.map(\.id))
-        return context.decisions.filter { $0.status == .pending && (!context.isProjectThread || readable.contains($0.sessionId)) }
+        return context.decisions.filter { record in
+            record.status == .pending && (pending?.contains(record.id) ?? true)
+                && (!context.isProjectThread || readable.contains(record.sessionId))
+        }
             .sorted { $0.createdAt < $1.createdAt }
     }
 

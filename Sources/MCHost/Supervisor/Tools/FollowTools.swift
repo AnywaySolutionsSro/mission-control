@@ -28,14 +28,19 @@ public struct SupervisorWorkingSpan: Sendable, Equatable {
     }
 }
 
-/// The engine's facts for `attention`: its clock, and the span of each working session.
+/// The engine's facts for `attention`: its clock, the span of each working session, and the
+/// ids of the decisions pending now.
 public struct SupervisorAttentionFacts: Sendable, Equatable {
     public let now: Date
     public let working: [String: SupervisorWorkingSpan]
+    /// The decisions the store holds as pending now; nil when it was not read (no engine, or
+    /// the store failed), and then the run's own list is used as it is.
+    public let pendingDecisions: Set<UUID>?
 
-    public init(now: Date, working: [String: SupervisorWorkingSpan]) {
+    public init(now: Date, working: [String: SupervisorWorkingSpan], pendingDecisions: Set<UUID>? = nil) {
         self.now = now
         self.working = working
+        self.pendingDecisions = pendingDecisions
     }
 }
 
@@ -122,9 +127,23 @@ enum FollowTools {
         /// The command from the runner on; nil when it is withheld.
         let headline: String?
         let status: ToolCall.Status
+        /// Whether the tool call's status is the check's own: the runner's command is the last
+        /// of the line and joined to what comes before only by `&&`. A check piped into another
+        /// command, or followed by one, has a status that may be that command's.
+        let ownStatus: Bool
         let durationMs: Int?
         /// A file-changing tool call came after it started.
         let changedSince: Bool
+
+        /// Passed for sure: it succeeded, and the status is its own.
+        var passed: Bool { ownStatus && status == .succeeded }
+    }
+
+    /// One command of a command line, and the operator that joins it to the one before (nil
+    /// for the first).
+    struct Segment: Equatable {
+        let text: String
+        let joinedBy: String?
     }
 
     /// The checks among `calls` (oldest first): command tool calls one of whose commands
@@ -137,10 +156,10 @@ enum FollowTools {
         }
         return calls.compactMap { item in
             guard case .toolCall(let call) = item.kind, commandTools.contains(call.name),
-                  let headline = checkHeadline(call.summary, runners: runners) else { return nil }
+                  let found = check(call.summary, runners: runners) else { return nil }
             return CheckRun(
-                at: item.at, headline: SessionReadTools.touchesSecrets(call.summary) ? nil : headline, status: call.status,
-                durationMs: call.durationMs, changedSince: edits.contains { $0 > item.at })
+                at: item.at, headline: SessionReadTools.touchesSecrets(call.summary) ? nil : found.headline, status: call.status,
+                ownStatus: found.ownStatus, durationMs: call.durationMs, changedSince: edits.contains { $0 > item.at })
         }
     }
 
@@ -152,21 +171,74 @@ enum FollowTools {
         }.max()
     }
 
-    /// The part of `command` from a runner on: the first of its commands (split at `&&`,
-    /// `||`, `;` and `|`) whose words, after any leading `NAME=value` settings, begin with a
-    /// runner's (a leading `./` aside). Nil when none does.
+    /// The part of `command` from a runner on.
     static func checkHeadline(_ command: String, runners: [[String]]) -> String? {
-        var parts = [command]
-        for separator in ["&&", "||", ";", "|"] {
-            parts = parts.flatMap { $0.components(separatedBy: separator) }
-        }
-        for part in parts {
-            let words = part.split(whereSeparator: \.isWhitespace).map(String.init).drop(while: isSetting)
-            let first = words.first.map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : $0 }
-            let normal = first.map { [$0] + words.dropFirst() } ?? []
-            if runners.contains(where: { !$0.isEmpty && normal.starts(with: $0) }) { return normal.joined(separator: " ") }
+        check(command, runners: runners)?.headline
+    }
+
+    /// The first of `command`'s commands (`segments`) whose words, after any leading
+    /// `NAME=value` settings, begin with a runner's (a leading `./` aside): its words from the
+    /// runner on, and whether the line's status is its own (it is the last command, and every
+    /// operator before it is `&&`). Nil when none does.
+    static func check(_ command: String, runners: [[String]]) -> (headline: String, ownStatus: Bool)? {
+        let segments = segments(command)
+        for (index, segment) in segments.enumerated() {
+            let words = segment.text.split(whereSeparator: \.isWhitespace).map(String.init).drop(while: isSetting)
+            let normal = words.first.map { [$0.hasPrefix("./") ? String($0.dropFirst(2)) : $0] + words.dropFirst() } ?? []
+            guard runners.contains(where: { !$0.isEmpty && normal.starts(with: $0) }) else { continue }
+            let own = index == segments.count - 1 && segments.allSatisfy { $0.joinedBy == nil || $0.joinedBy == "&&" }
+            return (normal.joined(separator: " "), own)
         }
         return nil
+    }
+
+    /// `command` cut at `&&`, `||`, `;`, `|`, `&` and newlines outside quotes. Inside single
+    /// quotes nothing is special; inside double quotes and outside quotes a backslash keeps
+    /// the next character. `>&` and `<&` (redirections such as `2>&1`) are not operators.
+    static func segments(_ command: String) -> [Segment] {
+        var segments: [Segment] = []
+        var current = ""
+        var joined: String?
+        var quote: Character?
+        var escaped = false
+        let chars = Array(command)
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            let next = index + 1 < chars.count ? chars[index + 1] : nil
+            index += 1
+            if escaped || quote != nil || char == "\\" || char == "'" || char == "\"" {
+                // Inside a quote, after a backslash, or opening either: part of the command.
+                if escaped {
+                    escaped = false
+                } else if char == "\\", quote != "'" {
+                    escaped = true
+                } else if let open = quote {
+                    if char == open { quote = nil }
+                } else if char != "\\" {
+                    quote = char
+                }
+                current.append(char)
+                continue
+            }
+            let op: String?
+            switch char {
+            case "&" where next == "&", "|" where next == "|": op = String([char, char])
+            case "&" where current.last == ">" || current.last == "<": op = nil
+            case "|", "&", ";": op = String(char)
+            case "\n": op = ";"
+            default: op = nil
+            }
+            guard let op else {
+                current.append(char)
+                continue
+            }
+            if op.count == 2 { index += 1 }
+            segments.append(Segment(text: current, joinedBy: joined))
+            (current, joined) = ("", op)
+        }
+        segments.append(Segment(text: current, joinedBy: joined))
+        return segments
     }
 
     /// `NAME=value`: a variable set for the command, not the command.
@@ -175,9 +247,16 @@ enum FollowTools {
         return word[..<equals].allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
+    /// Commands a note can never name as a check: they change things or only print.
+    static let notChecks: Set<String> = [
+        "rm", "mv", "cp", "git", "gh", "cd", "ls", "cat", "echo", "printf", "sudo", "su", "curl", "wget", "ssh", "scp", "rsync",
+        "open", "kill", "pkill", "chmod", "chown", "sh", "bash", "zsh", "env", "eval", "exec", "xargs", "find", "sed", "awk",
+        "tee", "dd", "brew", "pip", "pip3", "docker", "launchctl", "defaults", "security", "osascript", "npx",
+    ]
+
     /// The runners a project's notes name: a span in backquotes, in a note that says "check"
-    /// or "test", of at most `maxRunnerBytes` letters, digits, spaces and `./_-:=`, and at most
-    /// four words. At most `maxNoteRunners`.
+    /// or "test", of at most `maxRunnerBytes` letters, digits, spaces and `./_-:=`, of two to
+    /// four words, whose first word is not one of `notChecks`. At most `maxNoteRunners`.
     static func noteRunners(_ notes: [SupervisorNote]) -> [[String]] {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ./_-:=".unicodeScalars)
         var runners: [[String]] = []
@@ -186,7 +265,8 @@ enum FollowTools {
             for span in spans where (1...maxRunnerBytes).contains(span.utf8.count) && span.unicodeScalars.allSatisfy(allowed.contains) {
                 let words = span.split(separator: " ").map(String.init)
                 let normal = words.first.map { [$0.hasPrefix("./") ? String($0.dropFirst(2)) : $0] + words.dropFirst() } ?? []
-                if (1...4).contains(normal.count), !runners.contains(normal) { runners.append(normal) }
+                guard (2...4).contains(normal.count), !notChecks.contains(normal[0].lowercased()), !runners.contains(normal) else { continue }
+                runners.append(normal)
             }
         }
         return Array(runners.prefix(maxNoteRunners))
@@ -199,13 +279,20 @@ enum FollowTools {
         guard !runs.isEmpty else { return noChecks }
         let lines = runs.map { run in
             time(run.at, timeZone) + " "
-                + [run.headline.map { SessionReadTools.quoted($0) } ?? SessionReadTools.withheld, duration(run.durationMs), words(run.status)]
+                + [run.headline.map { SessionReadTools.quoted($0) } ?? SessionReadTools.withheld, duration(run.durationMs), words(run)]
                 .joined(separator: " · ") + (run.changedSince ? " · files changed since" : "")
         }
         return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: maxChecksBytes)
     }
 
     // MARK: - Words
+
+    static let unknownStatus = "status unknown (piped)"
+
+    /// The status of `run`, or `unknownStatus` when the status may be another command's.
+    static func words(_ run: CheckRun) -> String {
+        run.ownStatus ? words(run.status) : unknownStatus
+    }
 
     static func words(_ status: ToolCall.Status) -> String {
         switch status {

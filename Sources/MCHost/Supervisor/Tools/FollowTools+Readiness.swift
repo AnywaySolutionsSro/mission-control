@@ -61,46 +61,56 @@ extension FollowTools {
         let git = facts.git
         if let problem = git.problem {
             return SupervisorText.bounded(
-                "not ready: git could not be read: " + SessionReadTools.quoted(problem, maxBytes: SessionReadTools.maxSummaryBytes),
+                "not ready: git could not be read: " + shown(problem, maxBytes: SessionReadTools.maxSummaryBytes),
                 maxBytes: maxReadinessBytes)
         }
         let change = lastChange(facts.calls)
         // A check that started after the last change saw it.
         let after = checkRuns(facts.calls, runners: facts.runners).filter { run in change.map { run.at > $0 } ?? true }
-        let passed = after.last { $0.status == .succeeded }
+        // The newest check after the change decides: a newer one that failed blocks.
+        let newest = after.last
         let failing = git.checks.filter { $0.state == .failed }
         var blockers: [String] = []
         if git.changedFiles > 0 { blockers.append("\(git.changedFiles) changed files not committed") }
         if git.behind > 0 { blockers.append("behind its upstream by \(git.behind)") }
-        if passed == nil { blockers.append(after.isEmpty ? noCheckAfterChange : "no check passed after the last change") }
+        if let newest, !newest.passed {
+            blockers.append("the newest check after the last change did not pass (" + words(newest) + ")")
+        } else if newest == nil {
+            blockers.append(noCheckAfterChange)
+        }
         if !failing.isEmpty { blockers.append("\(failing.count) failing CI checks") }
         let verdict = blockers.isEmpty ? "ready as far as the host can see" : "not ready: " + blockers.joined(separator: "; ")
         let lines = [
             verdict,
             git.changedFiles == 0 ? "tree: clean" : "tree: \(git.changedFiles) changed files",
             branch(git),
-            checksLine(passed: passed, after: after, change: change, timeZone),
+            checksLine(newest, change: change, timeZone),
             reviewLine(facts.reviewOpenedAt, change: change),
             pullRequestLine(git),
         ] + (failing.isEmpty ? [] : [
-            "failing CI checks: " + failing.prefix(maxFailingChecks).map { SessionReadTools.quoted($0.name) }.joined(separator: ", "),
+            "failing CI checks: " + failing.prefix(maxFailingChecks).map { shown($0.name) }.joined(separator: ", "),
         ])
         return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: maxReadinessBytes)
     }
 
     /// `branch "x" · 2 ahead, 0 behind "origin/x"`, or `· no upstream`, or a detached HEAD.
     private static func branch(_ git: GitInfo) -> String {
-        let name = git.branch.map { "branch " + SessionReadTools.quoted($0) }
-            ?? "detached at " + SessionReadTools.quoted(git.headSha ?? "unknown")
+        let name = git.branch.map { "branch " + shown($0) } ?? "detached at " + SessionReadTools.quoted(git.headSha ?? "unknown")
         guard let upstream = git.upstream else { return name + " · no upstream" }
-        return name + " · \(git.ahead) ahead, \(git.behind) behind " + SessionReadTools.quoted(upstream)
+        return name + " · \(git.ahead) ahead, \(git.behind) behind " + shown(upstream)
     }
 
-    private static func checksLine(passed: CheckRun?, after: [CheckRun], change: Date?, _ timeZone: TimeZone) -> String {
+    private static func checksLine(_ newest: CheckRun?, change: Date?, _ timeZone: TimeZone) -> String {
         let since = change.map { " (last change \(time($0, timeZone)))" } ?? " (no change seen)"
-        guard let run = passed ?? after.last else { return "checks: " + noCheckAfterChange + since }
+        guard let run = newest else { return "checks: " + noCheckAfterChange + since }
         let name = run.headline.map { SessionReadTools.quoted($0) } ?? SessionReadTools.withheld
-        return "checks: " + name + " " + words(run.status) + " at " + time(run.at, timeZone) + since
+        return "checks: " + name + " " + words(run) + " at " + time(run.at, timeZone) + since
+    }
+
+    /// `text` quoted, or withheld when it looks like it holds a credential (a git error, an
+    /// upstream URL, a title or a check name can carry one).
+    static func shown(_ text: String, maxBytes: Int = SessionReadTools.maxNameBytes) -> String {
+        SessionReadTools.touchesSecrets(text) ? SessionReadTools.withheld : SessionReadTools.quoted(text, maxBytes: maxBytes)
     }
 
     private static func reviewLine(_ opened: Date?, change: Date?) -> String {
@@ -115,7 +125,7 @@ extension FollowTools {
         guard let pull = git.pullRequest else {
             return git.github == .available ? "pull request: none" : "pull request: not read here (pull_request asks GitHub)"
         }
-        return "pull request: #\(pull.number) " + SessionReadTools.quoted(pull.title) + " · " + pull.state.rawValue
+        return "pull request: #\(pull.number) " + shown(pull.title) + " · " + pull.state.rawValue
             + " · review " + pull.reviewDecision.rawValue + " · " + pull.mergeable.rawValue
     }
 }

@@ -36,6 +36,10 @@ import Testing
         _ = await h.engine.handle(.fileDiff(sessionId: "s1", path: "a.swift", base: .head))
         let work = try #require(await h.engine.supervisorSessionWork(sessionId: "s1"))
         #expect(work.calls.map(\.id) == ["c1", "c2"] && work.reviewOpenedAt == h.clock.now)
+        // Removing the session forgets the record.
+        let session = try #require(try h.store.sessions().first { $0.id == "s1" })
+        try await h.engine.remove(session)
+        #expect(h.engine.reviewOpenings.date(for: "s1") == nil)
         // Unknown sessions: nothing is read, nothing recorded.
         _ = await h.engine.handle(.fileDiff(sessionId: "nope", path: "a.swift", base: .head))
         #expect(await h.engine.supervisorSessionWork(sessionId: "nope") == nil)
@@ -54,7 +58,7 @@ import Testing
         #expect(logs.lines.contains { $0.contains("could not record that the review of session s1 was opened") })
     }
 
-    @Test func theReviewOpenedRecordRefusesWhatItCannotKeep() throws {
+    @Test(.timeLimit(.minutes(1))) func theReviewOpenedRecordRefusesWhatItCannotKeep() throws {
         let root = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-ro-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ReviewOpenedStore(directory: root)
@@ -101,17 +105,22 @@ import Testing
             item("u0", minutesAgo: 60, h, .userMessage(text: "first")), item("u1", minutesAgo: 45, h, .userMessage(text: "go")),
             item("c1", minutesAgo: 12, h),
         ], reset: false)
-        let facts = await h.engine.supervisorAttentionFacts()
         let now = h.clock.now
+        let pending = try h.pendingDecision(for: "held")
+        let facts = await h.engine.supervisorAttentionFacts()
+        #expect(facts.pendingDecisions == [pending.id])
         #expect(facts.now == now && Set(facts.working.keys) == ["held", "cold"])
         #expect(facts.working["held"] == SupervisorWorkingSpan(since: now.addingTimeInterval(-45 * 60), lastItem: now.addingTimeInterval(-12 * 60)))
         #expect(facts.working["cold"] == SupervisorWorkingSpan(since: now.addingTimeInterval(-40 * 60), lastItem: now.addingTimeInterval(-40 * 60)))
         try h.store.rawDatabase.execute("DROP TABLE sessions")
-        #expect(await h.engine.supervisorAttentionFacts().working.isEmpty)
+        let broken = await h.engine.supervisorAttentionFacts()
+        #expect(broken.working.isEmpty && broken.pendingDecisions == [pending.id])
+        try h.store.rawDatabase.execute("DROP TABLE decisions")
+        #expect(await h.engine.supervisorAttentionFacts().pendingDecisions == nil)
         #expect(h.recorder.specs.isEmpty)
     }
 
-    @Test func aSpanFallsBackToTheFirstItemAndTheLastActivity() {
+    @Test(.timeLimit(.minutes(1))) func aSpanFallsBackToTheFirstItemAndTheLastActivity() {
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         let session = SessionInfo(
             id: "s", name: "s", projectPath: "/p", status: .working, lastActivity: base.addingTimeInterval(600), task: nil, agent: .claude)
