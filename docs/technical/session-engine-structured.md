@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types and the Claude launch and wire codec are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the Claude launch and wire codec and the Claude event mapper are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -127,7 +127,95 @@ line, and it never throws.
 
 Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 `ClaudeOutboundTests`), against redacted lines from the spike in
-`Tests/MCHostTests/Fixtures/agentscript/claude/`.
+`Tests/MCHostTests/Fixtures/agentscript/claude/`. The recorded lines carry placeholder ids
+(`00000000-0000-4000-8000-…`), the same id for the same thing in every file.
+
+## Claude: event mapper
+
+`ClaudeEventMapper` (`Sources/MCHost/Agents/Claude/Stream/ClaudeEventMapper.swift`, `+Tools`,
+`+Approvals`) turns decoded lines into `AgentEvent`s. It is a pure value, one per session:
+`map(_:at:)` takes one `ClaudeInbound` and the time, and `processEnded(_:at:)` takes the exit.
+No session uses it yet.
+
+| Line | Events |
+|---|---|
+| `system/init` | `turnStarted`; `ready` the first time, later `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
+| `stream_event` `text_delta` | `textDelta` on the text item of that message block |
+| `assistant` text | `item(.assistantText)` |
+| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
+| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
+| `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
+| `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
+| `control_request` | `approval` (see below) |
+| `control_cancel_request` | `approvalCancelled`, for an open request |
+| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it |
+| `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
+| `hook_response` that failed | `notice(.warning("hook-failed: <name>"))`, never the hook's output |
+| `rate_limit_event` | `limits` |
+| `result` | `metrics`, then `turnEnded` |
+| assistant `error`, `auth_status` | `notice(.authRequired)` for a sign-in error |
+
+Anything else adds no event: control responses, unknown lines, `commands_changed`, `task_started`.
+
+**Turns.** A turn runs from a `system/init` to the next `result`.
+- `turnEnded` is `completed` for `success` without `is_error`.
+- An assistant `error` earlier in the turn makes it `failed`: `auth` for `authentication_failed`
+  and `oauth_org_not_allowed`, `usageLimit` for `rate_limit`, else `other`.
+- Otherwise `error_during_execution` is `interrupted`, and any other result is `failed(.other)`.
+  The failure text is the result's text, cleaned and cut to 300 characters, or the subtype.
+- An interrupted turn first reports every message still queued as `dropped`.
+- `startedByAgent` is true when a background task ended (or any task ended while no turn ran)
+  and no message of Octopod's arrived before the turn said anything.
+- `metrics` carries the model and the list-price cost. It carries no context share:
+  `modelUsage` adds up every request of the session, so it is not the context in use.
+
+**When the process ends,** `processEnded` returns `approvalCancelled` for each open request,
+`dropped` for each queued message, `turnEnded(interrupted)` if a turn ran, `background([])` if
+tasks were listed, and `exited` last, with the stderr tail cleaned. After that `map` returns
+nothing. Running tool calls are not closed here: `LiveTimeline` closes them.
+
+**Text and ids.** Every string is the agent's.
+- Text passes through `TextSanitizer` and a bound: replies 256 KiB, messages 16 KiB, tool
+  detail 4 KiB, summaries 200 characters, names 128.
+- A streamed delta is cut to 65 536 characters and otherwise passed on as sent, because an
+  escape sequence may span two deltas. `LiveTimeline` cleans the joined text.
+- A subagent's lines (`parent_tool_use_id` set) show only its tool calls, each with its
+  parent. Its text and its task list are dropped.
+- Item ids have one shape per kind: the message's UUID for a message of Octopod's,
+  `<message id>:t<n>` for the n-th text block of a message (streamed and final blocks are
+  counted alike), `plan`, `notice:claude:<n>`, and the tool id for a call. A tool id that is a
+  UUID, contains `:` or is `plan` is not mapped.
+- The model and the CLI version must pass `LaunchRecord.isSafeOption`. The working directory
+  (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character.
+- Bounds: 1 024 calls waiting for a result, 256 open requests, 256 queued messages, 128 MCP
+  servers, 64 background tasks, 512 streamed text blocks per message.
+
+**Approvals** (`ClaudeEventMapper+Approvals.swift`). `readable` is false when a request cannot
+be shown in full, so it can only be denied.
+- `AskUserQuestion` is `.question`, readable when `QuestionPrompt.parse` reads it.
+- `ExitPlanMode` is `.plan` with the cleaned plan text, readable when the plan is not empty and
+  at most 64 KiB.
+- Any other tool is `.tool` with its input as sent. It is readable only when its name needed
+  no cleaning, because a cleaned name could match a rule written for another tool.
+- `offersSessionScope` is true for a readable tool request with a suggestion whose destination
+  is `session` and that does not set the mode to `bypassPermissions`.
+- An elicitation in `url` mode is readable when the URL is `http` or `https`, has a host and
+  no hidden character, and is at most 2 048 characters.
+- An elicitation form is readable when the schema has `properties`, at most 32 of them, and
+  every property name is clean. Fields are text, number, boolean or choice (an `enum` of 1 to
+  64 clean strings); any other kind is `unknown`.
+- A request whose id is already open is ignored. Past 256 open requests a new one is not shown.
+- `resolved(_:)` tells the mapper the session answered a request.
+
+**`ClaudeUsage.swift`.** `limits` reads a `rate_limit_event` into `AgentLimits`.
+- `five_hour` is the 300-minute window and `seven_day` the 10 080-minute one. Any other window
+  changes none. Earlier windows are kept.
+- The share used is `utilization` times 100, or 100 for a rejected window without one.
+- A reset time that is not in the future, or more than 31 days ahead, is left out.
+- `rejected` is true when the status is `rejected` and overage is not in use.
+
+Tests: `ClaudeEventMapperTests` (with `ClaudeToolMappingTests`), `ClaudeApprovalMappingTests`
+and `ClaudeUsageTests` in `Tests/MCHostTests/Claude/`.
 
 ## Updating this page
 
