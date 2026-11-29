@@ -65,6 +65,9 @@ extension HostEngine {
             guard let supervisor else { return [.error("supervisor not available")] }
             let replies = await supervisor.handle(message, client: client)
             return replies + configChangeStates(in: replies)
+        case .recordProposalControl(let messageId, let projectPath, let proof, let requestId):
+            let carried = ClaimedControl.Carried(proof: proof, requestId: requestId)
+            return await runProposedControl(messageId, projectPath: projectPath, carrying: carried, client: client)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
