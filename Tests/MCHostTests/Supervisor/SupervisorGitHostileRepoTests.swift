@@ -77,7 +77,7 @@ import Testing
     }
 
     static let accepted: [Request] = [
-        Request(subcommand: .log, options: [.maxCount(2), .format("%h %aN %s")]),
+        Request(subcommand: .log, options: [.maxCount(2), .format("%h %an %s")]),
         Request(subcommand: .log, options: [.stat, .maxCount(2)]),
         Request(subcommand: .log, options: [.numstat, .maxCount(2)], paths: ["a.txt", "b.txt"]),
         Request(subcommand: .log, options: [.nameStatus, .maxCount(2)], revisions: ["HEAD"]),
@@ -340,5 +340,127 @@ import Testing
         for repo in [inner, own] {
             #expect(await reader.read(Request(subcommand: .log), in: repo) == .failure(HardenedSupervisorGit.notOwn))
         }
+    }
+
+    /// A repository whose only commit holds `f.txt` with "VICTIM-SECRET".
+    static func victim(_ lab: Lab) async throws -> URL {
+        let victim = lab.base.appendingPathComponent("victim")
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+        try Data("VICTIM-SECRET\n".utf8).write(to: victim.appendingPathComponent("f.txt"))
+        try await git(victim, ["init", "-q"])
+        try await git(victim, ["add", "."])
+        try await git(victim, commit + ["-m", "victim"])
+        return victim
+    }
+
+    /// The facade refuses `project`, though an unguarded git reads the victim through it.
+    static func expectRefused(_ project: URL, showing revision: String = "HEAD:f.txt") async throws {
+        let unguarded = try await unguarded(project, ["show", revision])
+        #expect(text(unguarded).contains("VICTIM-SECRET"), "the plant at \(project.lastPathComponent) is not live")
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        for request in [Request(subcommand: .show, revisions: [revision]), Request(subcommand: .log, options: [.format("%s")])] {
+            #expect(await reader.read(request, in: project) == .failure(HardenedSupervisorGit.notOwn), "\(project.lastPathComponent)")
+        }
+    }
+
+    @Test func aGitFolderThatBorrowsAnotherRepositoryIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let victim = try await Self.victim(lab)
+        let victimGit = victim.appendingPathComponent(".git")
+        let fm = FileManager.default
+        // A `.git` symlink to the victim's.
+        let linked = lab.base.appendingPathComponent("linked")
+        try fm.createDirectory(at: linked, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linked.appendingPathComponent(".git"), withDestinationURL: victimGit)
+        try await Self.expectRefused(linked)
+        // A real `.git` folder whose `commondir` names the victim's.
+        let common = lab.base.appendingPathComponent("common")
+        try fm.createDirectory(at: common.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try fm.copyItem(at: victimGit.appendingPathComponent("HEAD"), to: common.appendingPathComponent(".git/HEAD"))
+        try Data((victimGit.path + "\n").utf8).write(to: common.appendingPathComponent(".git/commondir"))
+        try await Self.expectRefused(common)
+        // A real `.git` folder whose `objects` and `refs` are symlinks to the victim's.
+        let borrowed = lab.base.appendingPathComponent("borrowed")
+        try fm.createDirectory(at: borrowed.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        for name in ["HEAD", "config"] {
+            try fm.copyItem(at: victimGit.appendingPathComponent(name), to: borrowed.appendingPathComponent(".git/" + name))
+        }
+        for name in ["objects", "refs"] {
+            try fm.createSymbolicLink(
+                at: borrowed.appendingPathComponent(".git/" + name), withDestinationURL: victimGit.appendingPathComponent(name))
+        }
+        try await Self.expectRefused(borrowed)
+        // Only `refs` borrowed.
+        try fm.removeItem(at: borrowed.appendingPathComponent(".git/objects"))
+        try fm.copyItem(at: victimGit.appendingPathComponent("objects"), to: borrowed.appendingPathComponent(".git/objects"))
+        try await Self.expectRefused(borrowed)
+    }
+
+    @Test func alternatesAreRefusedWhetherConfiguredOrInherited() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let victim = try await Self.victim(lab)
+        let stolen = Self.text(try await Self.git(victim, ["rev-parse", "HEAD"]))
+        try await Self.repository(at: lab.root)
+        let alternates = lab.root.appendingPathComponent(".git/objects/info/alternates")
+        try Data((victim.appendingPathComponent(".git/objects").path + "\n").utf8).write(to: alternates)
+        try await Self.expectRefused(lab.root, showing: stolen + ":f.txt")
+        // Inherited from the host's environment: `env -u` removes it.
+        try FileManager.default.removeItem(at: alternates)
+        let inherited = InheritingRunner(variable: "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + victim.appendingPathComponent(".git/objects").path)
+        let plain = try await inherited.run(GitHardening.env, ProjectContextGatherer.gitArguments(repo: lab.root, ["show", stolen + ":f.txt"]), stdin: nil)
+        #expect(Self.text(plain).contains("VICTIM-SECRET"))
+        let reader = HardenedSupervisorGit(runner: inherited)
+        #expect(await reader.read(Request(subcommand: .show, revisions: [stolen + ":f.txt"]), in: lab.root) == .failure(Request.failed))
+        #expect((try? await reader.read(Request(subcommand: .show, revisions: ["HEAD:a.txt"]), in: lab.root).get()) == "one more\n")
+    }
+
+    @Test func aWorktreeThatIsNotTheProjectsOwnIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let victim = try await Self.victim(lab)
+        let victimGit = victim.appendingPathComponent(".git")
+        let fm = FileManager.default
+        // A fake worktree folder inside the project: its back-pointer names the project, its commondir the victim.
+        let fake = lab.root.appendingPathComponent("fake/worktrees/x")
+        try fm.createDirectory(at: fake, withIntermediateDirectories: true)
+        try fm.copyItem(at: victimGit.appendingPathComponent("HEAD"), to: fake.appendingPathComponent("HEAD"))
+        try Data((victimGit.path + "\n").utf8).write(to: fake.appendingPathComponent("commondir"))
+        try Data((lab.root.appendingPathComponent(".git").path + "\n").utf8).write(to: fake.appendingPathComponent("gitdir"))
+        try Data("gitdir: \(fake.path)\n".utf8).write(to: lab.root.appendingPathComponent(".git"))
+        try await Self.expectRefused(lab.root)
+        // A genuine worktree of the project's main repository whose commondir was rewritten.
+        let main = lab.base.appendingPathComponent("main")
+        try await Self.repository(at: main)
+        let linked = lab.base.appendingPathComponent("linked")
+        try await Self.git(main, ["worktree", "add", "-q", linked.path, "HEAD~1"])
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        #expect((try? await reader.read(Request(subcommand: .log, options: [.format("%s")]), in: linked).get()) == "first\n")
+        try Data((victimGit.path + "\n").utf8).write(to: main.appendingPathComponent(".git/worktrees/linked/commondir"))
+        let stolen = Self.text(try await Self.git(victim, ["rev-parse", "HEAD"]))
+        try await Self.expectRefused(linked, showing: stolen + ":f.txt")
+    }
+
+    @Test func aWorkTreeMailmapNeverRenamesAnAuthor() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        try await Self.repository(at: lab.root)
+        try Data("Mapped Name <t@example.invalid>\n".utf8).write(to: lab.root.appendingPathComponent(".mailmap"))
+        #expect(Self.text(try await Self.unguarded(lab.root, ["log", "--max-count=1"])).contains("Mapped Name"))
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        for request in [Request(subcommand: .log, options: [.maxCount(1)]), Request(subcommand: .show, revisions: ["HEAD"])] {
+            let output = try await reader.read(request, in: lab.root).get()
+            #expect(output.contains("Author: t <") && !output.contains("Mapped Name"), "\(request)")
+        }
+    }
+}
+
+/// Runs each process with one more variable in its environment, as if the host had inherited it.
+struct InheritingRunner: ProcessRunning {
+    let variable: String
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        try await SystemProcessRunner().run(GitHardening.env, [variable, executable.path] + args, stdin: stdin)
     }
 }

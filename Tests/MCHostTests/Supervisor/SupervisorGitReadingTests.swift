@@ -39,8 +39,8 @@ import Testing
         let guards = Request.blobGuards
         #expect(guards == ["--no-ext-diff", "--no-textconv", "--submodule=short"])
         #expect(Request(subcommand: .show, options: [.stat], revisions: ["HEAD~1"], paths: ["src/a.swift"]).arguments
-            == ["show"] + guards + ["--stat", "--end-of-options", "HEAD~1", "--", "src/a.swift"])
-        #expect(Request(subcommand: .log, options: [.oneline]).arguments == ["log"] + guards + ["--oneline", "--"])
+            == ["show", "--no-mailmap"] + guards + ["--stat", "--end-of-options", "HEAD~1", "--", "src/a.swift"])
+        #expect(Request(subcommand: .log, options: [.oneline]).arguments == ["log", "--no-mailmap"] + guards + ["--oneline", "--"])
         // diff is diff-tree: a patch unless a summary was asked for.
         #expect(Request(subcommand: .diff, revisions: ["a", "b"]).arguments
             == ["diff-tree", "-r", "-p"] + guards + ["--end-of-options", "a", "b", "--"])
@@ -105,13 +105,22 @@ import Testing
     }
 
     /// A real folder the fakes call the project's own repository.
-    static let repo = URL(fileURLWithPath: ProjectFiles.realPath(realTemporaryDirectory()) ?? "/")
+    static let repo: URL = {
+        let folder = URL(fileURLWithPath: ProjectFiles.realPath(realTemporaryDirectory()) ?? "/")
+            .appendingPathComponent("mc-sup-git-" + UUID().uuidString.prefix(8))
+        for name in ["objects", "refs"] {
+            try? FileManager.default.createDirectory(
+                at: folder.appendingPathComponent(".git/" + name), withIntermediateDirectories: true)
+        }
+        return URL(fileURLWithPath: ProjectFiles.realPath(folder.path) ?? folder.path)
+    }()
 
     /// A runner that answers the ownership check with `repo`'s own `.git`, and the rest with `respond`.
     static func own(_ respond: @escaping @Sendable ([String]) -> ProcessResult) -> SupervisorFakeGit {
         SupervisorFakeGit { args in
             args.contains("--absolute-git-dir")
-                ? ProcessResult(status: 0, stdout: Data((repo.path + "/.git\n").utf8), stderr: Data()) : respond(args)
+                ? ProcessResult(status: 0, stdout: Data((repo.path + "/.git\n" + repo.path + "/.git\n").utf8), stderr: Data())
+                : respond(args)
         }
     }
 
@@ -129,10 +138,12 @@ import Testing
             "-C", repo.path, "--no-pager", "-c", "core.pager=cat", "--work-tree=" + repo.path,
             "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
         ]
-        let ceiling = "GIT_CEILING_DIRECTORIES=" + repo.deletingLastPathComponent().path
+        let env = [GitHardening.env.path] + HardenedSupervisorGit.unsetVariables.flatMap { ["-u", $0] }
+            + ["GIT_CEILING_DIRECTORIES=" + repo.deletingLastPathComponent().path]
+        let ownership = ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]
         #expect(fake.recorded == [
-            [GitHardening.env.path, ceiling] + GitHardening.arguments(git: HardenedSupervisorGit.git, fixed + ["rev-parse", "--absolute-git-dir"]),
-            [GitHardening.env.path, ceiling] + GitHardening.arguments(
+            env + GitHardening.arguments(git: HardenedSupervisorGit.git, fixed + ownership),
+            env + GitHardening.arguments(
                 git: HardenedSupervisorGit.git, fixed + ["rev-parse", "--verify", "--abbrev-ref", "--end-of-options", "HEAD"]),
         ])
         #expect(await git.read(Request(subcommand: .log, revisions: ["-p"]), in: repo) == .failure(Request.invalid))
@@ -141,7 +152,8 @@ import Testing
             == .failure(Request.failed))
         #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(HardenedSupervisorGit.notOwn))
         // A folder that does not exist has no real path; its ceiling is its parent as given.
-        #expect(HardenedSupervisorGit.argv(URL(fileURLWithPath: "/p/demo"), ["x"]).first == "GIT_CEILING_DIRECTORIES=/p")
+        #expect(HardenedSupervisorGit.argv(URL(fileURLWithPath: "/p/demo"), ["x"]).contains("GIT_CEILING_DIRECTORIES=/p"))
+        #expect(HardenedSupervisorGit.unsetVariables.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES"))
     }
 
     @Test func showDiffAndLsTreeGetOnlyResolvedObjectIds() async {
@@ -200,41 +212,63 @@ import Testing
         #expect(await HardenedSupervisorGit(runner: unsafe).blobGuards(repo) == nil)
     }
 
-    @Test func onlyTheProjectsOwnGitDirectoryIsRead() async throws {
+    @Test func onlyTheProjectsOwnGitDirectoriesCount() async throws {
         let lab = try TempProject()
         defer { lab.cleanup() }
         let root = try #require(ProjectFiles.realPath(lab.root.path))
-        #expect(HardenedSupervisorGit.isOwnGitDir(root + "/.git", of: root))
-        #expect(!HardenedSupervisorGit.isOwnGitDir("/other/repo/.git", of: root))
-        // A linked worktree's directory counts only when its back-pointer names this project.
-        let worktree = lab.base.appendingPathComponent("main/.git/worktrees/demo")
+        let own = root + "/.git"
+        #expect(HardenedSupervisorGit.isOwn(gitDir: own, common: own, root: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: own, common: "/other/repo/.git", root: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: "/other/repo/.git", common: "/other/repo/.git", root: root))
+        // A linked worktree: `<main>/.git/worktrees/<name>`, back-pointer naming this project.
+        let main = lab.base.appendingPathComponent("main")
+        let worktree = main.appendingPathComponent(".git/worktrees/demo")
         try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
-        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        let common = try #require(ProjectFiles.realPath(main.appendingPathComponent(".git").path))
         let back = worktree.appendingPathComponent("gitdir")
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         try Data().write(to: back)
-        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         try Data("/somewhere/else/.git\n".utf8).write(to: back)
-        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         try lab.write(".git", "gitdir: \(worktree.path)\n")
-        try Data((root + "/.git\n").utf8).write(to: back)
-        #expect(HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        try Data((own + "\n").utf8).write(to: back)
+        #expect(HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
+        // The common directory must be the one around the worktrees folder, a real `.git`.
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: "/other/repo/.git", root: root))
+        let fake = lab.base.appendingPathComponent("fake/worktrees/demo")
+        try FileManager.default.createDirectory(at: fake, withIntermediateDirectories: true)
+        try Data((own + "\n").utf8).write(to: fake.appendingPathComponent("gitdir"))
+        let fakeCommon = try #require(ProjectFiles.realPath(lab.base.appendingPathComponent("fake").path))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: fake.path, common: fakeCommon, root: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: fake.path, common: common, root: root))
         // A back-pointer that is a symlink, or a folder, is never opened.
         try FileManager.default.removeItem(at: back)
-        try FileManager.default.createSymbolicLink(atPath: back.path, withDestinationPath: root + "/.git")
-        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        try FileManager.default.createSymbolicLink(atPath: back.path, withDestinationPath: own)
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         try FileManager.default.removeItem(at: back)
         try FileManager.default.createDirectory(at: back, withIntermediateDirectories: true)
-        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         // Not a `worktrees` folder at all.
-        #expect(!HardenedSupervisorGit.isOwnGitDir(lab.base.appendingPathComponent("main/.git/modules/demo").path, of: root))
-        // A colon in the parent, a missing folder, or git failing: refused before any read.
+        let module = main.appendingPathComponent(".git/modules/demo").path
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: module, common: common, root: root))
+        // A colon in the parent, a missing folder, git failing or odd output: refused before any read.
         let colon = lab.base.appendingPathComponent("co:lon/demo")
         try FileManager.default.createDirectory(at: colon, withIntermediateDirectories: true)
         let reader = HardenedSupervisorGit(runner: Self.own { _ in Self.ok("ok") })
         #expect(await reader.read(Request(subcommand: .log), in: colon) == .failure(HardenedSupervisorGit.notOwn))
         #expect(await reader.read(Request(subcommand: .log), in: lab.base.appendingPathComponent("gone")) == .failure(HardenedSupervisorGit.notOwn))
-        let failing = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in Self.ok("", status: 128) })
-        #expect(await failing.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
+        for answer in [Self.ok("", status: 128), Self.ok(own + "\n"), Self.ok(own + "\n/nowhere/.git\n")] {
+            let odd = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in answer })
+            #expect(await odd.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
+        }
+    }
+
+    @Test func mailmapPlaceholdersAreRefused() {
+        for format in ["%aN", "x %cE", "%aL", "%(authorname:mailmap)"] {
+            #expect(Request(subcommand: .log, options: [.format(format)]).arguments == nil)
+        }
+        #expect(Request(subcommand: .log, options: [.format("%an %ae %cn")]).arguments != nil)
     }
 }
 

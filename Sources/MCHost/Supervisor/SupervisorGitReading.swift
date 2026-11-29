@@ -36,7 +36,9 @@ struct SupervisorGitRequest: Equatable, Sendable {
             switch self {
             case .diff: ["diff-tree", "-r"]
             case .revParse: ["rev-parse", "--verify"]
-            case .log, .show, .lsTree, .forEachRef: [rawValue]
+            // No `.mailmap` of the work tree renames an author.
+            case .log, .show: [rawValue, "--no-mailmap"]
+            case .lsTree, .forEachRef: [rawValue]
             }
         }
 
@@ -162,10 +164,14 @@ struct SupervisorGitRequest: Equatable, Sendable {
         SupervisorGitRequest(subcommand: subcommand, options: options, revisions: revisions, paths: paths)
     }
 
+    /// Format placeholders that apply a `.mailmap` (which could come from the work tree).
+    static let mailmapPlaceholders = ["%aN", "%aE", "%aL", "%cN", "%cE", "%cL", "mailmap"]
+
     private var isAllowed: Bool {
         let formats = options.compactMap { if case .format(let text) = $0 { text } else { nil } }
         let values = revisions + paths + formats
         return values.count <= Self.maxValues && values.allSatisfy(Self.isPlain)
+            && !formats.contains { format in Self.mailmapPlaceholders.contains { format.contains($0) } }
             && options.allSatisfy { subcommand.options.contains($0.kind) }
             && subcommand.revisionCount.contains(revisions.count)
             && (revisions + paths).allSatisfy(Self.staysInside)
