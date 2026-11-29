@@ -1,0 +1,208 @@
+import Foundation
+import MCProtocol
+import Testing
+@testable import MCHost
+
+/// `propose_session` and `propose_sessions`: briefs the host checks, proposed as cards.
+@Suite struct DelegationToolsTests {
+    static let idea = SupervisorIdea(
+        id: UUID(uuidString: "00000000-0000-0000-0000-00000000C001")!, projectPath: BriefFixtures.path, kind: .idea,
+        title: "Cache it", rationale: "Reads are slow.", proposedPrompt: "Add a cache", businessLogic: false, status: .new,
+        createdAt: Date(timeIntervalSince1970: 0))
+
+    /// A chat of the demo project that reads the fixtures' board and Claude's catalog.
+    static func context(kind: SupervisorRunKind = .chat, proposals: Bool = true) -> ToolContext {
+        var reads = SupervisorSelfReads()
+        reads.board = { path in BriefFixtures.board.filter { $0.goal.projectPath == path } }
+        reads.catalog = { agent in
+            guard agent == .claude else { return nil }
+            return SessionCatalog(
+                sessionId: "s-1",
+                commands: BriefFixtures.claude.commands.map {
+                    AgentCommandInfo(
+                        name: $0, summary: "", argumentHint: nil, aliases: [], source: .skill, route: .passthrough,
+                        changesUserConfig: false)
+                },
+                agents: [], models: BriefFixtures.claude.models, modes: [.rules, .plan], mcp: [])
+        }
+        return ToolContext(
+            kind: kind, files: ProjectFiles(root: URL(fileURLWithPath: NSTemporaryDirectory())), projectPath: BriefFixtures.path,
+            ideas: [idea], allowsProposals: proposals, reads: reads)
+    }
+
+    func call(_ name: String, _ input: [String: JSONValue], context: ToolContext = context()) async -> ToolOutcome {
+        var allowance = RunAllowance(kind: .chat)
+        return await SupervisorTools.registry.call(name, input: .object(input), context: context, allowance: &allowance)
+    }
+
+    func call(_ name: String, briefs count: Int) async -> ToolOutcome {
+        let steps = [BriefFixtures.step1, BriefFixtures.step2, BriefFixtures.step3, BriefFixtures.step4, BriefFixtures.otherStep]
+        return await call(name, ["briefs": .array(steps.prefix(count).map { stepBrief($0) })])
+    }
+
+    func stepBrief(_ step: UUID, workflow: String = "implement", extra: [String: JSONValue] = [:]) -> JSONValue {
+        .object([
+            "title": .string("Do \(step.uuidString.suffix(4))"), "prompt": .string("Carry out the step."),
+            "workflow": .string(workflow), "mode": .string("rules"), "stepId": .string(step.uuidString),
+        ].merging(extra) { $1 })
+    }
+
+    var dependent: [String: JSONValue] {
+        ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.step3)])]
+    }
+
+    static func brief(
+        _ title: String, _ prompt: String, workflow: DelegationWorkflow, agent: AgentKind? = nil, mode: PermissionMode,
+        isolation: SessionIsolation, stepId: UUID? = nil
+    ) -> SessionBrief {
+        SessionBrief(
+            title: title, prompt: prompt, workflow: workflow, agent: agent, model: nil, effort: nil, mode: mode, isolation: isolation,
+            stepId: stepId)!
+    }
+
+    var freeBrief: SessionBrief {
+        Self.brief("Fix login", "Fix login", workflow: .free, mode: .rules, isolation: .sameCheckout)
+    }
+
+    // MARK: propose_session
+
+    @Test func theV1PromptOnlyInputStillWorks() async {
+        #expect(await call("propose_session", ["prompt": .string("Fix login")]) == .proposal(.startBrief(freeBrief)))
+    }
+
+    @Test func anIdeaIsStillProposedTheV1Way() async {
+        #expect(await call("propose_session", ["ideaId": .string(Self.idea.id.uuidString)])
+            == .proposal(.startSession(ideaId: Self.idea.id, prompt: "Add a cache")))
+        #expect(await call("propose_session", [:]) == .refused("refused: give an ideaId or a prompt"))
+        #expect(await call("propose_session", ["ideaId": .string("  ")]) == .refused("refused: give an ideaId or a prompt"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anIdeaAndABriefAreNotMixed() async {
+        let mixed: [String: JSONValue] = ["ideaId": .string(Self.idea.id.uuidString), "workflow": .string("implement")]
+        #expect(await call("propose_session", mixed) == .refused("give either an ideaId or a brief, not both"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFullBriefIsCheckedAgainstTheBoardAndTheCatalog() async {
+        let input: [String: JSONValue] = [
+            "title": .string("Build step 2"), "prompt": .string("Build the cache."), "workflow": .string("implement"),
+            "agent": .string("claude"), "model": .string("opus"), "effort": .string("high"), "mode": .string("rules"),
+            "stepId": .string(BriefFixtures.step2.uuidString),
+        ]
+        let expected = SessionBrief(
+            title: "Build step 2", prompt: "/superpowers:test-driven-development Build the cache.", workflow: .implement,
+            agent: .claude, model: "opus", effort: "high", mode: .rules, isolation: .worktree, stepId: BriefFixtures.step2)!
+        #expect(await call("propose_session", input) == .proposal(.startBrief(expected)))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatTheCheckRefusesTheToolRefuses() async {
+        #expect(await call("propose_session", ["prompt": .string("Go"), "mode": .string("bypass")])
+            == .refused("a proposed session runs in plan or rules mode"))
+        #expect(await call("propose_session", ["prompt": .string("Go"), "workflow": .string("/deploy")]) == .refused("unknown workflow"))
+        #expect(await call("propose_session", ["prompt": .string("Go"), "stepId": .string(BriefFixtures.foreignStep.uuidString)])
+            == .refused("unknown step"))
+        #expect(await call("propose_session", ["prompt": .string("Go"), "agent": .string("codex"), "model": .string("opus")])
+            == .refused("unknown model for this agent"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theModeDefaultsByWorkflowAndIsNeverWider() async {
+        let plan = await call("propose_session", ["prompt": .string("Think"), "workflow": .string("brainstorm")])
+        #expect(plan == .proposal(.startBrief(Self.brief(
+            "Think", "Explore the idea and its options before deciding anything; change no files.\n\nThink", workflow: .brainstorm,
+            mode: .plan, isolation: .sameCheckout))))
+        for workflow in ["plan", "review", "research"] {
+            guard case .proposal(.startBrief(let brief)) = await call("propose_session", ["prompt": .string("Go"), "workflow": .string(workflow)])
+            else { Issue.record("\(workflow) proposed nothing"); continue }
+            #expect(brief.mode == .plan)
+        }
+        for workflow in ["implement", "debug", "free"] {
+            guard case .proposal(.startBrief(let brief)) = await call("propose_session", ["prompt": .string("Go"), "workflow": .string(workflow)])
+            else { Issue.record("\(workflow) proposed nothing"); continue }
+            #expect(brief.mode == .rules)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFieldThatIsNotTextIsLeftOutNotGuessed() async {
+        // A number for the mode is no mode: the workflow's default, never a wider one.
+        guard case .proposal(.startBrief(let brief)) = await call(
+            "propose_session", ["prompt": .string("Fix login"), "mode": .number(3), "agent": .bool(true)])
+        else { Issue.record("no proposal"); return }
+        #expect(brief == freeBrief)
+    }
+
+    // MARK: propose_sessions
+
+    @Test(.timeLimit(.minutes(1))) func aBatchNeedsTwoToFourIndependentSteps() async {
+        #expect(await call("propose_sessions", briefs: 5) == .refused("at most 4 sessions at once"))
+        #expect(await call("propose_sessions", dependent) == .refused("these steps depend on each other"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBatchOfIndependentStepsIsOneProposal() async {
+        let outcome = await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step2), stepBrief(BriefFixtures.step3)])])
+        let briefs = [BriefFixtures.step2, BriefFixtures.step3].map { step in
+            Self.brief("Do \(step.uuidString.suffix(4))", "Implement this test-first: a failing test, then the code that makes it pass.\n\nCarry out the step.",
+                       workflow: .implement, mode: .rules, isolation: .worktree, stepId: step)
+        }
+        #expect(outcome == .proposal(.startBriefs(briefs)))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aDependencyFurtherDownTheChainStillCounts() async {
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step4), stepBrief(BriefFixtures.step1)])])
+            == .refused("these steps depend on each other"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBatchIsTwoToFourBriefs() async {
+        #expect(await call("propose_sessions", briefs: 1) == .refused("a batch is two to four sessions"))
+        #expect(await call("propose_sessions", briefs: 0) == .refused("a batch is two to four sessions"))
+        #expect(await call("propose_sessions", ["briefs": .string("two")]) == .refused("a batch is two to four sessions"))
+        #expect(await call("propose_sessions", [:]) == .refused("a batch is two to four sessions"))
+        let many = JSONValue.array(Array(repeating: stepBrief(BriefFixtures.step1), count: 600))
+        #expect(await call("propose_sessions", ["briefs": many]) == .refused("at most 4 sessions at once"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func eachBriefOfABatchCarriesADistinctStepOfOnePlan() async {
+        let noStep = JSONValue.object(["prompt": .string("Go"), "mode": .string("rules")])
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), noStep])])
+            == .refused("each session of a batch carries a step of the plan"))
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), .string("x")])])
+            == .refused("each session of a batch carries a step of the plan"))
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.otherStep)])])
+            == .refused("the steps are of more than one plan"))
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.step1)])])
+            == .refused("a step appears twice"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRefusedBriefOfABatchIsNamed() async {
+        let bad = stepBrief(BriefFixtures.step2, workflow: "/deploy")
+        #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), bad])])
+            == .refused("session 2: unknown workflow"))
+        let bypass = stepBrief(BriefFixtures.step2, extra: ["mode": .string("bypass")])
+        #expect(await call("propose_sessions", ["briefs": .array([bypass, stepBrief(BriefFixtures.step1)])])
+            == .refused("session 1: a proposed session runs in plan or rules mode"))
+    }
+
+    // MARK: The group
+
+    @Test func theToolsAreChatOnlyAndNeedAProjectThread() {
+        let names = [DelegationTools.proposeSession, DelegationTools.proposeSessions]
+        #expect(DelegationTools.group.name == "delegation")
+        #expect(SupervisorToolGroup.delegation.tools.map(\.name) == names)
+        #expect(DelegationTools.group.tools.allSatisfy { !$0.isReadOnly && $0.needsProject && $0.kinds == [.chat] })
+        #expect(SupervisorTools.registry.offered(in: Self.context()).map(\.name).filter(names.contains) == names)
+        for context in [Self.context(kind: .summary), Self.context(kind: .doctor), Self.context(proposals: false), ToolContext(kind: .chat, allowsProposals: true)] {
+            #expect(SupervisorTools.registry.offered(in: context).filter { names.contains($0.name) }.isEmpty)
+        }
+        #expect(SupervisorTools.registry.tools.filter { $0.name == DelegationTools.proposeSession }.count == 1)
+    }
+
+    @Test func theGroupFitsTheChatDefinitionBudget() {
+        let offered = SupervisorTools.registry.offered(in: fullContext(.chat))
+        #expect(names(of: SupervisorToolGroup.delegation).isSubset(of: Set(offered.map(\.name))))
+        #expect(encodedBytes(offered.map(\.apiDefinition)) <= SupervisorTools.definitionBudget(.chat))
+        #expect(DelegationTools.group.tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
+        #expect(!DelegationTools.group.guidance.isEmpty)
+    }
+
+    private func names(of group: SupervisorToolGroup) -> Set<String> {
+        Set(group.tools.map(\.name))
+    }
+}

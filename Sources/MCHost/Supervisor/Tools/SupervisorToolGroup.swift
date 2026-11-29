@@ -22,7 +22,7 @@ extension SupervisorToolGroup {
     static let plan = SupervisorToolGroup(name: "plan", tools: [], guidance: "")
 
     /// Session briefs and batches of them.
-    static let delegation = SupervisorToolGroup(name: "delegation", tools: [], guidance: "")
+    static let delegation = DelegationTools.group
 
     /// Note kinds, the global scope and retiring a note.
     static let memory = SupervisorToolGroup(name: "memory", tools: [], guidance: "")
