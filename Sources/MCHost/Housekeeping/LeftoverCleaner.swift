@@ -1,0 +1,128 @@
+import Darwin
+import Foundation
+import MCProtocol
+
+/// What the scanner adds for removal: the app's own caches, and one leftover looked at again.
+extension LeftoverScanner {
+    /// The app's cache folders that may be deleted now (`OwnedCaches`): each a real folder
+    /// in bounds under the app's data folder, of no session the host has, with nothing in
+    /// it changed for the entry's age. Nothing when the sessions are not known. They are
+    /// not part of a report: a client is never asked about them.
+    func caches() -> [Leftover] {
+        guard let liveSessionIds else { return [] }
+        return OwnedCaches.entries(appSupport: scope.appSupport, liveSessionIds: liveSessionIds).compactMap { entry in
+            guard outOfBounds(entry.path, under: scope.appSupport) == nil,
+                  let age = Self.age(of: entry.path, at: now, until: deadline), age >= entry.olderThan
+            else { return nil }
+            let item = HousekeepingItem(
+                kind: .unknown, path: entry.path, bytes: 0, isSafe: true, isAutomatic: true, note: entry.label,
+                cleanupClass: CleanupClass.appCache.rawValue)
+            return Leftover.found(item)
+        }
+    }
+
+    /// The one leftover classified again from what is on disk and in git now; nil when
+    /// nothing at its path is a leftover any more.
+    func current(_ leftover: Leftover) async -> Leftover? {
+        let path = leftover.item.path
+        switch leftover.item.kind {
+        case .worktree:
+            guard scope.projects.contains(leftover.project),
+                  let worktree = await worktrees(of: leftover.project).first(where: { $0.path == path })
+            else { return nil }
+            return await self.leftover(worktree, of: leftover.project)
+        case .buildFolder:
+            let root = (path as NSString).deletingLastPathComponent
+            guard scope.projects.contains(leftover.project) else { return nil }
+            // Still at the top of the project's checkout or of one of its worktrees.
+            let worktrees = await worktrees(of: leftover.project).map(\.path)
+            guard ([leftover.project] + worktrees).contains(root) else { return nil }
+            return await buildFolders(in: root, of: leftover.project).first { $0.item.path == path }
+        case .scratchpad:
+            return scratchpads(only: path).first
+        case .unknown:
+            return caches().first { $0.item.path == path }
+        }
+    }
+}
+
+/// Removes one leftover, by its class. It is classified again first, from the facts as they
+/// are at that moment, and is removed only when it is still in the class the scan put it
+/// in and is still the same folder (device and inode):
+/// - a worktree goes through git itself (`git worktree remove`, which refuses a dirty one,
+///   then `git branch -d`, which refuses an unmerged one; never the forcing forms);
+/// - what the app made and can make again is deleted for good, through `SafeRemover`, inside
+///   its owning root (the worktree for a build folder, the app's data folder for a cache);
+/// - everything else goes to the Trash, where it can be put back.
+struct LeftoverCleaner: Sendable {
+    enum Verdict: Equatable, Sendable {
+        case removed(CleanupRecord.Outcome, trashPath: String?)
+        /// Left alone, and why.
+        case left(String)
+    }
+
+    static let unknownFacts = "the sessions could not be read: nothing is removed"
+    static let goneNote = "no longer there"
+    static let changedNote = "changed since it was scanned"
+    static let trashFailed = "could not be moved to the Trash"
+    static let gitRefused = "git refused to remove the worktree"
+    static let deleteFailed = "could not be deleted"
+
+    let git: GitRunner
+    /// Moves a folder away and says where it is now; nil when it could not.
+    let trash: @Sendable (URL) -> URL?
+    /// A scanner over the facts as they are now; nil when they cannot be read.
+    let scanner: @Sendable () async -> LeftoverScanner?
+
+    /// Moves a folder to the user's Trash, where it can still be put back.
+    @Sendable static func moveToTrash(_ url: URL) -> URL? {
+        var moved: NSURL?
+        // (A failed move leaves no resulting URL.)
+        _ = try? FileManager.default.trashItem(at: url, resultingItemURL: &moved)
+        return moved as URL?
+    }
+
+    /// How a leftover in a removable class goes. What waits for the user's click
+    /// (`needsReview`) goes as a click always did: a worktree through git, a folder to the Trash.
+    static func method(_ leftover: Leftover) -> CleanupClass.Removal {
+        let removal = leftover.cleanupClass.removal
+        guard removal == .none else { return removal }
+        return leftover.item.kind == .worktree ? .git : .trash
+    }
+
+    func remove(_ leftover: Leftover) async -> Verdict {
+        guard let scanner = await scanner() else { return .left(Self.unknownFacts) }
+        guard let now = await scanner.current(leftover) else { return .left(Self.goneNote) }
+        guard now.cleanupClass != .never, now.cleanupClass == leftover.cleanupClass else { return .left(now.item.note) }
+        guard let identity = now.identity, identity == leftover.identity else { return .left(Self.changedNote) }
+        let path = now.item.path
+        switch Self.method(now) {
+        case .git:
+            return await removeWorktree(now)
+        case .permanent:
+            // The owning root: the worktree a build folder is at the top of, else the app's data folder.
+            let root = now.cleanupClass == .appBuildFolder ? (path as NSString).deletingLastPathComponent : scanner.scope.appSupport
+            do {
+                try SafeRemover.removeTree(at: path, expected: identity, inside: root)
+                return .removed(.deleted, trashPath: nil)
+            } catch {
+                return .left(Self.deleteFailed + " (\(error))")
+            }
+        case .trash, .none:
+            // (Still the folder that was just classified: the Trash takes a name, not a descriptor.)
+            guard SafeRemover.identity(of: path) == identity, let moved = trash(URL(fileURLWithPath: path)) else {
+                return .left(Self.trashFailed)
+            }
+            return .removed(.trashed, trashPath: moved.path)
+        }
+    }
+
+    private func removeWorktree(_ leftover: Leftover) async -> Verdict {
+        let removed = try? await git.git(GitCommands.worktreeRemove(path: leftover.item.path), in: leftover.project)
+        guard removed?.status == 0 else { return .left(Self.gitRefused) }
+        if let branch = leftover.branch {
+            _ = try? await git.git(GitCommands.deleteMergedBranch(branch), in: leftover.project)
+        }
+        return .removed(.removedByGit, trashPath: nil)
+    }
+}

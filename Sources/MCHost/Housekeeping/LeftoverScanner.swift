@@ -5,9 +5,13 @@ import MCProtocol
 /// A leftover the scan found, with what removing it needs.
 struct Leftover: Sendable, Equatable {
     let item: HousekeepingItem
-    /// The repository a worktree belongs to, and its branch.
-    var project: String?
+    /// The repository a worktree or a build folder belongs to ("" for anything else), and
+    /// a worktree's branch.
+    var project = ""
     var branch: String?
+    /// What was at the path when it was classified (`lstat`); nil for a link. A removal
+    /// takes only what still has this identity.
+    var identity: SafeRemover.Identity?
 
     /// The class the scanner put it in; `never` for an item that names none it knows.
     var cleanupClass: CleanupClass {
@@ -18,7 +22,12 @@ struct Leftover: Sendable, Equatable {
         let sized = HousekeepingItem(
             kind: item.kind, path: item.path, bytes: bytes, isSafe: item.isSafe, isAutomatic: item.isAutomatic, note: item.note,
             cleanupClass: item.cleanupClass)
-        return Leftover(item: sized, project: project, branch: branch)
+        return Leftover(item: sized, project: project, branch: branch, identity: identity)
+    }
+
+    /// The item as found now, with what is at its path.
+    static func found(_ item: HousekeepingItem, project: String = "", branch: String? = nil) -> Leftover {
+        Leftover(item: item, project: project, branch: branch, identity: SafeRemover.identity(of: item.path))
     }
 }
 
@@ -49,10 +58,17 @@ struct LeftoverScanner: Sendable {
     /// The folders the user said never to touch, resolved; "/" when an entry cannot be
     /// read as a folder, so that a broken list excludes everything instead of nothing.
     let excluded: [String]
+    /// The real paths of the registry's worktrees whose session has not ended: the app's,
+    /// and never a candidate.
+    let openWorktrees: Set<String>
+    /// The ids of the sessions the host has; nil when they are not known, and then no
+    /// app cache is a candidate (`caches()`).
+    let liveSessionIds: Set<String>?
 
     init(
         git: GitRunner, scope: DiskScope, liveDirectories: [String], now: Date, deadline: Date,
-        appWorktrees: Set<String> = [], excluded: [String] = []
+        appWorktrees: Set<String> = [], excluded: [String] = [], openWorktrees: Set<String> = [],
+        liveSessionIds: Set<String>? = nil
     ) {
         self.git = git
         self.scope = scope
@@ -62,6 +78,8 @@ struct LeftoverScanner: Sendable {
         self.deadline = deadline
         self.appWorktrees = Set(appWorktrees.map(DiskScope.canonical))
         self.excluded = excluded.map { Self.exclusion($0, home: scope.home) }
+        self.openWorktrees = Set(openWorktrees.map(DiskScope.canonical))
+        self.liveSessionIds = liveSessionIds
     }
 
     struct Worktree: Equatable {
@@ -94,7 +112,7 @@ struct LeftoverScanner: Sendable {
         return (measured.sorted { ($1.item.bytes, $0.item.path) < ($0.item.bytes, $1.item.path) }, complete)
     }
 
-    private static func leftover(
+    static func leftover(
         _ kind: HousekeepingItem.Kind, _ path: String, _ classed: (CleanupClass, note: String), outside: String?
     ) -> HousekeepingItem {
         // The classifier knows only "out of scope"; the scanner knows which rule it was.
@@ -131,24 +149,31 @@ struct LeftoverScanner: Sendable {
     func leftover(_ worktree: Worktree, of project: String) async -> Leftover? {
         guard DiskMeter.type(of: worktree.path) == S_IFDIR else { return nil }
         // Removing a worktree also changes its repository: an excluded project keeps its worktrees.
-        let isAppMade = isAppWorktree(worktree.path)
+        let sessionEnded = isAppWorktree(worktree.path)
+        let isAppMade = sessionEnded || isOpenAppWorktree(worktree.path)
         // An app worktree is on the app folder's volume; the user's own may be on any disk of this Mac.
         let outside = outOfBounds(worktree.path, under: isAppMade ? scope.appSupport : nil)
             ?? (isInExclusion(project) ? Self.excludedNote : nil)
         let remote = await remote(of: worktree, in: project)
         let facts = WorktreeFacts(
-            isAppMade: isAppMade, sessionEnded: isAppMade, isLive: isLive(worktree.path), isLocked: worktree.isLocked,
+            isAppMade: isAppMade, sessionEnded: sessionEnded, isLive: isLive(worktree.path), isLocked: worktree.isLocked,
             inScope: outside == nil, quietForADay: quietTime(of: worktree.path) >= Self.quietTime,
             isClean: await isClean(worktree.path), mergedInto: await mergedInto(worktree, in: project),
             hasRemote: remote.exists, isOnRemote: remote.hasHead)
         let item = Self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
-        return Leftover(item: item, project: project, branch: worktree.branch)
+        return Leftover.found(item, project: project, branch: worktree.branch)
     }
 
     /// Made by the app for a session that ended: in the registry's list, and really under
     /// the app's own worktrees folder (a record cannot name a folder anywhere else).
     func isAppWorktree(_ path: String) -> Bool {
         appWorktrees.contains(path) && DiskScope.isInside(path, scope.appSupport + "/worktrees")
+    }
+
+    /// In the registry for a session that has not ended (the same place counts): the
+    /// app's, and its session may come back to it.
+    func isOpenAppWorktree(_ path: String) -> Bool {
+        openWorktrees.contains(path) && DiskScope.isInside(path, scope.appSupport + "/worktrees")
     }
 
     /// No uncommitted change and no untracked file that git does not ignore.
@@ -185,7 +210,7 @@ struct LeftoverScanner: Sendable {
 
     /// The regenerable folders at the top of a checkout no session works in. One that is a
     /// link is listed and never a candidate.
-    private func buildFolders(in root: String, of project: String) async -> [Leftover] {
+    func buildFolders(in root: String, of project: String) async -> [Leftover] {
         guard !isLive(root) else { return [] }
         var found: [Leftover] = []
         for name in Self.buildFolders {
@@ -196,7 +221,7 @@ struct LeftoverScanner: Sendable {
             let classed = CleanupClass.buildFolder(
                 inAppWorktree: isAppWorktree(root), ignoredByGit: ignored, isLive: false, inScope: outside == nil,
                 quiet: quietTime(of: root))
-            found.append(Leftover(item: Self.leftover(.buildFolder, path, classed, outside: outside)))
+            found.append(Leftover.found(Self.leftover(.buildFolder, path, classed, outside: outside), project: project))
         }
         return found
     }
@@ -207,7 +232,8 @@ struct LeftoverScanner: Sendable {
     /// link in that place is skipped. Only a scratch folder whose name is exactly that of a
     /// folder the host knows (a project, a session's folder, an app worktree) can be
     /// automatic: any other, such as one of a `claude` run in a terminal, waits for a click.
-    private func scratchpads() -> [Leftover] {
+    /// With `only`, just the scratchpad at that path is looked at.
+    func scratchpads(only: String? = nil) -> [Leftover] {
         // (A path too long for a whole name gets a cut one with a hash, which is never known.)
         let known = Set((scope.projects + liveDirectories + appWorktrees).map(Self.escaped).filter { $0.utf8.count <= Self.maxEscapedLength })
         var found: [Leftover] = []
@@ -215,9 +241,9 @@ struct LeftoverScanner: Sendable {
             let isLive = liveDirectories.contains { Self.names(project, $0) }
             for session in Self.children(of: scope.scratchRoot + "/" + project) {
                 let path = scope.scratchRoot + "/" + project + "/" + session
-                guard DiskMeter.type(of: path) == S_IFDIR else { continue }
+                guard only ?? path == path, DiskMeter.type(of: path) == S_IFDIR else { continue }
                 let outside = outOfBounds(path, under: scope.scratchRoot) ?? (isExcluded(scratchProject: project) ? Self.excludedNote : nil)
-                found.append(Leftover(item: Self.leftover(
+                found.append(Leftover.found(Self.leftover(
                     .scratchpad, path, outside.map { (.never, note: $0) } ?? scratchpad(path, isLive: isLive, isKnown: known.contains(project)),
                     outside: outside)))
             }
@@ -315,35 +341,5 @@ struct LeftoverScanner: Sendable {
     func quietTime(of path: String) -> TimeInterval {
         let entries = [path] + Self.children(of: path).map { path + "/" + $0 }
         return entries.compactMap(DiskMeter.modified).map { now.timeIntervalSince($0) }.min() ?? 0
-    }
-}
-
-/// Removes leftovers the scan just found safe. A worktree goes through git itself
-/// (`git worktree remove`, which refuses a dirty one, then `git branch -d`, which refuses an
-/// unmerged one; never the forcing forms); a folder goes to the Trash.
-struct LeftoverCleaner: Sendable {
-    let git: GitRunner
-    /// Moves a folder away; false when it could not.
-    let trash: @Sendable (URL) -> Bool
-
-    /// Moves a folder to the user's Trash, where it can still be put back.
-    @Sendable static func moveToTrash(_ url: URL) -> Bool {
-        (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil
-    }
-
-    /// Nil when the leftover is gone, else why it was left alone.
-    func remove(_ leftover: Leftover) async -> String? {
-        let item = leftover.item
-        guard item.isSafe else { return item.note }
-        guard item.kind == .worktree, let project = leftover.project else {
-            return trash(URL(fileURLWithPath: item.path)) ? nil : "could not be moved to the Trash"
-        }
-        guard let removed = try? await git.git(["worktree", "remove", item.path], in: project), removed.status == 0 else {
-            return "git refused to remove the worktree"
-        }
-        if let branch = leftover.branch {
-            _ = try? await git.git(["branch", "-d", branch], in: project)
-        }
-        return nil
     }
 }

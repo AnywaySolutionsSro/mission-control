@@ -31,6 +31,43 @@ import Testing
         #expect(try JSONDecoder().decode(HousekeepingItem.self, from: try JSONEncoder().encode(object)).kind == .unknown)
     }
 
+    @Test func cleanupsTravelWithTheReportAndOlderHostsStillRead() throws {
+        let record = CleanupRecord(
+            at: Date(timeIntervalSince1970: 30), path: "/p/.build", bytes: 7, cleanupClass: "buildFolder", outcome: .trashed,
+            trashPath: "/Users/me/.Trash/.build", note: "ignored by git", automatic: true)
+        let byGit = CleanupRecord(
+            at: Date(timeIntervalSince1970: 31), path: "/w", bytes: 9, cleanupClass: "appWorktree", outcome: .removedByGit,
+            note: "clean, merged into main", automatic: true)
+        #expect(byGit.trashPath == nil && byGit.id != record.id)
+        let result = HousekeepingResult(
+            at: Date(timeIntervalSince1970: 32), automatic: true, freedBytes: 16, cleaned: ["/p/.build", "/w"], failed: [], trashedBytes: 7)
+        let report = HousekeepingReport(
+            scannedAt: Date(timeIntervalSince1970: 40), volumeTotalBytes: 100, volumeFreeBytes: 5, items: [Self.item], totals: [],
+            isComplete: true, lastCleanup: result, recentCleanups: [byGit, record], needsReviewBytes: 4_096)
+        let read = try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(report))
+        #expect(read == report && read.recentCleanups == [byGit, record] && read.needsReviewBytes == 4_096)
+        #expect(read.lastCleanup?.trashedBytes == 7)
+        // A host from before the log: no cleanups, nothing to review, nothing in the Trash.
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(report))
+        old["recentCleanups"] = nil
+        old["needsReviewBytes"] = nil
+        old["lastCleanup"] = try JSONDecoder().decode(JSONValue.self, from: try JSONEncoder().encode(Self.result))
+        if case .object(var last)? = old["lastCleanup"] {
+            last["trashedBytes"] = nil
+            old["lastCleanup"] = .object(last)
+        }
+        let older = try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(old))
+        #expect(older.recentCleanups.isEmpty && older.needsReviewBytes == 0)
+        #expect(older.lastCleanup == Self.result && older.lastCleanup?.trashedBytes == 0)
+        // An outcome a newer host invents is read, as unknown.
+        var object = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(record))
+        object["outcome"] = .string("archived")
+        #expect(try JSONDecoder().decode(CleanupRecord.self, from: try JSONEncoder().encode(object)).outcome == .unknown)
+        // A report that is not one is refused.
+        #expect(throws: (any Error).self) { try JSONDecoder().decode(HousekeepingReport.self, from: Data("{}".utf8)) }
+        #expect(throws: (any Error).self) { try JSONDecoder().decode(HousekeepingResult.self, from: Data("{}".utf8)) }
+    }
+
     @Test func sizesReadTheSameEverywhere() {
         #expect(HousekeepingFormat.bytes(267_000_000_000) == "267.0 GB")
         #expect(HousekeepingFormat.bytes(4_560_000_000) == "4.6 GB")
