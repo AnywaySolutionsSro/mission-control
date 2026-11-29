@@ -76,7 +76,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .project)
     }
 
-    @Test func returnWalksProjectPermissionsPromptAndStarts() {
+    @Test func returnWalksProjectPermissionsNamePromptAndStarts() {
         let model = makeModel()
         model.beginNewSession()
         press(model, Self.down)
@@ -85,6 +85,9 @@ struct NewSessionFlowTests {
         #expect(press(model, Self.right))
         #expect(model.newSessionPermissionMode == .acceptEdits)
         #expect(press(model, Self.enter))
+        #expect(model.newSessionStep == .name)
+        // Return in the (empty) Name step moves on; it never starts the session.
+        model.confirmNewSessionStep()
         #expect(model.newSessionStep == .prompt)
         model.newSessionPrompt = "Fix the flaky test"
         #expect(press(model, Self.enter))
@@ -155,7 +158,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .permissions)
         #expect(press(model, "2"))
         #expect(model.newSessionPermissionMode == .acceptEdits)
-        #expect(model.newSessionStep == .prompt)
+        #expect(model.newSessionStep == .name)
     }
 
     @Test(arguments: [(Character("1"), PermissionMode.rules), ("2", .acceptEdits), ("3", .bypass)])
@@ -300,7 +303,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .permissions)
         PermissionModeSegment(model: model, mode: .bypass, isSelected: false).choose()
         #expect(model.newSessionPermissionMode == .bypass)
-        #expect(model.newSessionStep == .prompt)
+        #expect(model.newSessionStep == .name)
         NewSessionStepSection(model: model, step: .project, summary: nil) { EmptyView() }.select()
         #expect(model.newSessionStep == .project)
     }

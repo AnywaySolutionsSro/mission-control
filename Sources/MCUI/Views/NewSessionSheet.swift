@@ -2,8 +2,9 @@ import MCProtocol
 import SwiftUI
 
 /// The New session panel, driven from the keyboard one step at a time: pick a project,
-/// then how the session asks for permission, then write a first prompt. Return confirms a
-/// step and moves to the next; Return in the prompt starts the session.
+/// then how the session asks for permission, then an optional name, then write a first
+/// prompt. Return confirms a step and moves to the next; Return in the prompt starts the
+/// session. Resuming asks for the permission mode too, before the conversation.
 ///
 /// Drawn as an in-window overlay rather than a system sheet so it shares the
 /// window's flat layers and can be snapshot-tested. Its keys reach the model through the

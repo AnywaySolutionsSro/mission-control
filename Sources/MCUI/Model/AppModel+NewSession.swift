@@ -2,10 +2,10 @@ import Foundation
 import MCProtocol
 
 /// The New session panel: choose a project, then (with two usable agents) an agent, then a
-/// permission mode, then write a first prompt. Return confirms each step and moves on;
-/// Return in the prompt starts the session. An optional Name step sits before the prompt:
-/// Tab reaches it, Return passes it by, and Return in it starts the session. In resume mode the project is followed by the
-/// project's saved conversations, and Return resumes the highlighted one.
+/// permission mode, then an optional name, then write a first prompt. Return confirms each
+/// step and moves to the next, the Name step included; Return in the prompt starts the
+/// session, and ⌘↩ starts it from any step. In resume mode the project is followed by the
+/// permission mode and the project's saved conversations, and Return resumes the highlighted one.
 extension AppModel {
     /// How long typed letters keep adding to one project name before a new one starts.
     static let typeaheadWindow: TimeInterval = 1
@@ -66,7 +66,9 @@ extension AppModel {
             return
         }
         rememberProject(projectPath)
-        resume(projectPath: projectPath, agent: conversation.agent, conversationId: conversation.id)
+        resume(
+            projectPath: projectPath, agent: conversation.agent, conversationId: conversation.id,
+            mode: newSessionPermissionMode)
         endComposing()
     }
 
@@ -103,19 +105,24 @@ extension AppModel {
         newSessionMode.steps(showsAgent: showsAgentStep)
     }
 
-    /// Return: confirms the current step and moves to the next; in the last, starts. The
-    /// optional Name step is passed by (Tab reaches it); Return in it starts.
+    /// Return: confirms the current step and moves to the next, in the order shown; in the
+    /// last, starts.
     public func confirmNewSessionStep() {
         if newSessionStep == .project, newSessionProjectPath == nil {
             return
         }
-        let steps = newSessionSteps
-        guard newSessionStep != .name, let index = steps.firstIndex(of: newSessionStep), index + 1 < steps.count else {
+        guard let next = stepAfter(newSessionStep) else {
             submitNewSession()
             return
         }
-        let next = steps[index + 1]
-        goToNewSessionStep(next == .name ? .prompt : next)
+        goToNewSessionStep(next)
+    }
+
+    /// The step shown after `step`, or nil when it is the last.
+    private func stepAfter(_ step: NewSessionStep) -> NewSessionStep? {
+        let steps = newSessionSteps
+        guard let index = steps.firstIndex(of: step), index + 1 < steps.count else { return nil }
+        return steps[index + 1]
     }
 
     /// Tab and Shift-Tab, wrapping at both ends.
@@ -142,10 +149,13 @@ extension AppModel {
         goToNewSessionStep(newSessionSteps[1])
     }
 
-    /// Choosing a mode (a click or 1–3) moves to the prompt.
+    /// Choosing a mode (a click or 1–3) moves to the next step: Name, or the conversations
+    /// when resuming.
     public func choosePermissionMode(_ mode: PermissionMode) {
         newSessionPermissionMode = mode
-        goToNewSessionStep(.prompt)
+        if let next = stepAfter(.permissions) {
+            goToNewSessionStep(next)
+        }
     }
 
     public func moveProjectHighlight(by offset: Int) {

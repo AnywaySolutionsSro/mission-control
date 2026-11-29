@@ -67,8 +67,8 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | ↑ ↓ (or `j` `k`) | Choose a project or conversation |
 | Typing | Jump to a project by name |
-| ← → or `1`–`3` | Choose the agent or permission mode |
-| Return | Next step; starts from Name or First prompt |
+| ← → or `1`–`3` | Choose the agent or permission mode (a digit also moves on) |
+| Return | Next step, in order; starts from First prompt, resumes from Conversation |
 | Shift-Return | New line in the first prompt |
 | Tab / Shift-Tab | Next / previous step |
 | ⌘Return | Start session, or Resume |
