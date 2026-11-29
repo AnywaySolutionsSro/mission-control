@@ -373,12 +373,18 @@ extension JSONValue {
     /// `list_ideas` only when the run has a project.
     static let selfReads = ["read_decision", "read_summary", "supervisor_budget", "list_suggestions"]
     static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget", "list_suggestions"]
+    /// A session's live state and activity, and the agents' CLIs (the `sessions` group), offered
+    /// between the supervisor's own records and its suggestions feed.
+    static let liveSessionReads = ["session_state", "session_activity", "agent_status"]
+    /// `selfReads` and `selfReadsWithProject` with the live session reads in their place.
+    static let selfAndSessionReads = Array(selfReads.dropLast()) + liveSessionReads + ["list_suggestions"]
+    static let selfAndSessionReadsWithProject = Array(selfReadsWithProject.dropLast()) + liveSessionReads + ["list_suggestions"]
     /// The memory proposals, offered to a project thread.
     static let memoryProposals = ["propose_note", "propose_note_retire"]
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
-    /// its own records, the decision review proposal and the board.
+    /// its own records, the live session reads, the decision review proposal and the board.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
-        + selfReads.dropLast() + ["propose_decision_review", "list_suggestions"] + planTools
+        + selfReads.dropLast() + liveSessionReads + ["propose_decision_review", "list_suggestions"] + planTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
 }

@@ -248,9 +248,9 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
 | **Doctor** (in the panel) | Your projects and sessions, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -311,6 +311,16 @@ In a project's Thread the supervisor sees and can look only at the sessions of t
 - **Pull request.** In a project's Thread, or in the panel with a project attached, it can tell you about the pull request the project's Git panel shows: its number and title, whether it is open, a draft, merged or closed, the review decision, whether it can be merged, and how many checks passed, failed or are pending, with the names of the failed and pending ones. Each time it looks, the Studio refreshes this the way the Git panel's refresh does, which asks GitHub through the Studio's own `gh` sign-in. It asks nothing the Git panel does not ask, and it counts as one of the two times an answer may ask GitHub. It looks at the project's own branch, not at the branch of a session that works in its own worktree.
 
 All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
+
+### What a session is doing
+
+In the Thread and in the supervisor panel you can ask what a session is doing right now, for example "Is the login session stuck?" or "What is it running?". As with changes, a project's Thread looks only at that project's sessions.
+
+- **Its state.** The supervisor sees the session's status, its agent, whether it runs in Octopod or was opened in a terminal, its mode, model, effort, context use and cost, the work it left running in the background, its MCP servers and whether any needs sign-in, how many approval requests it waits on, and whether the agent's sign-in ended. It also sees when Codex does not trust the folder yet and works read-only.
+- **Its activity.** It sees the session's latest 40 tool calls and notices, each with its time: the tool and its command or file, and whether it is still running or failed. It never sees what a tool printed. A tool call or a background command that looks like it touches secrets (a key, a token, a password, a password option such as `mysql -p`, a long random string) is shown as "withheld". It errs on the side of hiding: a long commit id can be withheld too.
+- **The agents.** It can tell you which version of Claude Code and Codex the Studio has, whether Octopod can use that version (and why not), and whether each is signed in.
+
+Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
 
 ### Requests, ideas, summaries, its budget and suggestions
 

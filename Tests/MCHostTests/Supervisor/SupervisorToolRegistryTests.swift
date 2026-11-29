@@ -69,17 +69,18 @@ import Testing
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
             == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action", "propose_decision_review", "list_suggestions"]
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
+            + ["propose_decision_review", "list_suggestions"]
             + JSONValue.planTools + JSONValue.memoryProposals)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
             == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-                + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject + ["read_board"])
+                + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfAndSessionReadsWithProject + ["read_board"])
         // The panel may also propose a clean-up, a decision review and a plan, and nothing else.
         #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
         // The panel without one: the app, the files of listed projects and the supervisor's own records.
         #expect(names(ToolContext(kind: .chat))
-            == JSONValue.appToolNames + JSONValue.housekeepingReads + JSONValue.crossProjectReads + JSONValue.sessionWorkReads + JSONValue.selfReads
+            == JSONValue.appToolNames + JSONValue.housekeepingReads + JSONValue.crossProjectReads + JSONValue.sessionWorkReads + JSONValue.selfAndSessionReads
             + ["read_board"])
         // A summary and an ideas run read the project's files and its committed history, nothing else.
         #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true))
@@ -371,7 +372,7 @@ import Testing
             #expect(
                 panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast()
+                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + JSONValue.liveSessionReads
                     + ["propose_decision_review", "list_suggestions"] + JSONValue.planTools)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)

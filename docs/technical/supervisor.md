@@ -562,6 +562,57 @@ Input rules, checked before the engine is asked:
 - Output, at most 6 KiB (`maxPullBytes`): `pull request #12: Fix login`, then `state: open · review: approved · mergeable`, then `checks: 1 passed, 1 failed`, then the names of failed and pending checks. At most 50 names in all (`maxChecks`), failed first; `… N more` counts the rest. Titles and check names are cleaned to one line (`SupervisorText.line`), 200 and 120 bytes.
 - Without a pull request it says "no pull request for this branch", or "GitHub is not available: signedOut" (the `GitHubAccess` value, with the host's reason when there is one). When git itself cannot be read it says "git cannot be read: …".
 
+#### Live state
+
+`Tools/SessionReadTools.swift`, group `sessions`: `session_state`, `session_activity` and `agent_status`. Chat runs only (the Thread and the supervisor panel), no project needed, cost `.none`: they start no process. The group's guidance: "Use session_state and session_activity to see what a session is doing now."
+
+| Tool | Input | Does |
+|---|---|---|
+| `session_state` | `sessionId` | The session's state now, as host lines |
+| `session_activity` | `sessionId`, `limit?` (1 to 40, 40 by default) | Its latest tool calls and notices, oldest first |
+| `agent_status` | none | The agents' CLIs: version, usable, sign-in |
+
+`sessionId` follows the same rule as the review tools: `AppReadTools.session` takes only a session of `ToolContext.readableSessions`, so a project's own run reads its project's sessions only. Anything else is "refused: no session of this app has that id", and the engine is not asked.
+
+They read through two closures of `SupervisorAppAccess` (`Tools/SupervisorTool.swift`), `sessionState` and `sessionActivity`, and the existing `agents`. `SupervisorAppAccess.reading` wires them to `Sources/MCHost/Engine/HostEngine+SupervisorSessionReads.swift`. The engine answers from what it already holds and calls no `AgentSession` method: a read never starts, resumes, messages or changes a session.
+
+- `HostEngine.supervisorSessionState(sessionId:)` returns a `SupervisorSessionState`: the stored session as clients see it (`flagged`: background tasks and the restriction added), its MCP servers (`ComposeState.mcp`, else the catalog's), its pending decisions in the store, whether its agent's sign-in ended (`lifecycleRuntime.needsLogin`), the model ids its catalog lists (`ComposeState.catalogs`) and the effort it was launched with (`storedLaunch`). It does not probe the CLI. Nil for a session the store does not hold.
+- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. A held timeline that tails a transcript (a session a client opened) reads the transcript's new lines first, as any read of it does. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
+
+`session_state` (`SessionReadTools.describe(_: SupervisorSessionState)`), at most 4 KiB (`maxStateBytes`):
+
+```
+working · claude · structured · "Login fix"
+mode: rules · model: "sonnet" · context 62% · cost $1.20
+background: shell "t1" "npm run dev"
+mcp: "github" needs sign-in
+pending approvals: 1
+```
+
+- The host's own fields come first on every line. Every value an agent wrote (the session's name, the model, the effort, a task's id and command, a server's name, a model id) is one clean line in double quotes, with `\` and `"` escaped (`SessionReadTools.quoted`), so a ` · `, `, ` or `; ` inside it cannot pass for the host's separators.
+- The drive reads `structured`, `open in a terminal`, or `tmux` for a session with no drive.
+- The second line adds `effort "<value>"` after the model when the launch recorded one. Without a model it says `model: default`; without figures, `context unknown` and `cost unknown`.
+- Lines that follow only when they apply: `untrusted folder: read-only` (the restriction), `sign-in ended: the agent must be signed in again`, `background: …` (`kind "id" "command"`, `; ` between them), `mcp: …` (`connected`, `starting`, `failed`, `needs sign-in`, `disabled`, `unknown`), `models: …`, `pending approvals: N`. At most 64 of each list.
+
+`session_activity` (`SessionReadTools.describe(activity:)`), at most 12 KiB (`maxActivityBytes`):
+
+```
+12:01 tool "Bash" · "npm test"
+12:02 notice "Interrupted"
+```
+
+- Each line is the item's hour and minute in the Studio's time zone, `tool "<name>" · "<summary>"` (with ` · running` or ` · failed` when the call did not succeed) or `notice "<text>"`. The agent's text is quoted like the state's values (`SessionReadTools.quoted`), so a ` · failed` inside it cannot pose as the status. A tool's output (`ToolCall.detail`) is never shown. Messages are for `read_session_timeline`; plans are left out.
+- The newest 40 items that fit are kept, oldest first. A first line `… N earlier left out` counts the rest.
+- An item whose tool name, summary, file path or notice looks like it holds a credential reads `(withheld: it touches secrets)` after its time and kind. A background task's command is withheld the same way. `SessionReadTools.touchesSecrets` checks the raw text and the text as it would be shown (cleaned to one line, so a private-use or hidden scalar cannot split a word). Either fires on:
+  - `SupervisorContext.isSecretRelated(text:)` (`Sources/MCProtocol/SupervisorContext.swift`): the words and shapes a decision's text is checked for;
+  - the doctor's redaction (`ConfigRedactor.redactLine`, which also applies `hideTokens`, `Sources/MCHost/Doctor/`) hiding any part of it: secret names in any case or width (`MYSQL_PWD=`, `GH_PAT=`, `SESSION_COOKIE=`, `ACCESS_KEY: v`), credential flags (`curl -u`), the password options of database tools (`mysql -p…`, `redis-cli -a`), URL credentials, token shapes (`sk-…`, `glpat-…`, `AIza…`, JWTs) and long random runs.
+  It fails towards withholding: a long commit hash reads as a secret too. A decision's own check (`isSecretRelated(_ record:)`) is unchanged: the redaction lives in MCHost, which MCProtocol cannot use.
+- With nothing to show it says "(no activity yet)".
+
+`agent_status` (`SessionReadTools.describe(agents:)`), at most 1 KiB (`maxAgentsBytes`): one line per agent from `SupervisorAppAccess.agents` (the engine's inventory), for example `claude 2.1.332 · usable · signed in` and `codex 0.180.0 · not usable: Octopod supports Codex 0.172`. An agent that is not installed reads `codex · not installed`; a missing version reads `version unknown`; the sign-in part is left out while it is unknown. Before the first check it says "(the agents have not been checked yet)".
+
+Every value in these answers was written by an agent or a CLI: each is cleaned to one line (`SupervisorText.line`), 120 bytes for a name and 300 for a command, summary, notice or reason. The agent fences the whole answer (`UntrustedFence`).
+
 ### Self read tools
 
 `Tools/SelfReadTools.swift`, group `self`. The supervisor's own records. Chat runs only (a project thread and the panel), reads only, and every call costs nothing beyond its output bytes.
@@ -628,7 +679,7 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Session read tools
 
-`Tools/SessionReadTools.swift`, group `sessions`. No tools in this group yet.
+`Tools/SessionReadTools.swift`, group `sessions`: `session_state`, `session_activity` and `agent_status`. See [Live state](#live-state).
 
 ### Session control tools
 
