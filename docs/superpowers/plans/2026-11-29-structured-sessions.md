@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace Octopod's tmux/TUI session engine with structured drivers (Claude Code stream-json, Codex app-server), keep every function of both CLIs reachable, and delete the old engine.
+**Goal:** Replace Octopod's tmux/TUI session engine with structured drivers (Claude Code stream-json, Codex app-server) that are a reliable replacement for terminal sessions used from the MacBook: sessions outlive the app, every function of both CLIs stays reachable, the app feels as fast as the CLI, and the old engine is deleted.
 
-**Architecture:** One `AgentSession` protocol with two actor drivers (`ClaudeSession`, `CodexSession`) over one `AgentTransport` (`SubprocessTransport`: `posix_spawn`, own process group, bounded lines). Drivers emit a single `AgentEvent` vocabulary. `HostEngine` pumps events through `SessionReducer`, `LiveTimeline` and `ApprovalBroker` into the existing `SessionInfo`, `TimelineItem` and `DecisionRecord` types. tmux survives only as the "Open in terminal" hand-off.
+**Architecture:** One `AgentSession` protocol with two actor drivers (`ClaudeSession`, `CodexSession`) over one `AgentTransport` (`SubprocessTransport`: `posix_spawn`, own process group, bounded lines). Drivers emit a single `AgentEvent` vocabulary. A per-session broker (`octopod-agentd`) owns the agent process and a journal, outlives the app, and is reached through `BrokerTransport`; the host re-attaches and replays at start. `HostEngine` pumps events through `SessionReducer`, `LiveTimeline` and `ApprovalBroker` into the existing `SessionInfo`, `TimelineItem` and `DecisionRecord` types. tmux survives only as the "Open in terminal" hand-off.
 
 **Tech Stack:** Swift 6 (strict concurrency), SwiftPM, Swift Testing, SwiftUI (macOS 26), system SQLite, SwiftTerm, swift-snapshot-testing. `claude` ≥ 2.1.332, `codex-cli` 0.172.x. No new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-structured-sessions-design.md` (read §3–§7 and §9 before any task). Research: `docs/research/2026-11-28-structured-sessions/`.
+**Spec:** `docs/superpowers/specs/2026-11-29-structured-sessions-design.md` (read §3–§7 and §9 before any task; §8 and §8a before any UI task). Research: `docs/research/2026-11-28-structured-sessions/`.
 
 ## Global Constraints
 
@@ -23,8 +23,12 @@
 - No `print`, `debugPrint`, `dump`, `NSLog` or to-do markers in `Sources/` (the gate greps for them).
 - Commit style `<type>: <description>`; one commit per green step group; nothing is pushed.
 - Each task: code review and security review before merge. CRITICAL and HIGH block.
+- **Feel (spec §8a) is a requirement, not polish.** No UI task is done until its budget assertions pass. Nothing on a budgeted path may wait on the host, sleep, poll, or run synchronous work on the main actor that grows with conversation length. Budgets live in `FeelBudget`; wall-clock assertions multiply by `FeelBudget.headroom` (5 in the gate, 1 with `OCTOPOD_PERF_STRICT=1`), and every budget also has a deterministic count assertion (R19).
+- **Reliability (spec §6a, §7a) is a requirement.** A session, a running turn and an open approval survive an app quit, crash and update. Nothing the user sent or decided is lost or applied twice; nothing the agent wrote is lost or shown twice. Every such claim has a test that kills or disconnects something.
+- **Remote first.** Every budget is asserted for the MacBook path too (spec §8a.1): local interactions never touch the link, and link-bound ones are tested over `DegradedLink` (150 ms RTT, 1% loss).
+- The broker is protocol-agnostic: no file under `Sources/MCHost/Broker/` may import or name a driver type or parse an agent line beyond the prefix test.
 - **Replace in place:** a task that replaces a `HostEngine` extension or a view deletes the old file and its tests in the same change. Tasks D1–D3 remove what nothing references any more.
-- **File ownership:** a task edits only the files it lists. Shared files have one owner: `HostEngine.swift`, `HostRuntime.swift`, `Migrations.swift`, `Store*.swift` → I1; `Messages.swift`, `Models.swift`, `Timeline.swift` → F1; `Package.swift` → D2.
+- **File ownership:** a task edits only the files it lists. Shared files have one owner at a time: `HostEngine.swift`, `Migrations.swift`, `Store*.swift` → I1; `HostRuntime.swift` → I1, then I6, then D2; `Messages.swift`, `Models.swift`, `Timeline.swift` → F1 (after it merges, N2 adds one case to `Messages.swift`); `Package.swift` → B2, then D2.
 
 ## Review Focus
 
@@ -35,27 +39,34 @@
 5. **API-key billing.** `apiKeySource != "none"`, a Codex account that is not `chatgpt`, an inherited `ANTHROPIC_API_KEY`. The session must stop before a turn. Owners: F2, C3, X3.
 6. **Orphan kill by mistake.** Pid reuse after a reboot; a pgid that now belongs to another program. Owner: I1.
 7. **Parity.** Every row of spec §9 has an owner task below and is walked in Z2.
+8. **Feel.** Focus lost after a transient closes; an approval stealing focus mid-word; `a` falling back to a plain allow; Esc interrupting while a palette is open; a scroll that pulls a reading user down; a keystroke that reaches the host; work per delta that grows with history. Owners: U6–U10, F4.
+9. **Durability.** A host killed between "decided" and "written"; a write retried after a reconnect; a replay that re-fires pushes; a restore that re-sends `initialize`; two hosts on one broker; a journal that drops essential records to make room; a broker that delivers what it could not journal; a peer of another uid; a `meta.json` or journal crafted to escape the data folder. Owners: B1–B3, C5, X5, I6.
+10. **The link.** A row lost or doubled across a drop; a message or decision applied twice after a resend; a queue that grows on a slow client; a local interaction that waits for the Studio. Owners: N1, N2.
 
 ## Execution order and parallelism
 
 ```
-P0 probes ──────────────────────────────────────────────────────────────┐ (informs R2, R3, R5; blocks nothing)
+P0 probes ──────────────────────────────────────────────────────────────┐ (informs R2, R3, R5, risk 3; blocks nothing)
 F1 contracts + wire
  ├─► F2 transport ─┐
  ├─► F3 fixtures ──┤
  ├─► F4 timeline ──┤
  ├─► F5 approvals ─┤
- │                 │
- ├─► CLAUDE TRACK  C1 ─► C2 ─► C3 ─► C4          (C3 needs F3)
- ├─► CODEX TRACK   X1 ─► X2 ─► X3 ─► X4          (X3 needs F3)
- └─► UI TRACK      U1 ─► U2, U3, U5 ;  U4        (needs only F1)
-                   │
-F2,F4,F5,C3,X3 ───►I1 ─► I2, I4, I5 (parallel) ; I3 (also needs C4, X4, I2)
-I*, U* ───────────► D1 ∥ D3 ─► D2 ─► Z1 ─► Z2
+ ├─► BROKER TRACK  B1 ─► B2 (needs F2) ; B1 ─► B3 (round-trip step needs B2)
+ ├─► CLAUDE TRACK  C1 ─► C2 ─► C3 ─► C4 ; C3,B1 ─► C5          (C3 needs F3)
+ ├─► CODEX TRACK   X1 ─► X2 ─► X3 ─► X4 ; X3,B1 ─► X5          (X3 needs F3)
+ └─► UI TRACK      U1 ─► U2 ─► U3 ─► U7 ; U1 ─► U5 ─► U8 ; U4      (needs only F1)
+                   U2,U3,U4,U5 ─► U6 ;  U6,U8 ─► U9 ;  U6,U7,U9,I3 ─► U10
+
+F2,F4,F5,C3,X3 ─────────► I1 ─► I2, I4, I5 (parallel) ; I3 (also needs C4, X4, I2)
+I1,I2,B2,B3,C5,X5 ──────► I6 durable sessions
+I3,U7,U8 ─► N1 link ─► N2 remote efficiency (also I1) ;  I6 ─► N3 failures
+I2–I6, N2 ─► D1 ∥ D3 (U1–U10, N1) ─► D2 ─► Z1 ∥ N4 soak + acceptance ─► Z2
 ```
 
-- After F1 merges, **nine tasks can run at once** in separate worktrees: P0, F2, F3, F4, F5, C1, X1, U1 and U4. C2 and X2 start as soon as C1 and X1 land.
-- The Claude track owns `Sources/MCHost/Agents/Claude/Stream/**`; the Codex track owns `Sources/MCHost/Agents/Codex/AppServer/**`; the UI track owns `Sources/MCUI/**`; foundation owns `Sources/MCHost/Drive/**`. No two parallel tasks share a file.
+
+- After F1 merges, **ten tasks can run at once** in separate worktrees: P0, F2, F3, F4, F5, B1, C1, X1, U1 and U4. C2 and X2 start as soon as C1 and X1 land.
+- The Claude track owns `Sources/MCHost/Agents/Claude/Stream/**`; the Codex track owns `Sources/MCHost/Agents/Codex/AppServer/**`; the UI track owns `Sources/MCUI/**` (its tasks that share a file are sequenced: `ComposerEditor.swift` U2 → U3 → U7; `ConversationList.swift` U1 → U5 → U8; `AppModel+Intents.swift` U4 → U6; `SessionView.swift` U5 → U6 → U9); foundation owns `Sources/MCHost/Drive/**`; the broker track owns `Sources/MCHost/Broker/**`, `Sources/octopod-agentd/**` and one new file, `Drive/ReplayingTransport.swift`. No two parallel tasks share a file.
 - Merge order within a wave is numeric. Each worktree is removed right after its merge.
 - The dev app is relaunched once, after Z2.
 
@@ -64,15 +75,31 @@ I*, U* ───────────► D1 ∥ D3 ─► D2 ─► Z1 ─►
 | P0 | — | everything |
 | F1 | — | P0 |
 | F2, F3, F4, F5 | F1 | each other, C1, X1, U1, U4 |
+| B1 journal, wire, replay contract | F1 | F2–F5, C1, X1, U1, U4 |
+| B2 broker daemon | B1, F2 | B3, agent tracks, UI track |
+| B3 broker transport, launcher, scanner | B1 (last step: B2) | B2, agent tracks, UI track |
 | C1 → C2 → C3 → C4 | F1 (C3: F3) | Codex track, UI track, F2–F5 |
+| C5 Claude restore | C3, B1 | C4, X5 |
+| X5 Codex restore | X3, B1 | X4, C5 |
 | X1 → X2 → X3 → X4 | F1 (X3: F3) | Claude track, UI track, F2–F5 |
-| U1 → U2, U3, U5; U4 | F1 | both agent tracks |
+| U1 → U2 → U3; U1 → U5; U4 | F1 | both agent tracks; U2/U3 ∥ U5 ∥ U4 |
+| U6 keyboard and focus | U2, U3, U4, U5 | U7, U8 |
+| U7 composer speed | U3 | U5, U6, U8 |
+| U8 streaming performance | U5 | U6, U7 |
+| U9 motion | U6, U8 | U7 |
+| U10 loops and latency | U6, U7, U9, I3 | D1 |
 | I1 | F2, F4, F5, C3, X3 | U*, C4, X4 |
 | I2, I4, I5 | I1 | each other |
 | I3 | I1, I2, C4, X4 | I4, I5 |
-| D1, D3 | I2–I5, U1–U5 | each other |
+| I6 durable sessions | I1, I2, B2, B3, C5, X5 | I3, I4, I5 |
+| N1 link resync | I3, U7, U8 | I6, N3 |
+| N2 remote efficiency | I1, U7, U8, N1 | I6, N3 |
+| N3 visible failures | I6 | N1, N2 |
+| D1, D3 | D1: I2–I6, N2; D3: U1–U10, N1, I3 | each other |
+| N4 soak and acceptance | I6, N1–N3, D2, D3 | Z1 |
 | D2 | D1 | — |
-| Z1 → Z2 | D2, D3 | — |
+| Z1 | D2, D3 | N4 |
+| Z2 | Z1, N4 | — |
 
 ---
 
@@ -87,6 +114,7 @@ Proves the spec's **[V]** facts. **Needs the user's go-ahead before it runs**, b
 - [ ] **Step 1 (Codex trust, spec §7.3).** `probe-codex-trust.sh` makes a temp dir, sets `CODEX_HOME=<temp>/home` (empty, 0700, no `auth.json`) **for the probe process only**, creates `<temp>/ws` with `git init`, and drives `codex app-server --disable hooks` with four scripted cases, each in a fresh home: (a) `thread/start {sandbox:"read-only"}`; (b) `thread/start {sandbox:"workspace-write"}`; (c) (a) then `thread/settings/update {sandboxPolicy:{type:"workspaceWrite"}}`; (d) (b) with `config:{"projects.\"<ws>\".trust_level":"untrusted"}`. After each it prints whether `<home>/config.toml` exists and contains `trust_level`. It asserts before and after that the md5 of the real `~/.codex/config.toml` is unchanged and aborts loudly otherwise. If `thread/start` needs a login, record "inconclusive without credentials" and stop: do not copy credentials.
 - [ ] **Step 2 (Codex history and trust read).** In the same isolated home: does `thread/read` / `thread/turns/list` answer for a thread that is not loaded? Does `config/read {cwd}` return a `projects` table?
 - [ ] **Step 3 (Claude, no turn).** `probe-claude-init.sh` runs the spec §4.2 launch line in a temp folder with `CLAUDE*`/`ANTHROPIC*` stripped, sends only `initialize` (and, where noted, one control request), then closes stdin. Cases: `--permission-mode default` vs `manual` (which starts; what `current_permission_mode` says); `--permission-mode bypassPermissions` with and without `--allow-dangerously-skip-permissions`; `set_permission_mode bypassPermissions` on a session launched without the flag; `apply_flag_settings {"effortLevel":"low"}` (success or error); whether `--resume-session-at` is accepted with `--fork-session` (`claude --help` does not list it); `claude auth login --help`.
+- [ ] **Step 3a (detached survival, spec risk 3; no agent, no model).** `scripts/probe-detach.sh` (also behind `OCTOPOD_PROBE=1`) builds a ten-line helper that re-spawns itself with `POSIX_SPAWN_SETSID` and then writes a heartbeat file every second in a temp folder. Start it from (a) a plain shell child that exits, (b) a child that is `kill -9`ed, (c) a throwaway `.app` bundle that is then moved aside and replaced, as Sparkle does, (d) a process started by a `launchctl`-loaded LaunchAgent plist in the temp folder (as `RelaunchAgent` starts the app) which then exits. In each case the heartbeat must continue for 30 s after the parent is gone. Record the result; if (c) or (d) fails, record whether `launchctl bootstrap gui/$UID` with a transient plist keeps it alive (the fallback of risk 3). Remove everything it loaded.
 - [ ] **Step 4.** Write `probes.md`: one table row per case with the exact request, the exact reply and the conclusion for R2, R3, R4, R5 and risk 7. If a conclusion differs from the spec's shipped fallback, add a "Spec change" section and flag it to the user; do not edit product code here.
 - [ ] **Step 5.** Commit: `docs: record structured-session probes`.
 
@@ -446,7 +474,7 @@ enum HomeGuard { static func assertIsolated(_ spec: TransportSpec, file: StaticS
 
 ```swift
 struct LiveTimeline {                                   // pure value; the service owns one per session
-    static let flushInterval: TimeInterval = 0.1
+    static let flushInterval: TimeInterval = 0.05         // spec §8a: the first delta of an item is not held back
     static let maxTextBytes = 256 << 10                 // a streamed message is cut here with an ellipsis
     mutating func apply(_ event: AgentEvent, at now: Date) -> [TimelineItem]     // items ready to store now
     mutating func flush(at now: Date) -> [TimelineItem]                          // coalesced deltas that are due
@@ -468,16 +496,18 @@ extension TimelineService {
 ```swift
 @Test func deltasCoalesceIntoOneGrowingItem() {
     var live = LiveTimeline()
-    #expect(live.apply(.textDelta(itemId: "m1", text: "Hel"), at: t0).isEmpty)
-    #expect(live.apply(.textDelta(itemId: "m1", text: "lo"), at: t0 + 0.05).isEmpty)
-    #expect(live.flush(at: t0 + 0.1) == [TimelineItem(id: "m1", at: t0, kind: .assistantText(text: "Hello"))])
+    #expect(live.apply(.textDelta(itemId: "m1", text: "Hel"), at: t0) == [TimelineItem(id: "m1", at: t0, kind: .assistantText(text: "Hel"))])   // first token: at once
+    #expect(live.apply(.textDelta(itemId: "m1", text: "l"), at: t0 + 0.01).isEmpty)
+    #expect(live.apply(.textDelta(itemId: "m1", text: "o"), at: t0 + 0.02).isEmpty)
+    #expect(live.flush(at: t0 + 0.04).isEmpty)
+    #expect(live.flush(at: t0 + 0.05) == [TimelineItem(id: "m1", at: t0, kind: .assistantText(text: "Hello"))])
 }
 @Test func theFinalItemReplacesTheStreamedOne() { /* item(m1 "Hello.") after deltas → exactly that item; flush then returns [] */ }
 @Test func aDyingTurnClosesRunningToolsAndSaysSo() {
     var live = LiveTimeline()
     _ = live.apply(.item(running("t1")), at: t0)
     let closed = live.closeOpenItems(reason: "Interrupted", at: t1)
-    #expect(closed.map(\.id) == ["t1", "notice-\(Int(t1.timeIntervalSince1970 * 1000))"])
+    #expect(closed.map(\.id) == ["t1", "notice-1"])              // a per-session counter: a replay rebuilds the same ids
     #expect(closed[0].toolCall?.status == .failed)
 }
 @Test func textIsSanitizedAndBounded() { /* ESC[31m and U+202E are gone; 300 KiB of deltas → 256 KiB + "…" */ }
@@ -566,6 +596,280 @@ enum FormSchema { static func prompt(message: String, schema: JSONValue?, url: S
 - [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: approval broker over the rules engine`.
 
 ---
+
+## Broker track (files under `Sources/MCHost/Broker/` and `Sources/octopod-agentd/`; needs F1)
+
+Spec §6a. The broker treats agent lines as opaque bytes: nothing in this track imports a driver.
+
+### Task B1: Journal, broker wire and the replay contract — after F1 (parallel with F2–F5)
+
+**Files:**
+- Create: `Sources/MCHost/Broker/Journal.swift`, `JournalSegments.swift`, `JournalReader.swift`, `BrokerWire.swift`, `BrokerPaths.swift`, `BrokerMeta.swift`, `Sources/MCHost/Drive/ReplayingTransport.swift`
+- Test: `Tests/MCHostTests/Broker/JournalTests.swift`, `JournalCompactionTests.swift`, `JournalReaderTests.swift`, `BrokerWireTests.swift`, `BrokerPathsTests.swift`
+
+**Consumes:** F1 `AgentTransport`, `ProcessIdentity`, `AgentExit`; `LineCodec`.
+**Produces:**
+
+```swift
+// Drive/ReplayingTransport.swift  (new file; nothing in F1's files changes)
+public struct JournalRecord: Sendable, Equatable, Codable {
+    public enum Direction: String, Sendable, Codable { case agentToHost = "in", hostToAgent = "out" }
+    public let seq: Int64; public let direction: Direction; public let at: Date; public let id: UUID?; public let line: Data
+}
+public struct TransportReplay: Sendable, Equatable { public let records: [JournalRecord]; public let gaps: [ClosedRange<Int64>]; public let exit: AgentExit? }
+public protocol ReplayingTransport: AgentTransport { func replay() async -> TransportReplay? }
+
+// Broker/Journal.swift
+public struct JournalLimits: Sendable, Equatable {
+    public var segmentBytes = 4 << 20; public var essentialBytes = 64 << 20; public var ephemeralBytes = 8 << 20; public var maxLineBytes = 8 << 20
+}
+public enum JournalFailure: Error, Equatable, Sendable { case full, io(errno: Int32), insecureDirectory, corrupt(String) }
+public struct Journal {                                       // owned by one AgentBroker
+    public init(directory: URL, limits: JournalLimits, ephemeralPrefixes: [Data], files: any JournalFiles, clock: @escaping @Sendable () -> Date) throws(JournalFailure)
+    public mutating func append(_ direction: JournalRecord.Direction, line: Data, id: UUID?) throws(JournalFailure) -> JournalRecord
+    public mutating func pin(through seq: Int64); public mutating func checkpoint(through seq: Int64) -> [ClosedRange<Int64>]   // dropped ranges
+    public func contains(writeId: UUID) -> Int64?             // the seq it was journaled at
+    public func records(after seq: Int64?) throws(JournalFailure) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>])
+    public var lastSeq: Int64 { get }; public var essentialBytes: Int { get }
+    public mutating func finish(_ exit: AgentExit) throws(JournalFailure)
+}
+public protocol JournalFiles: Sendable { /* create 0600, append, list, remove, read: injected so tests can make a full disk */ }
+public enum JournalReader { public static func read(directory: URL, limits: JournalLimits) -> TransportReplay? }   // for a dead broker; tolerant
+// Broker/BrokerWire.swift
+public enum BrokerProtocol { public static let supported: ClosedRange<Int> = 1...1 }
+public enum HostToBroker: Codable, Sendable, Equatable { case hello(protocols: [Int], build: String, afterSeq: Int64?), write(id: UUID, line: Data), checkpoint(seq: Int64), pin(seq: Int64), closeInput, stop(graceMs: Int), ping; case unknown }
+public enum BrokerToHost: Codable, Sendable, Equatable {
+    case welcome(BrokerWelcome), busy, unsupported(protocols: [Int]), record(JournalRecord), gap(from: Int64, to: Int64)
+    case written(id: UUID, seq: Int64), refused(id: UUID, reason: String), degraded(reason: BrokerDegradation), recovered, exited(AgentExit, seq: Int64), pong; case unknown
+}
+public enum BrokerDegradation: String, Codable, Sendable { case diskFull, journalFull, unknown }
+public struct BrokerWelcome: Codable, Sendable, Equatable { public let `protocol`: Int; public let build: String; public let sessionId: String; public let agent: ProcessIdentity?; public let firstSeq: Int64; public let lastSeq: Int64; public let agentRunning: Bool }
+// Broker/BrokerPaths.swift, BrokerMeta.swift
+public struct BrokerPaths: Sendable, Equatable {
+    public init(dataRoot: URL); public static let maxSocketPath = 103
+    public func folder(_ sessionId: String) throws(BrokerPathError) -> URL       // <root>/agents/<uuid>, uuid form enforced
+    public func socket(_ sessionId: String) throws(BrokerPathError) -> URL       // <root>/agents/<first 12 hex>.sock, length checked
+    public func installedBinary(build: String) -> URL                              // <root>/bin/octopod-agentd-<build>
+}
+public struct BrokerMeta: Codable, Sendable, Equatable { public let sessionId: String; public let build: String; public let `protocol`: Int; public let broker: ProcessIdentity; public let agent: ProcessIdentity?; public let agentExecutable: String; public let journalVersion: Int; public let final: Bool
+    public static func read(_ url: URL, expecting sessionId: String) -> BrokerMeta? }   // ≤ 16 KiB, strict, id must match the folder
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func sequenceNumbersOnlyGrowAcrossSegmentsAndReopens() throws {
+    var journal = try make(limits: .init(segmentBytes: 256))
+    let seqs = try (0..<50).map { _ in try journal.append(.agentToHost, line: line(40), id: nil).seq }
+    #expect(seqs == Array(1...50))
+    var reopened = try make(sameDirectory: true)
+    #expect(try reopened.append(.hostToAgent, line: line(1), id: nil).seq == 51)
+}
+@Test func filesAreOwnerOnly() throws { #expect(try modes(of: directory) == ["0700"] + Array(repeating: "0600", count: fileCount)) }
+@Test func aGroupReadableFolderIsRefused() { #expect(throws: JournalFailure.insecureDirectory) { try make(directoryMode: 0o750) } }
+@Test func replayAfterNReturnsExactlyTheRest() throws { #expect(try journal.records(after: 30).records.map(\.seq) == Array(31...50)) }
+@Test func aRepeatedWriteIdIsRemembered() throws {
+    let first = try journal.append(.hostToAgent, line: answer, id: writeId)
+    #expect(journal.contains(writeId: writeId) == first.seq)
+}
+@Test func checkpointDropsWholeSegmentsButNeverThePinnedHandshake() throws {
+    journal.pin(through: 4)                                    // seq 1...4: the handshake
+    let dropped = journal.checkpoint(through: 40)
+    let kept = try journal.records(after: nil)
+    #expect(kept.records.prefix(4).map(\.seq) == [1, 2, 3, 4])
+    #expect(kept.gaps == dropped); #expect(!kept.records.contains { (5...36).contains($0.seq) })   // whole segments only
+    #expect(kept.records.last?.seq == 50)
+}
+@Test func ephemeralRecordsAreDroppedFirstAndLeaveAGap() throws {
+    var journal = try make(limits: .init(ephemeralBytes: 1_024), ephemeralPrefixes: [Data(#"{"type":"stream_event""#.utf8)])
+    for _ in 0..<100 { _ = try journal.append(.agentToHost, line: streamEvent(100), id: nil) }
+    _ = try journal.append(.agentToHost, line: assistantMessage, id: nil)
+    let all = try journal.records(after: nil)
+    #expect(all.records.last?.line == assistantMessage); #expect(!all.gaps.isEmpty)
+    #expect(journal.essentialBytes == assistantMessage.count + recordOverhead)
+}
+@Test func theEssentialCapRefusesInsteadOfDropping() throws {
+    var journal = try make(limits: .init(essentialBytes: 1_000))
+    #expect(throws: JournalFailure.full) { for _ in 0..<100 { _ = try journal.append(.agentToHost, line: line(100), id: nil) } }
+    #expect(try journal.records(after: nil).gaps.isEmpty)       // nothing was thrown away to make room
+}
+@Test func aFullDiskFailsTheAppendAndLeavesTheJournalReadable() throws {
+    files.failAppends(with: ENOSPC)
+    #expect(throws: JournalFailure.io(errno: ENOSPC)) { try journal.append(.agentToHost, line: line(10), id: nil) }
+    files.failAppends(with: nil)
+    #expect(try journal.append(.agentToHost, line: line(10), id: nil).seq == journal.lastSeq)      // no seq was burned
+}
+@Test func aTornLastLineIsIgnoredByTheReader() throws { /* truncate the last segment mid-record → reader returns every earlier record, no throw */ }
+@Test func aCorruptMiddleRecordEndsTheReplayThereAsAGap() throws { /* garbage line in segment 2 → records before it, gap to lastSeq */ }
+@Test func theReaderReportsHowTheAgentEnded() throws { try journal.finish(crashed); #expect(JournalReader.read(directory: dir, limits: .init())?.exit == crashed) }
+@Test func socketPathsAreShortAndIdsAreUuids() {
+    #expect(throws: BrokerPathError.invalidSessionId) { try paths.folder("../x") }
+    #expect(try paths.socket("0e8a2c1d-aaaa-bbbb-cccc-1234567890ab").lastPathComponent == "0e8a2c1daaaa.sock")
+    #expect(throws: BrokerPathError.socketPathTooLong) { try BrokerPaths(dataRoot: URL(fileURLWithPath: "/" + String(repeating: "d", count: 90))).socket(id) }
+}
+@Test func metaMustMatchItsFolder() { #expect(BrokerMeta.read(url(for: "a…"), expecting: "b…") == nil); #expect(BrokerMeta.read(oversized, expecting: id) == nil) }
+@Test func unknownWireMessagesDecodeAsUnknown() throws { #expect(try decode(BrokerToHost.self, #"{"hologram":{}}"#) == .unknown) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, `scripts/check.sh`. **Step 5:** Commit: `feat: session journal, broker wire and the replay contract`.
+
+### Task B2: The broker daemon — after B1, F2
+
+**Files:**
+- Create: `Sources/MCHost/Broker/AgentBroker.swift`, `AgentBroker+Host.swift`, `BrokerServer.swift`, `BrokerArguments.swift`, `BrokerMain.swift`, `BrokerDetach.swift`, `BrokerPower.swift`, `Sources/octopod-agentd/main.swift` (≤ 10 lines: `exit(BrokerMain.run(CommandLine.arguments))`)
+- Modify: `Package.swift` (executable target and product `octopod-agentd`, depending on `MCHost`; this task owns `Package.swift` until D2), `scripts/coverage.sh` (ignore `/octopod-agentd/main\.swift$`, as it ignores the app's `@main` file), `scripts/build-app.sh`, `scripts/sign-app.sh` (bundle and sign the executable next to `mc-relay`)
+- Test: `Tests/MCHostTests/Broker/AgentBrokerTests.swift`, `BrokerServerTests.swift`, `BrokerArgumentsTests.swift`, `BrokerMainTests.swift`, `BrokerIntegrationTests.swift` (real unix socket in a temp folder, `/bin/sh` fake agent)
+
+**Consumes:** B1; `SubprocessTransport` (F2); `UnixSocketServer`, `PeerCredentials` (MCSocket); `PowerAssertions` (existing, `Resilience/KeepAwake.swift`).
+**Produces:**
+
+```swift
+public struct BrokerArguments: Equatable, Sendable {           // argv only; no environment, no stdin
+    public let sessionId: String; public let dataRoot: URL; public let agent: TransportSpec; public let ephemeralPrefixes: [Data]; public let keepAwake: Bool; public let detach: Bool
+    public static func parse(_ argv: [String]) throws(BrokerArgumentError) -> BrokerArguments
+    public func argv(detach: Bool) -> [String]
+}
+public actor AgentBroker {
+    public init(arguments: BrokerArguments, transport: any AgentTransport, journal: Journal, power: any PowerAssertions, isAlive: @escaping @Sendable (Int32) -> Bool, clock: …, build: String)
+    public func run() async -> Int32                            // returns when the agent has exited and the journal is final
+    func attach(_ peer: BrokerPeer, hello: HostToBroker) async -> BrokerToHost       // welcome, busy or unsupported
+    func handle(_ message: HostToBroker, from peer: BrokerPeer) async -> [BrokerToHost]
+    func detach(_ peer: BrokerPeer)
+    public func terminate() async                               // SIGTERM: stop the agent gracefully, then finish
+}
+public enum BrokerMain { public static func run(_ argv: [String], system: BrokerSystem = .live) -> Int32 }
+enum BrokerDetach { static func relaunchDetached(_ arguments: BrokerArguments, executable: URL, spawn: …) throws(TransportFailure) -> Int32 }   // POSIX_SPAWN_SETSID, stdio /dev/null, CLOEXEC default
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func outputIsJournaledBeforeItIsDelivered() async throws {
+    let b = try await broker(agent: scripted(lines: ["a", "b"]))
+    let host = try await b.attachHost(afterSeq: nil)
+    #expect(await host.next(2) == [.record(rec(1, .agentToHost, "a")), .record(rec(2, .agentToHost, "b"))])
+    #expect(b.journalAppendsBeforeSends)                         // the probe saw append(seq) before send(seq), for every seq
+}
+@Test func withNoHostTheAgentKeepsRunningAndAnApprovalWaits() async throws {
+    let b = try await broker(agent: scripted(lines: [canUseTool], thenWaitForStdin: true))
+    try await clock.advance(by: .seconds(3_600))
+    #expect(await b.agentIsRunning); #expect(b.agentStdin.isEmpty)       // nothing answered for the user
+    let host = try await b.attachHost(afterSeq: nil)
+    #expect(await host.next(1) == [.record(rec(1, .agentToHost, canUseTool))])
+}
+@Test func reattachingAfterNReplaysTheRestOnceAndThenGoesLive() async throws {
+    let first = try await b.attachHost(afterSeq: nil); _ = await first.next(3); await first.close()
+    agent.emit("d")
+    let second = try await b.attachHost(afterSeq: 3)
+    #expect(await second.welcome.lastSeq == 4)
+    #expect(await second.next(1) == [.record(rec(4, .agentToHost, "d"))])
+    agent.emit("e"); #expect(await second.next(1) == [.record(rec(5, .agentToHost, "e"))])
+}
+@Test func aRetriedWriteReachesTheAgentOnce() async throws {
+    #expect(await host.send(.write(id: w, line: answer)) == [.written(id: w, seq: 2)])
+    #expect(await host.send(.write(id: w, line: answer)) == [.written(id: w, seq: 2)])
+    #expect(b.agentStdin == [answer])
+}
+@Test func onlyOneHostAttachesUnlessTheFirstIsGone() async throws {
+    _ = try await b.attachHost(afterSeq: nil, pid: 100)
+    #expect(await b.hello(pid: 200) == .busy)
+    alive.remove(100); #expect(await b.hello(pid: 200).isWelcome)
+}
+@Test func aPeerOfAnotherUserIsClosedBeforeAnyLine() async throws { #expect(await server.connect(uid: getuid() + 1).closedWithoutReply) }
+@Test func anOlderOrNewerHostIsToldWhatIsSupported() async { #expect(await b.hello(protocols: [2, 3]) == .unsupported(protocols: [1])) }
+@Test func aFullDiskPausesTheAgentInsteadOfLosingOutput() async throws {
+    files.failAppends(with: ENOSPC); agent.emit("x")
+    #expect(await host.next(1) == [.degraded(reason: .diskFull)])
+    #expect(await b.isReadingAgent == false)
+    files.failAppends(with: nil); try await clock.advance(by: .seconds(1))
+    #expect(await host.next(2) == [.recovered, .record(rec(1, .agentToHost, "x"))])
+}
+@Test func aWriteThatCannotBeJournaledIsRefusedNotSent() async throws { files.failAppends(with: ENOSPC); #expect(await host.send(.write(id: w, line: answer)) == [.refused(id: w, reason: "disk full")]); #expect(b.agentStdin.isEmpty) }
+@Test func whenTheAgentExitsTheJournalIsFinalAndTheBrokerLeaves() async throws {
+    agent.exit(0)
+    #expect(await host.next(1) == [.exited(AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: ""), seq: 3)])
+    #expect(await b.runResult == 0); #expect(!FileManager.default.fileExists(atPath: socket.path))
+    #expect(BrokerMeta.read(metaURL, expecting: id)?.final == true)
+}
+@Test func sigtermStopsTheAgentGroupGracefully() async throws { await b.terminate(); #expect(transport.stopCalls == 1); #expect(await b.runResult == 0) }
+@Test func itHoldsThePowerAssertionOnlyWhileUnattendedAndActive() async throws { /* no host + output now → held; +121 s silence → released; host attached → released; keepAwake false → never held */ }
+@Test func oversizedOrMalformedHostLinesCloseThatConnectionOnly() async throws { /* agent keeps running; a new host can attach */ }
+@Test func argumentsRoundTripAndRefuseAnythingOdd() {
+    #expect(try BrokerArguments.parse(args.argv(detach: false)) == args)
+    #expect(throws: BrokerArgumentError.self) { try BrokerArguments.parse(["octopod-agentd", "--session", "../x"]) }
+    #expect(throws: BrokerArgumentError.self) { try BrokerArguments.parse(["octopod-agentd", "--listen", "0.0.0.0:1"]) }    // there is no such option
+}
+@Test func launcherModeSpawnsADetachedCopyAndExits() { /* run(argv --detach) → one spawn with SETSID + argv without --detach; returns 0 at once */ }
+@Test func theRealThingSurvivesItsParentsSocketClosing() async throws {
+    // Integration: BrokerMain in-process on a temp data root, /bin/sh agent `while read l; do echo "got $l"; done`.
+    // Host A attaches, writes "1", reads "got 1", disconnects. Host B attaches afterSeq 2, writes "2", reads "got 2" as seq 4.
+}
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. `swift build --product octopod-agentd` produces the executable.
+- [ ] **Step 5:** Commit: `feat: octopod-agentd keeps a session's agent alive without the app`.
+
+### Task B3: Host side — `BrokerTransport`, launcher, scanner — after B1 (integration step needs B2)
+
+**Files:**
+- Create: `Sources/MCHost/Broker/Client/BrokerTransport.swift`, `BrokerConnection.swift`, `BrokerLauncher.swift`, `BrokerScanner.swift`, `BrokerInstall.swift`
+- Test: `Tests/MCHostTests/Broker/BrokerTransportTests.swift`, `BrokerLauncherTests.swift`, `BrokerScannerTests.swift`, `BrokerRoundTripTests.swift` (B2's broker in-process), `Tests/MCHostTests/Support/Drive/FakeBroker.swift`
+
+**Produces:**
+
+```swift
+public final class BrokerTransport: ReplayingTransport {        // conforms to F1's AgentTransport unchanged
+    public enum Mode: Sendable, Equatable { case launch(BrokerArguments), attach(sessionId: String) }
+    public init(mode: Mode, paths: BrokerPaths, launcher: BrokerLauncher, connect: @escaping BrokerConnect, clock: …)
+    // start(): launch or attach, hello, replay; then the live stream. write(): `write{id}` and await `written`. stop(): `stop{graceMs}`.
+    public func checkpoint(through seq: Int64) async; public func pinHandshake() async
+    public func detach() async                                   // closes the socket; the agent lives on
+    public var degradation: AsyncStream<BrokerDegradation?> { get }
+}
+public struct BrokerLauncher: Sendable {
+    public func install(bundled: URL, build: String) throws -> URL          // copy to <data>/bin, 0700, like installRelay
+    public func launch(_ arguments: BrokerArguments, build: String) async throws(TransportFailure)   // runs the launcher, waits for the socket (≤ 5 s)
+    public func removeUnusedBinaries(inUse builds: Set<String>)
+}
+public enum BrokerScan: Equatable, Sendable {
+    case live(sessionId: String, meta: BrokerMeta), dead(sessionId: String, meta: BrokerMeta?, replay: TransportReplay?, agentAlive: ProcessIdentity?)
+    case incompatible(sessionId: String, meta: BrokerMeta), invalid(folder: String)
+}
+public struct BrokerScanner: Sendable { public func scan() async -> [BrokerScan] }
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func aFreshLaunchHasNoReplay() async throws { #expect(await transport(.launch(args)).replay() == nil) }
+@Test func attachingYieldsTheReplayThenOnlyNewLines() async throws {
+    let t = transport(.attach(sessionId: id), broker: fake(records: [r1, r2, r3]))
+    let events = try t.start()
+    #expect(await t.replay() == TransportReplay(records: [r1, r2, r3], gaps: [], exit: nil))
+    fake.emit(r4); #expect(await first(events) == .line(r4.line))        // r1...r3 are not repeated as live lines
+}
+@Test func aWriteWaitsForWrittenAndSurvivesOneReconnect() async throws {
+    fake.dropConnectionAfterReceiving(1)
+    try await t.write(answer)
+    #expect(fake.receivedWrites.map(\.id).count == 2); #expect(Set(fake.receivedWrites.map(\.id)).count == 1)   // same id, twice
+    #expect(fake.appliedWrites == [answer])
+}
+@Test func aRefusedWriteThrowsAndNothingIsAssumedSent() async { fake.refuseWrites("disk full"); await #expect(throws: TransportFailure.writeFailed(errno: ENOSPC)) { try await t.write(answer) } }
+@Test func detachingLeavesTheBrokerAlone() async throws { await t.detach(); #expect(fake.receivedStops == 0); #expect(fake.isRunning) }
+@Test func stoppingAsksTheBrokerAndReportsTheAgentsExit() async throws { #expect(await t.stop(grace: .seconds(5)).reason == .requested) }
+@Test func theBrokerVanishingIsACrash() async throws { fake.vanish(); #expect(await last(events) == .exited(AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: ""))) }
+@Test func identityIsTheAgentsNotTheBrokers() async throws { #expect(await t.identity() == fake.welcome.agent) }
+@Test func theScannerSortsWhatItFinds() async throws {
+    // temp data root: a live broker, a folder whose socket is dead with a final journal, one whose agent pid is alive, a broker answering `unsupported`, a folder named "junk", meta naming another id
+    #expect(await scanner.scan().map(\.kind) == [.live, .dead, .dead, .incompatible, .invalid, .invalid])
+    #expect(await scanner.scan().compactMap(\.agentAlive).count == 1)
+}
+@Test func scanningNeverFollowsLinksOutOfTheDataFolder() async throws { /* agents/<uuid> is a symlink to /tmp/x → .invalid, nothing read */ }
+@Test func installCopiesTheBinaryOncePerBuild() throws { /* second install of the same build is a no-op; removeUnusedBinaries keeps builds in use */ }
+@Test func aRealBrokerRoundTrips() async throws { /* BrokerTransport(.launch) against B2's BrokerMain in-process: write → line; detach; BrokerTransport(.attach) → replay has both records */ }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: broker transport, launcher and scanner`.
 
 ## Claude track (files under `Sources/MCHost/Agents/Claude/Stream/` only)
 
@@ -725,7 +1029,7 @@ public actor ClaudeSession: AgentSession {
 struct ControlCorrelator { mutating func next() -> String; mutating func await(_ id: String, _ c: CheckedContinuation<…>); mutating func resolve(_ id: String, _ r: …) -> Bool; mutating func failAll(_ e: AgentFailure) }
 ```
 
-Behaviour to implement: `start()` spawns, sends `initialize`, awaits its reply (timeout → `handshakeFailed`, process stopped), checks the version (`< 2.1.332` → `versionUnsupported`), emits `ready` + `catalog`. The first `system/init` with `apiKeySource != "none"` → stop, `exited`, and every later call throws `.apiKeyInUse`. `stop()`: interrupt if a turn runs, wait ≤ 5 s for `result`, `transport.stop(grace: 5 s)`.
+Request timeouts take an injected clock (N3 gives them one that does not count system sleep). Behaviour to implement: `start()` spawns, sends `initialize`, awaits its reply (timeout → `handshakeFailed`, process stopped), checks the version (`< 2.1.332` → `versionUnsupported`), emits `ready` + `catalog`. The first `system/init` with `apiKeySource != "none"` → stop, `exited`, and every later call throws `.apiKeyInUse`. `stop()`: interrupt if a turn runs, wait ≤ 5 s for `result`, `transport.stop(grace: 5 s)`.
 
 - [ ] **Step 1: failing tests:**
 
@@ -817,6 +1121,46 @@ enum ClaudeHistory { static func read(conversationId: String, cwd: String, home:
 ```
 
 - [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: Claude commands, catalog and history`.
+
+### Task C5: Claude restore from a replay — after C3, B1
+
+**Files:**
+- Create: `Sources/MCHost/Agents/Claude/Stream/ClaudeSession+Restore.swift`, `ClaudeLaunch+Broker.swift`
+- Modify: `ClaudeSession.swift` (`start()` asks the transport for a replay first)
+- Create fixtures: `agentscript/claude/journal-{idle,mid-turn,open-approval,answered-approval,exited}.journal` (JSON Lines of `JournalRecord`)
+- Test: `Tests/MCHostTests/Claude/ClaudeRestoreTests.swift`
+
+**Produces:** `extension ClaudeSession { func restore(from replay: TransportReplay) async throws(AgentFailure) }`; `ClaudeLaunch.ephemeralPrefixes: [Data]` (`{"type":"stream_event"`); `ClaudeLaunch.isCheckpoint(_ event: AgentEvent, openApprovals: Int) -> Bool`.
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func restoringWritesNothingToTheAgent() async throws {
+    let (session, transport) = make(replay: "claude/journal-mid-turn")
+    try await session.start()
+    #expect(transport.written.isEmpty)                           // no second initialize, nothing re-sent
+}
+@Test func theRestoredStateIsTheLiveOne() async throws {
+    // The same lines fed live and fed as a replay produce the same events (ids, order, text), with the records' own times.
+    #expect(await events(replay: "claude/journal-mid-turn") == (await events(live: "claude/journal-mid-turn")))
+}
+@Test func anOpenApprovalIsStillAnswerable() async throws {
+    let (session, transport) = make(replay: "claude/journal-open-approval"); try await session.start()
+    try await session.answer(AgentRequestID(raw: "f1"), with: .allow(scope: .once, switchMode: nil))
+    #expect(transport.written.count == 1)
+}
+@Test func anApprovalAnsweredBeforeTheRestartIsClosed() async throws {
+    let (session, _) = make(replay: "claude/journal-answered-approval"); try await session.start()
+    await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(AgentRequestID(raw: "f1"), with: .deny(message: nil)) }
+}
+@Test func newRequestIdsDoNotCollideWithJournaledOnes() async throws { /* after restore, set_model uses an id not in the replay's out records */ }
+@Test func aGapInDeltasIsHarmless() async throws { /* gaps over stream_event records: the complete assistant item is still emitted once */ }
+@Test func aReplayThatEndsInAnExitIsADeadSession() async throws { /* events end with turnEnded(.interrupted) (if a turn ran), .exited; send throws .notRunning */ }
+@Test func aReplayWithoutItsHandshakeIsRefused() async { await #expect(throws: AgentFailure.handshakeFailed("journal has no handshake")) { try await make(replay: .init(records: [], gaps: [1...9], exit: nil)).0.start() } }
+@Test func turnEndsWithNothingOpenAreCheckpoints() { #expect(ClaudeLaunch.isCheckpoint(.turnEnded(completed), openApprovals: 0)); #expect(!ClaudeLaunch.isCheckpoint(.turnEnded(completed), openApprovals: 1)) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: Claude sessions restore from the journal`.
 
 ---
 
@@ -969,6 +1313,7 @@ enum CodexUsage { static func limits(_ snapshot: JSONValue, at now: Date) -> Age
 }
 @Test func unauthorizedAsksForSignIn() { /* error notification codexErrorInfo "unauthorized" → .notice(.authRequired) */ }
 @Test func historyUsesTheSameItemMapping() { #expect(mapper.history(recordedTurnsPage, at: t0).map(\.id) == ["u1", "exec-1", "msg-1"]) }
+@Test func ourOwnMessageKeepsTheClientsId() { /* turn/start sent clientUserMessageId C → userMessage item id == C (the client's optimistic bubble is replaced in place, spec §8a.1) */ }
 @Test func hooksAndRealtimeAreSkipped() { #expect(mapper.map(notification("hook/completed", [:]), at: t0).isEmpty) }
 ```
 
@@ -1082,6 +1427,28 @@ public enum CodexLogin { public static func start(transport: any AgentTransport,
 - [ ] **Step 2–4:** fail, implement, pass, check.
 - [ ] **Step 5 (table check, no code):** compare `CodexParity.commands` with the pinned binary (`strings "$(command -v codex)" | grep -E '^/[a-z-]+$'` into the scratch dir, read by eye). Record any command missing from spec §9.2 by editing the table in the spec and adding its row here. Commit: `feat: Codex commands, catalog and history`.
 
+### Task X5: Codex restore from a replay — after X3, B1
+
+**Files:**
+- Create: `Sources/MCHost/Agents/Codex/AppServer/CodexSession+Restore.swift`, `CodexLaunch+Broker.swift`
+- Modify: `CodexSession.swift` (`start()` asks the transport for a replay first)
+- Create fixtures: `agentscript/codex/journal-{idle,mid-turn,open-approval,answered-approval,exited}.journal`
+- Test: `Tests/MCHostTests/Codex/CodexRestoreTests.swift`
+
+**Produces:** `extension CodexSession { func restore(from replay: TransportReplay) async throws(AgentFailure) }`; `CodexLaunch.ephemeralPrefixes` (`{"method":"item/agentMessage/delta"`, `…/commandExecution/outputDelta"`, `…/plan/delta"`, `…/reasoning/`); `CodexLaunch.isCheckpoint(_:openApprovals:)`.
+
+- [ ] **Step 1: failing tests:** the same nine properties as C5, on the Codex journals: nothing written during restore (no second `initialize`, `thread/start` or `turn/start`); replayed events equal live events; the thread id and the active turn id come from the journal, so `send` after a mid-turn restore is a `turn/steer` with that `expectedTurnId`; a server request with no journaled result is answerable once and one with a journaled result is closed; JSON-RPC ids continue above the highest journaled `out` id; a gap over delta notifications still yields the completed item; a replay ending in an exit closes the turn; a replay without `thread/start`'s result is refused; and
+
+```swift
+@Test func theUntrustedPolicySurvivesARestore() async throws {
+    let (session, transport) = make(replay: "codex/journal-idle", folderTrusted: false); try await session.start()
+    _ = try await session.send(input("edit"))
+    #expect(transport.written.last?["params"]?["sandboxPolicy"]?["type"] == "readOnly")
+}
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: Codex sessions restore from the journal`.
+
 ---
 
 ## UI track (files under `Sources/MCUI/` only; needs F1)
@@ -1116,6 +1483,7 @@ extension AppModel {
 
 - [ ] **Step 1: failing tests:** `sendComposer` while the session is `.working` sends `.sendText(sessionId:text:clientId:mentions:queue:)` with a fresh `clientId` and clears the draft; `applyInputState(.delivered)` removes the pending chip, `.dropped` keeps it with "Send again"; `cycleMode` from `.rules` with modes `[.rules, .acceptEdits, .plan]` sends `.setSessionMode(…, mode: .acceptEdits, …)` and wraps from `.plan` to `.rules`; cycling into `.bypass` sets `pendingBypassConfirmation` and sends nothing; a `.notice` item becomes a centred row; two tool calls with the same `parentToolUseId` nest under their parent capsule; model menu rows come from `catalog.models`.
 - [ ] **Step 2–4:** fail, implement, pass; record snapshots (`streaming-light/dark`, `pending-input`, `nested-subagent`, `notice-row`); `scripts/check.sh`.
+- [ ] **Budget assertions (spec §8a):** `sendComposer` puts exactly one message in the outbox and waits for nothing; a `.notice` or nested row arriving invalidates only its own row (`RowProbe.recomputedRows.count == 1`); ⇧⇥ changes the mode chip in the same model update that sends the message (optimistic, reverted on an error reply).
 - [ ] **Step 5:** Commit: `feat: composer sends into running turns; modes and models from the catalog`.
 
 ### Task U2: Command palette and slash completion — after U1
@@ -1159,9 +1527,10 @@ public enum CommandPalette {
 
 Also: ⌘K opens the palette with focus in its field; Return on a row with `needsArgument` (review target, add directory, rename) opens the small argument sheet; `commandOutput` messages render in `CommandOutputView` (`.table`, `.text`, `.mcp`, `.rewindPreview` with a confirm button that sends the non-dry-run command, `.openURL` as plain text with Copy and Open, never auto-opened).
 
+- [ ] **Budget assertions (spec §8a):** `CommandPalette.rows` is a pure function of its arguments (no host call while typing: the outbox stays empty over ten keystrokes); the inline `/` list opens in the same model update as the keystroke; Tab and → accept (U6 routes them, this task exposes `acceptHighlighted()`); a row's key hint comes from `ShortcutCatalog.hint(for:)` once U6 lands (until then `nil`).
 - [ ] **Step 2–4:** fail, implement, pass, snapshots, check. **Step 5:** Commit: `feat: command palette fed by the session catalog`.
 
-### Task U3: @-mention picker — after U1
+### Task U3: @-mention picker — after U2
 
 **Files:**
 - Create: `Sources/MCUI/Model/Session/MentionQuery.swift`, `MentionPicker.swift`, `Views/Session/MentionPickerView.swift`, `Views/Session/MentionChips.swift`
@@ -1181,6 +1550,7 @@ public struct MentionPicker: Equatable, Sendable {
 ```
 
 - [ ] **Step 1: failing tests:** `active(in: "see @Sour", caret: 9)` → query `"Sour"`; `"a@b.c"` → nil (not a word start); `"@a b"` with the caret after `b` → nil; a reply with a stale `requestId` leaves `rows` unchanged; agents (Claude) and skills/apps (Codex) follow the files and are filtered by the query; accepting replaces the `@query` range with a chip and adds the `Mention` to the draft's `mentions`; an uploaded image attachment becomes `Mention(kind: .image, …)`; at most 20 rows; paths are drawn with `TextSanitizer` (a file named with RTL override renders inert).
+- [ ] **Budget assertions (spec §8a):** typing `@Hos` quickly sends one `searchFiles` (60 ms debounce on the injected clock: three keystrokes 20 ms apart → `outbox.count == 1`); agents and skills, which need no host, are listed in the same update as the keystroke; a late reply never moves the highlighted row the user already moved to.
 - [ ] **Step 2–4:** fail, implement, pass, snapshots, check. **Step 5:** Commit: `feat: @-mention picker for files, agents and skills`.
 
 ### Task U4: Approval cards — after F1 (parallel with U1)
@@ -1192,6 +1562,7 @@ public struct MentionPicker: Equatable, Sendable {
 
 - [ ] **Step 1: failing tests:** a record with `plan` draws `PlanApprovalCard` (Markdown through the existing renderer, links inert) with three actions that send `decide(verdict: .allow, switchMode: nil)`, `decide(.allow, switchMode: .acceptEdits)` and `decide(.deny, message: note)`; the scope control appears only when `offersSessionScope` and sends `scope: .session`; a `denyOnly`-style record (`detailTruncated`) has no Approve; `FormCardModel` refuses to submit while a required field is empty and sends `decide(.allow, form: ["name": "x", "ok": true])`; a `secret` question uses a secure field and its text never appears in `AppModel`'s logged description; `a` on the keyboard never approves a plan or a form (it focuses the card).
 - [ ] **Step 2–4:** fail, implement, pass, snapshots (`plan-card`, `form-card`, `scope-control`, `secret-question`, light and dark), check.
+- [ ] **Budget assertions (spec §8a):** deciding marks the card resolving in the same model update that sends `decide` (no wait for `decisionResolved`), and an error reply restores it; each action exposes its intent so U6 can draw `y` / `n` / `a` hints; the first field of a form and the note field of a deny take focus when the card does.
 - [ ] **Step 5:** Commit: `feat: plan, form and scoped approval cards`.
 
 ### Task U5: Hand-off, banners and panels — after U1
@@ -1216,7 +1587,379 @@ enum SessionBanner: Equatable { case untrustedFolder, mcpNeedsAuth([String]), lo
 ```
 
 - [ ] **Step 1: failing tests:** `session.drive == .terminal` shows `TerminalPane` and `TerminalHandoffBar`, hides the composer, and `returnFromTerminal` sends `.returnFromTerminal`; `openInTerminal` on an idle session sends `.openInTerminal(sessionId:, interrupt: false, proof:)` at once, on a working one only after `confirmOpenInTerminal()` with `interrupt: true`; from a laptop the message carries a presence proof (existing `PresenceSigner` path); `banners` returns `.untrustedFolder` for `restriction == .untrustedFolder`, `.mcpNeedsAuth(["cloudflare"])` for a `needsAuth` server, nothing for a healthy session; the MCP panel's "Sign in" sends `.runCommand(.mcpLogin(server:))` for Codex and shows "Sign in in terminal" for Claude; Background work's Stop sends `.runCommand(.stopTask(id:))`; "Rewind files to here" first sends `dryRun: true`.
+- [ ] **Budget assertions (spec §8a):** ⌘T on an idle session sends `openInTerminal` with no confirmation step; the hand-off bar and the composer swap in one update when `drive` changes; a panel opens with its last known content at once and refreshes when `commandOutput` arrives (never an empty panel waiting on the host); a banner appearing does not change the conversation's scroll offset.
 - [ ] **Step 2–4:** fail, implement, pass, snapshots, check. **Step 5:** Commit: `feat: terminal hand-off, banners and session panels`.
+
+---
+
+### Task U6: Keyboard and focus coordinator — after U2, U3, U4, U5
+
+Spec §8a.3, §8a.4. One owner of focus and one table of shortcuts.
+
+**Files:**
+- Create: `Sources/MCUI/Model/Focus/FocusTarget.swift`, `FocusCoordinator.swift`, `KeyRouter.swift`, `ShortcutCatalog.swift`, `AppModel+Focus.swift`, `Sources/MCUI/Views/ShortcutOverlay.swift`, `Sources/MCUI/Views/Session/ApprovalHint.swift`, `Sources/MCUI/Views/FocusBinding.swift`
+- Modify: `Model/KeyMap.swift`, `Model/AppModel+Intents.swift` (`handle`, `perform` delegate to `KeyRouter`; the old `a`/`d` list keys go), `Model/AppModel+SessionSwitch.swift`, `Views/Session/SessionView.swift`, `Views/Session/InlineApprovalCard.swift` (key hints, focus ring), `Views/RootView.swift`, `Views/Sidebar.swift`
+- Test: `Tests/MCUITests/Feel/FocusCoordinatorTests.swift`, `KeyRouterTests.swift`, `ShortcutCatalogTests.swift`, `ApprovalFocusTests.swift`, `ShortcutOverlaySnapshotTests.swift`, `KeyboardTests.swift` (updated)
+
+**Produces:**
+
+```swift
+public enum FocusTarget: Hashable, Sendable {
+    case composer(sessionId: String), conversation(sessionId: String), approval(UUID), sidebar, terminal(sessionId: String)
+    case transient(Transient)
+    public enum Transient: Hashable, Sendable { case completion, palette, sheet(String), panel(SessionPanel), rewind, shortcuts }
+}
+public struct FocusCoordinator: Equatable, Sendable {              // a value; AppModel holds one
+    public static let typingGrace: TimeInterval = 1.5
+    public private(set) var current: FocusTarget
+    public func opening(_ transient: FocusTarget.Transient) -> FocusCoordinator          // remembers `current`
+    public func closing(_ transient: FocusTarget.Transient, exists: (FocusTarget) -> Bool) -> FocusCoordinator
+    public func switching(to sessionId: String, drive: SessionDrive) -> FocusCoordinator
+    public func approvalArrived(_ id: UUID, sessionId: String, lastTyped: Date?, draftIsEmpty: Bool, now: Date) -> (FocusCoordinator, hint: Bool)
+    public func approvalResolved(_ id: UUID, exists: (FocusTarget) -> Bool) -> FocusCoordinator
+    public func typed(printable: Bool) -> FocusCoordinator                                // list → composer, key kept
+}
+public struct Shortcut: Equatable, Identifiable, Sendable { public let id: String; public let keys: KeyInput; public let title: String; public let intent: KeyIntent; public let scope: Scope
+    public enum Scope: Equatable, Sendable { case anywhere, session, composer, list, approvalCard, transient } }
+public enum ShortcutCatalog { public static let all: [Shortcut]; public static func active(for focus: FocusTarget, session: SessionInfo?) -> [Shortcut]; public static func hint(for intent: KeyIntent) -> String? }
+public enum KeyRouter {
+    public static let doubleEscape: TimeInterval = 0.5
+    public static func intent(for input: KeyInput, focus: FocusTarget, context: KeyContext, lastEscapeAt: Date?, now: Date) -> KeyIntent?
+}
+public struct KeyContext: Equatable, Sendable { public let turnRunning: Bool; public let draftIsEmpty: Bool; public let caretOnFirstLine: Bool; public let caretOnLastLine: Bool; public let caretAtEnd: Bool; public let completionOpen: Bool; public let pendingApproval: UUID?; public let offersSessionScope: Bool }
+// KeyIntent adds: interrupt, openRewind, cycleMode, historyPrevious, historyNext, acceptCompletion, openPalette,
+//   nextSession, previousSession, session(Int), approvalAllow, approvalDeny, approvalAllowForSession, jumpToApproval, toggleTerminal, showShortcuts
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func closingATransientReturnsFocusWhereItWas() {
+    let f = FocusCoordinator(current: .conversation(sessionId: "a")).opening(.palette)
+    #expect(f.current == .transient(.palette))
+    #expect(f.closing(.palette, exists: { _ in true }).current == .conversation(sessionId: "a"))
+}
+@Test func aVanishedTargetFallsBackToTheComposer() {
+    let f = FocusCoordinator(current: .approval(id)).opening(.sheet("rename"))
+    #expect(f.closing(.sheet("rename"), exists: { $0 != .approval(id) }).current == .composer(sessionId: "a"))
+}
+@Test func anApprovalNeverStealsFocusFromTyping() {
+    let typing = FocusCoordinator(current: .composer(sessionId: "a"))
+    #expect(typing.approvalArrived(id, sessionId: "a", lastTyped: now - 0.4, draftIsEmpty: true, now: now) == (typing, hint: true))
+    #expect(typing.approvalArrived(id, sessionId: "a", lastTyped: now - 10, draftIsEmpty: false, now: now) == (typing, hint: true))
+    #expect(typing.approvalArrived(id, sessionId: "a", lastTyped: now - 10, draftIsEmpty: true, now: now).0.current == .approval(id))
+}
+@Test func anApprovalInAnotherSessionOnlyHints() { #expect(typing.approvalArrived(id, sessionId: "b", lastTyped: nil, draftIsEmpty: true, now: now).hint) }
+@Test func resolvingAFocusedCardReturnsToTheComposer() { #expect(onCard.approvalResolved(id, exists: { _ in true }).current == .composer(sessionId: "a")) }
+@Test func switchingFocusesTheComposerOrTheTerminal() {
+    #expect(f.switching(to: "b", drive: .structured).current == .composer(sessionId: "b"))
+    #expect(f.switching(to: "b", drive: .terminal).current == .terminal(sessionId: "b"))
+}
+@Test func escapeClosesFirstInterruptsSecondAndOtherwiseDoesNothing() {
+    #expect(intent(.escape, focus: .transient(.palette), turnRunning: true) == .cancel)
+    #expect(intent(.escape, focus: .composer(sessionId: "a"), turnRunning: true, completionOpen: true) == .cancel)
+    #expect(intent(.escape, focus: .composer(sessionId: "a"), turnRunning: true) == .interrupt)
+    #expect(intent(.escape, focus: .composer(sessionId: "a"), turnRunning: false) == nil)
+}
+@Test func doubleEscapeOpensRewindOnlyWhenIdleAndEmpty() {
+    #expect(intent(.escape, focus: composer, turnRunning: false, draftIsEmpty: true, lastEscapeAt: now - 0.3) == .openRewind)
+    #expect(intent(.escape, focus: composer, turnRunning: false, draftIsEmpty: true, lastEscapeAt: now - 0.6) == nil)
+    #expect(intent(.escape, focus: composer, turnRunning: false, draftIsEmpty: false, lastEscapeAt: now - 0.3) == nil)
+}
+@Test func approvalKeysWorkOnlyOnAFocusedCard() {
+    #expect(intent(.character("y"), focus: .approval(id)) == .approvalAllow)
+    #expect(intent(.character("n"), focus: .approval(id)) == .approvalDeny)
+    #expect(intent(.character("a"), focus: .approval(id), offersSessionScope: true) == .approvalAllowForSession)
+    #expect(intent(.character("a"), focus: .approval(id), offersSessionScope: false) == nil)      // never a plain allow
+    #expect(intent(.character("y"), focus: .composer(sessionId: "a")) == nil)                      // it is text
+    #expect(intent(.character("a"), focus: .conversation(sessionId: "a")) == nil)                  // the old approve key is gone
+}
+@Test func planAndFormCardsAreNeverAllowedByY() { /* y on a plan or form card focuses its primary control; AppModel sends no decide */ }
+@Test func historyKeysNeedTheCaretAtAnEdge() {
+    #expect(intent(.up, focus: composer, caretOnFirstLine: true) == .historyPrevious)
+    #expect(intent(.up, focus: composer, caretOnFirstLine: false) == nil)
+    #expect(intent(.up, focus: composer, caretOnFirstLine: true, completionOpen: true) == nil)      // the list takes it
+}
+@Test func tabAndRightAcceptACompletion() { /* .tab → .acceptCompletion; .right with caretAtEnd → .acceptCompletion; .right mid-text → nil */ }
+@Test func sessionKeysDoNotCollideWithAreas() {
+    #expect(intent(.init(key: "1", modifiers: [.command]), focus: composer) == .showArea(.inbox))
+    #expect(intent(.init(key: "1", modifiers: [.command, .option]), focus: composer) == .session(0))
+    #expect(intent(.init(key: .tab, modifiers: [.control]), focus: composer) == .nextSession)
+}
+@Test func noTwoShortcutsShareKeysInOneScope() { #expect(ShortcutCatalog.collisions.isEmpty) }
+@Test func everyHintNamesARoutableKey() {
+    for shortcut in ShortcutCatalog.all { #expect(KeyRouter.intent(for: shortcut.keys, focus: sampleFocus(shortcut.scope), context: enabling(shortcut), lastEscapeAt: nil, now: now) == shortcut.intent) }
+}
+@Test func everyActionHasAKey() { #expect(Set(KeyIntent.userActions).subtracting(ShortcutCatalog.all.map(\.intent)).isEmpty) }
+@Test func aPrintableKeyInTheListGoesToTheComposer() { #expect(onList.typed(printable: true).current == .composer(sessionId: "a")) }
+```
+
+Also: the overlay (`?` with the list focused, ⌘/ anywhere) lists exactly `ShortcutCatalog.active(for:session:)`, grouped by scope; a VoiceOver order test asserts the accessibility children of `SessionView` are header, banners, conversation, approval, composer; an approval arriving while typing posts a polite announcement (asserted through the injected announcer).
+
+- [ ] **Step 2–4:** fail, implement, pass, snapshots (`shortcut-overlay`, `approval-hint`, `approval-card-key-hints`, light and dark), `scripts/check.sh`.
+- [ ] **Step 5:** Commit: `feat: keyboard router and focus coordinator`.
+
+### Task U7: Composer speed — optimistic echo, prompt history, drafts and carets — after U3
+
+Spec §8a.1 (rows 1–2), §8a.3 (↑/↓), §8a.4 rule 3.
+
+**Files:**
+- Create: `Sources/MCUI/Model/Session/PromptHistory.swift`, `DraftStore.swift`, `OptimisticEcho.swift`, `AppModel+Drafts.swift`
+- Modify: `Views/Session/ComposerEditor.swift` (caret and selection in and out; edge detection for history), `Model/Session/SentInputs.swift`, `Model/AppModel+Compose.swift`, `Model/Timeline/TimelineStore.swift` (accept a local row; replace it by id)
+- Test: `Tests/MCUITests/Feel/PromptHistoryTests.swift`, `DraftStoreTests.swift`, `OptimisticEchoTests.swift`, `ComposerIsolationTests.swift`
+
+**Consumes:** `ClientMessage.sendText(clientId:)` (F1); the drivers' user item id is the `clientId` (C2, X2).
+**Produces:**
+
+```swift
+public struct PromptHistory: Equatable, Sendable {
+    public static let limit = 200
+    public func recording(_ text: String) -> PromptHistory                        // consecutive duplicates collapse
+    public func seeded(from items: [TimelineItem]) -> PromptHistory               // user messages of the conversation, once
+    public func previous(draft: String) -> (PromptHistory, text: String)?         // keeps the unsent draft at the bottom
+    public func next() -> (PromptHistory, text: String)?
+}
+public struct Draft: Equatable, Sendable { public let text: String; public let selection: Range<Int>; public let mentions: [Mention] }
+public struct DraftStore: Equatable, Sendable { public func setting(_ draft: Draft, for sessionId: String) -> DraftStore; public func draft(for sessionId: String) -> Draft; public func keeping(_ live: (String) -> Bool) -> DraftStore }
+public enum OptimisticEcho {
+    public static func item(clientId: UUID, text: String, at now: Date) -> TimelineItem      // id == clientId.uuidString.lowercased()
+    public static let unconfirmedAfter: TimeInterval = 2
+}
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func theBubbleAppearsBeforeTheHostAnswers() {
+    let model = AppModel.connected(session: working)
+    model.setComposerDraft("also do this", for: "a"); model.sendComposer()
+    #expect(model.timeline(for: "a").visibleRows.last?.id == sent.clientId.uuidString.lowercased())
+    #expect(model.outbox.count == 1)                               // one message; nothing waited for
+}
+@Test func theHostsItemReplacesTheEchoInPlace() {
+    model.applyTimeline(sessionId: "a", items: [TimelineItem(id: echoId, at: hostTime, kind: .userMessage(text: "also do this"))], reset: false)
+    #expect(model.timeline(for: "a").visibleRows.filter { $0.id == echoId }.count == 1)
+    #expect(model.timeline(for: "a").rowIdentityChanges == 0)       // same row, no remove-and-insert
+}
+@Test func anEchoUnconfirmedForTwoSecondsSaysSo() { /* clock + 2.1 s → row.state == .sending; a `dropped` inputState → .dropped with "Send again" */ }
+@Test func typingTouchesOnlyTheComposer() {
+    let probe = InvalidationProbe(model)
+    for character in "hello world" { model.type(character, in: "a") }
+    #expect(probe.changed == [.draft("a")]); #expect(model.outbox.isEmpty)
+}
+@Test func upRecallsAndDownReturnsToTheDraft() {
+    var h = PromptHistory().recording("one").recording("two")
+    let (h1, t1) = try #require(h.previous(draft: "unsent")); #expect(t1 == "two")
+    let (h2, t2) = try #require(h1.previous(draft: "two")); #expect(t2 == "one")
+    #expect(h2.previous(draft: "one") == nil)
+    let (h3, t3) = try #require(h2.next()); #expect(t3 == "two")
+    #expect(try #require(h3.next()).text == "unsent")
+}
+@Test func historyIsPerSessionAndBounded() { /* 201 recordings → count 200, oldest gone; session b's history is empty */ }
+@Test func switchingRestoresDraftCaretAndSelection() {
+    model.setDraft(Draft(text: "half a thought", selection: 5..<9, mentions: []), for: "a")
+    model.select(session: "b"); model.select(session: "a")
+    #expect(model.draft(for: "a") == Draft(text: "half a thought", selection: 5..<9, mentions: []))
+    #expect(model.focus.current == .composer(sessionId: "a"))
+}
+@Test func draftsOfRemovedSessionsAreDropped() { #expect(store.keeping { $0 == "a" }.draft(for: "b") == Draft(text: "", selection: 0..<0, mentions: [])) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: instant composer with prompt history and per-session drafts`.
+
+### Task U8: Streaming render performance — after U5 (parallel with U6, U7)
+
+Spec §8a.2. The gate checks deterministic work counts; wall-clock limits carry 5× headroom (R19).
+
+**Files:**
+- Create: `Sources/MCUI/Model/Timeline/StreamingMarkdown.swift`, `RowHeightCache.swift`, `FrameCoalescer.swift`, `TimelineMemory.swift`, `Sources/MCUI/Model/Feel/FeelBudget.swift`, `FeelSignpost.swift`
+- Modify: `Model/Timeline/MarkdownCache.swift`, `Model/Timeline/TimelineRow.swift`, `Model/AppModel+Timeline.swift` (`applyTimeline` through the coalescer; idle sessions trimmed to one window), `Views/Session/ConversationList.swift`, `Views/Session/MarkdownBlocksView.swift`, `Views/Session/Bubbles.swift`
+- Create: `Tests/MCUITests/Feel/Support/PerfHarness.swift`, `LongConversation.swift`
+- Test: `Tests/MCUITests/Feel/StreamingWorkTests.swift`, `StreamingTimingTests.swift`, `TimelineMemoryTests.swift`, `FrameCoalescerTests.swift`
+
+**Produces:**
+
+```swift
+public enum FeelBudget {                                            // spec §8a.1–8a.2, in one place
+    public static let frame: Duration = .microseconds(16_667)
+    public static let applyUpdateMedian: Duration = .milliseconds(4), applyUpdateWorst: Duration = .milliseconds(8)
+    public static let warmSwitch: Duration = .milliseconds(100), coldSwitch: Duration = .milliseconds(300)
+    public static let paletteOpen: Duration = .milliseconds(50), filterKeystroke: Duration = .milliseconds(8)
+    public static let approvalCard: Duration = .milliseconds(100), hostAnswer: Duration = .milliseconds(20), firstToken: Duration = .milliseconds(50)
+    public static let clientBytesPerSession = 40 << 20
+    public static var headroom: Int { get }                         // 5, or 1 when OCTOPOD_PERF_STRICT=1
+}
+public enum FeelSignpost { public static func interval<T>(_ name: StaticString, _ body: () throws -> T) rethrows -> T; public static func event(_ name: StaticString) }
+struct StreamingMarkdown { mutating func update(_ text: String) -> (blocks: [MarkdownBlock], reparsed: Int) }   // only the open tail block is parsed again
+struct RowHeightCache { mutating func height(for id: String, width: CGFloat, revision: Int, measure: () -> CGFloat) -> CGFloat; var measurements: Int { get } }
+struct FrameCoalescer<Update> { mutating func push(_ update: Update, at now: Date); mutating func drain(at now: Date) -> [Update] }   // at most one drain per frame; later updates to one id replace earlier ones
+// tests
+struct PerfHarness { static func median(of runs: Int = 20, _ body: () -> Void) -> Duration; static func worst(of runs: Int = 20, _ body: () -> Void) -> Duration }
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func oneDeltaInvalidatesExactlyOneRow() {
+    let model = LongConversation.model(items: 5_000, streaming: "m-last")
+    let probe = RowProbe(model.timeline(for: "a"))
+    model.applyTimeline(sessionId: "a", items: [LongConversation.grow("m-last", by: "more text ")], reset: false)
+    #expect(probe.recomputedRows == ["m-last"])
+    #expect(probe.visibleRowCount == 200)                           // windowed, whatever the total
+}
+@Test func onlyTheTailBlockIsParsedAgain() {
+    var streaming = StreamingMarkdown()
+    _ = streaming.update("# Title\n\nFirst paragraph.\n\nSecond par")
+    #expect(streaming.update("# Title\n\nFirst paragraph.\n\nSecond paragraph grows").reparsed == 1)
+    #expect(streaming.update("# Title\n\nFirst paragraph.\n\nSecond paragraph grows\n\n```swift\nlet a").reparsed == 2)   // the closed paragraph once, the new block
+}
+@Test func anOpenCodeFenceDoesNotRestyleEarlierBlocks() { /* blocks[0...1] are identical instances (cache hits == 2) */ }
+@Test func finishedRowsAreMeasuredOnce() {
+    var cache = RowHeightCache()
+    for _ in 0..<50 { _ = cache.height(for: "r1", width: 600, revision: 1) { 44 } }
+    #expect(cache.measurements == 1)
+    _ = cache.height(for: "r1", width: 700, revision: 1) { 40 }; #expect(cache.measurements == 2)          // a new width measures again
+}
+@Test func updatesFasterThanTheDisplayCollapseToOnePerFrame() {
+    var c = FrameCoalescer<TimelineItem>()
+    for i in 0..<10 { c.push(grow("m1", i), at: t0 + Double(i) * 0.001) }
+    #expect(c.drain(at: t0 + 0.012).isEmpty)                         // inside the frame
+    #expect(c.drain(at: t0 + 0.017).map(\.id) == ["m1"])             // one update, the latest text
+}
+@Test func applyingAnUpdateAtTheCapFitsTheBudget() {
+    let model = LongConversation.model(items: 5_000, streaming: "m-last")
+    let median = PerfHarness.median { model.applyTimeline(sessionId: "a", items: [LongConversation.grow("m-last", by: "x")], reset: false) }
+    #expect(median <= FeelBudget.applyUpdateMedian * FeelBudget.headroom)
+}
+@Test func costDoesNotGrowWithConversationLength() {
+    let small = PerfHarness.median { apply(to: LongConversation.model(items: 200, streaming: "m")) }
+    let large = PerfHarness.median { apply(to: LongConversation.model(items: 5_000, streaming: "m")) }
+    #expect(large <= small * 3)                                      // a ratio: stable on any machine
+}
+@Test func twoThousandCharactersPerSecondStayUnderAFrame() {
+    // 60 simulated frames; each receives the deltas of 16.7 ms (33 characters) and is applied once.
+    let frames = PerfHarness.frames(60) { frame in model.applyFrame(LongConversation.deltas(frame)) }
+    #expect(frames.max()! <= FeelBudget.frame * FeelBudget.headroom)
+    #expect(frames.filter { $0 > FeelBudget.frame * 2 * FeelBudget.headroom }.isEmpty)
+}
+@Test func aSessionAtTheCapStaysUnderItsMemoryBudget() { #expect(TimelineMemory.bytes(of: LongConversation.model(items: 5_000, textBytes: 4_096).timeline(for: "a")) <= FeelBudget.clientBytesPerSession) }
+@Test func anIdleSessionKeepsOnlyItsLastWindow() { /* clock + 10 min, other session selected → store.count == 200; reopening re-requests with `after` */ }
+```
+
+`ConversationList` uses stable row ids, `LazyVStack` in the existing window, no `GeometryReader` per row, and `.animation(nil)` on streamed text; a view test asserts the text view of a streaming row has no implicit animation transaction.
+
+- [ ] **Step 2–4:** fail, implement, pass. Run the timing suite ten times in a loop (`for i in $(seq 10); do swift test --filter StreamingTimingTests || break; done`) to prove the thresholds are stable; `scripts/check.sh`.
+- [ ] **Step 5:** Commit: `perf: streaming renders one row per delta at the cap`.
+
+### Task U9: Motion and follow-tail — after U6, U8
+
+Spec §8a.5.
+
+**Files:**
+- Create: `Sources/MCUI/Theme/Motion+Session.swift`, `Sources/MCUI/Views/Session/JumpToLatestPill.swift`, `Sources/MCUI/Views/Session/ArrivalTransition.swift`
+- Modify: `Model/Timeline/TailFollower.swift`, `Views/Session/TailFollow.swift`, `Views/Session/CommandPaletteView.swift`, `MentionPickerView.swift`, `PlanApprovalCard.swift`, `FormCard.swift`, `InlineApprovalCard.swift`, `SessionBanners.swift`, `TerminalHandoffBar.swift`, `SessionView.swift` (transitions only)
+- Test: `Tests/MCUITests/Feel/MotionTokenTests.swift`, `TailFollowerTests.swift` (extended), `MotionPolicyTests.swift`, `MotionSnapshotTests.swift`
+
+**Produces:**
+
+```swift
+extension Motion {
+    public enum Token: CaseIterable, Sendable { case bubbleArrive, cardArrive, cardResolve, paletteOpen, completionOpen, sessionSwitch, banner, jumpPill }
+    public static func animation(_ token: Token, reduceMotion: Bool) -> Animation?
+    public static func duration(_ token: Token, reduceMotion: Bool) -> TimeInterval
+    public static func transition(_ token: Token, reduceMotion: Bool) -> AnyTransition
+}
+// TailFollower gains:
+public static let followDistance: CGFloat = 40
+public func scrolled(distanceFromBottom: CGFloat, byUser: Bool) -> TailFollower
+public func contentGrew(by delta: CGFloat, aboveViewport: Bool) -> (TailFollower, scroll: ScrollAdjustment)   // .followToBottom, .offsetWithoutAnimation(delta), .none
+public var showsJumpToLatest: Bool { get }
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func everyTokenIsShortAndInterruptible() {
+    for token in Motion.Token.allCases {
+        #expect((0.1...0.3).contains(Motion.duration(token, reduceMotion: false)))
+        #expect(Motion.duration(token, reduceMotion: true) <= 0.1)
+    }
+    #expect(Motion.duration(.sessionSwitch, reduceMotion: false) <= 0.16)
+}
+@Test func reduceMotionRemovesScaleAndOffset() { for token in Motion.Token.allCases { #expect(Motion.transitionKind(token, reduceMotion: true) ⊆ [.opacity, .identity]) } }
+@Test func aReaderIsNeverPulledDown() {
+    let reading = TailFollower().scrolled(distanceFromBottom: 600, byUser: true)
+    let (after, scroll) = reading.contentGrew(by: 120, aboveViewport: false)
+    #expect(scroll == .none); #expect(after.showsJumpToLatest)
+}
+@Test func followingResumesOnlyNearTheBottom() {
+    #expect(TailFollower().scrolled(distanceFromBottom: 41, byUser: true).isFollowing == false)
+    #expect(TailFollower().scrolled(distanceFromBottom: 39, byUser: true).isFollowing)
+    #expect(TailFollower().contentGrew(by: 30, aboveViewport: false).scroll == .followToBottom)
+}
+@Test func olderRowsLoadingAboveKeepTheReadLineStill() { #expect(reading.contentGrew(by: 900, aboveViewport: true).scroll == .offsetWithoutAnimation(900)) }
+@Test func streamedTextCarriesNoAnimation() { #expect(MotionPolicy.animation(for: .streamedText, reduceMotion: false) == nil) }
+@Test func keysTypedWhileThePaletteOpensAreKept() {
+    model.perform(.openPalette); model.type("c"); model.type("o")          // before the 0.2 s spring ends
+    #expect(model.palette.query == "co")
+}
+@Test func aSecondSwitchRedirectsTheFirst() { /* select b then c within 50 ms → focus .composer("c"); exactly one transition in flight */ }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, snapshots (`jump-to-latest`, reduced-motion variants of palette and card), check.
+- [ ] **Step 5:** Commit: `feat: interruptible motion and a follow-tail that never yanks`.
+
+### Task U10: Efficiency loops and latency budgets — after U6, U7, U9, I3
+
+Spec §8a.1, §8a.6. Proves the chord counts and the interaction latencies end to end in the model, against a scripted host.
+
+**Files:**
+- Create: `Tests/MCUITests/Feel/Support/KeyScript.swift`, `LoopHarness.swift`
+- Test: `Tests/MCUITests/Feel/KeystrokeLoopTests.swift`, `InteractionLatencyTests.swift`, `Tests/MCHostTests/Engine/HostLatencyTests.swift`
+- Modify: `Sources/MCUI/Model/AppModel+SessionSwitch.swift`, `AppModel+NewSession.swift`, `Sources/MCHost/Engine/HostEngine+DriveEvents.swift` (signposts and fixes only, where a test fails)
+
+**Produces (tests):** `struct KeyScript { static func run(_ chords: [KeyInput], typing: [String], on model: AppModel) -> (chords: Int, outbox: [ClientMessage]) }`; `LoopHarness` builds an `AppModel` on a scripted host with a virtual clock.
+
+- [ ] **Step 1: failing tests** (one per row of spec §8a.6; the count is the assertion):
+
+```swift
+@Test func replyIsOneChord() { let r = loop(typing: ["fix the test"], chords: [.return]); #expect(r.chords == 1); #expect(r.outbox.last?.isSendText == true) }
+@Test func replyWhileWorkingIsStillOneChord() { /* session .working; same; no interrupt and no local queue */ }
+@Test func approveIsOneChord() { let r = loop(focus: .approval(id), chords: [.character("y")]); #expect(r.chords == 1); #expect(r.outbox == [.decide(id: id, verdict: .allow, message: nil)]) }
+@Test func approveForSessionIsOneChord() { #expect(loop(focus: .approval(id), chords: [.character("a")]).outbox == [.decide(id: id, verdict: .allow, message: nil, scope: .session)]) }
+@Test func denyWithANoteIsTwoChords() { #expect(loop(focus: .approval(id), chords: [.character("n"), .return], typing: ["not this file"]).chords == 2) }
+@Test func jumpToTheWaitingSessionAndApproveIsTwoChords() { #expect(loop(chords: [.init(key: .return, modifiers: [.command]), .character("y")]).outbox.last == .decide(id: id, verdict: .allow, message: nil)) }
+@Test func switchSessionIsOneChord() { #expect(loop(chords: [.init(key: .tab, modifiers: [.control])]).model.selectedSessionId == "b") }
+@Test func startASessionIsTwoChords() { let r = loop(chords: [.init(key: "n", modifiers: [.command]), .return], typing: ["add a README"]); #expect(r.chords == 2); #expect(r.outbox.last?.isStartSession == true) }
+@Test func slashCommandByPrefixIsThreeChords() { /* "/", "co", Tab, Return → sendText "/compact" */ }
+@Test func mentionByPrefixIsTwoChords() { /* "@", "Host", Tab → draft has one Mention */ }
+@Test func recallAndResendIsTwoChords() { /* ↑, Return → sendText with the previous prompt */ }
+@Test func openInTerminalAndBackAreOneChordEach() { /* ⌘T idle → .openInTerminal(interrupt: false); ⌘T again → .returnFromTerminal */ }
+@Test func rewindIsThreeChords() { /* Esc, Esc, Return → runCommand(.rewindFiles(itemId: lastUser, dryRun: true)) */ }
+@Test func everyLoopOfTheSpecHasATest() { #expect(Set(EfficiencyLoops.specRows) == Set(KeystrokeLoopTests.covered)) }
+```
+
+Latency, on the virtual clock and with `PerfHarness`:
+
+```swift
+@Test func aWarmSwitchDrawsAndFocusesWithinBudget() {
+    let elapsed = PerfHarness.median { model.select(session: "b") }          // b's timeline is cached
+    #expect(elapsed <= FeelBudget.warmSwitch * FeelBudget.headroom)
+    #expect(model.focus.current == .composer(sessionId: "b")); #expect(model.conversationPhase("b") == .rows)
+    #expect(model.outboxSinceSwitch.allSatisfy { $0.isWatchTimeline })       // nothing waited for
+}
+@Test func aColdSwitchShowsASkeletonAndTakesTyping() { model.select(session: "never-opened"); #expect(model.conversationPhase("never-opened") == .loading); model.type("h"); #expect(model.draft(for: "never-opened").text == "h") }
+@Test func thePaletteFiltersFiveHundredCommandsWithinBudget() { #expect(PerfHarness.median { _ = CommandPalette.rows(catalog: big, agent: .claude, query: "rev") } <= FeelBudget.filterKeystroke * FeelBudget.headroom) }
+@Test func approvingResolvesTheCardBeforeTheHostAnswers() { model.perform(.approvalAllow); #expect(model.card(id)?.isResolving == true); #expect(model.focus.current == .composer(sessionId: "a")) }
+// HostLatencyTests (scripted transport, virtual clock: the engine may not sleep or poll on these paths)
+@Test func theFirstDeltaLeavesTheHostAtOnce() async throws { #expect(await h.virtualDelay(from: .agentLine("text_delta"), to: .clientMessage(\.isTimeline)) == .zero) }
+@Test func laterDeltasLeaveAtMostEveryFiftyMilliseconds() async throws { #expect(await h.timelineMessages(during: .seconds(1), deltasPerSecond: 200) <= 21) }
+@Test func anApprovalReachesClientsWithoutWaiting() async throws { #expect(await h.virtualDelay(from: .agentLine("can_use_tool"), to: .clientMessage(\.isDecisionCreated)) == .zero) }
+@Test func aDecisionReachesTheAgentWithoutWaiting() async throws { #expect(await h.virtualDelay(from: .clientDecide, to: .written("control_response")) == .zero) }
+```
+
+- [ ] **Step 2–4:** fail; fix what fails in the listed files (a wait, a poll, an extra confirmation step); pass; `scripts/check.sh`.
+- [ ] **Step 5:** Commit: `test: keystroke counts and latency budgets for the common loops`.
 
 ---
 
@@ -1290,6 +2033,7 @@ Migration (R12): one new step drops and recreates `sessions` (adds `drive`, `con
 ```
 
 - [ ] **Step 2–4:** fail, implement, pass. Old engine tests that drove sessions through tmux fakes are rewritten on the scripted runtime or deleted with the extension they covered. `scripts/check.sh`.
+- [ ] **Note:** in this task the runtime may still hand drivers a `SubprocessTransport`, quitting stops the processes, and a relaunch finds none. Task I6 swaps in `BrokerTransport`, makes quitting detach and replaces the relaunch tests above (`relaunchInterruptsWorkingSessionsAndSpawnsNothing`, `quittingStopsEveryProcess…`) with the re-attach ones. `OrphanReaper` is written here and re-pointed there.
 - [ ] **Step 5:** Commit: `feat: the host drives sessions through AgentSession`.
 
 ### Task I2: Approvals wiring — after I1
@@ -1414,13 +2158,263 @@ enum HandoffFailure: Error, Equatable { case stillDriven, alreadyOpen, noConvers
 - [ ] **Step 1: failing tests:** `rootPIDs` returns `[4242]` for a driven session, the pane pids for a terminal one and `[]` for a cold one; the port scanner finds a listener under pid 4242's tree; a command output delta containing `http://localhost:8976/callback?…` yields a `SignInLink` for that port and one without a listening port yields none; `beginLogin(.codex)` answers `loginPrompt(agent: .codex, url:, userCode: nil, …)` from `account/login/start` and `loginCompleted` on the notification; `beginLogin(.claude)` starts the window `login-claude` running `[claudePath, "auth", "login"]` and completes when the inventory's auth probe turns true; nothing in this task types into or reads a pane.
 - [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: health, ports and sign-in without tmux panes`.
 
+### Task I6: Durable sessions — scan, re-attach, restore, detach on quit — after I1, I2, B2, B3, C5, X5
+
+Spec §6a.2. This replaces I1's "recover" and "quit" behaviour.
+
+**Files:**
+- Create: `Sources/MCHost/Engine/HostEngine+Durability.swift`, `HostEngine+Reattach.swift`, `Sources/MCHost/Drive/AgentRuntime+Broker.swift`, `Sources/MCHost/Engine/ReplayGate.swift`
+- Modify: `Engine/HostEngine+Drive.swift` (transports are `BrokerTransport`s; checkpoints after `isCheckpoint` events; `pinHandshake` after `ready`), `Engine/HostEngine+DriveEvents.swift` (replay marks), `Engine/HostEngine+Approvals.swift` (re-bind by request id; send a resolved-but-unsent answer once), `Engine/HostEngine+Shutdown.swift` (`detachSessions`), `Resilience/HostEngine+Recovery.swift`, `Engine/OrphanReaper.swift` (input from `BrokerScan.dead.agentAlive`), `Engine/HostEngine+Handoff.swift` (stop the broker, wait for `final`), `Sources/MCUI/App/HostRuntime.swift` (install the broker binary; `stop()` detaches), `Engine/HostEngine+Housekeeping` scope (journals are not "leftovers")
+- Test: `Tests/MCHostTests/Engine/DurabilityEngineTests.swift`, `ReattachApprovalTests.swift`, `ReplayGateTests.swift`, `DrainTests.swift`, `Tests/MCUITests/HostRuntimeTests.swift` (updated)
+
+**Produces:**
+
+```swift
+extension HostEngine {
+    func reattachSessions() async                               // start-up steps 1–6 of spec §6a.2
+    public func detachSessions() async                          // quit: close sockets, stop nothing
+    func drain(_ scan: BrokerScan) async                        // incompatible broker: SIGTERM by identity, collect, mark interrupted
+}
+struct ReplayGate { mutating func begin(_ sessionId: String); mutating func end(_ sessionId: String); func suppressesSideEffects(_ sessionId: String) -> Bool }
+```
+
+- [ ] **Step 1: failing tests** (the harness runs real `AgentBroker`s in-process on a temp data root with scripted agents, and "restarts the host" by building a second `HostEngine` on the same store and root):
+
+```swift
+@Test func aTurnSurvivesAHostRestartWithNothingLostOrDoubled() async throws {
+    let h = try await DurableHarness(agent: .fixture("claude/long-turn"))       // emits 200 items over virtual time
+    try await h.startSession(prompt: "go"); await h.agentEmits(upTo: 80)
+    await h.killHost()                                                           // no detach, no cleanup: a crash
+    await h.agentEmits(upTo: 200)                                                // the agent ran on meanwhile
+    let second = try await h.startHost()
+    #expect(await second.timelineIds(h.sessionId) == h.expectedIds(1...200))     // every row, in order, once
+    #expect(await second.status(h.sessionId) == .idle)
+    #expect(h.agentStdinLines(matching: "initialize").count == 1)
+}
+@Test func anOpenApprovalSurvivesAndIsAnsweredExactlyOnce() async throws {
+    let pending = try #require(await h.first.pendingDecisions().first); await h.killHost()
+    let second = try await h.startHost()
+    #expect(await second.pendingDecisions().map(\.id) == [pending.id])           // the same record, not a new one
+    #expect(await second.status(h.sessionId) == .waitingOnMe)
+    _ = await second.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil))
+    #expect(h.agentStdinLines(matching: "control_response").count == 1)
+}
+@Test func aDecisionMadeButNotDeliveredIsDeliveredAfterTheRestart() async throws {
+    h.failNextBrokerWrite()                                                      // decided in the store; the host dies before `written`
+    _ = await h.first.engine.handle(.decide(id: pending.id, verdict: .deny, message: "no")); await h.killHost()
+    _ = try await h.startHost()
+    #expect(h.agentStdinLines(matching: "control_response") == [denyLine("no")])
+}
+@Test func replayedEventsSendNoPushesAndNoNotifications() async throws { #expect(h.ntfy.sent.count == countBeforeRestart); #expect(h.secondHostEvents.filter(\.isDecisionCreated).isEmpty) }
+@Test func eventsAfterTheReplayBehaveNormally() async throws { await h.agentEmits(turnEnd); #expect(h.ntfy.sent.last?.contains("finished") == true) }
+@Test func quittingDetachesAndStopsNothing() async throws { await h.first.engine.detachSessions(); #expect(await h.brokerIsRunning); #expect(await h.agentIsRunning) }
+@Test func endingASessionStopsItsBrokerAndRemovesItsJournal() async throws { _ = await h.first.engine.handle(.retire(sessionId: id)); #expect(!h.folderExists(id)); #expect(!(await h.brokerIsRunning)) }
+@Test func aDeadBrokersJournalIsCollectedAndTheSessionIsInterrupted() async throws {
+    await h.killBroker(leavingAgent: true); let second = try await h.startHost()
+    #expect(await second.status(id) == .interrupted); #expect(await second.timelineIds(id).last?.hasPrefix("notice-") == true)
+    #expect(h.reaped == [h.agentIdentity]); #expect(!h.folderExists(id))
+}
+@Test func aLiveBrokerIsNeverReaped() async throws { _ = try await h.startHost(); #expect(h.reaped.isEmpty) }
+@Test func aBrokerWithoutASessionIsStoppedAndRemoved() async throws
+@Test func anIncompatibleBrokerIsDrainedAndTheSessionResumesUnderANewOne() async throws {
+    h.brokerAnswers(.unsupported(protocols: [0])); let second = try await h.startHost()
+    #expect(h.signals == [.term(h.brokerIdentity)]); #expect(await second.status(id) == .interrupted)
+    _ = await second.engine.handle(.resumeSession(sessionId: id)); #expect(h.launches.last?.agent.arguments.contains("--resume") == true)
+}
+@Test func afterARebootSessionsAreColdAndResumeLazily() async throws { /* no agents folder: working → .interrupted, idle stays idle, no launch until the first send */ }
+@Test func checkpointsFollowFinishedTurns() async throws { /* turnEnded with nothing open → broker received checkpoint(seq of that record); with an approval open → none */ }
+@Test func aSecondHostCannotStealALiveSession() async throws { /* the HostLock already forbids it; if it happens the broker says busy and the session shows "in use by another Octopod" */ }
+@Test func openInTerminalWaitsForTheBrokersFinalJournal() async throws { #expect(h.order == ["broker.stop", "broker.final", "tmux.new-session"]) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `feat: sessions survive the app — re-attach and restore at start`.
+
+---
+
+## Reliability track (spec §7a)
+
+### Task N1: The MacBook's link — resync without loss or duplicates — after I3, U7, U8
+
+**Files:**
+- Create: `Sources/MCUI/Model/Session/HeldSends.swift`, `Sources/MCUI/Views/ReconnectChip.swift`, `Sources/MCHost/Engine/RecentInputs.swift`, `Tests/MCUITests/Support/FlakyHost.swift`
+- Modify: `Sources/MCClient/HostConnection.swift`, `Sources/MCUI/Model/AppModel+Offline.swift`, `AppModel+Timeline.swift` (`syncWatch` resumes with `after`; a `reset` keeps scroll position and optimistic rows), `Model/AppModel+Compose.swift`, `Views/ConnectionView.swift`, `Views/Session/SessionView.swift` (composer stays enabled, R26), `Sources/MCHost/Engine/HostEngine+Compose.swift` (a repeated `clientId` is acknowledged, not sent again)
+- Test: `Tests/MCUITests/Reliability/LinkResyncTests.swift`, `HeldSendsTests.swift`, `ReconnectChipTests.swift`, `Tests/MCHostTests/Engine/RecentInputsTests.swift`, `Tests/MCClientTests/ReconnectReplayTests.swift`
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func rowsAfterADropAreIdenticalToAnUninterruptedRun() async throws {
+    let control = try await run(script: "claude/long-turn", link: .steady)
+    let dropped = try await run(script: "claude/long-turn", link: .drops(at: [0.3, 0.6, 0.9], for: 2.0))   // three drops mid-stream
+    #expect(dropped.rows.map(\.id) == control.rows.map(\.id)); #expect(dropped.rows.map(\.text) == control.rows.map(\.text))
+}
+@Test func reconnectingAsksOnlyForWhatIsMissing() { #expect(model.outbox.last == .watchTimeline(sessionId: "a", after: lastSeenId)) }
+@Test func aResetKeepsTheScrollPositionAndTheUnconfirmedBubble() { /* reset with 300 items while reading row 120 and one echo pending → anchor row unchanged; echo still last */ }
+@Test func typingAndSendingWorkWhileDisconnected() {
+    link.drop(); model.setComposerDraft("one", for: "a"); model.sendComposer(); model.setComposerDraft("two", for: "a"); model.sendComposer()
+    #expect(model.held(for: "a").map(\.text) == ["one", "two"]); #expect(model.composerState("a") == .live)
+    link.restore()
+    #expect(model.outbox.suffix(2).map(\.sendTextBody) == ["one", "two"])                                   // in order, with their clientIds
+}
+@Test func aMessageSentJustBeforeTheDropIsNotSentTwice() async throws {
+    // The client never saw the confirmation, so it resends the same clientId; the host has it already.
+    #expect(await h.engine.handle(.sendText(sessionId: id, text: "x", clientId: c)) == [])
+    #expect(await h.engine.handle(.sendText(sessionId: id, text: "x", clientId: c)) == [.inputState(sessionId: id, clientId: c, state: .delivered)])
+    #expect(h.agentUserLines.count == 1)
+}
+@Test func aDecisionSentTwiceAcrossAReconnectAnswersOnce() async throws { #expect(h.agentStdinLines(matching: "control_response").count == 1) }
+@Test func heldSendsAreBoundedAndCancellable() { /* 51st held message is refused with "Too many messages are waiting for the Studio"; cancel removes one */ }
+@Test func theChipIsQuietAndLate() {
+    link.drop(); #expect(model.reconnectChip == nil); clock.advance(0.9); #expect(model.reconnectChip == nil)
+    clock.advance(0.2); #expect(model.reconnectChip == .reconnecting)
+    link.restore(); #expect(model.reconnectChip == nil); #expect(model.toasts.isEmpty); #expect(model.focus.current == focusBefore)
+}
+@Test func wakeAndNetworkChangeReconnectAtOnce() { /* existing ReconnectTriggers: didWake / pathChanged → attempt without waiting out the backoff */ }
+@Test func pendingApprovalsAreTheSameCardsAfterAReconnect() { /* snapshot pending == before; the focused card stays focused; no arrival animation */ }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, snapshots (`reconnect-chip`, `held-send`), check. **Step 5:** Commit: `feat: the client resyncs after any link drop without losing or doubling rows`.
+
+### Task N2: Remote efficiency — appended deltas, squashing, adaptive coalescing, compression — after I1, U7, U8, N1 (before D1)
+
+Spec §8a.1 (MacBook columns), §8a.7, R25. Takes over `Messages.swift` from F1 (which has merged) for one additive case.
+
+**Files:**
+- Create: `Sources/MCHost/Engine/OutboxSquash.swift`, `Sources/MCHost/Timeline/DeltaPacer.swift`, `Tests/MCHostTests/Support/DegradedLink.swift` (a `ByteChannel`/outbox wrapper with latency, a bandwidth cap and stalls that stand for loss, on the virtual clock)
+- Modify: `Sources/MCProtocol/Messages.swift` (add `ServerMessage.timelineAppend(sessionId: String, itemId: String, offset: Int, text: String)`; older clients skip it and get the complete item at the end), `Sources/MCHost/Engine/ClientOutbox.swift`, `Sources/MCHost/Timeline/TimelineService.swift` (per-watcher pacing, append vs replace), `Sources/MCUI/Model/Timeline/TimelineStore.swift` + `AppModel+Timeline.swift` (apply an append; ask again on an offset mismatch), `Sources/MCClient/Network/SSHOptions.swift` (`Compression=yes` on the control channel only)
+- Test: `Tests/MCHostTests/Engine/OutboxSquashTests.swift`, `DeltaPacerTests.swift`, `DegradedLinkTests.swift`, `Tests/MCUITests/Reliability/TimelineAppendTests.swift`, `Tests/MCClientTests/SSHOptionsTests.swift` (updated), `Tests/MCProtocolTests/StructuredWireTests.swift` (one test added)
+
+**Produces:**
+
+```swift
+struct DeltaPacer { static let fastest: TimeInterval = 0.05, slowest: TimeInterval = 0.25
+    mutating func interval(backlog: Int) -> TimeInterval        // 0 queued → 0.05; grows with the client's backlog; shrinks when it drains
+}
+enum OutboxSquash { static func enqueue(_ message: ServerMessage, into queue: inout [ServerMessage]) }   // a newer update to an item replaces an unsent older one; appends to one item merge; decisions and input states are never squashed and go first
+```
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func aLongAnswerCostsItsLengthNotItsSquare() async throws {
+    let bytes = try await bytesSent(streaming: 20_000 /* characters */, deltasPerSecond: 20, link: .steady)
+    #expect(bytes <= 20_000 * 3)                                  // was ~20_000² / 2 with whole-item resends
+}
+@Test func appendsMergeAndReplaceStaleOnesInTheQueue() {
+    var q: [ServerMessage] = []
+    OutboxSquash.enqueue(.timelineAppend(sessionId: "a", itemId: "m", offset: 0, text: "He"), into: &q)
+    OutboxSquash.enqueue(.timelineAppend(sessionId: "a", itemId: "m", offset: 2, text: "llo"), into: &q)
+    #expect(q == [.timelineAppend(sessionId: "a", itemId: "m", offset: 0, text: "Hello")])
+}
+@Test func decisionsOvertakeQueuedText() { /* queue: 5 appends, then decisionCreated → first out is decisionCreated */ }
+@Test func aSlowClientGetsFewerLargerUpdatesAndNoBacklog() async throws {
+    let link = DegradedLink(rtt: .milliseconds(150), loss: 0.01, kbps: 256)
+    let r = try await stream(seconds: 30, charactersPerSecond: 2_000, over: link)
+    #expect(r.maxQueuedMessages <= 8); #expect(r.updatesPerSecond >= 4); #expect(r.finalText == r.expectedText)
+    #expect(r.p95(.firstTokenOnScreen) <= .milliseconds(450)); #expect(r.p95(.approvalCardOnScreen) <= .milliseconds(500))
+}
+@Test func theSameStreamOnAGoodLinkStaysFast() async throws { /* rtt 20 ms: updatesPerSecond >= 20; median firstToken <= 65 ms */ }
+@Test func thePacerWidensAndNarrows() { var p = DeltaPacer(); #expect(p.interval(backlog: 0) == 0.05); #expect(p.interval(backlog: 50) == 0.25); #expect(p.interval(backlog: 0) == 0.05) }
+@Test func aClientThatMissesAnAppendRepairsItself() {
+    model.apply(.timelineAppend(sessionId: "a", itemId: "m", offset: 7, text: "x"))          // it holds 5 characters
+    #expect(model.outbox.last == .watchTimeline(sessionId: "a", after: idBefore("m"))); #expect(model.text(of: "m") == "Hello")
+}
+@Test func anOlderClientStillGetsTheWholeItemAtTheEnd() async throws { /* a watcher without the feature: no timelineAppend, the complete item once it finishes, and a replace at most every 250 ms meanwhile */ }
+@Test func localInteractionsDoNotDependOnTheLink() { /* with DegradedLink: keypress, echo, warm switch, palette open all complete with the link fully stalled */ }
+@Test func onlyTheControlChannelIsCompressed() { #expect(SSHOptions.control(…).arguments.contains("Compression=yes")); #expect(!SSHOptions.forward(…).arguments.contains("Compression=yes")) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, check. **Step 5:** Commit: `perf: streaming over a slow link — appended deltas, squashing and pacing`.
+
+### Task N3: Failures the user can see through — after I6 (parallel with N1, N2)
+
+Spec §7a rows 5–9.
+
+**Files:**
+- Create: `Sources/MCHost/Engine/HostEngine+Failures.swift`, `Sources/MCHost/Engine/CrashLoop.swift`, `Sources/MCHost/Drive/SleepSafeClock.swift`
+- Modify: `Agents/Claude/Stream/ClaudeSession+Control.swift`, `Agents/Codex/AppServer/RPCCorrelator.swift` (timeouts on `SleepSafeClock`), `Resilience/KeepAwake.swift` (busy while any attached session has a running turn), `Attention/AttentionPush.swift` (kinds: paused for disk, agent crashed), `Sources/MCUI/Views/Session/SessionBanners.swift` (`.paused(reason)`, `.crashed`)
+- Test: `Tests/MCHostTests/Engine/AgentCrashTests.swift`, `LogoutTests.swift`, `RateLimitTests.swift`, `DiskFullEngineTests.swift`, `SleepWakeTests.swift`, `CrashLoopTests.swift`, `Tests/MCUITests/Reliability/FailureBannerTests.swift`
+
+- [ ] **Step 1: failing tests:**
+
+```swift
+@Test func aCrashKeepsTheConversationAndOffersResume() async throws {
+    await h.agentCrashes(signal: SIGSEGV)
+    #expect(await h.status(id) == .errored); #expect(await h.timelineIds(id) == idsBeforeCrash + ["notice-1"])
+    #expect(await h.pendingDecisions().isEmpty); #expect(!h.folderExists(id))
+    _ = await h.engine.handle(.resumeSession(sessionId: id)); #expect(h.launches.last?.agent.arguments.contains("--resume") == true)
+}
+@Test func threeCrashesInAMinuteStopAutomaticResuming() { var loop = CrashLoop(); #expect(loop.note(at: t0)); #expect(loop.note(at: t0 + 10)); #expect(!loop.note(at: t0 + 20)); #expect(loop.note(at: t0 + 100)) }
+@Test func aLogoutFlagsEverySessionOfThatAgentAndClearsAfterSignIn() async throws {
+    await h.agentEmits(authenticationFailed)
+    #expect(await h.lifecycle(id).needsLogin); #expect(await h.lifecycle(otherClaudeSession).needsLogin); #expect(!(await h.lifecycle(codexSession).needsLogin))
+    await h.inventoryReports(.claude, loggedIn: true); #expect(!(await h.lifecycle(id).needsLogin))
+    _ = await h.engine.handle(.sendText(sessionId: id, text: "continue")); #expect(h.launches.count == launchesBefore)   // same process, no restart
+}
+@Test func aRateLimitFailsTheTurnWithItsResetTimeAndRetriesNothing() async throws {
+    await h.agentEmits(rateLimitRejected(resetsAt: reset), thenResult: .error)
+    #expect(await h.status(id) == .idle); #expect(h.events.contains(.usage(SubscriptionUsage(fiveHourPercent: 100, fiveHourResetsAt: reset, …))))
+    try await clock.advance(by: .seconds(3_600)); #expect(h.agentUserLines.count == userLinesBefore)
+}
+@Test func aFullDiskPausesSessionsSaysWhyAndRecovers() async throws {
+    h.brokerReports(.degraded(reason: .diskFull))
+    #expect(await h.timelineIds(id).last == "notice-1"); #expect(h.ntfy.sent.last?.contains("disk is full") == true)
+    #expect(await h.engine.handle(.sendText(sessionId: id, text: "x")) == [.error("The Studio's disk is full. Sessions are paused.")])
+    h.brokerReports(.recovered); #expect(await h.engine.handle(.sendText(sessionId: id, text: "x")) == [])
+}
+@Test func theHostKeepsRunningWhenItsOwnStoreCannotWrite() async throws { /* store.append throws SQLITE_FULL → no allow sent, sessions keep streaming to clients, one error event, no crash */ }
+@Test func sleepDoesNotFireRequestTimeouts() async throws {
+    let pending = Task { try await session.apply(.model("opus")) }
+    clock.sleepSystem(for: .seconds(3_600)); clock.advanceAwake(by: .seconds(1)); h.agentAnswers(setModel)
+    #expect(try await pending.value == ())
+}
+@Test func theStudioStaysAwakeWhileATurnRuns() async throws { #expect(await h.keepAwake.isHeld); await h.agentEmits(turnEnd); #expect(!(await h.keepAwake.isHeld)) }
+@Test func bannersNameTheFailure() { #expect(SessionBanner.banners(for: pausedSession, …) == [.paused(.diskFull)]); #expect(SessionBanner.banners(for: crashed, …) == [.crashed]) }
+```
+
+- [ ] **Step 2–4:** fail, implement, pass, snapshots (`banner-paused`, `banner-crashed`), check. **Step 5:** Commit: `feat: crashes, logouts, limits, a full disk and sleep are survivable and visible`.
+
+### Task N4: Soak and the terminal-parity acceptance script — after I6, N1, N2, N3, D2, D3 (parallel with Z1)
+
+Spec §7a rows 10 and the acceptance script.
+
+**Files:**
+- Create: `Tests/MCHostTests/Soak/SoakTests.swift`, `Tests/MCHostTests/Soak/LoadAgent.swift`, `Tests/MCUITests/Reliability/ClientSoakTests.swift`, `scripts/soak.sh` (opt-in `OCTOPOD_SOAK=1`: two hours at real speed with `fake-agent.py`, the built app headless, a client through `mc-relay`; samples RSS, journal size and row counts every minute and fails on a threshold), `scripts/terminal-parity.sh`, `docs/notes/terminal-parity-workflows.md`
+
+- [ ] **Step 1: failing soak tests** (compressed virtual time; in the gate):
+
+```swift
+@Test func eightHoursOfTurnsStayWithinEveryCap() async throws {
+    let r = try await Soak.run(turns: 2_000, itemsPerTurn: 12, deltasPerItem: 150, approvalsEvery: 25, hostRestartsEvery: 400, linkDropsEvery: 150)
+    #expect(r.lostRows == 0); #expect(r.duplicatedRows == 0); #expect(r.answersWritten == r.decisionsMade)
+    #expect(r.maxJournalBytes <= 64 << 20 + 8 << 20); #expect(r.maxHostTimelineBytes <= 32 << 20); #expect(r.maxClientBytes <= FeelBudget.clientBytesPerSession)
+    #expect(r.openCorrelatorEntriesAtEnd == 0); #expect(r.pendingApprovalsAtEnd == 0); #expect(r.heldSendsAtEnd == 0)
+    #expect(r.lastTurnApplyMedian <= r.firstTurnApplyMedian * 2)             // no slowdown with age
+}
+@Test func twentySessionsAtOnceDoNotStarveEachOther() async throws { /* 20 scripted sessions streaming: every session's p95 host delay from agent line to client message == .zero on the virtual clock; no session's outbox exceeds its bound */ }
+```
+
+- [ ] **Step 2: `scripts/terminal-parity.sh`.** With fakes by default (`fake-agent.py` as `claude` and `codex`), the built bundle headless on a temp root and private tmux server, and **every client line sent through `mc-relay`** (the MacBook's path). It runs each workflow of `terminal-parity-workflows.md` and compares the final timeline dump with a control run, byte for byte:
+  1. start with a prompt; reply; reply while working (inject / steer); interrupt; resend from history
+  2. approve; deny with a note; approve for the session; answer a question; approve a plan; an approval that waits ten minutes
+  3. cycle the mode; switch model and effort; a passthrough slash command; an `@` mention; compact; a background task finishing by itself
+  4. **quit the host mid-turn** and start it again; **`kill -9` the host with an approval open**, start it, approve
+  5. **replace the app bundle** (a second build) while a turn runs, start the new host: the old broker is re-attached
+  6. drop the relay connection three times mid-stream; send while disconnected
+  7. the agent crashes; resume. The agent reports logged out; sign in (fake); continue. A rate limit; continue after
+  8. fill the journal's volume (a tiny disk image), free it: paused, then continued, nothing lost
+  9. open in terminal, type in the TUI (fake), return; resume a saved conversation; rewind; fork; end the session
+  Pass = every workflow completes and `lost == 0 && duplicated == 0` for rows, sent messages and decisions. `OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>` runs workflows 1–4, 6 and 9 from the MacBook against the real CLIs with Haiku and a read-only Codex turn, in a scratch project, and checks the global configs' md5 before and after.
+- [ ] **Step 3:** soak tests pass in the gate; `scripts/terminal-parity.sh` passes locally; `scripts/check.sh`.
+- [ ] **Step 4:** Commit: `test: soak and the terminal-parity acceptance script`.
+
 ---
 
 ## Deletion
 
 Each deletion task ends with `swift build`, `swift test` and `scripts/check.sh`. A file listed here that an earlier task already removed is simply absent; a listed file that is still referenced is a bug in an earlier task, not a reason to keep it.
 
-### Task D1: Delete the dead host engine — after I2–I5 (parallel with D3)
+### Task D1: Delete the dead host engine — after I2–I6 and N2 (parallel with D3)
 
 - [ ] **Step 1:** `git rm` in `Sources/MCHost/`:
   - `Sessions/`: `KeystrokeQueue.swift`, `ClaudeInputBox.swift`, `IdlePrompt.swift`, `DialogWatcher.swift`, `DialogTable.swift`, `CodexDialog.swift`, `WorkerSettings.swift`, `ClaudeCommand.swift`, `CodexCommand.swift`
@@ -1439,20 +2433,21 @@ Each deletion task ends with `swift build`, `swift test` and `scripts/check.sh`.
   - `Engine/HostConfig.swift`: `tmuxPath` stays (hand-off).
   - `Resilience/LaunchRecord.swift`: remove `extraArguments`.
 - [ ] **Step 3:** `git rm` the tests of everything above: `DialogWatcherTests`, `HostEngineDialogTests`, `HostEngineTrustTests`, `InterruptInputTests`, `SendNowHostTests`, `StatusLineHostTests`, `TmuxInputTests`, `WorkerSettingsTests`, `CodexCommandTests`, `CodexRolloutParserTests`, `CodexLimitsReaderTests`, `CodexSessionTests` (the tmux one), `ClaudeBackgroundTasksTests`, `BackgroundTaskWatchTests`, `HostEngineBackgroundTests`, `TurnReconcileTests`, `HookInstallTests`, `HostEngineHookPathTests`, the keystroke parts of `TmuxControllerTests` and `TmuxIntegrationTests`, the tail parts of `TimelineServiceTests`, and the fixtures `codex-rollout-*.jsonl`.
+- [ ] **Step 3a:** confirm nothing in the host constructs a `SubprocessTransport` any more except `AgentBroker` (`grep -rn 'SubprocessTransport(' Sources/` shows only `Sources/MCHost/Broker/`), and that I1's `shutdownSessions` is gone or used only by "End session".
 - [ ] **Step 4:** `grep -rnE 'send-keys|capture-pane|paste-buffer|statusLine|MC_HOOK_SOCKET|MC_SESSION_ID|transcript_path' Sources/` prints nothing. `swift test`, `scripts/check.sh`.
 - [ ] **Step 5:** Commit: `refactor: remove keystrokes, dialogs and transcript tailing`.
 
 ### Task D2: Delete the hook relay and its packaging — after D1
 
 - [ ] **Step 1:** `git rm -r Sources/MCHookKit Sources/mc-hook Tests/MCHookKitTests`.
-- [ ] **Step 2:** `Package.swift`: remove the `mc-hook` product, the `MCHookKit` target, the `mc-hook` executable target and `MCHookKitTests`.
+- [ ] **Step 2:** `Package.swift`: remove the `mc-hook` product, the `MCHookKit` target, the `mc-hook` executable target and `MCHookKitTests` (the `octopod-agentd` target from B2 stays).
 - [ ] **Step 3:** `Sources/MCProtocol/`: remove `HookKind`, `HookEnvelope`, `HookReply` from `Messages.swift`; `git rm HookFields.swift HookReports.swift` (move `HookFields.transcriptPath`'s validation into `ClaudeHistory` if it is still used); remove `ClientMessage.sendNow`, `.answerTrustPrompt`, `.submitLoginCode`; remove `TrustPrompt` and `SessionInfo.trustPrompt` / `needsTerminal` (decoders ignore the old keys); their tests in `MCProtocolTests`.
-- [ ] **Step 4:** `Sources/MCUI/App/HostRuntime.swift`: remove `hookBinary`, `locateHook`, `installHook`, `HostRuntimeError.hookMissing`; `mc-relay` is located next to the executable instead. `HeadlessHost.swift`, `LaunchOptions.swift`: the same. `git rm Tests/MCUITests/HostRuntimeHookPathTests.swift`.
+- [ ] **Step 4:** `Sources/MCUI/App/HostRuntime.swift`: remove `hookBinary`, `locateHook`, `installHook`, `HostRuntimeError.hookMissing`; `mc-relay` and `octopod-agentd` are located next to the executable instead. `HeadlessHost.swift`, `LaunchOptions.swift`: the same. `git rm Tests/MCUITests/HostRuntimeHookPathTests.swift`.
 - [ ] **Step 5:** `scripts/build-app.sh`, `scripts/sign-app.sh`, `scripts/release.sh`, `scripts/release-selftest.sh`: no `mc-hook` is built, copied, signed or checked. `README.md`, `SECURITY.md`: describe structured sessions; remove the hook relay.
 - [ ] **Step 6:** `grep -rn 'mc-hook\|MCHookKit\|hook\.sock\|HookEnvelope' Sources Tests scripts Package.swift README.md SECURITY.md` prints nothing. `scripts/check.sh`; `scripts/build-app.sh` produces a bundle without `mc-hook`.
 - [ ] **Step 7:** Commit: `refactor: remove mc-hook and the hook relay`.
 
-### Task D3: Delete the dead UI — after U1–U5 and I3 (parallel with D1)
+### Task D3: Delete the dead UI — after U1–U10, N1 and I3 (parallel with D1)
 
 - [ ] **Step 1:** `git rm` whatever U1 and U5 left of: `Views/QueuedActionsView.swift` **only if** it serves queued messages and not the offline queue (read it first), `Views/Attention/` trust rows, `Model/Attention` trust derivation, the "timeline unavailable → Open terminal" empty state in `SessionView.swift`.
 - [ ] **Step 2:** `AppModel`: remove `sendNow`, `canSendNow`, `sendQueuedNow`, `answerTrustPrompt`, `submitLoginCode`, `toggleSessionPane`, `needsTerminal` handling in `AttentionDerivation`, `RowModels`, `DashboardModel`. `SlashCommands.claude` / `.codex` keep only the short offline fallback U2 uses.
@@ -1465,7 +2460,7 @@ Each deletion task ends with `swift build`, `swift test` and `scripts/check.sh`.
 ### Task Z1: End-to-end script, live smoke, upgrade checklist — after D2, D3
 
 **Files:**
-- Modify: `scripts/e2e.sh` (the fake agent is `scripts/fake-agent.py` replaying `claude/permission-allow.agentscript` and `codex/approval-decline.agentscript` as the configured `claude` and `codex` executables; cases: a user allow, a rule auto-allow, a user deny with a message, the relay cases as before, open-in-terminal and return on a private tmux server `mc-e2e-$$`)
+- Modify: `scripts/e2e.sh` (the fake agent is `scripts/fake-agent.py` replaying `claude/permission-allow.agentscript` and `codex/approval-decline.agentscript` as the configured `claude` and `codex` executables; cases: a user allow, a rule auto-allow, a user deny with a message, the relay cases as before, open-in-terminal and return on a private tmux server `mc-e2e-$$`, and one host restart mid-turn with the broker re-attached; the script kills every `octopod-agentd` it started on exit)
 - Create: `scripts/live-smoke.sh` (refuses without `OCTOPOD_LIVE=1`; one Haiku turn in a temp folder for Claude; for Codex one `read-only` turn in a temp folder; asserts `~/.codex/config.toml` and `~/.claude/settings.json` md5 unchanged; never part of `check.sh`)
 - Create: `docs/notes/agent-upgrade-checklist.md` (Codex: run `scripts/codex-schema.sh`, read the subset diff, re-run P0's trust probe, bump `CodexVersionGate.supported`, re-record fixtures; Claude: diff `initialize`, check `ClaudeParity` tables)
 
@@ -1473,16 +2468,21 @@ Each deletion task ends with `swift build`, `swift test` and `scripts/check.sh`.
 - [ ] **Step 2:** with the user's go-ahead, `OCTOPOD_LIVE=1 scripts/live-smoke.sh`; record the result in the PR description.
 - [ ] **Step 3:** Commit: `test: end-to-end over fake structured agents; opt-in live smoke`.
 
-### Task Z2: Final check and the parity walk — last
+### Task Z2: Final check, acceptance and the walks — last (after Z1, N4)
 
 - [ ] **Step 1:** `scripts/check.sh` on the merged branch: `check: OK`, 0 missed regions, lines, branches and functions.
 - [ ] **Step 2:** `scripts/build-app.sh && scripts/e2e.sh`.
+- [ ] **Step 2a: terminal parity (acceptance).** `scripts/terminal-parity.sh` with fakes: every workflow passes with `lost == 0` and `duplicated == 0`. Then, with the user's go-ahead, from the MacBook: `OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>`. Record both results in `docs/notes/2026-11-29-reliability-walk.md`. A lost or doubled row, message or decision blocks.
+- [ ] **Step 2b: reliability walk, from the MacBook, real agents.** Start a long turn; quit Octopod on the Studio; reopen: the turn went on and the conversation is complete. With an approval open: `kill -9` the Studio app; reopen; approve; it takes effect once. Install a second build over the first while a turn runs (the update path): the session continues. Close the MacBook's lid mid-stream for a minute; open: a quiet chip, then a complete conversation. Switch Wi-Fi to a phone hotspot mid-stream. Let the Studio's display sleep during a turn. Sign the agent out in a terminal and back in. Each is a row in the same note: expected, observed, pass/fail. A failure blocks.
+- [ ] **Step 2c:** with the user's go-ahead, `OCTOPOD_SOAK=1 scripts/soak.sh` for its two hours; attach its report.
 - [ ] **Step 3: walk the parity matrix.** For every row of spec §9.1 and §9.2, in the dev app against fake agents (and, where the row needs a real CLI and the user agreed, the live smoke folder): confirm the Octopod surface exists and does what the row says, or that the terminal row opens the terminal with the stated reason. Record the walk as a table in `docs/notes/2026-11-29-parity-walk.md`: row, status in the spec, observed, pass/fail. A failing native or passthrough row blocks; a row that turned out impossible is moved to "terminal" **in the spec, with its reason**, and flagged to the user.
+- [ ] **Step 3a: budget verification.** `OCTOPOD_PERF_STRICT=1 swift test -c release --filter "Feel|HostLatency"` on the Studio: every wall-clock budget holds with no headroom, including the `DegradedLinkTests` percentiles. Then, in the dev app with Instruments (the `FeelSignpost` intervals), record each row of spec §8a.1 three times: at the Studio's window; on the MacBook over SSH on the normal link (note the heartbeat's RTT); and on the MacBook with the link degraded to 150 ms RTT and 1% loss (Network Link Conditioner on the MacBook). Record a 60-second stream into a conversation at the 5 000-item cap (fake agent, 2 000 characters per second): no hitch over 33 ms, memory under the §8a.2 limits. Write the numbers into `docs/notes/2026-11-29-feel-walk.md`: interaction, budget, Studio, MacBook, MacBook degraded, pass/fail. A miss blocks.
+- [ ] **Step 3b: the feel walk, hands on the keyboard, mouse unplugged.** On the MacBook first (it is the main seat), then at the Studio: run every loop of spec §8a.6 and count the chords against the table; work two sessions at once for ten minutes (reply, approve while typing in the other, switch, interrupt, rewind, hand off and return); check each focus rule of §8a.4 (after every sheet, palette, panel, approval and switch, focus is where the rule says, and never nowhere); scroll up during a stream and confirm nothing pulls the view down; turn on Reduce Motion and repeat the switches and the palette; run the session view with VoiceOver once. Every stumble is written down in the same note; anything that breaks a rule of §8a blocks, the rest is filed.
 - [ ] **Step 4:** confirm each test in `ClaudeParity` / `CodexParity` (`everyParityRowIsSomewhere`, `terminalRowsNameTheirReason`) still matches the spec tables after any Step 3 edit.
-- [ ] **Step 5:** security review of the whole diff against "Review Focus" 1–6; code review; fix CRITICAL and HIGH.
-- [ ] **Step 6:** relaunch the dev app once (`scripts/dev.sh`); remove every task worktree (`git worktree list` shows only the main checkout).
+- [ ] **Step 5:** security review of the whole diff against "Review Focus" 1–6; code review; fix CRITICAL and HIGH. The broker (B1–B3) gets its own security review: socket and file modes, peer check, argument parsing, journal and `meta.json` reading, signal handling.
+- [ ] **Step 6:** relaunch the dev app once (`scripts/dev.sh`); remove every task worktree (`git worktree list` shows only the main checkout); `pgrep octopod-agentd` shows only brokers of sessions that are open in the app.
 - [ ] **Step 7:** Commit any notes: `docs: parity walk for structured sessions`. Nothing is pushed without the user's go-ahead.
 
 ## After this plan
 
-A broker daemon so turns survive an app restart; a native Codex agent command center; a "first session in this project" confirmation for Claude headless trust; editing tool input before approving.
+A user-editable key map; parking long-idle agents to free memory; a native Codex agent command center; a "first session in this project" confirmation for Claude headless trust; editing tool input before approving.

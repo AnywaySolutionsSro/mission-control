@@ -1,0 +1,115 @@
+# Security model
+
+**The security policy is [SECURITY.md](../../SECURITY.md).** It states the boundary Octopod defends, what each control promises and does not promise, what is in scope, and how to report a vulnerability. This page does not repeat it.
+
+This page is a map for people who change the code: where each control lives, and which invariants a change must keep.
+
+## The boundary
+
+SECURITY.md defines it: the user's macOS account on each Mac. Read "What the controls do and do not promise" there before changing any file listed below.
+
+## Where each control lives
+
+| Control | Code | Page |
+|---|---|---|
+| Only this user reaches the sockets | `UnixSocketServer` (0600 socket, 0700 folder, peer uid check), `HostPaths.prepare` | [architecture.md](architecture.md) |
+| Deterministic allow and escalate rules | `Sources/MCCore/` | [rules-and-decisions.md](rules-and-decisions.md) |
+| No allow on error | `HostEngine.permission`, `HookRunner` | [rules-and-decisions.md](rules-and-decisions.md) |
+| Audit trail | Triggers in `Migrations` | [store.md](store.md) |
+| The app's restricted SSH key | `Sources/MCAccess/`, `Sources/MCRelayKit/`, `SSHIdentity` | [architecture.md](architecture.md#ssh-and-tailscale) |
+| Who is connecting | `RelayPeerCheck`, `HostEngine+Clients.swift`, `NewDeviceLimiter` | [presence-and-phone.md](presence-and-phone.md) |
+| Proof of presence | `PresenceGate`, `HostEngine+Presence.swift`, `PresenceKeyStore` | [presence-and-phone.md](presence-and-phone.md) |
+| App lock | `AppLock` | [presence-and-phone.md](presence-and-phone.md#app-lock) |
+| Phone approvals | `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope` | [presence-and-phone.md](presence-and-phone.md#approve-from-phone) |
+| Trust questions are the user's | `HostEngine+Trust.swift`, `DialogWatcher` | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
+| tmux clients cannot run commands | `TmuxLockdown` | [session-engine-tmux.md](session-engine-tmux.md#lockdown) |
+| Git never runs a repository's programs | `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md) |
+| Files served to a client stay in scope | `ArtifactScope`, `ReviewFileReader`, `PathGuard`, `SensitiveNames` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md), [git-and-review.md](git-and-review.md) |
+| Uploads are checked and re-encoded | `AttachmentService`, `AttachmentImage` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#attachments) |
+| Only a live session's port is forwarded | `PortWatcher.authorize`, `RelayForward` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#ports) |
+| The supervisor only reads and proposes | `SupervisorTool.Handler`, `SupervisorAppAccess`, `UntrustedFence` | [supervisor.md](supervisor.md) |
+| Housekeeping removes only what the host calls safe | `LeftoverScanner`, `DiskScope` | [health-and-housekeeping.md](health-and-housekeeping.md) |
+| Signed updates only | `UpdateConfiguration`, `SparkleDelegate` | [updates.md](updates.md) |
+| Logs carry no secrets | `LogRedaction`, `HostEngine+Logging.swift` | [resilience.md](resilience.md#logging) |
+
+## Where secrets are kept
+
+No secret is in the repository, in a log line or in a message to a client.
+
+| Secret | Kept in | Code |
+|---|---|---|
+| The supervisor's Anthropic API key | The Studio user's Keychain. Read per run, sent only as a request header | `KeychainAPIKeyStore` |
+| The phone-approval signing secret | The Studio user's login Keychain | `KeychainSecretStore` |
+| The laptop's SSH private key | A 0600 file in a 0700 folder on the laptop, no passphrase | `AppKeyStore` |
+| The laptop's approval key | The Secure Enclave. The file holds only the wrapped blob | `PresenceKeyStore` |
+| The agents' own logins | Wherever `claude` and `codex` keep them. The host never reads them | |
+
+The ntfy topics are in `config.json` (mode 0600). SECURITY.md treats both topics as public.
+
+`Tests/` never reads any of these. See [testing.md](testing.md#safety-rules-for-tests).
+
+## Invariants to keep when changing code
+
+Each of these is true of the code today. A change that breaks one is a security change and needs to be called out in review.
+
+### Decisions
+
+- Only a rule's `.allow` or an explicit user decision allows. Every error path yields no decision.
+- A record whose detail was cut (`detailTruncated`) is never offered for approval.
+- The first decision wins. A resolved record never changes.
+- A question is answered, never approved. The phone never answers one.
+- `HostEngine.handle` calls `presenceRefusal` before anything else.
+
+### Input from a client
+
+- A client never names a directory. Sessions start only in a scanned project matched exactly. Git targets are resolved on the host.
+- An artifact is named by an id from the session's own listing.
+- Every `ClientMessage` field that reaches a command line is validated first: `HostAddress`, `BranchName.isSafe`, `SessionTitle.check`, `ModelCatalog.validate`, `HostEngine.checkPrompt`.
+
+### Input from an agent, a repository or the network
+
+- Hook payloads, transcripts, git output, GitHub data and tool results are untrusted. They are sanitised and bounded before they are stored, shown, logged or sent to a model.
+- Text that goes to the model is fenced with `UntrustedFence`.
+- A path from an agent is accepted only under the root it may write, by path and by file identity.
+
+### Processes
+
+- Every external process is started with an argument array, never a shell string.
+- Where a shell reads text anyway, the text is fixed or built from checked parts:
+  - the remote command ssh sends (`nc -U '<socket>'`, the tmux attach command), quoted by `ShellQuote`;
+  - the hook command in a session's settings, which the agent runs through a shell: the binary path is single-quoted and the arguments are fixed;
+  - `LoginShellPath`'s fixed script.
+- A prompt always follows `--`, so it can never be read as an option.
+- Every process has a deadline and an output cap (`SystemProcessRunner`).
+- `mc-relay` compares the client's text. It never executes it.
+
+### Files
+
+- The host folder and everything private in it is 0700 or 0600, checked before use, never loosened.
+- Files are opened with `O_NOFOLLOW` where a link could be planted.
+- The host never modifies the user's agent configuration under `~/.claude` or `~/.codex`. It reads transcripts and rollouts there.
+- The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
+
+### The network
+
+- The host opens no TCP listener.
+- The host's outbound connections are: the Anthropic API for the supervisor (`AnthropicClient`), the user's ntfy server (`NtfyNotifier`, `NtfySubscriber`), whatever the user's own `git` and `gh` reach, and the update feed (Sparkle).
+- The laptop's outbound connections are ssh to the Studio, `ssh-keyscan` when the user pins the host key, and the update feed.
+- The laptop listens only on 127.0.0.1, for port forwards it opened (`LoopbackListener`).
+
+## Security-sensitive changes
+
+The working agreement asks for security first. When a change touches any of these, review it against SECURITY.md and update that file if a promise changes:
+
+- `Sources/MCCore/Policy.swift` and the rules engine;
+- the decision flow and `PresenceGate`;
+- `Sources/MCRelayKit/` and `AuthorizedKeyLine`;
+- `PhoneScope` and `PhoneTokenSigner`;
+- `GitHardening`;
+- `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
+- `UpdateConfiguration` and `Resources/Info.plist`;
+- `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
+
+## Reporting
+
+Do not open a public issue for a vulnerability. Follow "Reporting a vulnerability" in [SECURITY.md](../../SECURITY.md).
