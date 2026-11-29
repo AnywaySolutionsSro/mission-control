@@ -1784,7 +1784,8 @@ A message without a `clientId` (an older client) gets no `inputState`.
 
 - `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
-- `interrupt` calls `AgentSession.interrupt` on the live agent. A session without one has nothing to interrupt; nothing is started for it.
+- `interrupt` first goes through I4's `paneInterruptReply` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
+- Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`, the counterpart of the pane handlers' `paneRefusal(for:)`.
 
 ### Commands: `runCommand`
 
@@ -1792,15 +1793,17 @@ A message without a `clientId` (an older client) gets no `inputState`.
 - **The asking client only.** The output is the reply: `commandOutput(sessionId:command:output:)`. No other client sees it.
 - **The host's own commands:**
   - `export`: `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The checkout is the session's worktree when it has one (`checkoutRoot`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
-  - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, and not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`. Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
-  - `fork` (Codex): the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
+  - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`, not in or under the home's `.claude`, `.codex`, `.ssh` or `Library` (`privateHomeFolders`), Octopod's data folder or its upload folder, and not in another user's home (`isOtherUsersHome`). Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
+  - `fork` (Codex): off for now (ruling, until Z1 confirms a forked thread can be unloaded from the process that made it): answered "Fork is not available for Codex yet." (`codexForkUnavailable`, code `unavailable`). The code stays behind `ComposeState.codexForkEnabled`: when on, the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
 - Every other command is `AgentSession.perform` on the session's agent, started first when it has none.
 - A failure: the palette hint, "This needs the agent's own terminal: use Open in terminal." for `unsupported`, else `AgentFailure.message`. The host's own refusals use fixed words.
 
 ### Modes: `setSessionMode`
 
 - A switch that is not to a narrower mode (`PermissionMode.breadth`: plan, rules, accept edits, bypass) needs a laptop's proof of `PresenceStatement.setMode(sessionId:mode:)` (`modeStatement`).
-- A live agent is told with `AgentSession.apply(.mode)`; the mode is stored only after it agreed. Claude refuses to enter bypass unless launched in it (`unsupported`): the engine stores the mode, stops the agent and starts it again on its conversation in bypass.
+- One switch per session at a time (`ComposeState.modeSwitches`); a second one meanwhile is refused with "session is busy". The presence check and the first read of the session run without a suspension in between.
+- A live agent is told with `AgentSession.apply(.mode)`. The mode is stored only after it agreed (`storeMode`), onto the session as it is read again then: only `permissionMode` changes, the status and background work that changed meanwhile are kept, and a session ended meanwhile is not written back. Claude refuses to enter bypass unless launched in it (`unsupported`): between turns only ("Wait for the turn to end first." otherwise), the engine stops the agent, starts it again on its conversation in bypass, and stores the mode once that start succeeded.
+- A store that cannot read the session when the presence statement is made asks a laptop for a proof (`modeStatement`); so does a `runCommand` whose session's agent cannot be read.
 - A session without a live agent only stores the mode.
 - Every refusal ends with "(session <id>)", so a client that reads errors as text puts back exactly that switch.
 

@@ -69,6 +69,7 @@ extension ClientMessage {
 
 /// The `ClientMessage.requestName`s a client routes `HostError`s by.
 public enum RequestName {
+    public static let decide = "decide"
     public static let setSessionMode = "setSessionMode"
     public static let watchTimeline = "watchTimeline"
     public static let unwatchTimeline = "unwatchTimeline"

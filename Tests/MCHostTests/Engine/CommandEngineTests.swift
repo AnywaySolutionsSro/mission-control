@@ -115,6 +115,7 @@ import Testing
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
         let parent = try await h.start(agent: .codex)
+        await h.engine.enableCodexFork()
         let forked = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b"
         drivers.last?.outputs[.fork] = .forked(conversationId: forked.uppercased())
         let before = Set(await h.sessions().map(\.id))
@@ -135,10 +136,23 @@ import Testing
         #expect(await run(h, parent, .fork(itemId: nil)) == [.commandOutput(sessionId: parent, command: .fork, output: .done)])
     }
 
+    /// Ruling: Codex fork stays off until a forked thread can be unloaded (Z1).
+    @Test func codexForkIsOffForNow() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let parent = try await h.start(agent: .codex)
+        drivers.last?.outputs[.fork] = .forked(conversationId: "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b")
+        #expect(await run(h, parent, .fork(itemId: nil)) == [.error(HostEngine.codexForkUnavailable)])
+        #expect(drivers.last?.calls.performed.isEmpty == true)
+        #expect(await h.sessions().count == 1)
+        #expect(HostErrorCode(hostText: HostEngine.codexForkUnavailable) == .unavailable)
+    }
+
     @Test func aForkThatCannotStartLeavesNoSession() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
         let parent = try await h.start(agent: .codex)
+        await h.engine.enableCodexFork()
         drivers.last?.outputs[.fork] = .forked(conversationId: "not-a-conversation")
         #expect(await run(h, parent, .fork(itemId: nil)) == [.error("The agent refused the request.")])
         drivers.last?.outputs[.fork] = .forked(conversationId: "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b")
@@ -195,6 +209,17 @@ import Testing
         #expect(await h.engine.addableFolder(home) == nil)
         #expect(await h.engine.addableFolder(try h.makeFolder("home")) == nil)
         #expect(await h.engine.addableFolder(try h.makeFolder("home/someone/work")) != nil)
+        // The agents' and the user's private folders, and Octopod's own data.
+        for folder in ["home/someone/.claude", "home/someone/.codex/sessions", "home/someone/.ssh", "home/someone/Library/Keychains"] {
+            #expect(await h.engine.addableFolder(try h.makeFolder(folder)) == nil, "\(folder)")
+        }
+        #expect(await h.engine.addableFolder(h.paths.root.path) == nil)
+        #expect(HostEngine.isOtherUsersHome("/Users/someone-else/code", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Users/someone/code", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Users/someone", home: "/Users/someone"))
+        #expect(!HostEngine.isOtherUsersHome("/Volumes/work/code", home: "/Users/someone"))
+        try FileManager.default.createDirectory(at: h.paths.root.appendingPathComponent("attachments/s-1"), withIntermediateDirectories: true)
+        #expect(await h.engine.addableFolder(h.paths.root.appendingPathComponent("attachments/s-1").path) == nil)
         let file = h.base.appendingPathComponent("file.txt")
         try Data("x".utf8).write(to: file)
         #expect(await h.engine.addableFolder(file.path) == nil)

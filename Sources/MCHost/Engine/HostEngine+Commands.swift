@@ -16,6 +16,10 @@ extension HostEngine {
     static let folderRefused = "That folder cannot be added."
     static let terminalOnlyCommand = "This needs the agent's own terminal: use Open in terminal."
     static let slowDown = "slow down"
+    static let codexForkUnavailable = "Fork is not available for Codex yet."
+    /// Folders of the home folder that hold the agents' and the user's own configuration
+    /// and keys: neither they nor anything in them is given to a session.
+    static let privateHomeFolders = [".claude", ".codex", ".ssh", "Library"]
     static let maxSearchesPerSecond = 20
     /// Clients whose searches are remembered before the quiet ones are forgotten.
     static let maxSearchClients = 64
@@ -81,6 +85,9 @@ extension HostEngine {
         case .addDirectory(let path) where session.agent == .claude:
             return try await addDirectory(path, to: session)
         case .fork(let itemId) where session.agent == .codex:
+            // Off until Z1 confirms that the first process can unload the forked thread: two
+            // app-server processes must never hold one thread.
+            guard compose.codexForkEnabled else { throw .host(Self.codexForkUnavailable) }
             return try await fork(session, at: itemId)
         default:
             return try await agent { () async throws(AgentFailure) in try await ensureRunning(session).perform(command) }
@@ -147,10 +154,20 @@ extension HostEngine {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: real, isDirectory: &isFolder), isFolder.boolValue else { return nil }
         let home = projectHome.hasSuffix("/") ? String(projectHome.dropLast()) : projectHome
+        let within = { (folder: String) in real == folder || real.hasPrefix(folder + "/") }
+        // Octopod's own data, its uploads among them, and the home's private folders.
+        let own = [paths.root.path, attachmentService.configuration.root.path] + Self.privateHomeFolders.map { home + "/" + $0 }
         guard !Self.broadFolders.contains(real), real != home, !home.hasPrefix(real + "/"),
-              !Self.systemFolders.contains(where: { real == $0 || real.hasPrefix($0 + "/") })
+              !Self.systemFolders.contains(where: within), !own.contains(where: within), !Self.isOtherUsersHome(real, home: home)
         else { return nil }
         return real
+    }
+
+    /// True when `path` is in another user's home folder (`/Users/<someone else>/…`).
+    static func isOtherUsersHome(_ path: String, home: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard parts.count >= 2, parts[0] == "Users" else { return false }
+        return path != home && !path.hasPrefix(home + "/")
     }
 
     // MARK: Fork

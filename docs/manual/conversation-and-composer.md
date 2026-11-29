@@ -60,7 +60,7 @@ A message whose first word is a command only the palette runs (for example `/mcp
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. From the laptop the switch then asks for Touch ID; if you cancel it, the mode stays. Pressing ⇧⇥ again skips it. From the keyboard: Tab moves to the bar, then Return switches and Escape keeps the mode; Tab again goes back to the composer. Return switches only while the composer is empty: with text in it, Return on the bar does nothing, and typing moves the keyboard back to the composer. Escape in the composer also keeps the mode.
 - From the MacBook, a change that lets the agent do more without asking (for example Rules engine to Accept edits) asks for Touch ID first. Cancel it and the chip goes back. A change to a stricter mode needs no Touch ID.
 - A stricter mode chosen while the agent works applies from its next turn: the turn that runs keeps the mode it started with. The chip reads, for example, **Plan · next turn** until the turn ends.
-- Switching Claude into **Allow everything** restarts its agent once, on the same conversation.
+- Switching Claude into **Allow everything** restarts its agent once, on the same conversation. It waits for the turn to end: during a turn the answer is "Wait for the turn to end first.", and the mode stays. A second change while one is still being applied is refused ("session is busy").
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.
@@ -154,7 +154,7 @@ A command only the agent's own terminal can do answers "This needs the agent's o
 
 **Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
 
-**Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, `/Volumes`, `/tmp` and the system's folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
+**Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, another user's home folder, `/Volumes`, `/tmp`, the system's folders, your `.claude`, `.codex`, `.ssh` and `Library` folders, and Octopod's own data and upload folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
 
 **Mention** in the palette puts `@` into the composer, so the mention list opens.
 
