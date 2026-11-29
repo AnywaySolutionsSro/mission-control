@@ -230,10 +230,84 @@ import Testing
         let harness = try await H.started([], then: S.turnStarts())
         _ = try await harness.session.send(codexInput("go"))
         try await harness.session.apply(.mode(.bypass))
-        await #expect(throws: AgentFailure.refused("mode changed: send a message first")) {
+        await #expect(throws: AgentFailure.refused("Mode changed: wait for this turn to end, then send")) {
             _ = try await harness.session.send(codexInput("later", queue: true))
         }
         #expect(harness.methods.last == "turn/start")
+    }
+
+    /// A message already in the queue would start its turn under the policy Codex last got.
+    /// When the mode's policy changes it is taken back and reported as dropped, so the
+    /// composer can offer to send it again.
+    @Test func aModeChangeTakesBackWhatWaitsInTheQueue() async throws {
+        let id = UUID()
+        let harness = try await queued(id, then: [S.expect("thread/queue/delete"), S.reply(["deleted": true]), S.turnEnds()])
+        // A mode with the same policy leaves the queue alone.
+        try await harness.session.apply(.mode(.acceptEdits))
+        #expect(harness.methods.last == "thread/queue/add")
+        try await harness.session.apply(.mode(.plan))
+        #expect(harness.written.last?["method"] == "thread/queue/delete")
+        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "queuedSubmissionId": "queued-7"])
+        #expect(await harness.events.wait { $0.contains(.inputState(clientId: id, .dropped)) })
+        #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 1 })
+        // Nothing is left to take back or to cancel, and no second turn was started.
+        try await harness.session.apply(.mode(.bypass))
+        await #expect(throws: AgentFailure.unsupported("cancel input")) { try await harness.session.cancelInput(id) }
+        #expect(harness.methods.last == "thread/queue/delete")
+        #expect(harness.methods.filter { $0 == "turn/start" }.count == 1)
+        #expect(harness.transport.inner.unmetExpectations.isEmpty)
+    }
+
+    /// The backstop: the entry could not be taken back, and Codex starts its turn under the
+    /// old policy. That turn is interrupted and its message reported as dropped.
+    @Test func aQueuedTurnThatStartsUnderTheOldPolicyIsInterrupted() async throws {
+        for refusal in [S.reply(["deleted": false]), S.error(-32_603, "secret")] {
+            let id = UUID()
+            let taken = S.note("item/completed", [
+                "item": ["type": "userMessage", "id": "item-9", "clientId": .string(id.uuidString.lowercased()), "content": [["type": "text", "text": "later"]]],
+                "threadId": .string(H.thread), "turnId": "turn-2",
+            ])
+            let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-2"]])
+            let harness = try await queued(id, then: [
+                S.expect("thread/queue/delete"), refusal, S.turnEnds(), started, taken,
+                S.expect("turn/interrupt"), S.reply([:]), S.turnEnds("turn-2", status: "interrupted"),
+            ])
+            try await harness.session.apply(.mode(.bypass))
+            // Not confirmed as deleted: nothing is reported as dropped yet.
+            #expect(!harness.events.all.contains(.inputState(clientId: id, .dropped)))
+            #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 2 })
+            #expect(harness.written.last?["method"] == "turn/interrupt")
+            #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
+            #expect(harness.events.all.contains(.inputState(clientId: id, .dropped)))
+            #expect(harness.events.turnEnds.last == TurnEnd(outcome: .interrupted, startedByAgent: false))
+            _ = await harness.session.stop()
+            #expect(harness.log.lines.last?.contains("queue-not-taken-back=1") == true)
+            #expect(harness.log.lines.last?.contains("queued-turn-interrupted=1") == true)
+        }
+    }
+
+    /// The mode changes while the add is on its way: the entry is taken back as soon as
+    /// Codex confirms it.
+    @Test func anEntryAddedWhileTheModeChangedIsTakenBack() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started(stopWait: .milliseconds(20))
+        _ = try await session.send(codexInput("go"))
+        transport.silence()
+        transport.onWrite { [transport] line in
+            let answer = line["id"] ?? .null
+            if line["method"] == "thread/queue/add" {
+                try? await session.apply(.mode(.bypass))
+                transport.feed(["id": answer, "result": ["queuedSubmission": ["id": "queued-1"]]])
+            }
+            if line["method"] == "thread/queue/delete" { transport.feed(["id": answer, "result": ["deleted": true]]) }
+            return nil
+        }
+        let id = UUID()
+        #expect(try await session.send(codexInput("later", queue: true, id: id)) == .queued)
+        #expect(await events.wait { $0.contains(.inputState(clientId: id, .dropped)) })
+        let states = events.all.filter { if case .inputState = $0 { true } else { false } }
+        #expect(states.suffix(2) == [.inputState(clientId: id, .queued), .inputState(clientId: id, .dropped)])
+        #expect(transport.written.last?["params"]?["queuedSubmissionId"] == "queued-1")
+        _ = await session.stop()
     }
 
     @Test func deletingAnEntryByItsIdDropsItsMessage() async throws {

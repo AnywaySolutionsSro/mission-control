@@ -79,7 +79,8 @@ extension CodexSession {
     // MARK: Settings
 
     /// Mode, model and effort are part of every `turn/start`: a change holds from the next
-    /// turn on. In a folder that is not trusted, the modes that write without asking
+    /// turn on. A mode change that changes the policy takes back the messages that wait in
+    /// the thread's queue, since the turn each would start carries no policy of its own. In a folder that is not trusted, the modes that write without asking
     /// (`acceptEdits`, `bypass`) are refused (spec §7.3).
     public func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         try requireRunning()
@@ -87,6 +88,8 @@ extension CodexSession {
         case .mode(let wanted):
             guard trusted || Self.untrustedModes.contains(wanted) else { throw .refused(Self.untrustedFolder) }
             mode = wanted
+            // What waits in the queue would start under the policy Codex last got.
+            if appliedPolicy != currentPolicy, !queued.isEmpty { await takeBackQueue() }
         case .model(let name):
             guard LaunchRecord.isSafeOption(name) else { throw .refused("unsafe model") }
             model = name

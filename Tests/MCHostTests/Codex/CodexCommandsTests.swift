@@ -111,6 +111,17 @@ import Testing
         #expect(try await harness.session.perform(.review(.uncommitted)) == .done)
     }
 
+    /// A thread load names a sandbox and an approval policy, never a collaboration mode. A
+    /// session started in plan mode has therefore not told Codex "plan" until its first message.
+    @Test func aSessionStartedInPlanModeReviewsOnlyAfterAMessage() async throws {
+        let harness = try await H.started([], then: S.turnStarts() + [S.turnEnds(), S.expect("review/start"), S.reply(["turn": ["id": "turn-r"]])], folderTrusted: false, mode: .plan)
+        await #expect(throws: AgentFailure.refused("mode changed: send a message first")) { _ = try await harness.session.perform(.review(.uncommitted)) }
+        _ = try await harness.session.send(codexInput("go"))
+        #expect(harness.written.last?["params"]?["collaborationMode"]?["mode"] == "plan")
+        await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
+        #expect(try await harness.session.perform(.review(.uncommitted)) == .done)
+    }
+
     @Test func whatChangesTheThreadWaitsForTheTurnToEnd() async throws {
         let harness = try await H.started([], then: S.turnStarts())
         _ = try await harness.session.send(codexInput("go"))

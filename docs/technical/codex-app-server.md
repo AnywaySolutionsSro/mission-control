@@ -641,9 +641,18 @@ a symlink between them is not caught here; then only Codex's sandbox bounds what
 - A message with `queueForNextTurn` goes to `thread/queue/add` while a turn runs: the
   receipt is `queued` and `inputState(queued)` is emitted. With no turn running it starts
   a turn like any message.
-- A queue entry carries no policy. It is refused with
-  `refused("mode changed: send a message first")` while the mode's policy is not the one
-  Codex last got (see [Commands](#commands)).
+- A queue entry carries no policy: the turn it starts runs with the one Codex last got.
+  - While the mode's policy differs from that one, a queue add is refused with
+    `refused("Mode changed: wait for this turn to end, then send")`.
+  - When `apply(.mode)` changes the policy while messages wait in the queue, each is taken
+    back with `thread/queue/delete` and reported with `inputState(dropped)`, so the client
+    can offer to send it again. An add that was on its way is taken back when Codex
+    confirms it. A mode with the same policy (`rules`, `acceptEdits`) leaves the queue alone.
+  - Backstop: an entry Codex does not confirm as deleted is kept and counted
+    (`queue-not-taken-back`). When its message is delivered and the policies still differ,
+    the turn it started is interrupted (`turn/interrupt`), the message is reported as
+    dropped, and it is counted (`queued-turn-interrupted`). That turn has begun under the
+    old policy before the interrupt arrives; the interrupt bounds it, it does not prevent it.
 - The answer to `thread/queue/add` is noted when its line is read (`queueAnswered`), in
   line order, like the answer to `turn/start`: `inputState(queued)` therefore never comes
   after the `delivered` of the same message. An answer that names a message the session is
@@ -704,10 +713,14 @@ Rules that hold for all of them:
   `fork` wait their place behind a message that is being sent, and throw
   `refused("turn running")` while a turn runs.
 - **The policy that runs.** The session remembers the policy of the last thread load or
-  `turn/start` (`appliedPolicy`: approval, sandbox, collaboration mode). `review/start` and
+  `turn/start` (`appliedPolicy`: approval, sandbox, collaboration mode). A thread load
+  names no collaboration mode, so after one it is Codex's default: a session started in
+  plan mode has told Codex "plan" only after its first message. `review/start` and
   `thread/queue/add` carry none, so Codex runs them with that one. When the mode's policy
-  now differs, both are refused with `refused("mode changed: send a message first")`: a
-  message carries the new policy. Modes with the same policy (`rules`, `acceptEdits`) do
+  now differs, a review is refused with `refused("mode changed: send a message first")`
+  (a message carries the new policy), and the queue is handled as described under
+  [The queue](#the-queue). `turn/steer` carries none either and is not refused: it joins a
+  turn that is already running under its own policy. Modes with the same policy (`rules`, `acceptEdits`) do
   not differ.
 - **Whose turn.** The turn a review or a compaction starts is the user's
   (`startedByAgent` false). A refused request starts none. When `thread/compacted` arrives

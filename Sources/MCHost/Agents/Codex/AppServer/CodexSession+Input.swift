@@ -27,6 +27,8 @@ extension CodexSession {
     struct QueuedEntry: Sendable, Equatable {
         /// Codex's id for the entry.
         let id: String
+        /// The client's id of the message.
+        let client: UUID
         /// Turn ends the entry may still see before the session forgets it: Codex takes one
         /// message when a turn ends, so an entry behind `n` others is taken after `n + 1`.
         let turnsLeft: Int
@@ -123,10 +125,11 @@ extension CodexSession {
 
     /// `thread/queue/add`: Codex holds the message and takes it when the running turn ends.
     /// The entry carries no policy, so it is refused while the mode's policy is not the one
-    /// Codex last got: the turn it starts would run with the old one.
+    /// Codex last got: the turn it starts would run with the old one. A mode change after
+    /// it was added takes it back (`takeBackQueue`).
     func queue(_ parts: [CodexInput], for clientId: UUID) async throws(AgentFailure) {
         let key = clientId.uuidString.lowercased()
-        try requireAppliedPolicy()
+        guard appliedPolicy == currentPolicy else { throw .refused(Self.modeChangedMidTurn) }
         guard queued.count + queueing.count < Self.maxQueued else { throw .refused("too many messages queued") }
         queueing.insert(key)
         defer { queueing.remove(key) }
@@ -146,9 +149,11 @@ extension CodexSession {
               queueing.contains(key), let client = UUID(uuidString: key)
         else { return count("queue-answer-unmatched") }
         if let id = WireField.id(entry, "id"), CodexEventMapper.isItemId(id) {
-            queued[key] = QueuedEntry(id: id, turnsLeft: queued.count + 2)
+            queued[key] = QueuedEntry(id: id, client: client, turnsLeft: queued.count + 2)
         }
         publish([.inputState(clientId: client, .queued)])
+        // The mode changed while the add was on its way: the entry is taken back.
+        if appliedPolicy != currentPolicy { Task { await self.takeBackQueue() } }
     }
 
     /// Takes back a message that waits in the thread's queue. A message Codex already took

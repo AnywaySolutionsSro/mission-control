@@ -24,6 +24,8 @@ extension CodexSession {
     static let commitLengths = 7...64
     static let turnRunning = "turn running"
     static let modeChanged = "mode changed: send a message first"
+    /// What a message for the next turn is refused with after the mode changed mid-turn.
+    static let modeChangedMidTurn = "Mode changed: wait for this turn to end, then send"
     static let historyCutWarning = "codex-history-cut"
 
     /// What the last thread load or `turn/start` told Codex to run with. Codex keeps it
@@ -413,7 +415,7 @@ extension CodexSession {
     /// terminals are read again. Queued messages Codex did not take in the turns it had for
     /// them are forgotten.
     func turnFinished() {
-        queued = queued.compactMapValues { $0.turnsLeft > 1 ? QueuedEntry(id: $0.id, turnsLeft: $0.turnsLeft - 1) : nil }
+        queued = queued.compactMapValues { $0.turnsLeft > 1 ? QueuedEntry(id: $0.id, client: $0.client, turnsLeft: $0.turnsLeft - 1) : nil }
         guard turnRanCommand || !background.isEmpty else { return }
         turnRanCommand = false
         follow(.background)
@@ -421,9 +423,38 @@ extension CodexSession {
 
     /// Codex took a message into a turn. When it came from the thread's queue, the turn it
     /// started is the user's.
+    ///
+    /// Backstop: when the mode's policy is no longer the one Codex last got, that turn runs
+    /// under the old one (the entry could not be taken back in time). The turn is
+    /// interrupted and its message reported as dropped, from a task of its own.
     func delivered(_ clientId: UUID) {
         guard queued.removeValue(forKey: clientId.uuidString.lowercased()) != nil else { return }
         turnIsOurs = true
+        guard appliedPolicy != currentPolicy, let turn = mapper.activeTurnId else { return }
+        count("queued-turn-interrupted")
+        Task { await self.revoke(clientId, turn: turn) }
+    }
+
+    private func revoke(_ clientId: UUID, turn: String) async {
+        publish([.inputState(clientId: clientId, .dropped)])
+        _ = await call(.turnInterrupt(threadId: thread, turnId: turn))
+    }
+
+    /// Takes every waiting message back from the thread's queue (`thread/queue/delete`) and
+    /// reports each as dropped, so the user can send it again under the mode that holds
+    /// now. An entry Codex does not confirm as deleted is kept and counted: when its turn
+    /// starts, `delivered` stops it.
+    func takeBackQueue() async {
+        for (key, entry) in queued {
+            guard case .result(let reply) = await call(.queueDelete(threadId: thread, id: entry.id)),
+                  WireField.bool(reply, "deleted") == true
+            else {
+                count("queue-not-taken-back")
+                continue
+            }
+            queued[key] = nil
+            publish([.inputState(clientId: entry.client, .dropped)])
+        }
     }
 
     /// `thread/compacted`: a compaction the user asked for is over. If it ran without a

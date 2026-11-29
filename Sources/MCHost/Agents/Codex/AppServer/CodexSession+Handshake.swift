@@ -142,7 +142,10 @@ extension CodexSession {
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")
         instructionSources = CodexReplies.paths(opened["instructionSources"])
-        appliedPolicy = currentPolicy
+        // A thread load names the approval policy and the sandbox, never a collaboration
+        // mode: Codex starts the thread in its default one.
+        let policy = currentPolicy
+        appliedPolicy = AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: .standard)
         publish(ready)
     }
 
