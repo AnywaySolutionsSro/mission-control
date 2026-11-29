@@ -353,8 +353,12 @@ struct DurabilityEngineTests {
         let first = try await rig.host()
         let id = try await rig.startSession(on: first)
         let stub = try #require(rig.agents.last(of: id))
-        rig.brokers.entries = [.unreachable(sessionId: id, meta: nil)]
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
         stub.lose(.unreachable)
+        #expect(await eventually { rig.lines.contains("lost the broker of session \(id)") })
+        // Found running at once: it stays held until a start attaches to it.
+        #expect(await first.engine.isUnreachable(id))
+        rig.brokers.entries = [.unreachable(sessionId: id, meta: nil)]
         #expect(await eventually { rig.status(id) == .interrupted })
         #expect(await eventually { rig.lines.contains("lost the broker of session \(id)") })
         let session = try #require(try rig.store.sessions().first)
@@ -431,6 +435,19 @@ struct DurabilityEngineTests {
         second.emit(.policy(policy))
         #expect(await eventually { rig.lines.contains("storing the policy of session \(id) failed") })
     }
+    @Test func housekeepingDoesNotRunBesideTheStartUpCollection() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        await host.engine.useHousekeeping(
+            probe: LoadProbe(loadPerCore: { 0.1 }, thermalIsCalm: { true }), volume: { _ in (1_000_000, 900_000) })
+        await host.engine.configureHousekeeping(home: rig.base.path)
+        rig.clock.advance(by: 86_400)
+        await host.engine.housekeepIfDue()
+        await host.engine.housekeepingRunEnded()
+        #expect(await host.engine.lastReport() != nil)
+    }
+
 }
 
 /// I6 with I4: the hand-off counts an agent that runs under a broker no driver holds.

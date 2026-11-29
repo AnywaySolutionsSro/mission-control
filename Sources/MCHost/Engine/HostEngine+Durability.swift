@@ -75,7 +75,15 @@ extension HostEngine {
         }
         await closeTimeline(of: sessionId, reason: Self.brokerLostNotice)
         log("host: lost the broker of session \(sessionId); its agent may still run")
-        if await recheckBroker(of: sessionId) == .collect, let session = try? session(sessionId) { await collect(session) }
+        switch await recheckBroker(of: sessionId) {
+        case .collect:
+            if let session = try? session(sessionId) { await collect(session) }
+        case .attach:
+            // Still running: the next start attaches to it (`spawn` looks again first).
+            drive.unreachable.insert(sessionId)
+        case .clear, .unreachable:
+            break
+        }
     }
 
     /// The agent of a brokered session exited: its broker ends too and leaves its folder,
@@ -234,6 +242,11 @@ extension HostEngine {
     private func clearUnreachable(_ sessionId: String) -> Recheck {
         drive.unreachable.remove(sessionId)
         return .clear
+    }
+
+    /// Whether nothing may be started for the session until a scan finds its broker again.
+    func isUnreachable(_ sessionId: String) -> Bool {
+        drive.unreachable.contains(sessionId)
     }
 
     /// Nothing is started for the session until a scan finds its broker again.
