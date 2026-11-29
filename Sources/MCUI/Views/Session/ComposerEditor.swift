@@ -6,17 +6,15 @@ import SwiftUI
 /// about. Return submits; Shift-Return and Option-Return insert a line.
 enum EditorCommand: Equatable, Sendable {
     case submit, newline, next, previous, up, down, cancel
-    /// Control-Return (AppKit's `insertLineBreak:`): "send now" in the session composer.
-    case sendNow
 
     init?(_ selector: Selector, shift: Bool, option: Bool) {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             self = shift || option ? .newline : .submit
-        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), #selector(NSResponder.insertLineBreak(_:)):
+            // Control-Return (`insertLineBreak:`) is a line break too: Return already sends
+            // into a running turn, so there is no "send now".
             self = .newline
-        case #selector(NSResponder.insertLineBreak(_:)):
-            self = .sendNow
         case #selector(NSResponder.insertTab(_:)):
             self = .next
         case #selector(NSResponder.insertBacktab(_:)):
@@ -230,8 +228,8 @@ extension EditorCommandHandling {
 /// A multi-line text editor that knows Return from Shift-Return, which SwiftUI's text fields
 /// cannot tell apart. It grows from one to ten lines, then scrolls.
 ///
-/// Keys: Return calls `onSubmit`; Shift-Return and Option-Return insert a line; Control-Return
-/// calls `onSendNow` (without one it inserts a line break, as AppKit does); Escape gives
+/// Keys: Return calls `onSubmit`; Shift-Return, Option-Return and Control-Return insert a
+/// line; Escape gives
 /// the keyboard back (`isFocused` turns false); Tab and Shift-Tab move to the next and
 /// previous key view. `onCommand` sees every command first (↑/↓/Tab/Return/Escape for a
 /// suggestion list) and returns true when it used it.
@@ -243,7 +241,6 @@ struct ComposerEditor: NSViewRepresentable {
     let onCommand: (EditorCommand) -> Bool
     /// Paste and drop hand the pasteboard here first (attachments); nil keeps plain text.
     var onPasteboard: ((NSPasteboard) -> Bool)?
-    var onSendNow: (() -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -330,9 +327,6 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         switch command {
         case .submit:
             parent.onSubmit()
-        case .sendNow:
-            guard let onSendNow = parent.onSendNow else { return false }
-            onSendNow()
         case .cancel:
             parent.isFocused = false
             textView.window?.makeFirstResponder(nil)

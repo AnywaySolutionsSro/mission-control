@@ -14,8 +14,8 @@ types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 - Every sender goes through `deliver(_:to:)`: the composer, the Review sheet, attachments,
   and the offline queue's flush (`AppModel+Offline.swift`). A message held while the link
   comes back gets its `clientId` when it is sent.
-- Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and the
-  composer's Control-Return. Control-Return now falls back to a line break.
+- Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and
+  `EditorCommand.sendNow`. Control-Return (`insertLineBreak:`) now reads as `.newline`.
 
 ## Pending chips: `SentInputs`
 
@@ -27,8 +27,8 @@ sent, and the host's last `InputState`.
   - `queued`: the chip says the agent reads it after the current step, and offers
     **Take back**. That calls `cancelSent`, which sends `cancelInput`, removes the chip, and
     puts the text back into an empty composer.
-  - `delivered`: the chip goes now if the timeline already holds the user item. Otherwise it
-    stays, marked "Delivered into the current step", until the item arrives.
+  - `delivered`: the chip stays, marked "Delivered into the current step", until the
+    timeline shows the user item or the turn ends.
   - `dropped`: the chip stays, with **Send again** (`sendAgain`). That sends the text anew
     under a new `clientId`.
 - **The timeline** removes a chip when it shows the message (`noteShown`, called from
@@ -82,4 +82,3 @@ The chip view is `PendingInputBubble` in `Sources/MCUI/Views/Session/Conversatio
 - **`lastBuiltRowIds`** lists the rows built anew in the last update, not taken from the row
   cache. Tests read it through `RowProbe` (in `Tests/MCUITests/StreamingSnapshotTests.swift`)
   to assert spec §8a.2: a notice or a nested call rebuilds exactly one row.
-- **`holds(itemId:)`** tells `applyInputState` whether the timeline already shows a message.

@@ -55,14 +55,14 @@ extension AppModel {
 
     // MARK: Host answers
 
-    /// What became of a sent message. Delivered and already in the conversation: its chip
-    /// goes now; otherwise it waits, marked, for the conversation to show it.
+    /// What became of a sent message. A delivered one keeps its chip, marked, until the
+    /// conversation shows it (`noteShown`) or the turn ends; one the conversation already
+    /// showed has no chip left to mark.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
         let next = sentInputs.applying(state, clientId: clientId, in: sessionId)
-        guard next != sentInputs else { return }
-        let itemId = clientId.uuidString.lowercased()
-        let shown = state == .delivered && timelines[sessionId]?.holds(itemId: itemId) == true
-        sentInputs = shown ? next.removing(clientId, from: sessionId) : next
+        if next != sentInputs {
+            sentInputs = next
+        }
     }
 
     /// Items received for `sessionId` take the chips of the messages they show (a reset

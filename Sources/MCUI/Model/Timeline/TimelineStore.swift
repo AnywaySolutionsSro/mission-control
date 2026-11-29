@@ -210,12 +210,6 @@ public final class TimelineStore {
         state = .unavailable(CardText.plain(message, maxLength: Limits.stateMessage))
     }
 
-    /// Whether an item with this id is held as a row or a call (a sent message's user item,
-    /// `AppModel+Compose`).
-    public func holds(itemId: String) -> Bool {
-        locations[itemId] != nil
-    }
-
     /// The session ended: no call of it is running any more.
     func markEnded() {
         state = .ended

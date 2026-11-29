@@ -165,7 +165,7 @@ struct ComposerMenuPanel: View {
     /// The model rows (`ComposerMenus.models`).
     let models: [AgentModelOption]
     /// The rows are the session's own: a change applies without a restart.
-    var fromCatalog = false
+    let fromCatalog: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {

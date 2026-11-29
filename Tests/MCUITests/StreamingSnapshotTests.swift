@@ -158,12 +158,19 @@ struct StructuredTimelineTests {
         #expect(calls[0].children.count == 2)
     }
 
-    @Test func aStoreKnowsWhichItemsItHolds() {
-        let store = TimelineStore(sessionId: "a")
-        store.merge(Self.subagent + [Self.notice("n-1", 20, "Compacted")])
-        #expect(store.holds(itemId: "t-c1"))
-        #expect(store.holds(itemId: "n-1"))
-        #expect(!store.holds(itemId: "nope"))
+    @Test func aNoticeIsNoStopForTheTurnCursor() {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.show(.sessions)
+        model.select(session: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: F.short + [Self.notice("n-1", 20, "Compacted")], reset: true))
+        #expect(model.turnIds == ["u-1", "a-1"])
+    }
+
+    /// Control-Return is a line break: there is no "send now" any more.
+    @Test func controlReturnIsALineBreak() {
+        #expect(EditorCommand(#selector(NSResponder.insertLineBreak(_:)), shift: false, option: false) == .newline)
     }
 
     @Test func anEditedCallSaysSo() {
