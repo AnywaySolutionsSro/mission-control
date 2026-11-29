@@ -13,14 +13,30 @@ struct ArrivalTransition: ViewModifier {
         content.transition(Self.transition(insertion: insertion, removal: removal, reduceMotion: reduceMotion))
     }
 
+    /// The view leaves inert (`Inert`): a second click of a double-click on a card's
+    /// Approve lands on nothing, not on the card that takes its place.
     @MainActor
     static func transition(insertion: Motion.Token, removal: Motion.Token, reduceMotion: Bool) -> AnyTransition {
-        if insertion == removal {
-            return Motion.transition(insertion, reduceMotion: reduceMotion)
-        }
-        return .asymmetric(
+        .asymmetric(
             insertion: Motion.transition(insertion, reduceMotion: reduceMotion),
-            removal: Motion.transition(removal, reduceMotion: reduceMotion))
+            removal: Motion.transition(removal, reduceMotion: reduceMotion).combined(with: Inert.transition))
+    }
+}
+
+/// A view on its way out: no clicks, no keyboard focus, nothing for VoiceOver.
+struct Inert: ViewModifier {
+    let isInert: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!isInert)
+            .disabled(isInert)
+            .accessibilityHidden(isInert)
+    }
+
+    /// Inert from the first frame of its removal.
+    @MainActor static var transition: AnyTransition {
+        .modifier(active: Inert(isInert: true), identity: Inert(isInert: false))
     }
 }
 
@@ -49,15 +65,14 @@ extension EnvironmentValues {
     @Entry var sessionIsLeaving = false
 }
 
-/// A session fading out: no clicks, no keyboard, nothing for VoiceOver, as it fades.
+/// A session fading out: inert (`Inert`), and its composer never asks for the keyboard.
 struct SessionLeaving: ViewModifier {
     let isLeaving: Bool
 
     func body(content: Content) -> some View {
         content
             .opacity(isLeaving ? 0 : 1)
-            .allowsHitTesting(!isLeaving)
-            .accessibilityHidden(isLeaving)
+            .modifier(Inert(isInert: isLeaving))
             .environment(\.sessionIsLeaving, isLeaving)
     }
 

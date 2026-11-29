@@ -730,7 +730,14 @@ The rules are `TailFollower`'s (`Sources/MCUI/Model/Timeline/TailFollower.swift`
   reads, or under a list held at its bottom: `.offsetWithoutAnimation`. The list's
   `ScrollPosition` (by row id, with `scrollTargetLayout`) has already moved the offset in
   that layout pass, so the list does nothing more. Growth that moved the distance happened
-  below: while following, and off the bottom, the list scrolls to it (`.followToBottom`).
+  below: while following, and off the bottom, the list scrolls to it (`.followToBottom`),
+  but never while the user scrolls (`userScrolling`), so a slow scroll up during streaming
+  is not snapped back.
+- A fresh list starts at its newest row (`defaultScrollAnchor`); `ConversationList.appeared`
+  tells a reading follower so (`onJumpToLatest`), so a session left while reading history
+  reopens at the bottom with no stale pill. With the turn cursor on a row (the list shown
+  or hidden again), the fresh list scrolls back to that row and keeps reading. Coming back within the cross-fade revives the
+  leaving view, which keeps its place and its pill.
 - `sizeChangeAnchor` anchors the list to its bottom only while it follows.
 - A reset of the timeline (`AppModel.commitTimeline`, a resync after a reconnect) re-arms
   the follower only when it was following; a reader keeps their place and their unseen count.
@@ -772,7 +779,9 @@ its target moves, so a second change redirects the first instead of restarting i
   (`Motion.carriesAnimation`), it carries the token's animation, so the view moves with its
   token whatever update inserts it, and no animation spreads to its neighbours.
   `ArrivalTransition` (`.arrives(_:)`, `.arrivesAsCard()`) applies it under the
-  environment's Reduce Motion setting.
+  environment's Reduce Motion setting. A view leaves `Inert` (no hit testing, disabled,
+  hidden from VoiceOver), so the second click of a double-click on an answered card's
+  Approve never lands on the card that takes its place.
 - **Rows** move only when they arrive at the tail. `ConversationList` animates with
   `TailFollowLogic.rowAnimation(from:to:reduceMotion:)`, keyed on the last row's id. It
   compares the rows' `Ends` as last drawn: the old last row within the last
@@ -780,8 +789,7 @@ its target moves, so a second change redirects the first instead of restarting i
   `.rowsLoadedAbove`; anything else is `.rowsReplaced`. `MotionPolicy` gives the last two no
   animation, and an echo taken over in place changes neither end.
 - **Session switches.** `SessionView` cross-fades (`crossFadesAsSession`). The view that
-  leaves is `SessionLeaving`: no hit testing, hidden from VoiceOver, and
-  `sessionIsLeaving` in its environment, so its `ComposerEditor` never asks for the keyboard.
+  leaves is `SessionLeaving`: `Inert`, and `sessionIsLeaving` in its environment, so its `ComposerEditor` never asks for the keyboard.
   `SessionsBoard` animates only a change of the shown session's id, so showing or hiding the
   session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
   (⌃⇥ held down) instant, so at most one fade is in flight.

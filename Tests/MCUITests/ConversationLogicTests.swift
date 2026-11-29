@@ -130,6 +130,21 @@ struct ConversationListActionTests {
         view.phaseChanged(.idle, .interacting)
     }
 
+    /// A fresh list starts at its bottom: a reading follower is told so, a following one
+    /// is left alone.
+    @Test func aFreshListAtItsBottomFollows() {
+        let reports = Reports()
+        list(following: false, reports: reports).appeared()
+        #expect(reports.jumps == 1)
+        list(following: true, reports: reports).appeared()
+        #expect(reports.jumps == 1)
+        // On the turn cursor's row the list goes back to it, still reading.
+        var onCursor = list(following: false, reports: reports)
+        onCursor.cursorId = "a-1"
+        onCursor.appeared()
+        #expect(reports.jumps == 1)
+    }
+
     @Test func followsAndJumps() {
         let reports = Reports()
         list(following: true, reports: reports).followTail()

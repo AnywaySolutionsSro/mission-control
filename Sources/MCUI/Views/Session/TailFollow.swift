@@ -92,12 +92,15 @@ enum TailFollowLogic {
     ///   as it was happened above what the user reads (rows loaded above, kept in place by
     ///   the list's `ScrollPosition`) or under a list held at its bottom; growth that moved
     ///   it happened below. Following, the list scrolls only when it is not at the bottom.
-    static func react(old: ListMetrics, new: ListMetrics, follower: TailFollower) -> ListReaction {
+    ///
+    /// While the user scrolls (`userScrolling`) the list never scrolls itself: a slow
+    /// scroll up during streaming is never snapped back before it crosses the line.
+    static func react(old: ListMetrics, new: ListMetrics, follower: TailFollower, userScrolling: Bool) -> ListReaction {
         let crossed = TailFollower.isNearBottom(distanceFromBottom: old.distanceFromBottom)
             != TailFollower.isNearBottom(distanceFromBottom: new.distanceFromBottom)
         let above = abs(new.distanceFromBottom - old.distanceFromBottom) < 1
         var (_, scroll) = follower.contentGrew(by: new.contentHeight - old.contentHeight, aboveViewport: above)
-        if scroll == .followToBottom, new.distanceFromBottom < 1 {
+        if scroll == .followToBottom, new.distanceFromBottom < 1 || userScrolling {
             scroll = .none
         }
         return ListReaction(report: crossed ? new.distanceFromBottom : nil, scroll: scroll)

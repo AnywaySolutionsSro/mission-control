@@ -79,30 +79,41 @@ struct MotionPolicyTests {
     }
 
     @Test func growthBelowAReaderLeavesThemWhereTheyAre() {
-        let reaction = TailFollowLogic.react(old: metrics(2_000, 600), new: metrics(2_300, 900), follower: Self.reading)
+        let reaction = TailFollowLogic.react(old: metrics(2_000, 600), new: metrics(2_300, 900), follower: Self.reading, userScrolling: false)
         #expect(reaction == ListReaction(report: nil, scroll: .none))
     }
 
     @Test func rowsLoadedAboveKeepTheReadLineStill() {
-        let reaction = TailFollowLogic.react(old: metrics(2_000, 600), new: metrics(2_900, 600), follower: Self.reading)
+        let reaction = TailFollowLogic.react(old: metrics(2_000, 600), new: metrics(2_900, 600), follower: Self.reading, userScrolling: false)
         #expect(reaction.scroll == .offsetWithoutAnimation(900))
     }
 
     @Test func aFollowingListOffItsBottomGoesBackDown() {
-        let off = TailFollowLogic.react(old: metrics(2_000, 0), new: metrics(2_200, 200), follower: TailFollower())
+        let off = TailFollowLogic.react(old: metrics(2_000, 0), new: metrics(2_200, 200), follower: TailFollower(), userScrolling: false)
         #expect(off.scroll == .followToBottom)
         #expect(off.report == 200)
         // Held at its bottom by its anchor already: nothing to do.
-        let held = TailFollowLogic.react(old: metrics(2_000, 0), new: metrics(2_200, 0), follower: TailFollower())
+        let held = TailFollowLogic.react(old: metrics(2_000, 0), new: metrics(2_200, 0), follower: TailFollower(), userScrolling: false)
         #expect(held == ListReaction(report: nil, scroll: .offsetWithoutAnimation(200)))
     }
 
+    /// A slow scroll up while a reply streams: the list moves off its bottom by less than
+    /// the follow line, the reply grows, and the user's hand is never overruled.
+    @Test func aUsersScrollIsNeverSnappedBack() {
+        let scrolling = TailFollowLogic.react(
+            old: metrics(2_000, 10), new: metrics(2_100, 30), follower: TailFollower(), userScrolling: true)
+        #expect(scrolling == ListReaction(report: nil, scroll: .none))
+        let resting = TailFollowLogic.react(
+            old: metrics(2_000, 10), new: metrics(2_100, 30), follower: TailFollower(), userScrolling: false)
+        #expect(resting.scroll == .followToBottom)
+    }
+
     @Test func crossingTheFollowLineIsReported() {
-        let up = TailFollowLogic.react(old: metrics(2_000, 30), new: metrics(2_000, 41), follower: TailFollower())
+        let up = TailFollowLogic.react(old: metrics(2_000, 30), new: metrics(2_000, 41), follower: TailFollower(), userScrolling: false)
         #expect(up == ListReaction(report: 41, scroll: .none))
-        let down = TailFollowLogic.react(old: metrics(2_000, 300), new: metrics(2_000, 40), follower: Self.reading)
+        let down = TailFollowLogic.react(old: metrics(2_000, 300), new: metrics(2_000, 40), follower: Self.reading, userScrolling: false)
         #expect(down.report == 40)
-        #expect(TailFollowLogic.react(old: metrics(2_000, 300), new: metrics(2_000, 200), follower: Self.reading).report == nil)
+        #expect(TailFollowLogic.react(old: metrics(2_000, 300), new: metrics(2_000, 200), follower: Self.reading, userScrolling: false).report == nil)
     }
 
     // MARK: Session switches

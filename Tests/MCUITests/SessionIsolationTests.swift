@@ -197,6 +197,7 @@ struct SessionIsolationTests {
         #expect(views.count == 1)
         let second = try #require(views.first)
         #expect(second !== first)
+        #expect(window.firstResponder === second)
         #expect(second.string.isEmpty)
         #expect(model.composerDraft(for: Self.ended.id) == "draft of the first")
     }

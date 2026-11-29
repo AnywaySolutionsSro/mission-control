@@ -92,6 +92,7 @@ struct ConversationList: View {
         .onChange(of: pending.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
         .onChange(of: follow.isFollowing, followingChanged)
+        .onAppear(perform: appeared)
         .overlay(alignment: .bottom) {
             if follow.follower.showsJumpToLatest {
                 JumpToLatestPill(
@@ -175,6 +176,18 @@ struct ConversationList: View {
         phase = new
     }
 
+    /// A fresh list starts at its newest row (`defaultScrollAnchor`), and the follower
+    /// agrees: a session left while reading history opens at the bottom with no stale pill.
+    /// With the turn cursor on a row, the list goes back to that row instead, and still
+    /// reads history.
+    func appeared() {
+        if cursorId != nil {
+            cursorMoved()
+        } else if !follow.isFollowing {
+            follow.onJumpToLatest()
+        }
+    }
+
     func rowsChanged(_ old: TailFollowLogic.Ends, _ new: TailFollowLogic.Ends) {
         seen.ends = new
     }
@@ -183,7 +196,8 @@ struct ConversationList: View {
     /// `TailFollower` says (`TailFollowLogic.react`).
     func geometryChanged(_ old: ListMetrics, _ new: ListMetrics) {
         seen.distanceFromBottom = new.distanceFromBottom
-        apply(TailFollowLogic.react(old: old, new: new, follower: follow.follower))
+        apply(TailFollowLogic.react(
+            old: old, new: new, follower: follow.follower, userScrolling: TailFollowLogic.isUserDriven(phase)))
     }
 
     func apply(_ reaction: ListReaction) {
