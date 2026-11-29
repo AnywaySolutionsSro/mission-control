@@ -37,6 +37,18 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// The model of a run of this kind and origin: a scheduled ideas run uses Haiku (spec
+    /// §17.2, ruling R39); every other run uses `model`.
+    func model(_ origin: SupervisorRunOrigin) -> String {
+        self == .ideas && origin == .scheduled ? "claude-haiku-5-5" : model
+    }
+
+    /// The cap of a run of this kind and origin: $0.30 for a scheduled ideas run (spec §17.2);
+    /// `runCapUSD` for every other.
+    func runCapUSD(_ origin: SupervisorRunOrigin) -> Double {
+        self == .ideas && origin == .scheduled ? 0.30 : runCapUSD
+    }
+
     /// Requests per run, tool rounds included. The last one may not call read tools.
     var maxRequests: Int {
         self == .doctor ? 16 : 8

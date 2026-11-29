@@ -23,8 +23,9 @@ extension SupervisorService {
         initiativeLoop.stop()
     }
 
-    /// One tick: the check due next (if the Studio's state allows it), then a push of every
-    /// subscribed project's feed that changed. A tick while another runs does nothing. While
+    /// One tick: the check due next (if the Studio's state allows it), then, when the Studio
+    /// is quiet, a scheduled ideas run if one is due, then a push of every subscribed
+    /// project's feed that changed. A tick while another runs does nothing. While
     /// a housekeeping scan runs the Studio is not quiet, and no check is forced.
     func initiativeTick() async {
         guard let runner = initiative.runner, !initiative.ticking else { return }
@@ -41,6 +42,8 @@ extension SupervisorService {
                 log("initiative: cannot save when the checks last ran: \(error)")
             }
         }
+        // Scheduled ideas only at a quiet moment, never forced (`SupervisorService+Scheduled`).
+        if isQuiet { _ = await runScheduledIdeasIfDue() }
         initiative.ticking = false
         pushChangedFeeds()
     }

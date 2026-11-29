@@ -108,7 +108,7 @@ extension SupervisorService {
         let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
         let task = withHostReads(
             SupervisorTask(
-                kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
+                kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
                 ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
@@ -158,7 +158,7 @@ extension SupervisorService {
         case .ideas(let value):
             let drafts: [IdeaDraft]
             do {
-                drafts = try IdeaSchema.validate(value)
+                drafts = try IdeaSchema.validate(value, limit: run.origin == .scheduled ? ScheduledIdeasPolicy.maxIdeas : IdeaSchema.maxIdeas)
             } catch {
                 return "the ideas were invalid (\(error.reason))"
             }

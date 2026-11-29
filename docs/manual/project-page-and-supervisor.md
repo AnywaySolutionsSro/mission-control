@@ -52,7 +52,7 @@ In **Settings › Supervisor**:
 | State | Meaning |
 |---|---|
 | **Active** | Below the warning line. |
-| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor never runs on its own, so nothing else changes. |
+| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor stops proposing ideas by itself (see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself)). |
 | **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
 | **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
 
@@ -82,6 +82,15 @@ Its buttons:
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
 - **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
+
+### Ideas the supervisor has by itself
+
+The supervisor also proposes ideas without being asked, so you find a few fresh ones on the project page and in the suggestions.
+
+- **When.** At most once a day for each project, and only for a project that is active (a session or a commit in the last 7 days) and has new commits since the supervisor last had ideas for it by itself. It waits for a quiet moment (no session working, the Mac not busy or hot) and works on one project at a time. If you pressed **Ask for ideas** in the last day, it waits.
+- **What it costs.** It uses the cheaper Haiku model, at most $0.30 a run and at most 3 ideas. All of it together spends at most $1.50 a day (about $45 a month), counted in **This period** like everything else. It stops once spending passes **Warn at**.
+- **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
+- **Turning it off.** It runs only while **Run the supervisor** is on and a key is stored. Turning **Run the supervisor** off stops it, together with everything else the supervisor does. A lower **Warn at** stops it sooner in the month. There is no separate switch.
 
 ## Thread
 
