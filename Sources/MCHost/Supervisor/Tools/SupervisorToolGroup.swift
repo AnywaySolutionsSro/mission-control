@@ -10,6 +10,9 @@ struct SupervisorToolGroup: Sendable {
     let tools: [SupervisorTool]
     /// One or two sentences for the system prompt; empty for none.
     let guidance: String
+    /// The tools the guidance is about: it is given only to a run offered one of them.
+    /// Empty when it is about every tool of the group.
+    var guidanceTools: Set<String> = []
 }
 
 extension SupervisorTools {
@@ -72,7 +75,9 @@ extension SupervisorToolRegistry {
         let names = offered(in: context).map(\.name)
         let offered = Set(names)
         let guidance = SupervisorTools.groups.filter { group in
-            !group.guidance.isEmpty && group.tools.contains { offered.contains($0.name) }
+            !group.guidance.isEmpty && group.tools.contains { tool in
+                offered.contains(tool.name) && (group.guidanceTools.isEmpty || group.guidanceTools.contains(tool.name))
+            }
         }.map(\.guidance)
         return (names, guidance)
     }

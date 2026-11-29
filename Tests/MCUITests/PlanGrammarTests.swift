@@ -180,6 +180,25 @@ struct PlanGrammarTests {
         #expect(cache.count == 2)
     }
 
+    @Test func anAnswerFoundWhileComputingIsStoredOnce() {
+        // A second asker of the same plan answers while the first still computes: the first
+        // answer to land is replaced, never listed twice, so eviction stays exact.
+        let cache = PlanFidelityCache(capacity: 2)
+        let first = cache.answer(for: "a") { !cache.answer(for: "a") { true } }
+        #expect(!first)
+        #expect(cache.count == 1)
+        _ = cache.answer(for: "b") { true }
+        #expect(cache.count == 2)
+        #expect(!cache.answer(for: "a") { true })
+    }
+
+    @Test func aFenceLineWithTextAfterItDoesNotCloseTheFence() {
+        // Only a bare run of the fence's mark closes it: "``` x" is code, and must be seen.
+        let plan = "```\ncode\n``` x\n```"
+        #expect(String(String.UnicodeScalarView(PlanFidelity.expected(plan))) == "code```x")
+        #expect(String(String.UnicodeScalarView(PlanFidelity.expected("```\ncode\n```  \nafter"))) == "codeafter")
+    }
+
     @Test func aLargePlanIsCheckedQuickly() {
         let line = "1. Wrap `upload()` in a retry with **exponential** backoff and log it"
         let plan = (1...190).map { line.replacingOccurrences(of: "1.", with: "\($0).") }.joined(separator: "\n")

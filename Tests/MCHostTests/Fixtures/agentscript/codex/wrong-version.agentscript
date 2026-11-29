@@ -1,0 +1,3 @@
+{"comment":"An app-server of another Codex minor: initialize names 0.180.0. Not a recording"}
+{"expect":{"method":"initialize"},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"userAgent":"octopod/0.180.0 (Mac OS 26.1.0; arm64)","codexHome":"/tmp/octopod-scripted/codex-home","platformFamily":"unix","platformOs":"macos"}}}

@@ -1,0 +1,8 @@
+{"comment":"request_user_input in plan mode: one question with options and one secret, answered by their ids. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"id":4,"method":"item/tool/requestUserInput","params":{"threadId":"${SESSION}","turnId":"turn-1","itemId":"ask-1","isBlocking":true,"autoResolutionMs":null,"questions":[{"id":"indentation","header":"Indentation","question":"Tabs or spaces?","isOther":true,"isSecret":false,"options":[{"label":"Spaces (Recommended)","description":"Four spaces"},{"label":"Tabs","description":"One tab"}]},{"id":"passphrase","header":"Passphrase","question":"Type the passphrase","isOther":true,"isSecret":true,"options":[{"label":"None","description":"Leave it empty"}]}]}}}
+{"expect":{"id":4,"result":{"answers":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":4}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}
