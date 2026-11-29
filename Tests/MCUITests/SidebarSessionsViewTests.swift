@@ -174,7 +174,12 @@ struct SidebarSessionsViewTests {
         #expect(model.selection.sessionId == shown)
         #expect(!model.focus.current.isApprovalCard)
         model.cancelNewSession()
-        _ = AppCommands(shell: shell).body
+        let commands = AppCommands(shell: shell)
+        _ = commands.body
+        // Go to Session's items: "Session 3" is ⌥⌘3, and opens the third session.
+        _ = commands.sessionItem(2)
+        #expect(AppCommands.sessionKey(2).character == "3")
+        #expect(AppCommands.sessionKey(KeyIntent.sessionKeys - 1).character == "9")
         await shell.shutdown()
     }
 

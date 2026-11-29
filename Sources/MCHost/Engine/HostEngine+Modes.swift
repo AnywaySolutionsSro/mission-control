@@ -23,7 +23,7 @@ extension HostEngine {
         do {
             try await switchMode(of: session, to: mode)
         } catch let failure as AgentFailure {
-            log("host: switching the mode of session \(session.id) failed (\(ClaudeSession.code(of: failure)))")
+            log("host: switching the mode of session \(session.id) failed (\(failure.logWord))")
             return [.error(Self.modeRefusal(failure.message, sessionId: session.id))]
         } catch {
             return [.error(Self.modeRefusal(HostErrorText.storeFailure, sessionId: session.id))]
@@ -66,17 +66,6 @@ extension HostEngine {
     func modeStatement(_ sessionId: String, _ mode: PermissionMode) -> PresenceStatement? {
         guard let current = (try? session(sessionId)) ?? nil else { return nil }
         guard !mode.isNarrower(than: current.permissionMode) else { return nil }
-        return .mode(sessionId: sessionId, mode: mode)
-    }
-}
-
-extension SessionInfo {
-    /// The same session in another permission mode.
-    func with(permissionMode mode: PermissionMode) -> SessionInfo {
-        SessionInfo(
-            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity, task: task, agent: agent,
-            permissionMode: mode, needsTerminal: needsTerminal, model: model, contextUsedPercent: contextUsedPercent,
-            costUSD: costUSD, trustPrompt: trustPrompt, backgroundTasks: backgroundTasks, title: title, drive: drive,
-            restriction: restriction)
+        return .setMode(sessionId: sessionId, mode: mode)
     }
 }

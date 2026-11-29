@@ -86,7 +86,7 @@ extension HostEngine {
     /// A message the agent did not take. One that may have landed stays tracked as it is;
     /// any other is dropped, and the user is told why in fixed words.
     private func sendFailed(_ clientId: UUID, of sessionId: String, _ failure: AgentFailure, answering: Bool) -> [ServerMessage] {
-        log("host: a message to session \(sessionId) was not sent (\(ClaudeSession.code(of: failure)))")
+        log("host: a message to session \(sessionId) was not sent (\(failure.logWord))")
         if case .timedOut = failure { return [.error(Self.mayNotHaveBeenSent)] }
         compose.note(clientId, .dropped)
         let reason = Self.paletteHint(failure) ?? failure.message
@@ -157,7 +157,7 @@ extension HostEngine {
             compose.note(clientId, .dropped)
             return answer(.dropped)
         } catch {
-            log("host: a message to session \(sessionId) could not be taken back (\(ClaudeSession.code(of: error)))")
+            log("host: a message to session \(sessionId) could not be taken back (\(error.logWord))")
             let now = compose.sent[clientId]?.state
             return answer(now == .dropped ? .dropped : .delivered)
         }
@@ -173,12 +173,12 @@ extension HostEngine {
 
     // MARK: Interrupting
 
-    /// Interrupts the running turn. A session without a live agent has none to interrupt.
+    /// Interrupts the running turn (`interruptTurn`: its pending decisions expire first). A
+    /// session without a live agent has none to interrupt, and nothing is started for it.
     func interruptSession(_ sessionId: String) async -> [ServerMessage] {
         await withSession(sessionId) { session in
-            guard let driver = self.registry.session(session.id) else { return }
             self.noteActivity(of: session.id)
-            try await driver.interrupt()
+            try await self.interruptTurn(of: session)
         }
     }
 }

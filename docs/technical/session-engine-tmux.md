@@ -27,7 +27,7 @@ Clients can also attach to the pane and show it as a live terminal.
 | tmux lockdown | `Sources/MCHost/Sessions/TmuxLockdown.swift` |
 | Launch command lines | `Sources/MCHost/Sessions/ClaudeCommand.swift`, `CodexCommand.swift`, `WorkerSettings.swift` |
 | Dialogs on screen | `Sources/MCHost/Sessions/DialogTable.swift`, `DialogWatcher.swift`, `CodexDialog.swift`, `IdlePrompt.swift`, `Sources/MCHost/Engine/HostEngine+Dialogs.swift`, `HostEngine+Trust.swift` |
-| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+Hooks.swift`, `HostEngine+CodexHook.swift` |
+| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+CodexHook.swift` |
 | Status line | `Sources/MCHookKit/StatusLine.swift` (the host ignores its reports) |
 | Transcript tailing | `Sources/MCHost/Timeline/`, `Sources/MCHost/Agents/` |
 | Live terminal | `Sources/MCUI/Views/TerminalPane.swift` |
@@ -105,7 +105,7 @@ Fail safe: any invalid input or failure prints nothing and exits 0. The agent th
 
 - A permission request keeps one `requestId` across retries, so the host can re-attach it to the same decision. It retries an unreachable host for up to 10 minutes (`HookRunner.defaultMaxRetryDuration`).
 - A Codex payload is written from model output. `CodexHookPayload` reduces it to checked fields before it is relayed.
-- `HookIntake` holds a permission request's connection open until the decision. If the connection closes first, the engine starts the decision's grace period.
+- `HookIntake` answers a permission request at once, without a verdict: `HostEngine.handleHook` decides nothing any more, so the agent shows its own prompt. Approvals go only through the structured drivers ([rules-and-decisions.md](rules-and-decisions.md#the-decision-flow)). `DecisionWaiters`, the grace period and `HostEngine+Hooks.swift` are gone; `handleHook` lives in `HostEngine+CodexHook.swift` until the rest of this engine is removed.
 
 `HookKind` (`Sources/MCProtocol/Messages.swift`) lists the kinds. `HostEngine.handleHook` dispatches them.
 

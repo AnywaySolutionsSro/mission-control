@@ -183,6 +183,16 @@ struct MentionEditorTests {
         view.acceptMention(1)
         #expect(log.keys == [.down, .up, .next])
         #expect(log.accepted == [1])
+        // → with the picker open is the key router's, which knows the caret; without a
+        // router the arrow only moves the caret.
+        #expect(!view.handleKey(.right))
+        var routed = view
+        routed.onKey = { command in
+            log.keys.append(command)
+            return true
+        }
+        #expect(routed.handleKey(.right))
+        #expect(log.keys.last == .right)
         // No picker: Tab-or-→ is the `/` list's.
         let closed = composer(picker: nil, log: log)
         #expect(!closed.acceptHighlighted())

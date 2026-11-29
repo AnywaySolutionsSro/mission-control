@@ -25,7 +25,8 @@ final class SecurityRig {
     }
 
     func shell(
-        role: AppRole?, withAccess: Bool = true, configure: (inout AppEnvironment) -> Void = { _ in }
+        role: AppRole?, withAccess: Bool = true, model: AppModel = AppModel(),
+        configure: (inout AppEnvironment) -> Void = { _ in }
     ) -> AppShell {
         switch role {
         case .client?: shellRig.store.save(role: .client, clientConfig: access.client)
@@ -44,7 +45,7 @@ final class SecurityRig {
             environment.access = files
         }
         configure(&environment)
-        return AppShell(environment: environment)
+        return AppShell(environment: environment, model: model)
     }
 }
 
@@ -164,17 +165,30 @@ struct SecurityShellTests {
         await shell.shutdown()
     }
 
+    /// Lock Now is a menu command; behind the lock the menu does nothing, not even ⌘↩'s
+    /// jump to a waiting card.
     @Test func lockNowIsACommand() async throws {
         let rig = try SecurityRig()
-        let shell = rig.shell(role: .client)
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
+        let shell = rig.shell(role: .client, model: model)
         let actions = CommandActions(shell: shell)
         #expect(!actions.canLock) // already locked
-        // Locked: the Go menu does nothing (the app started on Home).
+        // Locked: the Go menu does nothing (the app started on Home), nor does ⌘↩.
         actions.showSessions()
         #expect(shell.model.selection.area == .home)
+        actions.jumpToApproval()
+        #expect(shell.model.selection.area == .home)
+        #expect(!model.isShowingSession)
 
         await shell.lock.unlock()
         #expect(actions.canLock)
+        // Unlocked, ⌘↩ puts the keyboard on the waiting card in its session.
+        actions.jumpToApproval()
+        #expect(model.isShowingSession)
+        #expect(model.selection.sessionId == Fixtures.decisions[0].sessionId)
+        #expect(model.focus.current == .approval(Fixtures.decisions[0].id))
         actions.showSessions()
         #expect(shell.model.selection.area == .sessions)
         actions.lockNow()

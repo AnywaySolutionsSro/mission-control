@@ -41,7 +41,7 @@ extension HostEngine {
         } catch {
             switch error {
             case .agent(let failure):
-                log("host: \(command.name.rawValue) of session \(session.id) failed (\(ClaudeSession.code(of: failure)))")
+                log("host: \(command.name.rawValue) of session \(session.id) failed (\(failure.logWord))")
                 return [.error(Self.commandFailure(failure))]
             case .host(let message):
                 return [.error(message)]
@@ -207,7 +207,7 @@ extension HostEngine {
             let matches = try await ensureRunning(session).searchFiles(query)
             return [.fileMatches(sessionId: session.id, requestId: requestId, items: Array(matches.prefix(Self.maxFileMatches)))]
         } catch {
-            log("host: a file search of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            log("host: a file search of session \(session.id) failed (\(error.logWord))")
             return [.error(error.message)]
         }
     }

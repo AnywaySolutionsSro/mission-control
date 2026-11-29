@@ -82,7 +82,12 @@ All tables are `STRICT`.
 | `supervisor_ideas_heads` | Per project, the HEAD its last successful ideas run saw (`SupervisorStore.recordIdeasHead`) |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
-| `supervisor_notes` | The notes the user saved per project (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes) |
+| `supervisor_goals` | The board's goals: title, project, status, Follow, created time, revision (`BoardStore`, `Sources/MCHost/Supervisor/Board/`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#the-store) |
+| `supervisor_steps` | The steps of each goal's plan: position, title, note, workflow, dependencies (step ids), manual status, linked session (`BoardStore`). Made on first use |
+| `supervisor_notes` | The notes the user saved per project, and the global ones (`project_path` empty) (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes). The memory columns `kind`, `scope`, `reason`, `source_message` and `confirmed_at` are added on first use by `ALTER TABLE … ADD COLUMN` when `PRAGMA table_info` lacks them, see [supervisor.md](supervisor.md#kinds-scopes-and-dates-in-the-store) |
+| `supervisor_grants` | Standing grants the user gave (`GrantStore`, `Sources/MCHost/Supervisor/Grants/`). Not a numbered migration: made on first use. Nothing writes it yet, see [supervisor.md](supervisor.md#grants) |
+| `supervisor_grant_uses` | The time of each use of a grant, which a message rate counts |
+| `supervisor_audit` | The grants' audit trail: given, used (proposal id and payload hash), revoked, expired (`AuditStore`). Not a numbered migration: made on first use |
 
 See [supervisor.md](supervisor.md).
 
@@ -94,6 +99,11 @@ The schema itself protects the audit trail.
 - **Pending decisions are never deleted.** `decisions_no_delete` aborts the delete of a pending row. It aborts the delete of any row while `maintenance.active` is 0.
 - **Events are append-only.** `events_no_update` aborts every update. `events_no_delete` aborts deletes while `maintenance.active` is 0.
 - **The supervisor ledger is never deleted.** `supervisor_runs_no_delete` aborts every delete.
+- **The grants' audit is append-only.** `supervisor_audit_no_update` and `supervisor_audit_no_delete` abort every update and every delete. `supervisor_audit_no_replace` aborts an insert whose `seq` already exists, because `INSERT OR REPLACE` deletes the old row without firing a delete trigger.
+- **A grant's uses are append-only.** `supervisor_grant_uses_no_update`, `supervisor_grant_uses_no_delete` and `supervisor_grant_uses_no_replace` (an insert whose `rowid` already exists) abort.
+- **A grant keeps its terms.** `supervisor_grants_no_delete` aborts every delete. `supervisor_grants_no_replace` aborts an insert whose `id` or `rowid` already exists. `supervisor_grants_fixed_terms` aborts any update of `id`, `scope`, `project_path`, `goal_id`, `created_at` or `expires_at`. `supervisor_grants_revoke_once` aborts setting `revoked_at` back to NULL or setting it twice. `supervisor_grants_uses_step` aborts any change of `uses` other than one up.
+
+These grant and audit triggers do not look at `maintenance.active`: no prune can lift them.
 
 Only two functions set `maintenance.active` to 1. Each does so inside its own transaction and sets it back to 0 before the commit:
 
@@ -131,7 +141,8 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - `Store.insert` adds a record. A rule-allowed request is inserted already `allowed`.
 - `Store.resolve(id:verdict:by:reason:at:)` resolves a pending record. A record that is already resolved comes back unchanged: the first decision wins.
 - `Store.expire(id:at:reason:)` marks a pending record `expired`.
-- `Store.answer(id:question:at:)` allows a pending question with the user's answers in one transaction.
+- `Store.settle(id:as:by:reason:answered:at:)` (`Store+Questions.swift`) resolves a pending record as allowed or denied in one transaction, and replaces a question's stored prompt with the answered one when given. The engine's `decide` uses it. A record that is already resolved comes back unchanged; an unknown id throws, and so does a status other than allowed or denied. A secret answer is never passed to it.
+- A record's `request_id` is unique. For a request of a structured session it is the decision's own id, because the agents' request ids repeat.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
 - `Store.decision(id:)` reads one record (`Store+Drive.swift`).
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.

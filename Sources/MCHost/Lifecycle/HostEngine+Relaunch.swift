@@ -59,7 +59,7 @@ extension HostEngine {
                 if let effort = choice.effort { try await driver.apply(.effort(effort)) }
             }
         } catch {
-            log("host: changing the model of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            log("host: changing the model of session \(session.id) failed (\(error.logWord))")
             return [.error(error.message)]
         }
         launch.model = choice.model ?? launch.model
@@ -165,7 +165,7 @@ extension HostEngine {
             try await body(session)
             replies = []
         } catch let failure as AgentFailure {
-            log("host: changing session \(session.id) failed (\(ClaudeSession.code(of: failure)))")
+            log("host: changing session \(session.id) failed (\(failure.logWord))")
             replies = [.error(failure.message)]
         } catch {
             log("host: changing session \(session.id) failed: \(error)")

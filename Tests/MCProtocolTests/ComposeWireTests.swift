@@ -24,9 +24,9 @@ import Testing
         #expect(off.message(signedAt: at) != elsewhere.message(signedAt: at))
         #expect(String(decoding: off.message(signedAt: at), as: UTF8.self).hasPrefix("mc-presence-1|command|mcpToggle|"))
         #expect(PresenceStatement.canonical(.reloadPlugins) == #"{"reloadPlugins":{}}"#)
-        let bypass = PresenceStatement.mode(sessionId: "s", mode: .bypass).message(signedAt: at)
+        let bypass = PresenceStatement.setMode(sessionId: "s", mode: .bypass).message(signedAt: at)
         #expect(String(decoding: bypass, as: UTF8.self).hasPrefix("mc-presence-1|mode|bypass|"))
-        #expect(bypass != PresenceStatement.mode(sessionId: "s", mode: .acceptEdits).message(signedAt: at))
+        #expect(bypass != PresenceStatement.setMode(sessionId: "s", mode: .acceptEdits).message(signedAt: at))
     }
 
     @Test func theModesAreOrderedByWhatTheyAllow() {

@@ -36,7 +36,7 @@ import Testing
         let id = try await h.start()
         let events = await h.subscribe()
         let laptop = LaptopKey()
-        let proof = try laptop.proof(.mode(sessionId: id, mode: .acceptEdits), at: h.clock.now)
+        let proof = try laptop.proof(.setMode(sessionId: id, mode: .acceptEdits), at: h.clock.now)
         #expect(await h.engine.handle(.setSessionMode(sessionId: id, mode: .acceptEdits, proof: proof), client: remote(laptop)).isEmpty)
         #expect(drivers.last?.calls.applied == [.mode(.acceptEdits)])
         #expect(drivers.launched.count == 1)

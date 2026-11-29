@@ -67,6 +67,21 @@ public enum AgentFailure: Error, Equatable, Sendable {
     /// The supported version is Octopod's own text; it is still cleaned and cut to this.
     static let maxVersionLength = 64
 
+    /// The failure as a word for the log: its kind, or the code it carries. Codes are the
+    /// host's own fixed words, never an agent's text.
+    var logWord: String {
+        switch self {
+        case .notRunning: "not running"
+        case .launchFailed: "launch failed"
+        case .handshakeFailed(let step): step
+        case .timedOut: "timed out"
+        case .refused(let code): code
+        case .unsupported: "unsupported"
+        case .apiKeyInUse: "api key in use"
+        case .versionUnsupported: "version unsupported"
+        }
+    }
+
     /// What the user reads: fixed words, never the agent's.
     public var message: String {
         switch self {

@@ -212,7 +212,7 @@ None of it waits for the host.
   - `setMode` records a `ModeChange` in `modeChanges` before it sends
     `setSessionMode(sessionId:mode:proof:)`. The chip (`chipMode(for:)`) moves in the same
     update. A switch that is not to a narrower mode (`PermissionMode.isNarrower(than:)`) is
-    signed first (`PresenceStatement.mode`); a declined prompt puts the chip back.
+    signed first (`PresenceStatement.setMode`); a declined prompt puts the chip back.
   - A mode narrowed while the session works applies from the next turn: `nextTurnModes`
     keeps it until the session stops working (`reconcileModes`), and the chip reads
     "<mode> · next turn" (`modeAppliesNextTurn(for:)`, `ModeChip.appliesNextTurn`).

@@ -103,6 +103,9 @@ public actor CodexSession: AgentSession {
     var turnIsOurs = false
     /// The requests app-server waits on, as they were shown: what an answer is checked against.
     var shown: [String: ApprovalRequest] = [:]
+    /// How many requests were shown: each gets the next number as its digest, so an answer
+    /// names the request it was made for and not whatever is open under the id by then.
+    private var asks = 0
     var unsentReplies: [JSONRPCMessage] = []
     private var isRefusing = false
     /// A write did not return in `writeTimeout`: no further write is tried.
@@ -496,6 +499,10 @@ public actor CodexSession: AgentSession {
     }
 
     private func track(_ event: AgentEvent) -> AgentEvent {
+        if case .approval(let request) = event, request.digest == nil {
+            asks += 1
+            return track(.approval(request.with(digest: String(asks))))
+        }
         switch event {
         case .approval(let request):
             shown[request.id.raw] = request

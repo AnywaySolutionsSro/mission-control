@@ -36,6 +36,8 @@ public actor PhoneApprovals {
         /// The decision's command is not the one the button was made for.
         case commandChanged = "not the command the button was made for"
         case failed = "host could not record it"
+        /// An approve of a request that no longer read as the push showed it: it was denied.
+        case changed = "the request changed, so it was denied"
     }
 
     public enum Reply: Equatable, Sendable {

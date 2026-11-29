@@ -12,11 +12,14 @@ extension HostEngine {
     /// a mode switch that is not to a narrower mode (`modeStatement`).
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
-        case .decide(let id, .allow, _, let proof, _, _, _):
+        case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
+            // An allow "for this session" adds a rule the agent then applies by itself: it
+            // needs a proof even for a request the rules merely do not cover.
             guard let record = (try? store.pendingDecisions())?.first(where: { $0.id == id }),
-                  record.question == nil, record.ruleReason != Self.undecidedReason
+                  record.question == nil, record.ruleReason != Self.undecidedReason || scope == .session
             else { return nil }
-            return (.approve(record), proof)
+            // The proof is for this approval as asked: its scope, its mode and its values.
+            return (.approve(record, scope: scope, form: form, switchMode: switchMode), proof)
         case .startSession(let path, _, let mode, _, _, _, _, let proof, _, _):
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):

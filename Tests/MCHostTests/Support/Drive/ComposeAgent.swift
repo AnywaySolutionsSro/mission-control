@@ -78,7 +78,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
         if let interruptFailure { throw interruptFailure }
     }
 
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {}
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {}
 
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         state.withLock { $0.applied.append(change) }

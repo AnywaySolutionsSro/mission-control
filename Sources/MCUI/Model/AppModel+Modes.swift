@@ -135,8 +135,8 @@ extension AppModel {
             onSend(.setSessionMode(sessionId: sessionId, mode: mode))
             return
         }
-        sendProven(.mode(sessionId: sessionId, mode: mode), reason: Self.modeReason, declined: { [self] in
-            modeChanges[sessionId] = nil
+        sendProven(.setMode(sessionId: sessionId, mode: mode), reason: Self.modeReason, declined: { [self] in
+            revertModeChange(of: sessionId)
         }) { proof in
             .setSessionMode(sessionId: sessionId, mode: mode, proof: proof)
         }

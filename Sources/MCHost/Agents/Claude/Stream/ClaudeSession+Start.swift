@@ -53,7 +53,7 @@ extension ClaudeSession {
     ///   this host cannot restore it is no reason to end what may be a running turn.
     func refuseStart(_ error: AgentFailure, attached: Bool) async {
         if error == .apiKeyInUse { failure = error }
-        note("handshake failed: \(Self.code(of: error))")
+        note("handshake failed: \(error.logWord)")
         guard !attached || Self.mustStop(error) else { return await detach() }
         await halt(interruptFirst: false, grace: .zero)
     }
@@ -77,7 +77,7 @@ extension ClaudeSession {
         do {
             _ = try await control(.initialize, id: id)
         } catch {
-            throw failure ?? .handshakeFailed(Self.code(of: error))
+            throw failure ?? .handshakeFailed(error.logWord)
         }
         if let handshakeRefusal { throw handshakeRefusal }
     }

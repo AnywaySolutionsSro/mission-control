@@ -31,13 +31,15 @@ The readers enforce the same cap while they buffer:
 
 ### Oversized server lines
 
-`ControlServer.encode` never fails a connection over a large decision detail. It tries three encodings in order:
+`ControlServer.encode` never fails a connection over large decisions. It tries three encodings in order:
 
 1. The message as it is.
-2. Every decision detail cut to 256 bytes plus `…` (`ControlServer.shrunkDetailBytes`).
-3. Every decision detail replaced by `(detail too large)` (`ControlServer.droppedDetail`).
+2. Every decision detail cut to 256 bytes plus `…` (`ControlServer.shrunkDetailBytes`). A decision whose detail was cut is marked `detailTruncated` and loses its plan (the same text); its question, form, session scope and notes travel with it.
+3. Every decision bare (`DecisionRecord.bare`): its detail replaced by `(detail too large)` (`ControlServer.droppedDetail`), and no question, plan, form, notes or session scope. Each is marked `detailTruncated`, so no card offers Approve for it.
 
-A record whose detail changed is marked `detailTruncated`. The UI never offers Approve for such a record. Only events carry details, so only `ServerMessage.event` is rewritten (`ServerMessage.mappingDetails`).
+A snapshot lists resolved decisions summarized (`DecisionRecord.summarized`): no detail, plan, form or question; their notes stay. `ControlServerTests.aSnapshotOfTheLargestDecisionsStillEncodes` builds the fullest snapshot of the largest decisions there can be and shows that it encodes.
+
+A record whose detail changed is marked `detailTruncated`. The UI never offers Approve for such a record. Only events carry decisions, so only `ServerMessage.event` is rewritten (`ServerMessage.mappingDecisions`).
 
 ## Message shapes
 
@@ -187,7 +189,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
 - `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions` and `structuredErrors`. `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck` and `structuredErrors`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
-- `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`. `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
+- `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`, and `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
 
@@ -220,7 +222,11 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
 
-Six messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource` and `removeProjectSource`. See [presence-and-phone.md](presence-and-phone.md). `runCommand`, `setSessionMode` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
+Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `runCommand` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
+
+The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
+
+A `decide` the host refuses while its decision is still pending is answered with the error and then `event(decisionResolved)` carrying the record with status `pending`, to that client only: the client's card comes back.
 
 ## Server messages
 
@@ -303,7 +309,7 @@ An older or newer peer:
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
-`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason` and `scope`, which no host sends yet), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
+`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason`, `scope` and `confirmedAt`, which no host sends yet: the page still reads notes without them), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
 
@@ -375,10 +381,11 @@ What each side does with an unknown value:
 
 ### What the host and the client do today
 
-- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) serves `runCommand`, `setSessionMode`, `searchFiles` and `cancelInput`, and the `clientId`, `mentions` and `queue` of `sendText` ([session-engine-structured.md](session-engine-structured.md#engine-composer-commands-catalog-and-usage)). It answers `openInTerminal` and `returnFromTerminal` with `error("not available")`. A decision applies to the one request.
+- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) serves `runCommand`, `setSessionMode`, `searchFiles` and `cancelInput`, and the `clientId`, `mentions` and `queue` of `sendText` ([session-engine-structured.md](session-engine-structured.md#engine-composer-commands-catalog-and-usage)). It answers `openInTerminal` and `returnFromTerminal` with `error("not available")`. A `setSessionMode` that is not to a narrower mode is checked for a laptop's presence proof first. `decide`'s `scope`, `form` and `switchMode` are honoured where the decision's request allows them ([rules-and-decisions.md](rules-and-decisions.md#deciding)).
 - The host sends `sessionCatalog`, `fileMatches`, `commandOutput` and `inputState`, and announces `HostFeature.structuredSessions` and `HostFeature.confirmsInput` in its snapshot. `confirmsInput` says every `sendText` with a `clientId` is answered with its `inputState` or an error, a repeated `clientId` is acknowledged and not sent again, and every `cancelInput` is answered `dropped` or `delivered`.
-- `SessionCatalog.apps` (Codex's apps, for the `@` picker) decodes as empty when missing or unreadable. `AgentStatus.unusableReason` is optional. `PresenceStatement` has `command(sessionId:command:)` (the command as sorted-key JSON, hashed) and `mode(sessionId:mode:)`. `SessionCommand.needsPresence` and `PermissionMode.breadth` / `isNarrower(than:)` are the client's side of the host's presence rules.
+- `SessionCatalog.apps` (Codex's apps, for the `@` picker) decodes as empty when missing or unreadable. `AgentStatus.unusableReason` is optional. `PresenceStatement` has `command(sessionId:command:)` (the command as sorted-key JSON, hashed) and `setMode(sessionId:mode:)`. `SessionCommand.needsPresence` and `PermissionMode.breadth` / `isNarrower(than:)` are the client's side of the host's presence rules.
 - `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState`, `commandOutput` and `fileMatches` (see [client-structured-sessions.md](client-structured-sessions.md)).
+- `interrupt` reaches the driver of a session that has a live agent (`HostEngine.interruptTurn`), and what the session had pending expires first.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
 - The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).
@@ -403,7 +410,7 @@ The protocol target also holds the checks both sides share:
 `mc-hook` opens one connection per hook, writes one `HookEnvelope` line and, for a permission request only, waits for one `HookReply`.
 
 - `HookEnvelope`: `kind` (`HookKind`), `sessionId` (the session's `MC_SESSION_ID`), `requestId` (a UUID made once per invocation and re-sent on retry), `payload` (`JSONValue`).
-- `HookReply`: `verdict` (`nil` means no decision), `message`, `requestId`, `updatedInput`.
+- `HookReply`: `verdict` (`nil` means no decision), `message`, `requestId`, `updatedInput`. The host's reply never carries a verdict any more: approvals go only through the agents' protocols.
 - `HookIntake` allows 256 connections (`HookIntake.maxConnections`). A connection that sends no line within 5 s is closed.
 
 `mc-hook` ignores a verdict whose `requestId` does not match the request it sent.

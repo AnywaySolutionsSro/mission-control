@@ -81,6 +81,10 @@ final class StubAgent: AgentSession, @unchecked Sendable {
         var sends: [String] = []
         var answers: [ApprovalAnswer] = []
         var histories = 0
+        var interrupts = 0
+        /// The digest each answer named, in order.
+        var digests: [String?] = []
+        var applied: [SessionSettingsChange] = []
     }
 
     static let stopped = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "")
@@ -89,7 +93,21 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     private let continuation: AsyncStream<AgentEvent>.Continuation
     private let lock = NSLock()
     private var counted = Calls()
+    private var answered: [String: [ApprovalAnswer]] = [:]
     private var gate: CheckedContinuation<Void, Never>?
+    private var answerGate: CheckedContinuation<Void, Never>?
+    private var interruptGate: CheckedContinuation<Void, Never>?
+
+    var isAnswering: Bool { lock.withLock { answerGate != nil } }
+    var isInterrupting: Bool { lock.withLock { interruptGate != nil } }
+
+    func releaseAnswer() {
+        lock.withLock { let waiting = answerGate; answerGate = nil; return waiting }?.resume()
+    }
+
+    func releaseInterrupt() {
+        lock.withLock { let waiting = interruptGate; interruptGate = nil; return waiting }?.resume()
+    }
     private var entered = false
 
     /// The conversation `start` reports in its `ready`: the launch's own unless a test names
@@ -107,6 +125,14 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     var startFailure: AgentFailure?
     var sendFailure: AgentFailure?
     var answerFailure: AgentFailure?
+    var interruptFailure: AgentFailure?
+    var applyFailure: AgentFailure?
+    /// `answer` waits until `releaseAnswer()`.
+    var holdsAnswers = false
+    /// `interrupt` waits until `releaseInterrupt()`.
+    var holdsInterrupt = false
+    /// What a failed `answer` asks again by itself.
+    var resurfaces: ApprovalRequest?
     /// `nil`: the driver has no history.
     var past: [TimelineItem]?
     /// What `start` emits after its `ready`.
@@ -121,6 +147,11 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     }
 
     var calls: Calls { lock.withLock { counted } }
+
+    /// What request `id` was answered with, in order.
+    func answers(to id: AgentRequestID) -> [ApprovalAnswer] {
+        lock.withLock { answered[id.raw] ?? [] }
+    }
     var startEntered: Bool { lock.withLock { entered } }
 
     func emit(_ event: AgentEvent) {
@@ -160,14 +191,34 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     }
 
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
-    func interrupt() async throws(AgentFailure) {}
-
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
-        if let answerFailure { throw answerFailure }
-        lock.withLock { counted.answers.append(answer) }
+    func interrupt() async throws(AgentFailure) {
+        if holdsInterrupt {
+            await withCheckedContinuation { waiting in lock.withLock { interruptGate = waiting } }
+        }
+        if let interruptFailure { throw interruptFailure }
+        lock.withLock { counted.interrupts += 1 }
     }
 
-    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
+        if holdsAnswers {
+            await withCheckedContinuation { waiting in lock.withLock { answerGate = waiting } }
+        }
+        if let answerFailure {
+            // As a driver that puts the request back does, before the failure is reported.
+            if let resurfaces { emit(.approval(resurfaces)) }
+            throw answerFailure
+        }
+        lock.withLock {
+            counted.answers.append(answer)
+            counted.digests.append(digest)
+            answered[id.raw, default: []].append(answer)
+        }
+    }
+
+    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
+        if let applyFailure { throw applyFailure }
+        lock.withLock { counted.applied.append(change) }
+    }
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }
 
@@ -224,5 +275,57 @@ final class StubDrivers: @unchecked Sendable {
             }
         }
         return [.claude: next, .codex: next]
+    }
+}
+
+/// A stub driver for every session a harness launches, kept by session.
+final class StubPool: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bySession: [String: StubAgent] = [:]
+
+    func agent(of sessionId: String) -> StubAgent? {
+        lock.withLock { bySession[sessionId] }
+    }
+
+    var drivers: [AgentKind: ScriptedRuntime.Driver] {
+        let next: ScriptedRuntime.Driver = { [self] spec, _ in
+            let stub = StubAgent()
+            // Reports the conversation it was launched on, as a real driver does.
+            if case .new(let id) = spec.conversation {
+                stub.conversation = UUID(uuidString: id) == nil ? UUID().uuidString.lowercased() : id
+            }
+            if case .resume(let id) = spec.conversation { stub.conversation = id }
+            lock.withLock { bySession[spec.sessionId] = stub }
+            return stub
+        }
+        return [.claude: next, .codex: next]
+    }
+}
+
+/// What an agent was told about one request, read as a verdict.
+struct AgentVerdict: Equatable, Sendable {
+    let answer: ApprovalAnswer?
+
+    var verdict: Verdict? {
+        switch answer {
+        case .allow, .answers, .form(accepted: true, _): .allow
+        case .deny, .skipQuestion, .form(accepted: false, _): .deny
+        case nil: nil
+        }
+    }
+
+    var message: String? {
+        if case .deny(let message) = answer { message } else { nil }
+    }
+}
+
+extension StubAgent {
+    /// The first answer to request `id`, once there is one; no verdict when the task is
+    /// cancelled first.
+    func verdict(for id: AgentRequestID) -> Task<AgentVerdict, Never> {
+        Task {
+            _ = await eventually { !self.answers(to: id).isEmpty || Task.isCancelled }
+            return AgentVerdict(answer: self.answers(to: id).first)
+        }
     }
 }

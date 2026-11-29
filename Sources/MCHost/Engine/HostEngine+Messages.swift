@@ -2,7 +2,7 @@ import Foundation
 import MCCore
 import MCProtocol
 
-/// Client messages: the dispatch of every `ClientMessage`, and deciding.
+/// Client messages: the dispatch of every `ClientMessage`. Deciding is in `HostEngine+Approvals`.
 extension HostEngine {
     /// Replies for the requesting client only. Broadcast events reach every client through
     /// its subscription; `hello` is answered by `subscribe(from:)`. `client` is the requesting
@@ -10,7 +10,10 @@ extension HostEngine {
     /// needs it) and supervisor updates.
     public func handle(_ message: ClientMessage, client: ClientOutbox? = nil) async -> [ServerMessage] {
         // A laptop's sensitive requests need a fresh presence proof (`HostEngine+Presence`).
-        if let refusal = presenceRefusal(message, client: client) { return [refusal] }
+        // A refused `decide` leaves its decision pending: the client gets it back with the error.
+        if let refusal = notesRefusal(message, client: client) ?? presenceRefusal(message, client: client) {
+            return [refusal] + stillPending(message)
+        }
         switch message {
         case .hello:
             return []
@@ -19,12 +22,11 @@ extension HostEngine {
         case .relayHello:
             // Honoured only as a connection's first line (`ControlServer`), never here.
             return [.error("unexpected relay hello")]
-        case .decide(let id, let verdict, let text, _, _, _, _):
-            // Scope, form and mode switch belong to structured sessions: this engine decides
-            // the one request, which is never more than the client asked for.
-            return decideChecked(id: id, verdict: verdict, message: text)
+        case .decide(let id, let verdict, let text, _, let scope, let form, let switchMode):
+            let wish = DecisionWish(verdict: verdict, message: text, scope: scope, form: form, switchMode: switchMode)
+            return await decide(id: id, wish)
         case .answerQuestion(let id, let answers):
-            return answerQuestion(id: id, answers: answers)
+            return await answerQuestion(id: id, answers: answers)
         case .startSession(
             let projectPath, let prompt, let mode, let agent, let model, let effort, let isolation, _, let origin, let title):
             // An older client sends no mode (its sessions ask through the rules) and no
@@ -114,33 +116,8 @@ extension HostEngine {
     /// The answer to a `runCommand` whose command this host does not know.
     static let unsupportedCommand = "unsupported command"
 
-    /// The first decision wins. Deciding again, or deciding a decision that expired, returns
-    /// the current record to this client only and creates no event.
-    func decide(id: UUID, verdict: Verdict, message: String?, by decider: DecidedBy = .user) -> [ServerMessage] {
-        do {
-            let wasPending = try store.pendingDecisions().contains { $0.id == id }
-            let reason = message.map { TextSanitizer.plain($0, maxLength: Self.maxMessageLength) }
-            guard let record = try store.resolve(id: id, verdict: verdict, by: decider, reason: reason, at: clock()) else {
-                return [.error("unknown decision")]
-            }
-            // Any hook still attached gets the stored verdict, even when the record was
-            // resolved behind the engine's back (another process wrote the store).
-            let input = waiters.input(for: id)
-            hooksInProject.remove(id)
-            for waiter in waiters.removeAll(for: id) {
-                waiter.resume(returning: Self.reply(for: record, input: input))
-            }
-            guard wasPending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
-            announceResolution(record)
-            return []
-        } catch {
-            log("host: deciding failed: \(error)")
-            return [.error(HostErrorText.storeFailure)]
-        }
-    }
-
-    /// The decision already took effect, so a failure to announce it is only logged:
-    /// clients catch up from their next snapshot.
+    /// The decision is stored, so a failure to announce it is only logged: clients catch
+    /// up from their next snapshot.
     func announceResolution(_ record: DecisionRecord) {
         do {
             try emit(.decisionResolved(record))

@@ -48,7 +48,7 @@ struct SignedCommandTests {
         model.apply(.event(seq: 3, .sessionUpdated(ModeCycleTests.session(.plan))))
         model.setMode(.acceptEdits, sessionId: id)
         #expect(await until { sent.all.contains { if case .setSessionMode(_, .acceptEdits, .some) = $0 { true } else { false } } })
-        #expect(signer.signed == [.mode(sessionId: id, mode: .acceptEdits)])
+        #expect(signer.signed == [.setMode(sessionId: id, mode: .acceptEdits)])
     }
 
     @Test func aDeclinedSwitchPutsTheChipBack() async throws {

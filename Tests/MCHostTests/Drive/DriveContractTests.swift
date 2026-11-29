@@ -316,7 +316,7 @@ private actor StubSession: AgentSession {
     func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt { .startedTurn }
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
     func interrupt() async throws(AgentFailure) {}
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
         throw .refused("unknown request")
     }
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}

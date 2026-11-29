@@ -173,6 +173,7 @@ struct EditorCommandTests {
         #expect(EditorCommand(#selector(NSResponder.insertBacktab(_:)), shift: true, option: false) == .previous)
         #expect(EditorCommand(#selector(NSResponder.moveUp(_:)), shift: false, option: false) == .up)
         #expect(EditorCommand(#selector(NSResponder.moveDown(_:)), shift: false, option: false) == .down)
+        #expect(EditorCommand(#selector(NSResponder.moveRight(_:)), shift: false, option: false) == .right)
         #expect(EditorCommand(#selector(NSResponder.cancelOperation(_:)), shift: false, option: false) == .cancel)
         #expect(EditorCommand(#selector(NSResponder.complete(_:)), shift: false, option: false) == .cancel)
         #expect(EditorCommand(#selector(NSResponder.moveLeft(_:)), shift: false, option: false) == nil)

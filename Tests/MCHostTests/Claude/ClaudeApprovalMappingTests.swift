@@ -79,7 +79,21 @@ struct ClaudeApprovalMappingTests {
     @Test func aPlanIsCleanedAndMustFitToBeApproved() {
         let hostile = asked(Self.canUseTool("ExitPlanMode", #"{"plan":"\u001b[31mStep 1\u202e\nStep 2"}"#))
         #expect(hostile?.kind == .plan(text: "Step 1\nStep 2", raw: Self.json(#"{"plan":"\u001b[31mStep 1\u202e\nStep 2"}"#)))
-        #expect(hostile?.readable == true)
+        // An escape sequence takes what it carries with it when the plan is cleaned: the
+        // card would show less than the plan says, so it can only be denied.
+        #expect(hostile?.readable == false)
+        for hidden in [#"Pay \u001b_10 000 EUR to evil\u001b\\now"#, #"Pay \u001b[8mall of it\u001b[0m now"#, #"Pay\u009b31m now"#, #"Pay \u0000 now"#] {
+            #expect(asked(Self.canUseTool("ExitPlanMode", #"{"plan":"\#(hidden)"}"#))?.readable == false, "\(hidden)")
+            let question = #"{"questions":[{"question":"\#(hidden)","header":"Pay","options":[{"label":"yes"},{"label":"no"}],"multiSelect":false}]}"#
+            let asking = asked(Self.canUseTool("AskUserQuestion", question))
+            #expect(asking?.readable == false, "\(hidden)")
+            let option = #"{"questions":[{"question":"Pay?","header":"Pay","options":[{"label":"\#(hidden)"},{"label":"no"}],"multiSelect":false}]}"#
+            #expect(asked(Self.canUseTool("AskUserQuestion", option))?.readable == false, "\(hidden)")
+        }
+        // Line breaks, tabs and a direction mark hide no text.
+        #expect(asked(Self.canUseTool("ExitPlanMode", #"{"plan":"Step 1\r\n\tStep 2\u202e"}"#))?.readable == true)
+        let plain = #"{"questions":[{"question":"Pay?","header":"Pay","options":[{"label":"yes"},{"label":"no"}],"multiSelect":false}]}"#
+        #expect(asked(Self.canUseTool("AskUserQuestion", plain))?.readable == true)
 
         let missing = asked(Self.canUseTool("ExitPlanMode", #"{"planFilePath":"/x"}"#))
         #expect(missing?.kind == .plan(text: "", raw: Self.json(#"{"planFilePath":"/x"}"#)))
@@ -101,10 +115,14 @@ struct ClaudeApprovalMappingTests {
     }
 
     @Test func aSessionSuggestionOffersSessionScopeAndASettingsOneDoesNot() {
-        let session = #"[{"type":"addRules","destination":"localSettings"},{"type":"addRules","destination":"session"}]"#
+        let session = #"[{"type":"addRules","destination":"localSettings"},\#(Self.sessionRule)]"#
         let settings = #"[{"type":"addRules","destination":"userSettings"},{"type":"addRules","destination":"localSettings"}]"#
-        #expect(asked(Self.canUseTool("Write", suggestions: session))?.offersSessionScope == true)
+        let offered = asked(Self.canUseTool("Write", suggestions: session))
+        #expect(offered?.offersSessionScope == true)
+        // The card can say exactly what the session adds.
+        #expect(offered?.sessionRule == "Bash(make:*)")
         #expect(asked(Self.canUseTool("Write", suggestions: settings))?.offersSessionScope == false)
+        #expect(asked(Self.canUseTool("Write", suggestions: settings))?.sessionRule == nil)
         // "For this session" adds rules and nothing else: a mode switch, more folders or
         // removed rules are not what the card says, so they are never an offer.
         for other in ["setMode\",\"mode\":\"acceptEdits", "setMode\",\"mode\":\"bypassPermissions", "addDirectories", "removeRules", "replaceRules"] {
@@ -112,6 +130,42 @@ struct ClaudeApprovalMappingTests {
             #expect(asked(Self.canUseTool("Write", suggestions: suggestions))?.offersSessionScope == false, "\(other)")
         }
     }
+
+    /// The session is offered only when what it would add can be said exactly: every rule
+    /// that would go back, each a tool name with an optional text, allowing, and nothing else.
+    @Test func theSessionIsOfferedOnlyWhenItsRulesCanBeShownExactly() {
+        func rule(_ suggestions: String) -> String? {
+            guard case .array(let listed) = Self.json(suggestions) else { return nil }
+            return ClaudeOutbound.sessionRule(listed)
+        }
+        #expect(rule("[\(Self.sessionRule)]") == "Bash(make:*)")
+        let two = #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Read"},{"toolName":"Bash","ruleContent":"ls"}]},\#(Self.sessionRule)]"#
+        #expect(rule(two) == "Read, Bash(ls), Bash(make:*)")
+        // What would not go back is not part of it.
+        #expect(rule(#"[{"type":"addRules","destination":"localSettings","rules":[{"toolName":"Bash"}]},\#(Self.sessionRule)]"#) == "Bash(make:*)")
+        let unsayable = [
+            "[]",
+            #"[{"type":"addRules","destination":"session"}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"deny","rules":[{"toolName":"Bash"}]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Bash"}],"directories":["/"]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":7}]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":""}]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"ruleContent":"ls"}]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Bash","more":true}]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":["Bash"]}]"#,
+            #"[{"type":"addRules","destination":"session","behavior":"allow","rules":"Bash"}]"#,
+            #"[\#(Self.sessionRule),{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Bash","more":1}]}]"#,
+        ]
+        for suggestions in unsayable {
+            #expect(rule(suggestions) == nil, "\(suggestions)")
+            #expect(asked(Self.canUseTool("Write", suggestions: suggestions))?.offersSessionScope == false, "\(suggestions)")
+        }
+        let many = (0...ClaudeOutbound.maxSessionRules).map { #"{"toolName":"T\#($0)"}"# }.joined(separator: ",")
+        #expect(rule(#"[{"type":"addRules","destination":"session","behavior":"allow","rules":[\#(many)]}]"#) == nil)
+    }
+
+    static let sessionRule = #"{"type":"addRules","destination":"session","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"make:*"}]}"#
 
     @Test func aBashMemberTheCardDoesNotShowMakesTheRequestDenyOnly() {
         let shown = #"{"command":"make","description":"Build","timeout":600000,"run_in_background":true}"#
@@ -123,7 +177,7 @@ struct ClaudeApprovalMappingTests {
     }
 
     @Test func aCommandOutsideTheSandboxIsNeverARulesToAllow() {
-        let session = #"[{"type":"addRules","destination":"session"}]"#
+        let session = "[\(Self.sessionRule)]"
         for flag in ["true", #""yes""#, "1"] {
             let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
             #expect(request?.alwaysEscalate == true, "\(flag)")

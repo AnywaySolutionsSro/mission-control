@@ -14,7 +14,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 |---|---|---|
 | Only this user reaches the sockets | `UnixSocketServer` (0600 socket, 0700 folder, peer uid check), `HostPaths.prepare` | [architecture.md](architecture.md) |
 | Deterministic allow and escalate rules | `Sources/MCCore/` | [rules-and-decisions.md](rules-and-decisions.md) |
-| No allow on error | `HostEngine.permission`, `HookRunner` | [rules-and-decisions.md](rules-and-decisions.md) |
+| No allow on error; an allow only for what was shown, once, to the session that asked | `HostEngine+Approvals.swift`, `ApprovalBroker`, `PendingApprovals` | [rules-and-decisions.md](rules-and-decisions.md) |
 | Audit trail | Triggers in `Migrations` | [store.md](store.md) |
 | The app's restricted SSH key | `Sources/MCAccess/`, `Sources/MCRelayKit/`, `SSHIdentity` | [architecture.md](architecture.md#ssh-and-tailscale) |
 | Who is connecting | `RelayPeerCheck`, `HostEngine+Clients.swift`, `NewDeviceLimiter` | [presence-and-phone.md](presence-and-phone.md) |
