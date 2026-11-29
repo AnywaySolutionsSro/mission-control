@@ -200,7 +200,7 @@ struct ComposerAttachmentsModelTests {
         #expect(model.isUploadingAttachments)
         #expect(await until { !model.isUploadingAttachments })
         let texts = sent.all.compactMap { message -> String? in
-            if case .sendText("s-9b10", let text) = message { return text }
+            if case .sendText("s-9b10", let text, _, _, _) = message { return text }
             return nil
         }
         let paths = model.sentAttachments.keys.sorted()
@@ -220,7 +220,7 @@ struct ComposerAttachmentsModelTests {
         model.sendComposer()
         model.composerDraft = "typed while uploading"
         #expect(await until { !model.isUploadingAttachments })
-        #expect(sent.all.contains { if case .sendText(_, let text) = $0 { text.hasPrefix("/studio/att/") } else { false } })
+        #expect(sent.all.contains { if case .sendText(_, let text, _, _, _) = $0 { text.hasPrefix("/studio/att/") } else { false } })
         #expect(model.composerDraft == "typed while uploading")
     }
 
@@ -234,7 +234,7 @@ struct ComposerAttachmentsModelTests {
         model.composerDraft = "look"
         model.sendComposerNow()
         #expect(await until { model.composerAttachments.isEmpty })
-        #expect(sent.all.contains { if case .sendText(_, let text) = $0 { text.hasPrefix("look\n\n/studio/att/") } else { false } })
+        #expect(sent.all.contains { if case .sendText(_, let text, _, _, _) = $0 { text.hasPrefix("look\n\n/studio/att/") } else { false } })
         #expect(!sent.all.contains { if case .sendNow = $0 { true } else { false } })
     }
 
@@ -253,7 +253,7 @@ struct ComposerAttachmentsModelTests {
         bench.endReply = nil
         model.sendComposer()
         #expect(await until { model.composerAttachments.isEmpty })
-        #expect(sent.all.contains { if case .sendText(_, let text) = $0 { text.hasPrefix("keep me\n\n") } else { false } })
+        #expect(sent.all.contains { if case .sendText(_, let text, _, _, _) = $0 { text.hasPrefix("keep me\n\n") } else { false } })
     }
 
     @Test func aRefusedFileBlocksSendingUntilRemoved() async throws {

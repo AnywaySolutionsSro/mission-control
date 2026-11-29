@@ -68,7 +68,7 @@ struct PresenceClientTests {
     }
 
     private var proofs: [PresenceProof?] {
-        sent.all.compactMap { if case .decide(_, .allow, _, let proof) = $0 { proof } else { nil } }
+        sent.all.compactMap { if case .decide(_, .allow, _, let proof, _, _, _) = $0 { proof } else { nil } }
     }
 
     @Test func aDangerousApprovalIsSignedAndCarriesTheProof() async throws {
