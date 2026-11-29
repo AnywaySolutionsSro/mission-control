@@ -329,15 +329,6 @@ extension CodexSession {
     }
 }
 
-/// What a host may ask of a session whose process runs under a broker, whichever agent it
-/// drives.
-public protocol DurableAgentSession: AgentSession {
-    /// Ends the session and leaves its process running under its broker.
-    func detach() async
-    /// Cuts the journal at the last place the session was at rest; false when it may not.
-    func checkpoint() async -> Bool
-    /// Why the broker was never reached, or was lost; nil while all is well.
-    func brokerFailure() async -> BrokerFailure?
-}
-
-extension CodexSession: DurableAgentSession {}
+/// `detach()`, `checkpoint()` and `brokerFailure()` are what the engine asks of any session
+/// that may run under a broker (`Sources/MCHost/Drive/DurableSession.swift`).
+extension CodexSession: DurableSession {}

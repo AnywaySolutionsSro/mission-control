@@ -664,9 +664,9 @@ struct CodexDurableTests {
         #expect(ids.all == ["b", "d"] && !ids.contains("c"))
     }
 
-    @Test func theSessionIsADurableAgentSession() async throws {
+    @Test func theSessionIsADurableSession() async throws {
         let (session, transport) = D.make(replay: Self.midTurn)
-        let durable: any DurableAgentSession = session
+        let durable: any DurableSession = session
         try await durable.start()
         #expect(await durable.brokerFailure() == nil)
         #expect(!(await durable.checkpoint()))

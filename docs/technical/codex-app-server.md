@@ -29,7 +29,7 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
 | `CodexSession+Restore.swift` | restoring a session from its broker's journal (`fold`, `restore(from:)`) |
-| `CodexSession+Durable.swift` | a session under a broker: write ids, `detach`, the pin, `checkpoint`, a full journal; `DurableAgentSession` |
+| `CodexSession+Durable.swift` | a session under a broker: write ids, `detach`, the pin, `checkpoint`, a full journal; the `DurableSession` conformance |
 | `CodexLaunch+Broker.swift` | the ephemeral prefixes, the checkpoint rule and the end of the handshake, for the broker |
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
@@ -637,8 +637,8 @@ gap is not counted as the user's.
 
 When the transport is a `DurableTransport` (`BrokerTransport`), the process outlives the
 host. The code is in `CodexSession+Durable.swift`. `CodexSession` conforms to
-`DurableAgentSession` (`detach()`, `checkpoint()`, `brokerFailure()`), declared in the same
-file.
+`DurableSession` (`detach()`, `checkpoint()`, `brokerFailure()`), the protocol the engine
+reaches both drivers through (`Sources/MCHost/Drive/DurableSession.swift`).
 
 **Write ids.** Every line goes out through `write(_:id:)`, never without an id. The broker
 applies an id once, so a line that is written again is not doubled.
