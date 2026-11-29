@@ -20,7 +20,7 @@ enum GitReadTools {
         guidance: "Use \(log), \(show), \(diff), \(branches) and \(worktrees) for committed history. Uncommitted work is not "
             + "shown. File content is shown one path at a time.")
 
-    private static let path = SupervisorTool.string("One file, relative to the project root. A name listed in quotes cannot be passed")
+    private static let path = SupervisorTool.string("One file from the project root; not a quoted name")
 
     static let all: [SupervisorTool] = [
         tool(

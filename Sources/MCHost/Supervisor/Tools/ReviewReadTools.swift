@@ -45,13 +45,13 @@ enum ReviewReadTools {
             + "the run's git commands: read the files that matter, not all of them. \(pullRequest) asks GitHub, which a "
             + "run may do twice in all.")
 
-    private static let sessionId = SupervisorTool.string("A session id from list_sessions")
+    private static let sessionId = SupervisorTool.sessionIdField
     private static let base = SupervisorTool.string(
-        "What to compare with: sessionStart (the default: since the session started), head (uncommitted work) or upstream")
+        "sessionStart (default: since the session started), head (uncommitted) or upstream")
 
     static let all: [SupervisorTool] = [
         tool(
-            sessionChanges, "List the files a session changed, in its own worktree when it has one: status, path, lines added and removed.",
+            sessionChanges, "The files a session changed (in its worktree if it has one): status, path, lines added and removed.",
             ["sessionId": sessionId, "base": base], required: ["sessionId"]
         ) { input, context in
             guard let session = AppReadTools.session(input, context) else { return .failure(AppReadTools.unknownSession) }

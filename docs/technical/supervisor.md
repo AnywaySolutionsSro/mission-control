@@ -208,7 +208,11 @@ The last four groups are the assistant's: `plan`, `delegation`, `memory` and `fo
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
-The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind, and `DelegationToolsTests` checks the chat runs with the delegation tools switched on. With every group, that is about 19.8 KiB of the 20 KiB. A definition says only what the model needs to call the tool well: a field the group's guidance already explains (a brief's title, model and effort) has no description of its own.
+The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind, and `DelegationToolsTests` checks the chat runs with the delegation tools switched on. Measured with every chat group offered and the delegation tools switched on, the chat definitions come to 19,433 bytes, leaving 1,047 bytes of the 20 KiB for the next tools. A definition says only what the model needs to call the tool well:
+- `SupervisorTool.schema` leaves out `required` when nothing is required.
+- Every session id field is `SupervisorTool.sessionIdField` ("From list_sessions").
+- A field the group's guidance already explains (a brief's title, model and effort) has no description of its own.
+- A proposing tool's description does not repeat the proposals paragraph of the system prompt (`SupervisorPrompts.proposals`: the user sees a card and decides, propose only what they asked for). It keeps what is its own: which request starts it, what the card shows, and what the host checks again.
 
 ### The run's allowance
 

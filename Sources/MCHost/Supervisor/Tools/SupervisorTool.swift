@@ -258,10 +258,12 @@ struct SupervisorTool: Sendable {
         .object([
             "type": .string("object"),
             "properties": .object(properties),
-            "required": .array(required.map(JSONValue.string)),
             "additionalProperties": .bool(false),
-        ])
+        ].merging(required.isEmpty ? [:] : ["required": .array(required.map(JSONValue.string))]) { $1 })
     }
+
+    /// A session id field, shared by every tool that takes one.
+    static let sessionIdField = string("From list_sessions")
 }
 
 /// What one tool call came to.

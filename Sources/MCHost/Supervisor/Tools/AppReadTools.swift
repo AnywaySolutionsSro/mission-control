@@ -42,8 +42,8 @@ enum AppReadTools {
         },
         tool(
             listDecisions,
-            "List approval requests, each with its id: those waiting for the user, then the latest decided ones. A "
-                + "request that touches secrets is listed without its command."
+            "Approval requests with their ids: those waiting for the user, then the latest decided. One that touches "
+                + "secrets is listed without its command."
         ) { _, context in
             .success(listing(context.decisions.prefix(maxListed).map { describe($0, sessions: context.sessions) }))
         },
@@ -53,7 +53,7 @@ enum AppReadTools {
         },
         tool(
             listArtifacts, "List the files a session produced (its artifacts): path, kind and size.",
-            ["sessionId": SupervisorTool.string("A session id from list_sessions")], required: ["sessionId"]
+            ["sessionId": SupervisorTool.sessionIdField], required: ["sessionId"]
         ) { input, context in
             guard let session = session(input, context), let items = await context.app.artifacts(session.id) else {
                 return .failure(unknownSession)
@@ -65,7 +65,7 @@ enum AppReadTools {
         },
         tool(
             sessionTimeline, "Read the latest messages of a session's conversation (what the user asked, what the agent answered).",
-            ["sessionId": SupervisorTool.string("A session id from list_sessions")], required: ["sessionId"]
+            ["sessionId": SupervisorTool.sessionIdField], required: ["sessionId"]
         ) { input, context in
             guard let session = session(input, context) else { return .failure(unknownSession) }
             let excerpts = await context.app.sessionTimeline(session.id)

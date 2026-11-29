@@ -32,6 +32,13 @@ import Testing
         try #require(pid_t(text(Data(contentsOf: folder.appendingPathComponent(name))).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
+    /// The kernel's status of `pid` (`SRUN`, `SSTOP`, …); nil when there is no such process.
+    static func processStatus(_ pid: pid_t) -> UInt32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info.pbi_status : nil
+    }
+
     static func gone(_ pid: pid_t) async -> Bool {
         await eventually { kill(pid, 0) == -1 && errno == ESRCH }
     }
@@ -99,6 +106,8 @@ import Testing
     /// cannot lower a forced check back to 10.
     static var hostNice: Int32 { getpriority(PRIO_PROCESS, 0) }
     static var forcedNice: Int32 { max(10, hostNice) }
+    /// The highest scheduling priority (`ps -o pri`) of the Darwin background band.
+    static let backgroundBand = 4
 
     @Test func aForcedCheckRunsAtBackgroundPriority() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -146,9 +155,12 @@ import Testing
             wait("child-nice")
             return child
         }
-        let script = "sh -c 'ps -o nice= -p $$' > n.tmp && mv n.tmp child-nice; read x; cat child-nice"
+        let script = "sh -c 'ps -o nice=,pri= -p $$' > n.tmp && mv n.tmp child-nice; read x; cat child-nice"
         let result = try await CheckPriority.$isBackground.withValue(true) { try await sh(script, late) }
-        #expect(text(result.stdout).trimmingCharacters(in: .whitespacesAndNewlines) == "\(Self.forcedNice)")
+        let fields = text(result.stdout).split(whereSeparator: \.isWhitespace).map(String.init)
+        #expect(fields.first == "\(Self.forcedNice)")
+        // The Darwin background band: its scheduling priority is 4 at most.
+        #expect(fields.count == 2 && (Int(fields[1]) ?? .max) <= Self.backgroundBand, "\(fields)")
     }
 
     /// A background child whose priority cannot be lowered never runs: it is killed and
@@ -159,12 +171,16 @@ import Testing
             executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo ran > ran"], environment: Self.environment,
             workingDirectory: folder)
         let seen = SupervisorLogs.Box<pid_t>(0)
+        let status = SupervisorLogs.Box<UInt32?>(nil)
         #expect(throws: TransportFailure.spawnFailed(errno: EPERM)) {
             _ = try Spawn.process(spec, background: true) { pid in
                 seen.withLock { $0 = pid }
+                status.withLock { $0 = Self.processStatus(pid) }
                 return EPERM
             }
         }
+        // It was stopped before its first instruction when the lowering failed.
+        #expect(status.withLock { $0 } == UInt32(SSTOP))
         let pid = seen.withLock { $0 }
         #expect(pid > 0)
         // Collected: no zombie is left with that id, and the script never ran.

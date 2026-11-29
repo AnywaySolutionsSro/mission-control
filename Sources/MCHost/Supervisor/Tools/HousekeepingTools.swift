@@ -31,7 +31,7 @@ enum HousekeepingTools {
         },
         read(
             diskUsage,
-            "Sizes of what is in a folder on the Studio, largest first (names and sizes only). Allowed: the home folder's "
+            "Sizes in a Studio folder, largest first (names and sizes only). Allowed: the home folder's "
                 + "folders, ~/Library/Caches, ~/Library/Developer, ~/.cache, ~/.npm, ~/.claude, ~/.codex, the projects, "
                 + "Claude's scratch folder and the app's own folder.",
             ["path": SupervisorTool.string("An absolute path, or one starting with ~"),
@@ -46,17 +46,16 @@ enum HousekeepingTools {
         },
         read(
             leftovers,
-            "What AI work left on the Studio: git worktrees, build folders and Claude scratchpads of the user's projects, "
-                + "each with its size, whether the host's rules allow removing it and why, plus transcript totals."
+            "AI leftovers on the Studio: worktrees, build folders and Claude scratchpads of the user's projects, with "
+                + "size and whether the host's rules allow removing each (and why), plus transcript totals."
         ) { _, context in
             guard let report = await context.app.leftovers() else { return .failure(unavailable) }
             return .success(describe(report))
         },
         SupervisorTool(
             name: proposeCleanup,
-            description: "Propose removing leftovers, only when the user asks to clean up or free space. Give ids from "
-                + "\(leftovers) of items marked safe. The user sees the exact items and sizes and confirms; nothing is "
-                + "removed until then, and the host checks every item again.",
+            description: "Propose removing leftovers marked safe (ids from \(leftovers)), when the user asks to clean up "
+                + "or free space. The user confirms the exact items and sizes; the host checks each again.",
             inputSchema: SupervisorTool.schema(
                 ["ids": .object(["type": .string("array"), "items": SupervisorTool.string, "minItems": .number(1)])],
                 required: ["ids"]),

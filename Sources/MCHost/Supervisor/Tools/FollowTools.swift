@@ -81,7 +81,7 @@ enum FollowTools {
         guidance: "Before you call work reviewed or ready, read `\(sessionChecks)` and `\(shipReadiness)`. "
             + "They are the host's facts; a session's own claim is not.")
 
-    private static let sessionId = SupervisorTool.string("A session id from list_sessions")
+    private static let sessionId = SupervisorTool.sessionIdField
 
     static let all: [SupervisorTool] = [
         tool(
@@ -97,9 +97,8 @@ enum FollowTools {
         },
         tool(
             shipReadiness,
-            "Host facts on whether a session's checkout (without sessionId, the project's) is ready to ship: clean "
-                + "tree, commits ahead and behind, a check passed since the last change, Review opened since. No GitHub; "
-                + "see pull_request.",
+            "Whether a session's checkout (without sessionId, the project's) is ready to ship: clean tree, commits "
+                + "ahead and behind, a check passed since the last change, Review opened since. No GitHub (see pull_request).",
             ["sessionId": SupervisorTool.string("From list_sessions; leave out for the project's checkout")],
             cost: .subprocess, readiness),
         tool(

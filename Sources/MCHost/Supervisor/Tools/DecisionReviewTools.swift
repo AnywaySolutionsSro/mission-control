@@ -29,13 +29,12 @@ enum DecisionReviewTools {
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: proposeDecisionReview,
-            description: "Show the user one pending approval request (id from list_decisions) with your suggestion and "
-                + "why, only when they ask about it. They decide on the app's own card. allow is refused for a request "
-                + "that always needs their own judgement.",
+            description: "Show the user your suggestion and why for one pending approval request, when they ask about it. "
+                + "They decide on the app's own card; allow is refused for a request that always needs their judgement.",
             inputSchema: SupervisorTool.schema(
-                ["decisionId": SupervisorTool.string("A pending request's id from list_decisions"),
+                ["decisionId": SupervisorTool.string("From list_decisions"),
                  "suggestion": .object(["type": .string("string"), "enum": .array([.string("allow"), .string("deny")])]),
-                 "reason": SupervisorTool.string("Why, in at most 300 bytes: what the command would do")],
+                 "reason": SupervisorTool.string("What the command would do; at most 300 bytes")],
                 required: ["decisionId", "reason"]),
             kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:)))
     ]
