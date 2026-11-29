@@ -180,7 +180,7 @@ private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Voi
         #expect(names(.chat) == ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
             + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
             + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject + ["propose_git_action"])
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action", "list_suggestions"])
         #expect(names(.ideas)
             == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "project_tree", "find_files", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]

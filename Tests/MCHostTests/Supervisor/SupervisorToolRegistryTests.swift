@@ -69,7 +69,7 @@ import Testing
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
             == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject + ["propose_git_action"])
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action", "list_suggestions"])
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
             == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)

@@ -26,7 +26,7 @@ public enum HeadlessHost {
         }
         let runtime = HostRuntime(
             paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable),
-            tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer
+            tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer, runsInitiative: launch.runsInitiative
         )
         Task {
             exit(await run(runtime, until: terminated, report: report))
