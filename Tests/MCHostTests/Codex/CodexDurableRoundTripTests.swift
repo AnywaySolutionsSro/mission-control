@@ -193,8 +193,14 @@ struct CodexDurableRoundTripTests {
         let lastBefore = before.records.map(\.seq).max() ?? 0
         #expect(await codexEventually { (await second.rest?.seq ?? 0) > lastBefore })
         #expect(await second.checkpoint())
-        // The broker has cut it: what is kept is the pinned handshake, and a gap after it.
-        #expect(await codexEventually { JournalReader.read(directory: h.folder, limits: .init())?.gaps.isEmpty == false })
+        // The broker has cut it: what is kept is the pinned handshake, and a gap after it. The
+        // request is gone with the cut (an earlier cut, before the turn, already left a gap,
+        // so the gap alone does not say this cut arrived).
+        #expect(await codexEventually {
+            guard let journal = JournalReader.read(directory: h.folder, limits: .init()) else { return false }
+            return !journal.gaps.isEmpty
+                && !journal.records.contains { String(decoding: $0.line, as: UTF8.self).contains("requestApproval") }
+        })
         await second.detach()
         await restored.waitForEnd()
         #expect(kill(process.pid, 0) == 0)

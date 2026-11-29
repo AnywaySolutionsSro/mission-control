@@ -16,7 +16,7 @@ extension HostRuntime {
     nonisolated static let fakeBootTime = Date(timeIntervalSince1970: 1_790_000_000)
 
     /// A host for tests. Everything that would reach the real system is a fake unless the
-    /// test passes its own: no process runs, nothing is posted, the Keychain is a box in
+    /// test passes its own: no process runs, no git (`GitTools.none`), nothing is posted, the Keychain is a box in
     /// memory, no login shell is asked, nothing keeps the Mac awake, no agent can start
     /// and no process can be killed. Its home is a folder beside the host folder.
     ///
@@ -28,6 +28,7 @@ extension HostRuntime {
         home: String? = nil,
         runner: any ProcessRunning = NoTmuxRunner(),
         updateRunner: any ProcessRunning = NoTmuxRunner(),
+        git: GitTools = .none,
         http: any HTTPPosting = NoHTTP(),
         replies: any NtfyStreaming = NoReplies(),
         secrets: any PhoneSecretStoring = InMemorySecrets(),
@@ -44,7 +45,7 @@ extension HostRuntime {
         HostRuntime(
             paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer,
             home: home ?? paths.root.deletingLastPathComponent().appendingPathComponent("fake-home").path,
-            runner: runner, updateRunner: updateRunner, git: .none, portRunner: runner, http: http, replies: replies, secrets: secrets,
+            runner: runner, updateRunner: updateRunner, git: git, portRunner: runner, http: http, replies: replies, secrets: secrets,
             loginItem: loginItem, loginPath: loginPath, keys: keys, powerAssertions: powerAssertions, bootTime: bootTime,
             agentRuntime: agentRuntime, orphanProbe: orphanProbe, runsInitiative: runsInitiative, log: log)
     }

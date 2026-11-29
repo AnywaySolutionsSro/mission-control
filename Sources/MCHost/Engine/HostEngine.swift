@@ -133,7 +133,7 @@ public actor HostEngine {
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
     /// `gitTools` is the host's git: what the git service, the change review and the
-    /// artifact lister run when `git` or `review` is not given. The default runs no git.
+    /// artifact lister run when `git` or `review` is not given. It has no default.
     public init(
         store: Store,
         rules: RuleEngine,
@@ -149,7 +149,7 @@ public actor HostEngine {
         dialogTiming: DialogTiming = .standard,
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
-        gitTools: GitTools = .none,
+        gitTools: GitTools,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
         review: ChangeReview? = nil,

@@ -180,9 +180,10 @@ extension GitTools {
     }
 }
 
-/// A real runner that allows real processes for each of its own calls only (`RealProcesses`):
-/// the one seam through which a test whose subject is a real repository runs git. Anything
-/// else the test reaches that starts a process is still refused.
+/// A real runner that opens the tripwire (`RealProcesses.allowing`) only while one of its
+/// own calls runs: the seam through which a test whose subject is a real repository runs
+/// git. The opening is process-wide while the call runs, so a process another test starts
+/// at that moment is not refused; between its calls, everything is.
 struct RealGitRunner: ProcessRunning {
     let real = SystemProcessRunner(timeout: .seconds(30))
 
@@ -191,7 +192,5 @@ struct RealGitRunner: ProcessRunning {
     }
 
     /// The real git, with its install learned through this runner too.
-    static var tools: GitTools {
-        GitTools(git: GitFixture.git, gh: nil, installs: GitInstalls(runner: RealGitRunner()))
-    }
+    static let tools = GitTools(git: GitFixture.git, gh: nil, installs: GitInstalls(runner: RealGitRunner()))
 }

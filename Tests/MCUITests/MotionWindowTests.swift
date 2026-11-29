@@ -165,7 +165,10 @@ struct MotionWindowTests {
     /// the session view builds it (`ConversationBody.list`), and its appearance
     /// (`ConversationList.appeared`) is the event that tells the follower. The list itself
     /// starts at its newest row by its `defaultScrollAnchor(.bottom, for: .initialOffset)`.
-    @Test func reopeningASessionLeftScrolledUpFollowsAtTheBottom() throws {
+    ///
+    /// Not tested here: that SwiftUI calls `appeared` (`.onAppear`) when the list is built,
+    /// and the scroll position the anchor gives; both need a live window.
+    @Test func aReopenedSessionsFreshListRearmsTheFollowerItWasLeftReading() throws {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))

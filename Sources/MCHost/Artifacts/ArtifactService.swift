@@ -74,7 +74,7 @@ public actor ArtifactService {
     }
 
     private let config: Configuration
-    private let lister: ArtifactLister
+    let lister: ArtifactLister
     private let packer: ArtifactPacker
     private var pins: [String: [String]] = [:]
     /// Per session, the artifact ids last listed, their roots and relative paths.

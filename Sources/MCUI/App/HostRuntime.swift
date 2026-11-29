@@ -47,7 +47,7 @@ public final class HostRuntime {
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
     private var sessionShutdown: Task<Void, Never>?
     /// The supervisor made at the last `start()`, whose initiative checks `stop()` ends.
-    private var supervisor: SupervisorService?
+    private(set) var supervisor: SupervisorService?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
     /// Keeps the Studio awake while sessions run (`KeepAwake`), following the engine.
@@ -114,6 +114,9 @@ public final class HostRuntime {
         // By default the unified log and the host's own rotating file under its folder.
         self.log = log ?? AppLog.host(writingTo: paths.logsDir)
     }
+
+    /// The running engine; nil while the host is stopped.
+    var runningEngine: HostEngine? { servers?.engine }
 
     public var controlSocketPath: String { paths.controlSocket.path }
 

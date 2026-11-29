@@ -14,7 +14,8 @@ import Testing
 ///   give the shell an `AppEnvironment` of fakes), installs an event monitor without
 ///   naming it, sweeps forwards without a listing, calls the app's factory, launches a
 ///   headless host without naming its factory, builds a host or a tmux controller
-///   without naming its runner and its tmux server, or locates git on the real disk.
+///   without naming its runner and its tmux server, or locates git on the real disk
+///   (`locate(lookup:` on any receiver without `isExecutable:`).
 @Suite struct LiveDefaultsTests {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -28,6 +29,9 @@ import Testing
         "LoginShellPath.live()": [compositionRoot],
         "KeychainSecretStore()": [compositionRoot],
         "GitTools.locate(": [compositionRoot],
+        "locate(lookup:": [compositionRoot],
+        // Learning what a git is made of runs processes: only through the host's `GitTools`.
+        "GitInstalls(runner:": ["Sources/MCHost/Git/GitTools.swift"],
         "homeDirectoryForCurrentUser": [compositionRoot],
         "SystemProcessRunner(": [
             compositionRoot,
@@ -69,8 +73,9 @@ import Testing
         return files.sorted { $0.0 < $1.0 }
     }
 
-    /// The text of every call of `name(` in `code`, up to its closing parenthesis.
-    static func calls(of name: String, in code: String) -> [String] {
+    /// The text of every call of `name(` in `code`, up to its closing parenthesis. With
+    /// `anyReceiver`, also one that is the tail of a longer name (`.locate(` on any type).
+    static func calls(of name: String, in code: String, anyReceiver: Bool = false) -> [String] {
         var found: [String] = []
         var rest = Substring(code)
         while let range = rest.range(of: name + "(") {
@@ -82,7 +87,7 @@ import Testing
                 if rest[end] == "(" { depth += 1 } else if rest[end] == ")" { depth -= 1 }
                 end = rest.index(after: end)
             }
-            if !(before.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false) {
+            if anyReceiver || !(before.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false) {
                 found.append(String(rest[range.lowerBound..<end]))
             }
             rest = rest[range.upperBound...]
@@ -114,7 +119,7 @@ import Testing
             for call in Self.calls(of: "OrphanedForwards.sweep", in: file.code) {
                 #expect(call.contains("listing:"), "\(file.path) sweeps the real process list")
             }
-            for call in Self.calls(of: "GitTools.locate", in: file.code) {
+            for call in Self.calls(of: "locate", in: file.code, anyReceiver: true) where call.contains("lookup:") {
                 #expect(call.contains("isExecutable:"), "\(file.path) locates git on the real disk: \(call.prefix(120))")
             }
             #expect(!file.code.contains("HostRuntime.standard("), "\(file.path) calls the app's own host factory")
@@ -145,5 +150,9 @@ import Testing
         ])
         #expect(Self.calls(of: "HostRuntime", in: code).isEmpty)
         #expect(Self.calls(of: "HeadlessHost.launch", in: "HeadlessHost.launch(options: x").count == 1)
+        // `.locate(lookup:` on any receiver, and only calls that name a lookup.
+        let located = Self.calls(of: "locate", in: "let t = .locate(lookup: r)\nlet u = GitTools.locate(lookup: r, isExecutable: f)", anyReceiver: true)
+        #expect(located == ["locate(lookup: r)", "locate(lookup: r, isExecutable: f)"])
+        #expect(Self.calls(of: "locate", in: "x.locate(lookup: r)").isEmpty)
     }
 }
