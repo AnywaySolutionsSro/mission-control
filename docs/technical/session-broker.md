@@ -3,9 +3,9 @@
 > This area is being rebuilt. The tmux engine is replaced by structured drivers and a durable
 > per-session broker; see `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`
 > (§6a and §7a). Today the code holds the journal, the wire types, the paths, the replay
-> contract, the broker process `octopod-agentd`, and the host's side: `BrokerTransport`, the
-> launcher and the scanner. Nothing in the app starts a broker yet: `HostEngine` does not use
-> the host's side so far.
+> contract, the broker process `octopod-agentd`, the host's side (`BrokerTransport`, the
+> launcher and the scanner) and the engine's side: `HostEngine` launches, re-attaches,
+> collects and detaches brokers ([The engine's side](#the-engines-side)).
 
 The broker's code is in `Sources/MCHost/Broker/`. It is protocol-agnostic: it never parses an
 agent's line. The only thing it looks at is whether a line starts with a given prefix.
@@ -823,6 +823,100 @@ A `dead` entry carries the journal read from disk (`JournalReader.read`, nil whe
 holds none) and `agentAlive`: the agent's `ProcessIdentity` from `meta.json` when a process
 with that pid, group and start time still runs (`BrokerScanner.isRunning`). A pid that was
 given to another program does not match.
+
+## The engine's side
+
+`HostEngine` reaches brokers through `AgentRuntime.broker`, a `BrokerRuntime`
+(`Sources/MCHost/Drive/AgentRuntime+Broker.swift`). `BrokerRuntime.live` makes a
+`BrokerTransport` per session (`launch` with `BrokerArguments` and the agent's ephemeral
+prefixes, or `attach`), scans all of `agents` (`scan`) or one session's folder only
+(`scanSession`, `BrokerScanner.scan(sessionId:)`: no other broker is probed; an `agents` folder
+that is not private, or is a link, answers `unreachable`, never "nothing there"), sends `SIGTERM`
+only to a broker that still is the process its `meta.json` names, and deletes a session's
+folder only when both it and `agents` are private folders of this user, not links. What reads
+and signals the system (`isRunning`, `signal`) is passed in: only the composition root
+(`Sources/Octopod/OctopodApp.swift`) names `BrokerRuntime.live` and the real calls
+(`LiveDefaultsTests`). `keepAwake` is the user's Keep Awake setting when the app starts; each
+broker is launched with it (`--keep-awake`).
+
+`HostRuntime.prepared` installs the program before the engine is built. When it is missing or
+cannot be installed, `BrokerRuntime.launches` is false: a launch runs the agent as the app's
+own process, while running brokers are still scanned, attached, drained and their agents
+reaped. Nothing that runs under a broker is killed because the install failed.
+
+### Launch, attach and the replay gate
+
+`HostEngine.spawn(_:use:)` (`HostEngine+Drive.swift`) gives the driver a transport through
+`transportMaker`. For `attach`:
+
+- `ReplayGate` (`Sources/MCHost/Engine/ReplayGate.swift`) marks the session's events as a
+  replay before `start()`. After `start()` returns, the driver's `EventCounting.emittedEvents`
+  says how many events the restore queued; the gate ends with the last of them (`pumped`).
+  Events emitted live in that moment count as replay: the gate errs towards quiet.
+- While gated, events rebuild the timeline and the session's state and do nothing else: no
+  push or notification (`turnEnded`, `agentExited`), no expiry on a finished turn (`commit`),
+  and a request is kept in `DriveState.replayed` instead of being asked.
+- When the gate ends, `settleRestore` (`HostEngine+Approvals.swift`) meets each kept request
+  that the driver still has open (`openRequests`, not `answeredRequests`) with its stored
+  decision, found by the agent's request id and digest and the agent process that asked
+  (`DecisionRequestLink.agent`, from `BrokerTransport.identity()` when the request was
+  asked; never `DecisionRecord.requestId`): request ids restart in every process, so a link of
+  another process matches nothing and the request gets a fresh, quiet card. A pending one is
+  held again under the same record (one that cannot be held is denied); a resolved
+  one gets its answer written once (`redelivery`: never more than `ApprovalBroker.answer`
+  gives with no scope, form or mode switch; a secret answer, a form and an expired record
+  are a "no"); a request with none is asked anew without a push. Every other pending
+  decision the session had expires (`closedOnRestoreReason`). The gate stays shut while this
+  runs; a request that comes meanwhile is asked as a live one when it is done.
+- Replayed sign-in states (`authRequired`, a replayed `ready`) change no lifecycle flag.
+- **History and replay.** An attached session's earlier conversation is read from the
+  agent's own files (`AgentSession.history`) and held (`holdHistory`, `ReplayGate.swift`)
+  until the replay is in the timeline; then the history goes before it, cut by item id
+  (`mergeHistory`, `historyBefore`): up to the first item the replay shows too. The drivers
+  name items alike in both (Claude's assistant text as `<message id>:t<n>`,
+  `ClaudeHistory.StreamTextIds`; tool calls by their tool-use id; a message by its client
+  id), so neither clock matters. Only when no id is shared is the time of the replay's first
+  record past the pinned handshake the cut (`replayStart`, `HandshakePinning`); with no
+  replay, or no such record, the whole history is kept.
+- A replayed `inputState` tells clients nothing: only the agent's live word about a message
+  counts.
+- The start-up waits for each re-attached session's restore to be settled, at most
+  `DriveState.settleLimit` (30 s); a slower one goes on settling after the start.
+
+### Failures and ends
+
+- **A start that failed** (`startFailed`, `HostEngine+Durability.swift`): a launch failure
+  that may have left a broker running (anything but invalid arguments, a secret or a missing
+  program) scans; a broker found `live` is attached (adopted), never launched again. `busy`
+  shows the session in use by another Octopod; any other broker failure leaves it unreachable.
+- **Events that end without `exited`** (`eventsEnded`): the broker was lost. The session is
+  interrupted, nothing is started for it (`DriveState.unreachable`), and the broker is looked
+  at again (`recheckBroker`): `live` attaches on the next start, `dead` reaps `agentAlive` by
+  identity and collects the journal, nothing clears it, anything else keeps it held.
+- **`exited`** with any broker failure, `.gone` too, is not taken as proof (`lostContact`):
+  the session is unreachable until a scan says otherwise. A clean `exited` deletes the
+  broker's folder once nothing holds it (`removeFolderWhenFree`); a new broker for the
+  session waits for that.
+- **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`
+  (`confirmStopped`); the folder is deleted only after that. A cold session's broker is
+  attached and stopped (`stopColdAgent`, `stopBroker` in `HostEngine+BrokerEnds.swift`); one
+  that is unreachable is looked at again first, so ending it needs no Resume.
+  Unproven: the session stays, unreachable, with its row and checkout.
+- **A reaped agent** (`reapAgent`) counts as gone only once no process has its identity, polled
+  until `drainLimit`; until then the session stays unreachable and its folder stays. A dead
+  broker's agent is reaped at start even when its session is not stored.
+- **After a turn ends**, `checkpointIfAtRest` asks the driver to cut the journal
+  (`DurableSession.checkpoint`, which refuses while anything is open or untaken). The drivers
+  pin their own handshake.
+- **The quit** (`shutdownSessions`, `detachSessions`) detaches every durable agent.
+- **A Codex session's policy** (`AgentEvent.policy`) is stored as it is reported
+  (`keepPolicy`, `Store.setPolicy`) and handed back on every launch and attach
+  (`AgentLaunchSpec.lastAppliedPolicy`), so a session restored from a cut journal keeps it.
+- **The terminal hand-off** (`HostEngine+Handoff.swift`): after the stopped agent's `exited`,
+  the window waits until its broker has written its final journal and let go of its folder
+  (`brokerEnded`). A session with no driver counts as having an agent while it is
+  unreachable or a scan still finds its broker (`hasBrokeredAgent`); a dead broker's journal
+  is collected first.
 
 ## Tests
 

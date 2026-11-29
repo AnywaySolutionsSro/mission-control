@@ -192,6 +192,10 @@ extension StreamRecorder {
         // Where a worktree's commits are, and what a restore could take back, come as fields.
         #expect(cleanups.map(\.mergedInto) == ["main", nil, nil, nil])
         #expect(cleanups.map(\.restorable) == [false, false, true, true])
+        // What went to the Trash keeps which folder it was: the move kept its device and inode.
+        #expect(cleanups[2].trashIdentity == SafeRemover.identity(of: inTrash).map(HostEngine.trashIdentity))
+        #expect(cleanups[2].trashIdentity != nil && cleanups[3].trashIdentity != nil)
+        #expect(cleanups[0].trashIdentity == nil && cleanups[1].trashIdentity == nil)
         #expect(report.cleanupCount == 4)
         // One result is announced, after the fresh report.
         #expect(await eventually { stream.results.count == 1 })

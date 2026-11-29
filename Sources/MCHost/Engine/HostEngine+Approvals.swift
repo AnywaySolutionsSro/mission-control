@@ -75,7 +75,8 @@ extension HostEngine {
     ///
     /// `asking`: the request is asked whatever the rules say. A request the user already
     /// decided, whose answer did not reach the agent, is never a rule's to answer.
-    func approvalArrived(_ request: ApprovalRequest, session: SessionInfo, asking: Bool = false) async {
+    /// `quiet`: the request was found in a restored journal; it is asked without a push.
+    func approvalArrived(_ request: ApprovalRequest, session: SessionInfo, asking: Bool = false, quiet: Bool = false) async {
         guard let driver = registry.session(session.id) else { return }
         let disposition = ApprovalBroker.dispose(
             request, session: session, checkout: checkoutRoot(of: session), rules: rules, mustAsk: asking)
@@ -83,7 +84,9 @@ extension HostEngine {
         case .answer(let answer, let rule):
             await answerAtOnce(request, with: answer, rule: rule, session: session, driver: driver)
         case .ask(let draft):
-            await ask(request, draft, session: session, driver: driver)
+            // The process that asks: a restore matches its decisions only to that process.
+            let agent = await registry.transport(session.id)?.identity()
+            await ask(request, draft, session: session, driver: driver, agent: agent, quiet: quiet)
         }
     }
 
@@ -148,7 +151,8 @@ extension HostEngine {
     /// A request that cannot be stored or announced is forgotten and denied: nobody may
     /// decide what clients never saw, and the agent is not left waiting in silence.
     private func ask(
-        _ request: ApprovalRequest, _ draft: DecisionDraft, session: SessionInfo, driver: any AgentSession
+        _ request: ApprovalRequest, _ draft: DecisionDraft, session: SessionInfo, driver: any AgentSession,
+        agent: ProcessIdentity?, quiet: Bool
     ) async {
         let id = UUID()
         switch pending.add(request, decision: id, sessionId: session.id) {
@@ -175,6 +179,17 @@ extension HostEngine {
             return await deny(request, of: session.id, driver: driver, saying: Self.unrecordedDenial)
         }
         do {
+            // The agent's request id: a host that restores the session finds the record by it.
+            try store.saveRequestLink(
+                DecisionRequestLink(decisionId: id, agentRequestId: request.id.raw, digest: request.digest, agent: agent),
+                sessionId: session.id)
+        } catch {
+            _ = pending.take(decision: id)
+            expireDecision(id, reason: Self.unannouncedReason)
+            log("host: a request of session \(session.id) could not be linked, so it is denied: \(error)")
+            return await deny(request, of: session.id, driver: driver, saying: Self.unrecordedDenial)
+        }
+        do {
             try emit(.decisionCreated(record))
             try transition(session, to: .waitingOnMe)
         } catch {
@@ -183,7 +198,7 @@ extension HostEngine {
             log("host: a request of session \(session.id) could not be announced, so it is denied: \(error)")
             return await deny(request, of: session.id, driver: driver, saying: Self.unrecordedDenial)
         }
-        notifyPhone(of: record, project: URL(fileURLWithPath: session.projectPath).lastPathComponent)
+        if !quiet { notifyPhone(of: record, project: URL(fileURLWithPath: session.projectPath).lastPathComponent) }
     }
 
     /// A request that is not held is denied, and recorded as denied under `notHeldRule`.
@@ -228,5 +243,124 @@ extension HostEngine {
         case .question: .skipQuestion
         case .elicitation: .form(accepted: false, values: [:])
         }
+    }
+}
+
+/// Approvals of a restored session (spec §6a.2): the requests its replay showed meet their
+/// stored decisions, found by the agent's request id (`DecisionRequestLink`), never by
+/// `DecisionRecord.requestId`, which is the decision's own.
+extension HostEngine {
+    static let closedOnRestoreReason = "cancelled: the agent no longer waits on it"
+    static let redeliveryLostNotice = "A decision you made did not reach the agent. Interrupt the turn if it does not go on."
+    /// The most replayed requests kept for one session until its restore is settled.
+    static let maxReplayedRequests = Store.maxRequestLinks
+
+    /// A request a restored session's replay showed. Kept until the restore is settled; one
+    /// sent again under its id replaces the one before.
+    func replayedRequest(_ request: ApprovalRequest, of sessionId: String) {
+        var requests = drive.replayed[sessionId] ?? []
+        requests.removeAll { $0.id == request.id }
+        guard requests.count < Self.maxReplayedRequests else {
+            return log("host: a replayed request of session \(sessionId) was not kept: too many")
+        }
+        requests.append(request)
+        drive.replayed[sessionId] = requests
+    }
+
+    /// The replay of a restored session ended. Each request it showed that the agent still
+    /// waits on (`DurableSession.openRequests`, and not among `answeredRequests`):
+    /// - with a pending stored decision, is held again under that same record: the card
+    ///   the user had, with no new decision and no push;
+    /// - with a resolved stored decision whose answer never reached the agent, gets that
+    ///   answer now, once (`redelivery`);
+    /// - with none, is asked as a new decision (the rules may answer it), without a push.
+    /// Every pending decision the session had before that nothing holds now expires: its
+    /// request is closed ("unknown request" and "already answered" alike).
+    func settleRestore(of sessionId: String) async {
+        defer { endGate(of: sessionId) }
+        await mergeHistory(of: sessionId)
+        let requests = drive.replayed.removeValue(forKey: sessionId) ?? []
+        guard let driver = registry.session(sessionId), let durable = driver as? any DurableSession else { return }
+        let before = ((try? store.pendingDecisions()) ?? []).filter { $0.sessionId == sessionId }.map(\.id)
+        let open = Set(await durable.openRequests)
+        let answered = Set(await durable.answeredRequests)
+        let agent = await registry.transport(sessionId)?.identity()
+        let links: [DecisionRequestLink]
+        do {
+            links = try store.requestLinks(sessionId: sessionId)
+        } catch {
+            log("host: reading the decisions of restored session \(sessionId) failed: \(error)")
+            links = []
+        }
+        var held: Set<UUID> = []
+        for request in requests where open.contains(request.id) && !answered.contains(request.id) {
+            if let kept = await rebind(request, of: sessionId, links: links.filter { $0.matches(request, of: agent) }, driver: driver) {
+                held.insert(kept)
+            }
+        }
+        for id in before where !held.contains(id) { expireDecision(id, reason: Self.closedOnRestoreReason) }
+        if !held.isEmpty, let session = try? session(sessionId) { try? transition(session, to: .waitingOnMe) }
+        try? settle(sessionId: sessionId)
+        // Requests that came while this ran are live ones: asked as usual, once the gate is open.
+        let late = drive.replayed.removeValue(forKey: sessionId) ?? []
+        endGate(of: sessionId)
+        for request in late {
+            guard let session = try? session(sessionId) else { break }
+            await approvalArrived(request, session: session)
+        }
+    }
+
+    /// One open request of a restored session and its stored decision, if it has one
+    /// (`links` are the ones of this request of this same process, newest first). Returns
+    /// the decision it is held under again; nil when it was answered, asked anew, or could
+    /// not be held, and then it is denied: no request is left waiting without a card.
+    private func rebind(
+        _ request: ApprovalRequest, of sessionId: String, links: [DecisionRequestLink], driver: any AgentSession
+    ) async -> UUID? {
+        guard let session = try? session(sessionId) else { return nil }
+        guard let record = links.first.flatMap({ try? store.decision(id: $0.decisionId) }) else {
+            await approvalArrived(request, session: session, quiet: true)
+            return nil
+        }
+        guard record.status == .pending else {
+            await redeliver(record, to: request, of: sessionId, driver: driver)
+            return nil
+        }
+        switch pending.add(request, decision: record.id, sessionId: sessionId) {
+        case .kept: return record.id
+        case .replaced(let displaced):
+            expireDecision(displaced, reason: Self.replacedReason)
+            return record.id
+        case .alreadyHeld, .full, .invalid:
+            log("host: a restored request of session \(sessionId) could not be held, so it is denied")
+            await deny(request, of: sessionId, driver: driver, saying: nil, message: Self.notHeldDenial)
+            return nil
+        }
+    }
+
+    /// Writes the answer a stored decision was resolved with to the request that never got
+    /// it. The agent applies a write once (its id is made from the request), so a host that
+    /// dies again meanwhile does not double it. An answer that cannot be written leaves a
+    /// notice in the conversation.
+    private func redeliver(_ record: DecisionRecord, to request: ApprovalRequest, of sessionId: String, driver: any AgentSession) async {
+        do throws(AgentFailure) {
+            try await driver.answer(request.id, digest: request.digest, with: Self.redelivery(of: record, for: request))
+            log("host: delivered a decision of session \(sessionId) that the last run did not")
+        } catch {
+            log("host: a decision of session \(sessionId) was not delivered after the restore (\(error.logWord))")
+            await note(Self.redeliveryLostNotice, in: sessionId)
+        }
+    }
+
+    /// What a resolved record answers its request with when it is given again: never more
+    /// than `ApprovalBroker.answer` allows for it with no scope, form or mode switch, so at
+    /// most a single allow. A question with a secret item (its typed answer was never
+    /// stored), a form, an expired record and anything that no longer fits is a "no".
+    static func redelivery(of record: DecisionRecord, for request: ApprovalRequest) -> ApprovalAnswer {
+        let hasSecret = record.question?.items.contains(where: \.secret) == true
+        guard !hasSecret, let answer = ApprovalBroker.answer(for: record, request: request, scope: nil, form: nil, switchMode: nil) else {
+            return refusal(of: request, message: record.status == .denied ? record.reason : nil)
+        }
+        return answer
     }
 }
