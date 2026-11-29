@@ -81,6 +81,10 @@ struct LeftoverScanner: Sendable {
     let buildFolderProjects: [String]
     /// When the store's file was made (`OwnedCaches.journal(named:_:)`); nil keeps every broker journal.
     var storeCreatedAt: Date?
+    /// Paths the user put back from the Trash (a `restored` record of the cleanup log): they
+    /// are never removed automatically again, only on the user's click (`needsReview`).
+    var restoredPaths: Set<String> = []
+    static let restoredNote = "you put it back from the Trash: it is left for you to decide"
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
@@ -141,7 +145,8 @@ struct LeftoverScanner: Sendable {
     func leftover(
         _ kind: HousekeepingItem.Kind, _ path: String, _ decided: (CleanupClass, note: String), outside: String?
     ) -> HousekeepingItem {
-        let classed = sessionsKnown ? decided : (.never, note: Self.unknownSessionsNote)
+        var classed = sessionsKnown ? decided : (.never, note: Self.unknownSessionsNote)
+        if classed.0.isAutomatic, restoredPaths.contains(path) { classed = (.needsReview, note: Self.restoredNote) }
         // The classifier knows only "out of scope"; the scanner knows which rule it was.
         let note = outside.flatMap { classed.note == CleanupClass.outsideNote ? $0 : nil } ?? classed.note
         return HousekeepingItem(

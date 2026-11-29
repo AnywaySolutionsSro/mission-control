@@ -26,6 +26,12 @@ struct HousekeepingState: Sendable {
     var cacheKinds = OwnedCaches.table
     /// The longest one scan measures sizes for.
     var scanTime: TimeInterval = 45
+    /// The log's records a restore or a deletion is changing now (`HostEngine+CleanupRestore`).
+    var busyCleanups: Set<UUID> = []
+    /// The names in the Trash those changes work on: two records that name one never run together.
+    var busyTrashNames: Set<String> = []
+    /// Runs after a restore or deletion moved something and before its record is written (tests).
+    var afterCleanupChange: @Sendable () -> Void = {}
 }
 
 /// Housekeeping: the host looks for what AI work left on the Studio's disk (at quiet
@@ -98,11 +104,17 @@ extension HostEngine {
 
     func handleHousekeeping(_ message: ClientMessage) async -> [ServerMessage] {
         guard !housekeeping.home.isEmpty else { return [.error(Self.housekeepingUnavailable)] }
-        guard case .cleanUpLeftovers(let ids) = message else {
+        switch message {
+        case .cleanUpLeftovers(let ids):
+            let result = await cleanUp(mode: .click) { ids.contains($0.id) }
+            return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
+        case .restoreCleanup(let id):
+            return await restoreCleanup(id)
+        case .purgeCleanup(let id, _):
+            return await purgeCleanup(id)
+        default:
             return [.housekeeping(await scanLeftovers().report)]
         }
-        let result = await cleanUp(mode: .click) { ids.contains($0.id) }
-        return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
     }
 
     var diskScope: DiskScope {
@@ -119,7 +131,8 @@ extension HostEngine {
     func currentScanner() -> LeftoverScanner {
         let stored = try? store.sessions()
         let sessions = stored ?? []
-        let ids = Set(sessions.map(\.id))
+        // With the sessions only a broker scan knows of: their journals are never leftovers.
+        let ids = Set(sessions.map(\.id)).union(drive.brokerOnly)
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
         let settings = config.effectiveHousekeeping
@@ -133,6 +146,7 @@ extension HostEngine {
             workedOn: Set(SessionCheckouts.kept(housekeeping.workedOn ?? sessionCheckouts.load(now: clock()), now: clock()).keys),
             buildFolderProjects: settings.buildFolderProjects)
         scanner.storeCreatedAt = OwnedCaches.birthTime(of: paths.database.path)
+        scanner.restoredPaths = Set(cleanups().filter { $0.outcome == .restored }.map(\.path))
         return scanner
     }
 
@@ -224,8 +238,10 @@ extension HostEngine {
         do {
             try cleanupLog.append([CleanupRecord(
                 at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
-                trashPath: trashPath, note: item.note, automatic: automatic, restorable: outcome == .trashed && trashPath != nil,
-                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil)], now: clock())
+                trashPath: trashPath, note: item.note, automatic: automatic,
+                restorable: outcome == .trashed && trashPath != nil && leftover.identity != nil,
+                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil,
+                trashIdentity: outcome == .trashed ? leftover.identity.map(Self.trashIdentity) : nil)], now: clock())
             return true
         } catch {
             // The one removal the cleanup log does not hold is named here instead: its class, a
@@ -275,6 +291,9 @@ extension HostEngine {
     /// often), and starts the run as a task of its own. Nothing happens while the store
     /// cannot say which sessions there are.
     func housekeepIfDue() async {
+        // Never beside the start-up's own collection of broker journals; the schedule is not
+        // asked meanwhile, so the next tick decides as if this one had not come.
+        guard !drive.reattaching else { return }
         let now = clock()
         followIntervalSetting(at: now)
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }

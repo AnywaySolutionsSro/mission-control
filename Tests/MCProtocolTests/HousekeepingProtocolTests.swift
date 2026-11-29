@@ -19,7 +19,10 @@ import Testing
         for answer in answers {
             #expect(try LineCodec.decode(ServerMessage.self, from: try LineCodec.encode(answer).dropLast()) == answer)
         }
-        let requests: [ClientMessage] = [.scanLeftovers, .cleanUpLeftovers(ids: [Self.item.id])]
+        let requests: [ClientMessage] = [
+            .scanLeftovers, .cleanUpLeftovers(ids: [Self.item.id]),
+            .restoreCleanup(id: UUID()), .purgeCleanup(id: UUID()),
+        ]
         for request in requests {
             #expect(try LineCodec.decode(ClientMessage.self, from: try LineCodec.encode(request).dropLast()) == request)
         }
@@ -80,6 +83,17 @@ import Testing
         // A report that is not one is refused.
         #expect(throws: (any Error).self) { try JSONDecoder().decode(HousekeepingReport.self, from: Data("{}".utf8)) }
         #expect(throws: (any Error).self) { try JSONDecoder().decode(HousekeepingResult.self, from: Data("{}".utf8)) }
+    }
+
+    @Test func restoreAndPurgeNameOneRecordByItsId() throws {
+        let id = UUID()
+        let line = String(decoding: try LineCodec.encode(ClientMessage.restoreCleanup(id: id)), as: UTF8.self)
+        #expect(line.contains("restoreCleanup") && line.contains(id.uuidString))
+        let purge = String(decoding: try LineCodec.encode(ClientMessage.purgeCleanup(id: id)), as: UTF8.self)
+        #expect(purge.contains("purgeCleanup") && purge.contains(id.uuidString))
+        // An id that is not one is not a request.
+        let bad = Data(line.replacingOccurrences(of: id.uuidString, with: "../../etc").utf8).dropLast()
+        #expect(throws: (any Error).self) { try LineCodec.decode(ClientMessage.self, from: bad) }
     }
 
     @Test func sizesReadTheSameEverywhere() {

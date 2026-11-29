@@ -9,7 +9,9 @@ extension HostEngine {
     /// resuming a session that accepts edits or runs everything without asking, trusting
     /// a folder, adding or removing a project source, a session command the agent's own table
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), and
-    /// a mode switch that is not to a narrower mode (`modeStatement`).
+    /// a mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
+    /// item from the Trash for good, running a suggested update and opening Software Update
+    /// on the Studio (spec §17.4).
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
@@ -43,6 +45,13 @@ extension HostEngine {
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }
+        case .runSuggestedUpdate(let id, let facts, let proof):
+            return (.runUpdate(suggestionId: id, facts: facts), proof)
+        case .openSoftwareUpdate(let proof):
+            return (.openSoftwareUpdate, proof)
+        case .purgeCleanup(let id, let proof):
+            // Deleting from the Trash for good cannot be undone; a restore needs no proof.
+            return (.purgeCleanup(id: id), proof)
         default:
             return nil
         }

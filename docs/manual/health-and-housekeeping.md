@@ -64,7 +64,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 | A scratchpad of a session Octopod ran | nothing in it changed for a week (**Scratchpads after**), no session runs in its project | to the Trash |
 | The saved conversation record of a session Octopod no longer has | the session is no longer in Octopod, its agent has certainly stopped, the record is newer than Octopod's session list, and nothing in it changed for a week | **deleted for good**, with the session's leftover connection file |
 
-**What goes to the Trash** can be put back from the Trash in Finder. It still takes disk space until you empty the Trash.
+**What goes to the Trash** can be put back with **Restore** in Recent cleanups, or from the Trash in Finder. It still takes disk space until you empty the Trash.
 
 **What is deleted for good** is only what Octopod made and can make again, or no longer needs: build folders in its own session worktrees, and the saved conversation records of sessions Octopod no longer has. A record is kept while its session is in Octopod, while its agent may still run, and whenever Octopod can't tell. A build folder inside a worktree that is itself removed goes with the worktree.
 
@@ -84,7 +84,7 @@ The **Housekeeping** card and **Settings › Projects › Recent cleanups** list
 - what it was (**Build folder**, **Scratchpad**, **Worktree**, **Cache folder**, …) and whether it was **removed automatically** or **removed by you**, and how long ago;
 - its size;
 - where it went:
-  - **Moved to the Trash on the Studio**: restore it from the Trash in Finder (the line says so when it can come back);
+  - **Moved to the Trash on the Studio**: it has **Restore** and **Delete for good…** buttons (see Restoring below);
   - **Deleted (can be rebuilt)**: a build folder or cache Octopod made; Octopod makes it again;
   - **Deleted for good**: for example an **Old session log**; it can't be brought back;
   - **Worktree removed · its commits are in main**: git removed the worktree, and its commits are in the branch named;
@@ -93,6 +93,32 @@ The **Housekeeping** card and **Settings › Projects › Recent cleanups** list
 **Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size and when the scan found them. It is one entry, updated by each scan. Remove them with **Clean up safe items…**, or ask the supervisor.
 
 In Settings, before the Studio's first scan the section says so. It says "Nothing was removed in the last 30 days." only when the Studio said its log is empty; otherwise, with no lines, "The Studio sent no recent cleanups."
+
+### Restoring
+
+A line that says **Moved to the Trash on the Studio** has two buttons:
+
+- **Restore** puts the folder back where it was. The line then says **Put back from the Trash**. Housekeeping never removes it again by itself: it is left for you to decide, and shows with the note "you put it back from the Trash: it is left for you to decide".
+- **Delete for good…** asks "Delete it from the Studio’s Trash for good?". **Delete for good** removes that one folder from the Studio's Trash, and nothing else in it; **Cancel** keeps it. On the laptop it asks for Touch ID first. The line then says **Deleted for good**. This can't be undone.
+
+After a click the line says "Working on it on the Studio…" until the Studio answers. Each button sends its request once.
+
+Octopod acts only on the very folder it put in the Trash. If another folder now has that name in the Trash (after you emptied it, say), it refuses and touches nothing.
+
+When it can't do it, a message says why, and the buttons come back:
+
+- "something is already at that path": a folder or file has the same name there now. Restore never replaces anything. Move it away first, or restore from the Trash in Finder under another name;
+- "it is no longer in the Trash": the Trash was emptied, or the folder was put back or deleted another way;
+- "another folder has that name in the Trash now: use the Trash in Finder";
+- "what is in the Trash there is not the folder that went there": the name in the Trash is a link or a file;
+- "the folder it came from is gone, or is a link now": the folder it was in no longer exists, or is a link (Octopod never restores through a link);
+- "a session works there: put it back when the session ends": a session works in that folder, inside it, or in the checkout that holds it;
+- "it cannot be put back from here: use the Trash in Finder": its path was too long to keep whole, or it is not something housekeeping put in the Trash;
+- "that cleanup is already being changed": another click on it, or on a line that names the same folder, is still running;
+- "it could not be moved back (…)" or "it could not be deleted (…)", with the system's reason;
+- "the sessions could not be read: nothing is put back" or "the cleanup log cannot be written: nothing is changed": try again later.
+
+A line in the Trash that says "Restore it from the Trash in Finder" (on a line of its own) can't be put back from Octopod. Either its path was too long to keep whole (it still has **Delete for good…**), or an older version of Octopod removed it without noting which folder it was (it has no buttons).
 
 ## Keep the Studio available
 

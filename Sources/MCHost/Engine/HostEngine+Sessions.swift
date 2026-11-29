@@ -105,7 +105,8 @@ extension HostEngine {
     /// Undoes a session that could not be started: never an agent left running, never a
     /// row or a worktree left behind.
     func rollBack(_ session: SessionInfo) async {
-        await stopAgent(of: session.id)
+        // An agent not proven stopped may still run: the session and its checkout stay, unreachable.
+        guard await stopAgent(of: session.id) else { return await leaveUnreachable(session.id, notice: Self.notStoppedNotice) }
         await git.discardWorktree(of: session.id)
         forgetDrive(of: session.id)
         forgetLifecycle(of: session.id)
@@ -139,7 +140,11 @@ extension HostEngine {
             // From here on nothing starts an agent for it, whatever arrives meanwhile.
             self.drive.ending.insert(session.id)
             defer { self.drive.ending.remove(session.id) }
-            await self.stopAgent(of: session.id)
+            // An agent not proven stopped may still run: the session and its checkout stay.
+            guard await self.stopAgent(of: session.id) else {
+                await self.leaveUnreachable(session.id, notice: Self.notStoppedNotice)
+                throw AgentFailure.refused(Self.notStoppedCode)
+            }
             if session.drive != .structured {
                 // A conversation open in a terminal: its window goes with the session.
                 do {

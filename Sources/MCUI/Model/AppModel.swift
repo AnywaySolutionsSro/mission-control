@@ -16,6 +16,8 @@ public enum TextInput: Hashable, Sendable {
     case sessionName, newSessionName, startName
     /// The command palette's field (⌘K) and a command's argument sheet.
     case palette, commandArgument
+    /// The project page's "Add a note" field.
+    case noteText
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -480,7 +482,7 @@ public final class AppModel {
             applyDraft(projectPath: path, prompt: prompt)
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
-        case .pong, .ports, .forwardAuthorized, .signInLinks:
+        case .pong, .ports, .forwardAuthorized, .signInLinks, .suggestions, .updateProgress:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return

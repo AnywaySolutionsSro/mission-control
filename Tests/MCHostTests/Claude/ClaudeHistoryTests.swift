@@ -48,7 +48,7 @@ struct ClaudeHistoryTests {
     private let id = ScratchHome.conversation
 
     private func expected(_ name: String) throws -> [TimelineItem] {
-        TranscriptFixtures.timeline(try TranscriptFixtures.items(name))
+        try TranscriptFixtures.history(name)
     }
 
     @Test func historyReadsTheTranscriptOnce() throws {

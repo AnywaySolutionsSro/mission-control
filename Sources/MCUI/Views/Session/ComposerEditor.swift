@@ -124,15 +124,39 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         }
     }
 
-    /// After the current update: the change may come from `updateNSView` itself.
+    /// The focus change the text view reported and the model has not heard yet; a later
+    /// change replaces it.
+    private(set) var pendingFocus: Bool?
+    /// The window the text view was in when it reported `pendingFocus`.
+    private weak var reportWindow: NSWindow?
+
+    /// Reaches the model after the current update: the change may come from `updateNSView`
+    /// itself. The coordinator is held until then, so a composer that goes in this update
+    /// still reports that it lost the keyboard.
     func focusChanged(_ focused: Bool) {
-        let binding = parent.$isFocused
-        DispatchQueue.main.async { [weak self] in
-            binding.wrappedValue = focused
-            // The model now asks for what the view already is: a later change of the request
-            // (even one merged into the same update) is then seen as a change.
-            self?.lastFocusRequest = focused
+        pendingFocus = focused
+        reportWindow = textView.window
+        DispatchQueue.main.async {
+            self.deliverFocus()
         }
+    }
+
+    /// Tells the model the focus change still pending, if any. Every session composer
+    /// shares one flag (`AppModel.isComposerFocused`), so a report is dropped when, by the
+    /// time it lands, another session composer holds the keyboard of the window this one
+    /// reported from: it is stale (the composer of the session left on a switch), and
+    /// writing it would make the new composer give the keyboard away at the next update.
+    func deliverFocus() {
+        guard let focused = pendingFocus else { return }
+        pendingFocus = nil
+        if let holder = reportWindow?.firstResponder as? ComposerTextView, holder !== textView,
+           holder.delegate is ComposerEditorCoordinator {
+            return
+        }
+        parent.isFocused = focused
+        // The model now asks for what the view already is: a later change of the request
+        // (even one merged into the same update) is then seen as a change.
+        lastFocusRequest = focused
     }
 
     func textDidChange(_ notification: Notification) {

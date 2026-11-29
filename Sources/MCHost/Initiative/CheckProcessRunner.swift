@@ -84,12 +84,23 @@ enum CheckEnvironment {
     }
 }
 
+/// The output of a running command as it arrives: which pipe (`stdout` or `stderr`) and
+/// the bytes, in the order they were read. Called from the pipes' reader threads.
+typealias OutputHandler = @Sendable (OutputPipe, Data) -> Void
+
+enum OutputPipe: Sendable { case stdout, stderr }
+
+/// A runner that can also hand over a command's output while it runs.
+protocol StreamingProcessRunning: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?, onOutput: OutputHandler?) async throws -> ProcessResult
+}
+
 /// Runs a check's command (spec §17.1) as the leader of its own process group, in a fixed
 /// folder with a fixed environment, never a shell. On a timeout, too much output or
 /// cancellation the whole group gets SIGTERM, then SIGKILL after `killGrace`; when the
 /// command exits, what it left in its group is killed. A check forced on a busy Studio
 /// (`CheckPriority.isBackground`) runs at nice 10 in the Darwin background band.
-struct CheckProcessRunner: ProcessRunning {
+struct CheckProcessRunner: StreamingProcessRunning {
     let directory: URL
     let environment: [String: String]
     let timeout: Duration
@@ -104,6 +115,11 @@ struct CheckProcessRunner: ProcessRunning {
     var reap: @Sendable (pid_t) -> Int32? = { Spawn.reap($0) }
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        try await run(executable, args, stdin: stdin, onOutput: nil)
+    }
+
+    /// As `run(_:_:stdin:)`, with `onOutput` given each chunk as it is read (an update's live log).
+    func run(_ executable: URL, _ args: [String], stdin: Data?, onOutput: OutputHandler?) async throws -> ProcessResult {
         guard !groups.isClosed else { throw CancellationError() }
         let child = try spawn(TransportSpec(
             executable: executable, arguments: args, environment: environment, workingDirectory: directory))
@@ -121,7 +137,7 @@ struct CheckProcessRunner: ProcessRunning {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
                     continuation.resume(with: Result {
-                        try Self.collect(child, control: control, limits: limits, groups: groups, reap: reap)
+                        try Self.collect(child, control: control, limits: limits, groups: groups, reap: reap, onOutput: onOutput)
                     })
                 }
             }
@@ -134,17 +150,18 @@ struct CheckProcessRunner: ProcessRunning {
     /// leader that cannot be collected reads as failed (status 255), never as a success.
     private static func collect(
         _ child: Spawn.Child, control: GroupControl, limits: (timeout: Duration, output: Int), groups: ProcessGroups,
-        reap: (pid_t) -> Int32?
+        reap: (pid_t) -> Int32?, onOutput: OutputHandler?
     ) throws -> ProcessResult {
         let deadline = DispatchWorkItem { control.stop(.timedOut) }
         DispatchQueue.global().asyncAfter(deadline: .now() + limits.timeout.seconds, execute: deadline)
         let readers = DispatchGroup()
         let boxes = [OutputBox(), OutputBox()]
-        for (descriptor, box) in zip([child.stdout, child.stderr], boxes) {
+        for (descriptor, box, pipe) in zip3([child.stdout, child.stderr], boxes, [OutputPipe.stdout, .stderr]) {
             readers.enter()
             Thread.detachNewThread {
                 defer { close(descriptor); readers.leave() }
-                box.drain(descriptor, limit: limits.output) { control.stop(.outputTooLarge) }
+                let forward = onOutput.map { handler in { @Sendable (data: Data) in handler(pipe, data) } }
+                box.drain(descriptor, limit: limits.output, onChunk: forward) { control.stop(.outputTooLarge) }
             }
         }
         let exited = Spawn.awaitExit(child.pid)
@@ -219,7 +236,7 @@ private final class OutputBox: Sendable {
 
     var value: Data { data.withLock { $0 } }
 
-    func drain(_ descriptor: Int32, limit: Int, onOverflow: () -> Void) {
+    func drain(_ descriptor: Int32, limit: Int, onChunk: (@Sendable (Data) -> Void)? = nil, onOverflow: () -> Void) {
         var buffer = [UInt8](repeating: 0, count: 64 << 10)
         var total = 0
         while total <= limit {
@@ -229,9 +246,15 @@ private final class OutputBox: Sendable {
                 stored.append(contentsOf: buffer[..<count])
                 return stored.count
             }
+            onChunk?(Data(buffer[..<count]))
         }
         onOverflow()
     }
+}
+
+/// The elements of three sequences side by side.
+private func zip3<A: Sequence, B: Sequence, C: Sequence>(_ a: A, _ b: B, _ c: C) -> [(A.Element, B.Element, C.Element)] {
+    zip(zip(a, b), c).map { ($0.0, $0.1, $1) }
 }
 
 private extension Duration {
