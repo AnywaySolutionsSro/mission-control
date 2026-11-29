@@ -52,6 +52,16 @@ struct FormSchemaTests {
             == FormPrompt(message: "m", fields: [], url: nil))
     }
 
+    /// Limits on a value are the server's to enforce: what is sent is what the user typed.
+    @Test func limitsOnAValueAreAcceptedAndNotShown() {
+        let schema = Self.json(
+            #"{"type":"object","additionalProperties":false,"properties":{"mail":{"type":"string","format":"email","minLength":3,"maxLength":9,"default":"a@b"},"n":{"type":"integer","minimum":1,"maximum":5,"description":"how many"}}}"#)
+        #expect(FormSchema.prompt(message: "m", schema: schema, url: nil)?.fields == [
+            FormField(key: "mail", label: "mail", kind: .text, required: false),
+            FormField(key: "n", label: "n", kind: .number, required: false),
+        ])
+    }
+
     @Test func theMessageIsPlainAndBounded() {
         let prompt = FormSchema.prompt(message: String(repeating: "é", count: 5_000), schema: nil, url: nil)
         #expect(prompt?.message.count == FormSchema.maxMessage)
@@ -74,6 +84,18 @@ struct FormSchemaTests {
         ##"{"type":"object","properties":{"a":{"type":"string","$ref":"#/x"}}}"##,
         #"{"type":"object","properties":{"a":{"type":"string","const":"x"}}}"#,
         #"{"type":"object","properties":{"a":{"type":"string","not":{}}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","pattern":"^a+$"}}}"#,
+        // Keywords on the form itself that add to or change its fields.
+        #"{"type":"object","properties":{},"allOf":[]}"#,
+        #"{"type":"object","properties":{},"oneOf":[]}"#,
+        #"{"type":"object","properties":{},"anyOf":[]}"#,
+        #"{"type":"object","properties":{},"not":{}}"#,
+        ##"{"type":"object","properties":{},"$ref":"#/x"}"##,
+        #"{"type":"object","properties":{},"if":{}}"#,
+        #"{"type":"object","properties":{},"patternProperties":{}}"#,
+        #"{"type":"object","properties":{},"dependentRequired":{}}"#,
+        #"{"type":"object","properties":{},"additionalProperties":true}"#,
+        #"{"type":"object","properties":{},"additionalProperties":{"type":"string"}}"#,
         // Choices that are not a short list of plain, distinct strings.
         #"{"type":"object","properties":{"a":{"enum":[]}}}"#,
         #"{"type":"object","properties":{"a":{"enum":"a"}}}"#,
@@ -186,21 +208,39 @@ struct FormSchemaTests {
         #expect(FormSchema.validated(["note": .string("")], for: prompt) == ["note": .string("")])
     }
 
-    /// `prompt` never makes an unknown field; a form that has one anyway is never accepted.
-    @Test func aFormWithAFieldOfAnUnknownKindIsNeverAccepted() {
-        let prompt = FormPrompt(
-            message: "m",
-            fields: [
-                FormField(key: "a", label: "a", kind: .text, required: false),
-                FormField(key: "b", label: "b", kind: .unknown, required: false),
-            ],
-            url: nil)
-        #expect(!FormSchema.isShownInFull(prompt))
+    /// `prompt` never makes such forms; one that arrives anyway is never accepted.
+    @Test func aFormThatPromptCouldNotHaveMadeIsNeverAccepted() {
+        func form(_ fields: [FormField], url: String? = nil) -> FormPrompt { FormPrompt(message: "m", fields: fields, url: url) }
+        func text(_ key: String) -> FormField { FormField(key: key, label: key, kind: .text, required: false) }
+        func choice(_ list: [String]) -> FormField { FormField(key: "c", label: "c", kind: .choice(list), required: false) }
+        let unknown = form([text("a"), FormField(key: "b", label: "b", kind: .unknown, required: false)])
+        let bad: [FormPrompt] = [
+            unknown,
+            form([text("a"), text("a")]),
+            form((0...FormSchema.maxFields).map { text("f\($0)") }),
+            form([text("")]), form([text("a\u{202E}b")]),
+            form([choice([])]), form([choice(["a", "a"])]), form([choice(["a\u{200B}"])]),
+            form([], url: "javascript:alert(1)"), form([text("a")], url: "https://bank@evil.example/"),
+        ]
+        for prompt in bad {
+            #expect(!FormSchema.isShownInFull(prompt))
+            #expect(FormSchema.validated([:], for: prompt) == nil)
+            #expect(FormSchema.validated(nil, for: prompt) == nil)
+        }
+        #expect(FormSchema.validated(["a": .string("x")], for: unknown) == nil)
+        #expect(FormSchema.plainText(unknown) == "m\na (text)\nb (not supported)")
         #expect(FormSchema.isShownInFull(Self.prompt))
-        #expect(FormSchema.validated(["a": .string("x")], for: prompt) == nil)
-        #expect(FormSchema.validated(["b": .string("x")], for: prompt) == nil)
-        #expect(FormSchema.validated(nil, for: prompt) == nil)
-        #expect(FormSchema.plainText(prompt) == "m\na (text)\nb (not supported)")
+        #expect(FormSchema.isShownInFull(form([text("a"), choice(["x"])], url: "https://example.com")))
+    }
+
+    @Test func aFormCarriesItsRequestsMessageAndPage() {
+        let page = FormPrompt(message: "Open this", fields: [], url: "https://example.com")
+        #expect(FormSchema.carries(page, message: " Open\nthis ", url: "https://example.com"))
+        #expect(!FormSchema.carries(page, message: "Open that", url: "https://example.com"))
+        #expect(!FormSchema.carries(page, message: "Open this", url: "https://example.org"))
+        #expect(!FormSchema.carries(page, message: "Open this", url: nil))
+        #expect(!FormSchema.carries(Self.prompt, message: "Who?", url: "https://example.com"))
+        #expect(FormSchema.carries(Self.prompt, message: "Who?", url: nil))
     }
 
     // MARK: Text for older clients

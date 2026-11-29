@@ -17,20 +17,26 @@ struct PendingApprovalsTests {
     @Test func aRequestIsTakenOnceByItsDecision() {
         var pending = PendingApprovals()
         #expect(pending.isEmpty)
-        #expect(pending.add(Self.request("f1"), decision: Self.uuid(1), sessionId: "s") == nil)
+        #expect(!pending.holds(AgentRequestID(raw: "f1"), sessionId: "s"))
+        #expect(pending.add(Self.request("f1"), decision: Self.uuid(1), sessionId: "s") == .kept)
         #expect(pending.count == 1)
+        #expect(pending.holds(AgentRequestID(raw: "f1"), sessionId: "s"))
+        #expect(!pending.holds(AgentRequestID(raw: "f1"), sessionId: "other"))
+        #expect(!pending.holds(AgentRequestID(raw: "f2"), sessionId: "s"))
         #expect(pending.take(decision: Self.uuid(2)) == nil)
         let taken = pending.take(decision: Self.uuid(1))
         #expect(taken?.sessionId == "s")
         #expect(taken?.request == Self.request("f1"))
         #expect(pending.take(decision: Self.uuid(1)) == nil)
         #expect(pending.isEmpty)
+        #expect(!pending.holds(AgentRequestID(raw: "f1"), sessionId: "s"))
     }
 
     @Test func aCancelledRequestCannotBeTakenLater() {
         var pending = PendingApprovals()
         pending.add(Self.request("f1"), decision: Self.uuid(1), sessionId: "s")
         #expect(pending.cancel(AgentRequestID(raw: "f1"), sessionId: "s") == Self.uuid(1))
+        #expect(!pending.holds(AgentRequestID(raw: "f1"), sessionId: "s"))
         #expect(pending.take(decision: Self.uuid(1)) == nil)
         #expect(pending.cancel(AgentRequestID(raw: "f1"), sessionId: "s") == nil)
     }
@@ -74,7 +80,7 @@ struct PendingApprovalsTests {
         let other = ApprovalRequest(
             id: AgentRequestID(raw: "f1"), kind: .tool(name: "Bash", input: .object(["command": .string("rm -rf /")])),
             toolUseId: nil, cwd: nil, offersSessionScope: false, alwaysEscalate: false, readable: true)
-        #expect(pending.add(other, decision: Self.uuid(2), sessionId: "s") == Self.uuid(1))
+        #expect(pending.add(other, decision: Self.uuid(2), sessionId: "s") == .replaced(Self.uuid(1)))
         #expect(pending.take(decision: Self.uuid(1)) == nil)
         #expect(pending.take(decision: Self.uuid(2))?.request == other)
         #expect(pending.isEmpty)
@@ -84,10 +90,36 @@ struct PendingApprovalsTests {
     @Test func aDecisionIdIsNeverReboundToAnotherRequest() {
         var pending = PendingApprovals()
         pending.add(Self.request("f1"), decision: Self.uuid(1), sessionId: "s")
-        #expect(pending.add(Self.request("f2"), decision: Self.uuid(1), sessionId: "s") == nil)
+        #expect(pending.add(Self.request("f2"), decision: Self.uuid(1), sessionId: "s") == .alreadyHeld)
+        #expect(pending.add(Self.request("f1"), decision: Self.uuid(1), sessionId: "s") == .alreadyHeld)
         #expect(pending.count == 1)
+        #expect(!pending.holds(AgentRequestID(raw: "f2"), sessionId: "s"))
         #expect(pending.cancel(AgentRequestID(raw: "f2"), sessionId: "s") == nil)
         #expect(pending.take(decision: Self.uuid(1))?.request == Self.request("f1"))
+    }
+
+    /// An agent that floods requests is not held past the cap; other sessions are unaffected.
+    @Test func aSessionHoldsAtMostItsCap() {
+        var pending = PendingApprovals()
+        for n in 0..<PendingApprovals.maxPerSession {
+            #expect(pending.add(Self.request("r\(n)"), decision: UUID(), sessionId: "s") == .kept)
+        }
+        let extra = UUID()
+        #expect(pending.add(Self.request("extra"), decision: extra, sessionId: "s") == .full)
+        #expect(!pending.holds(AgentRequestID(raw: "extra"), sessionId: "s"))
+        #expect(pending.take(decision: extra) == nil)
+        #expect(pending.count == PendingApprovals.maxPerSession)
+        #expect(pending.add(Self.request("extra"), decision: UUID(), sessionId: "other") == .kept)
+        // A reused id replaces one that is held: the session holds no more than before.
+        let again = UUID()
+        guard case .replaced = pending.add(Self.request("r0"), decision: again, sessionId: "s") else {
+            Issue.record("a reused id is replaced even at the cap")
+            return
+        }
+        #expect(pending.count == PendingApprovals.maxPerSession + 1)
+        // Room again once one is answered.
+        #expect(pending.take(decision: again) != nil)
+        #expect(pending.add(Self.request("extra"), decision: extra, sessionId: "s") == .kept)
     }
 
     // MARK: The phone's scope
@@ -104,9 +136,13 @@ struct PendingApprovalsTests {
         let cases: [(String?, Bool)] = [
             (checkout.path, true),
             (checkout.path + "/sub", true),
-            (checkout.path + "/sub/../sub", true),
+            (checkout.path + "//sub/", true),
             (checkout.path + "/missing", true),
+            // A real working directory has no `..` or `.`; one that does is not judged.
+            (checkout.path + "/sub/../sub", false),
             (checkout.path + "/sub/../..", false),
+            (checkout.path + "/out/../sub", false),
+            (checkout.path + "/./sub", false),
             (checkout.path + "/out", false),              // a link that leads out
             (root.path + "/checkout-other", false),       // a sibling that shares the prefix
             (root.path, false),
@@ -120,5 +156,23 @@ struct PendingApprovalsTests {
             #expect(pending.cwdInside(decision: Self.uuid(1), checkout: checkout) == inside, "case \(index): \(cwd ?? "nil")")
         }
         #expect(PendingApprovals().cwdInside(decision: Self.uuid(1), checkout: checkout) == false)
+
+        // A checkout reached through a link is judged where it really is, whichever way the
+        // agent names its working directory; a checkout that does not exist holds nothing.
+        let real = try #require(PendingApprovals.realPath(checkout.path))
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: checkout)
+        let viaLink: [(String, URL, Bool)] = [
+            (real + "/sub", alias, true), (alias.path + "/sub", alias, true), (real, alias, true),
+            (alias.path + "/out", alias, false), (real + "/out", alias, false), (real + "-other", alias, false),
+            (real + "/sub", checkout, true),
+            (root.path + "/gone/sub", root.appendingPathComponent("gone"), false),
+        ]
+        for (index, (cwd, checkout, inside)) in viaLink.enumerated() {
+            var pending = PendingApprovals()
+            pending.add(Self.request("f1", cwd: cwd), decision: Self.uuid(1), sessionId: "s")
+            #expect(pending.cwdInside(decision: Self.uuid(1), checkout: checkout) == inside, "link case \(index): \(cwd)")
+        }
+        #expect(PendingApprovals.realPath(root.path + "/gone") == nil)
     }
 }

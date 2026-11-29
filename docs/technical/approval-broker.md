@@ -46,12 +46,18 @@ Details that matter:
   and only for a tool whose name starts with `mcp__`.
 - **Order of the tool checks:** unreadable, then `alwaysEscalate`, then Codex bypass, then the
   rules. An unreadable or always-escalate request is asked even when a rule would allow it.
-- **Deny only.** `denyOnly` is true when the driver marked the request unreadable
-  (`ApprovalRequest.readable == false`), when a question could not be parsed, when a form has
-  a field of a kind this version cannot show (`FormField.Kind.unknown`), when the detail
-  or the plan was cut to `Headline.maxDetailBytes`, or when the tool name is empty, longer
-  than `ApprovalBroker.maxToolName` or changed by `TextSanitizer.plain` (a name with hidden
-  characters would be shown as another tool than the one that runs).
+- **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
+  tool name and detail of its card and whether it can be read in full. `dispose` builds the
+  draft from it, and `answer` computes it again from the live request. A request is deny-only
+  when:
+  - the driver marked it unreadable (`ApprovalRequest.readable == false`);
+  - the tool name is empty, longer than `ApprovalBroker.maxToolName` or changed by
+    `TextSanitizer.plain` (a name with hidden characters would be shown as another tool than
+    the one that runs);
+  - the detail or the plan was cut to `Headline.maxDetailBytes`;
+  - a question could not be parsed;
+  - a form is not one `FormSchema.prompt` could have made (`isShownInFull`), or its message
+    or page differ from the request's own (`carries`).
 - **Session scope.** `DecisionDraft.offersSessionScope` is true only for a tool the agent
   offered it for, that is shown in full and is not always-escalate.
 - **Working directory.** `ApprovalRequest.cwd` reaches the rules only when it is absolute.
@@ -69,12 +75,19 @@ request from `PendingApprovals.take`, and what the client asked for. It returns 
 | denied | tool, plan | `.deny(message: record.reason)` |
 | denied | question | `.skipQuestion` |
 | denied | elicitation | `.form(accepted: false, values: [:])` |
-| allowed, but `decidedBy` is `nil`, the request is not readable, or `detailTruncated` | any | `nil` |
-| allowed | tool | `.allow`. The scope is `.session` only when the user at the laptop chose it, the agent offered it and the request is not always-escalate; otherwise `.once`. `switchMode` is always `nil` |
+| allowed, but the request is deny-only (judged again by `shown`; `record.detailTruncated` is not trusted) | any | `nil` |
+| allowed, but `record.toolName` or `record.detail` differ from what `shown` gives for the request | any | `nil` |
+| allowed with `decidedBy` `nil` or `.rule` | any | `nil`. A rule's allow is the answer `dispose` returned and is sent as that, never through a record |
+| allowed by the phone, request is always-escalate | any | `nil` |
+| allowed by the user or the phone | tool | `.allow`. The scope is `.session` only when the user at the laptop chose it, the agent offered it and the request is not always-escalate; otherwise `.once`. `switchMode` is always `nil` |
 | allowed by the user | question | `.answers`, only when `record.question.answers` fit the question the agent asked (`QuestionPrompt.validated`); otherwise `nil`. An approve without answers answers nothing |
 | allowed by the user | plan | `.allow(scope: .once, switchMode:)`. The mode is kept only when it is `rules` or `acceptEdits`; `bypass` and `plan` are dropped and the plan is still approved |
 | allowed by the user | elicitation | `.form(accepted: true, values:)`, only when the values fit the form (`FormSchema.validated`); otherwise `nil` |
-| allowed by a rule or the phone | question, plan, elicitation | `nil` |
+| allowed by the phone | question, plan, elicitation | `nil` |
+
+The engine must store `DecisionDraft.toolName` and `DecisionDraft.detail` unchanged in the
+record: `answer` compares them with the live request, so a record of another request (for
+example after an agent reused a request id) allows nothing.
 
 A deny is always possible, also for a request that could not be shown.
 
@@ -83,10 +96,18 @@ A deny is always possible, also for a request that could not be shown.
 `HostEngine` will own one `PendingApprovals`. It maps a decision id to the live request and
 its session, and a session's request id back to the decision.
 
-- `add(_:decision:sessionId:)` remembers a request. If the agent reuses a request id that is
-  still pending, the earlier decision is removed and returned, so the caller expires it: what
-  the user read under it must not be answered into the new request. A decision id that is
-  already held is never rebound; the second request is not kept.
+- `add(_:decision:sessionId:)` remembers a request and returns `PendingApprovals.Added`:
+  - `.kept`: held as a new pending decision.
+  - `.replaced(decision)`: held; the agent reused a request id that was still pending, and the
+    earlier decision was removed. The caller expires it: what the user read under it must not
+    be answered into the new request.
+  - `.alreadyHeld`: not held. A decision id is never rebound to another request.
+  - `.full`: not held. The session already has `PendingApprovals.maxPerSession` (64) pending.
+  After `.alreadyHeld` or `.full` the request must not be shown as decidable; the engine denies
+  it or leaves it unanswered.
+- `holds(_:sessionId:)` says whether a request id of a session is pending. The engine checks
+  it before sending an immediate answer (a rule's allow), so nothing answers an id the user
+  is being asked about.
 - `take(decision:)` removes and returns the request. This is what makes an answer go out once.
   A second `take`, or one after a cancel, returns `nil` ("unknown decision").
 - `cancel(_:sessionId:)` removes one request the agent withdrew and returns its decision.
@@ -94,8 +115,10 @@ its session, and a session's request id back to the decision.
 - `cancelAll(sessionId:)` removes every request of a session (turn ended, process ended) and
   returns the decisions, oldest first.
 - `cwdInside(decision:checkout:)` is the phone's first condition for an approve: the request's
-  working directory is absolute and is the checkout or below it. `..` is folded first, and
-  `PathGuard.staysInside` refuses a symlink that leads out. No known directory means outside.
+  working directory is the checkout or below it. The checkout is resolved with `realpath`
+  first. The working directory must be absolute and have no `.` or `..` part, and
+  `PathGuard.staysInside` refuses a symlink that leads out. It may be named through the real
+  path or through the checkout's own path. No known directory or checkout means outside.
 
 ## Forms: `FormSchema`
 
@@ -104,10 +127,17 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 
 - A form is an object schema (`"type": "object"`) with at most 12 properties. No schema, or no
   `properties`, is a form without fields.
+- The schema itself must not have `oneOf`, `anyOf`, `allOf`, `not`, `$ref`, `if`, `then`,
+  `else`, `patternProperties`, `dependentSchemas` or `dependentRequired`, and
+  `additionalProperties` must be absent or `false`.
 - A property is `string` (text), `number` or `integer` (number), `boolean`, or an `enum` of up
   to 50 distinct strings (choice). Anything else is not a form: a nested object, an array, a
   missing or list-valued `type`, or one of `oneOf`, `anyOf`, `allOf`, `not`, `const`, `$ref`,
-  `items`, `properties`.
+  `items`, `properties`, `pattern`.
+- Limits on a value that the form does not show (`format`, `minimum`, `maximum`, `minLength`,
+  `maxLength`, `default`) are accepted and left to the server to enforce. What is sent is
+  always exactly what the user typed or picked. An `integer` property is a number field: the
+  wire's `FormField.Kind` has no integer kind, so a fraction is not refused here.
 - Keys and choices must be non-empty, within their length limits, and unchanged by
   `TextSanitizer.plain`, because they are sent back exactly as shown. A `title` becomes the
   label, cleaned; without one the key is the label.
@@ -118,13 +148,18 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 
 `validated(_:for:)` checks a filled-in form: no key the form did not show, every required
 field present (a required text not empty), every value of its field's kind, text at most
-10 000 characters. It returns the values unchanged or `nil`. A form with a field of an
-unknown kind (`isShownInFull` is false) is never accepted.
+10 000 characters. It returns the values unchanged or `nil`.
+
+`isShownInFull(_:)` is true only for a form `prompt` could have made: at most 12 fields, plain
+and distinct keys, no field of an unknown kind, valid choices, and a page that is a web
+address. `carries(_:message:url:)` is true when the form's message and page are those of the
+request (an elicitation names both twice). A form that fails either is deny-only and is never
+accepted.
 
 `plainText(_:)` is the form as lines of text, used as the `detail` of the decision.
 
 ## Tests
 
-`Tests/MCHostTests/Drive/ApprovalBrokerTests.swift` (suites `ApprovalBrokerTests` and
-`ApprovalAnswerTests`), `PendingApprovalsTests.swift` and `FormSchemaTests.swift`. They use a
+`Tests/MCHostTests/Drive/ApprovalBrokerTests.swift`, `ApprovalAnswerTests.swift`,
+`PendingApprovalsTests.swift` and `FormSchemaTests.swift`. They use a
 throwaway project folder and a `RuleEngine` whose home is inside it.

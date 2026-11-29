@@ -6,9 +6,14 @@ import MCProtocol
 /// checks a filled-in form against it before it goes back.
 ///
 /// The schema is the server's: untrusted. Only a flat object of at most `maxFields` text,
-/// number, boolean and choice properties is a form. Anything this cannot show exactly as the
-/// answer will be sent (a nested object, an array, a keyword that narrows the value, a name
-/// or choice with hidden characters) is not, and the request is then declined, never accepted.
+/// number, boolean and choice properties is a form. A schema whose shape this cannot show (a
+/// nested object, an array, a combinator such as `oneOf`, extra properties, a name or choice
+/// with hidden characters) is not, and the request is then declined, never accepted.
+///
+/// What is sent back is always exactly what the user typed or picked under the names shown.
+/// Limits a property puts on a value that the form does not show (`format`, `minimum`,
+/// `maxLength`, `default` and the like) are accepted and left to the server to enforce; only
+/// `pattern`, which a person cannot be expected to satisfy unseen, makes it not a form.
 public enum FormSchema {
     public static let maxFields = 12
     public static let maxChoices = 50
@@ -20,8 +25,13 @@ public enum FormSchema {
     /// The longest text the user may send in one field.
     public static let maxText = 10_000
 
-    /// Keywords that change which values a property accepts in ways the form cannot show.
-    static let unsupportedKeywords = ["oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties"]
+    /// Property keywords that change the kind of value in ways the form cannot show.
+    static let unsupportedKeywords = ["oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties", "pattern"]
+    /// Schema keywords that add to or change the fields beyond `properties`.
+    static let unsupportedRootKeywords = [
+        "oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "patternProperties", "dependentSchemas",
+        "dependentRequired",
+    ]
     static let webSchemes: Set<String> = ["http", "https"]
 
     /// The form for `schema` and the page `url`, or `nil` when either cannot be shown in
@@ -36,7 +46,11 @@ public enum FormSchema {
 
     private static func fields(of schema: JSONValue?) -> [FormField]? {
         guard let schema else { return [] }
-        guard case .object(let members) = schema, members["type"] == .string("object") else { return nil }
+        guard case .object(let members) = schema, members["type"] == .string("object"),
+              unsupportedRootKeywords.allSatisfy({ members[$0] == nil }),
+              // Extra properties are fine only when the schema forbids them or does not say.
+              members["additionalProperties"] == nil || members["additionalProperties"] == .bool(false)
+        else { return nil }
         var properties: [String: JSONValue] = [:]
         if let raw = members["properties"] {
             guard case .object(let listed) = raw else { return nil }
@@ -97,7 +111,7 @@ public enum FormSchema {
 
     /// An `http` or `https` address with a host and no user part (`https://bank@evil` reads
     /// as the bank), short and free of hidden characters.
-    private static func isWebAddress(_ url: String) -> Bool {
+    static func isWebAddress(_ url: String) -> Bool {
         guard isPlain(url, maxLength: maxURL), !url.contains(" "), let parts = URLComponents(string: url),
               let scheme = parts.scheme?.lowercased(), webSchemes.contains(scheme),
               parts.host?.isEmpty == false, parts.user == nil, parts.password == nil
@@ -107,10 +121,26 @@ public enum FormSchema {
 
     // MARK: The answer
 
-    /// False for a form with a field of a kind this version cannot show (`FormField.Kind.unknown`,
-    /// which `prompt` never makes): such a form can only be declined.
+    /// True for a form `prompt` could have made: at most `maxFields` fields with plain,
+    /// distinct keys, each of a kind this version shows, choices that are short lists of
+    /// plain strings, and a page that is a web address. Any other form can only be declined.
     public static func isShownInFull(_ prompt: FormPrompt) -> Bool {
-        !prompt.fields.contains { $0.kind == .unknown }
+        let keys = prompt.fields.map(\.key)
+        guard keys.count <= maxFields, Set(keys).count == keys.count, prompt.url.map(isWebAddress) ?? true else { return false }
+        return prompt.fields.allSatisfy { field in
+            guard isPlain(field.key, maxLength: maxKey) else { return false }
+            switch field.kind {
+            case .text, .number, .boolean: return true
+            case .choice(let choices): return choice(.array(choices.map { .string($0) })) != nil
+            case .unknown: return false
+            }
+        }
+    }
+
+    /// `prompt` is the form of this `message` and `url`: an elicitation names both twice, and
+    /// a form that says something else than its request is not what the server asked.
+    public static func carries(_ prompt: FormPrompt, message: String, url: String?) -> Bool {
+        prompt.url == url && prompt.message == TextSanitizer.plain(message, maxLength: maxMessage)
     }
 
     /// `values` when they fit `prompt`'s fields: no name the form did not show, every

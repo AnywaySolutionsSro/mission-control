@@ -24,27 +24,53 @@ public struct PendingApprovals: Sendable {
     private var decisions: [Key: UUID] = [:]
     private var arrivals = 0
 
+    /// The most requests one session may have pending. An agent that asks more is not
+    /// answered for the excess: nothing is kept, so nothing can allow it.
+    public static let maxPerSession = 64
+
+    /// What `add` did with a request.
+    public enum Added: Equatable, Sendable {
+        /// Held as a new pending decision.
+        case kept
+        /// Held, and the earlier decision under the same request id was withdrawn: expire it.
+        case replaced(UUID)
+        /// Not held: the decision id already names another request.
+        case alreadyHeld
+        /// Not held: the session already has `maxPerSession` pending.
+        case full
+    }
+
     public init() {}
 
     public var count: Int { entries.count }
     public var isEmpty: Bool { entries.isEmpty }
 
-    /// Remembers `request` of `sessionId` as pending decision `decision`.
+    /// Request `id` of `sessionId` is pending: the agent waits on it and the user decides.
+    /// Nothing else may answer that id meanwhile.
+    public func holds(_ id: AgentRequestID, sessionId: String) -> Bool {
+        decisions[Key(sessionId: sessionId, id: id)] != nil
+    }
+
+    /// Remembers `request` of `sessionId` as pending decision `decision`. Only `.kept` and
+    /// `.replaced` hold it; after any other result the request must not be shown as decidable.
     ///
     /// An agent that sends a request id again asks something else under it. The earlier
-    /// decision is then withdrawn and returned, so the caller expires it: what the user read
+    /// decision is then withdrawn (`.replaced`), so the caller expires it: what the user read
     /// under it must never be answered into the new request. A decision id that is already
-    /// held names its request for good; the new one is not kept (and so never answered).
+    /// held names its request for good (`.alreadyHeld`).
     @discardableResult
-    public mutating func add(_ request: ApprovalRequest, decision: UUID, sessionId: String) -> UUID? {
-        guard entries[decision] == nil else { return nil }
+    public mutating func add(_ request: ApprovalRequest, decision: UUID, sessionId: String) -> Added {
+        guard entries[decision] == nil else { return .alreadyHeld }
         let key = Key(sessionId: sessionId, id: request.id)
         let displaced = decisions[key]
+        guard displaced != nil || entries.values.count(where: { $0.sessionId == sessionId }) < Self.maxPerSession else {
+            return .full
+        }
         if let displaced { entries[displaced] = nil }
         arrivals += 1
         entries[decision] = Entry(sessionId: sessionId, request: request, order: arrivals)
         decisions[key] = decision
-        return displaced
+        return displaced.map { .replaced($0) } ?? .kept
     }
 
     /// The request behind `decision`, removed: it is answered once. `nil` when it was
@@ -73,14 +99,30 @@ public struct PendingApprovals: Sendable {
     }
 
     /// The request of `decision` runs in `checkout` or below it: the first condition of an
-    /// approve from the phone. Judged on the path as the agent gave it: it must be absolute,
-    /// `..` is folded first, and no link on the way may lead out (`PathGuard`, which reads
-    /// links without following them). An unknown decision or working directory is outside.
+    /// approve from the phone. The checkout is resolved first (`realpath`), so a checkout
+    /// reached through a link is judged where it really is. The working directory is judged
+    /// as the agent gave it: absolute, with no `..` (after a link that would lead elsewhere
+    /// than its text says; a real working directory has none), and with no link on the way
+    /// that leads out (`PathGuard`, which reads links without following them). An unknown
+    /// decision, working directory or checkout is outside.
     public func cwdInside(decision: UUID, checkout: URL) -> Bool {
-        guard let cwd = entries[decision]?.request.cwd, cwd.hasPrefix("/") else { return false }
-        let path = URL(fileURLWithPath: cwd).standardizedFileURL.path
-        let root = checkout.standardizedFileURL.path
+        guard let cwd = entries[decision]?.request.cwd, cwd.hasPrefix("/"),
+              let root = Self.realPath(checkout.path(percentEncoded: false))
+        else { return false }
+        let parts = cwd.split(separator: "/")
+        guard !parts.contains(".."), !parts.contains(".") else { return false }
+        var path = "/" + parts.joined(separator: "/")
+        // Named through the checkout's own, unresolved path: the same place under the real root.
+        let given = "/" + checkout.path(percentEncoded: false).split(separator: "/").joined(separator: "/")
+        if path == given || path.hasPrefix(given + "/") { path = root + path.dropFirst(given.count) }
         guard path == root || path.hasPrefix(root + "/") else { return false }
         return PathGuard.staysInside(root: root, relative: String(path.dropFirst(root.count)))
+    }
+
+    /// `path` with every link resolved, or `nil` when it does not exist.
+    static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 }
