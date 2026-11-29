@@ -19,7 +19,8 @@ extension HostEngine {
     /// `retire`: its pending decisions expire, then its row and settings file go and
     /// clients hear `sessionRemoved`. A session whose agent reported `SessionEnd` skips the
     /// grace. A tmux server that is not running has no sessions. Interrupted sessions have
-    /// no tmux session by definition and stay until resumed or retired.
+    /// no tmux session by definition and stay until resumed or retired. Then the terminal
+    /// hand-offs are reconciled with the same list (`reconcileTerminals`).
     /// Returns the ids of the sessions removed.
     @discardableResult
     func reconcileSessions() async throws -> [String] {
@@ -36,6 +37,8 @@ extension HostEngine {
             try await end(session)
             removed.append(session.id)
         }
+        // A terminal that ended by itself returns; a window nobody stored is settled.
+        await reconcileTerminals(live: live)
         return removed
     }
 
