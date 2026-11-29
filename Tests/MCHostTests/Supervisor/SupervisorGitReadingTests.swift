@@ -17,7 +17,7 @@ import Testing
         let options: [(Request.Option, String)] = [
             (.noColor, "--no-color"), (.oneline, "--oneline"), (.stat, "--stat"), (.numstat, "--numstat"),
             (.nameOnly, "--name-only"), (.nameStatus, "--name-status"), (.noPatch, "--no-patch"),
-            (.noRenames, "--no-renames"), (.abbrevRef, "--abbrev-ref"), (.verify, "--verify"), (.recursive, "-r"),
+            (.noRenames, "--no-renames"), (.abbrevRef, "--abbrev-ref"), (.recursive, "-r"),
             (.maxCount(5), "--max-count=5"), (.maxCount(-3), "--max-count=1"), (.unified(3), "--unified=3"),
             (.unified(-1), "--unified=0"), (.format("%h %s"), "--format=%h %s"),
         ]
@@ -36,11 +36,17 @@ import Testing
     }
 
     @Test func blobReadersSwitchOffDriversAndAlwaysEndTheirRevisions() {
+        let guards = Request.blobGuards
+        #expect(guards == ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"])
         #expect(Request(subcommand: .show, options: [.stat], revisions: ["HEAD~1"], paths: ["src/a.swift"]).arguments
-            == ["show", "--no-ext-diff", "--no-textconv", "--stat", "--end-of-options", "HEAD~1", "--", "src/a.swift"])
-        #expect(Request(subcommand: .log, options: [.oneline]).arguments == ["log", "--no-ext-diff", "--no-textconv", "--oneline", "--"])
+            == ["show"] + guards + ["--stat", "--end-of-options", "HEAD~1", "--", "src/a.swift"])
+        #expect(Request(subcommand: .log, options: [.oneline]).arguments == ["log"] + guards + ["--oneline", "--"])
+        // diff is diff-tree: a patch unless a summary was asked for.
         #expect(Request(subcommand: .diff, revisions: ["a", "b"]).arguments
-            == ["diff", "--no-ext-diff", "--no-textconv", "--end-of-options", "a", "b", "--"])
+            == ["diff-tree", "-r", "-p"] + guards + ["--end-of-options", "a", "b", "--"])
+        #expect(Request(subcommand: .diff, options: [.numstat], revisions: ["a", "b"]).arguments
+            == ["diff-tree", "-r"] + guards + ["--numstat", "--end-of-options", "a", "b", "--"])
+        #expect(Request(subcommand: .revParse, revisions: ["HEAD"]).arguments == ["rev-parse", "--verify", "--end-of-options", "HEAD"])
         #expect(Request(subcommand: .lsTree, options: [.recursive], revisions: ["HEAD"], paths: ["src"]).arguments
             == ["ls-tree", "-r", "--end-of-options", "HEAD", "src"])
     }
@@ -57,6 +63,12 @@ import Testing
             Request(subcommand: .log, paths: ["~/x"]), Request(subcommand: .show, revisions: ["HEAD:../outside.txt"]),
             Request(subcommand: .show, revisions: ["HEAD:a/../../x"]), Request(subcommand: .log, paths: ["-p"]),
             Request(subcommand: .revParse, revisions: ["HEAD"], paths: ["a"]),
+            // rev-parse takes exactly one revision, always verified: never a file test.
+            Request(subcommand: .revParse), Request(subcommand: .revParse, revisions: ["HEAD", "main"]),
+            // The index: `:path`, `:0:path`, `:/text`.
+            Request(subcommand: .show, revisions: [":a.txt"]), Request(subcommand: .show, revisions: [":0:a.txt"]),
+            Request(subcommand: .log, revisions: [":/fix"]), Request(subcommand: .lsTree, revisions: [":0:src"]),
+            Request(subcommand: .log, paths: [":(top)a"]),
             Request(subcommand: .forEachRef, paths: ["a"]),
         ]
         for request in refused {
@@ -95,10 +107,12 @@ import Testing
         let repo = URL(fileURLWithPath: "/p/demo")
         let request = Request(subcommand: .revParse, options: [.abbrevRef], revisions: ["HEAD"])
         #expect(await git.read(request, in: repo) == .success("main\n"))
-        #expect(fake.recorded == [[GitHardening.env.path] + ProjectContextGatherer.gitArguments(repo: repo, [
-            "--work-tree=/p/demo", "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=",
-            "rev-parse", "--abbrev-ref", "--end-of-options", "HEAD",
-        ])])
+        #expect(fake.recorded == [[GitHardening.env.path, "GIT_CEILING_DIRECTORIES=/p"] + GitHardening.arguments(
+            git: HardenedSupervisorGit.git, [
+                "-C", "/p/demo", "--no-pager", "-c", "core.pager=cat", "--work-tree=/p/demo",
+                "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
+                "rev-parse", "--verify", "--abbrev-ref", "--end-of-options", "HEAD",
+            ])])
         #expect(await git.read(Request(subcommand: .log, revisions: ["-p"]), in: repo) == .failure(Request.invalid))
         #expect(fake.recorded.count == 1)
         let failing = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in
@@ -106,6 +120,36 @@ import Testing
         })
         #expect(await failing.read(request, in: repo) == .failure(Request.failed))
         #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(Request.failed))
+    }
+
+    @Test func showDiffAndLsTreeGetOnlyResolvedObjectIds() async {
+        let id = String(repeating: "c", count: 40)
+        let fake = SupervisorFakeGit { args in
+            if args.contains("rev-parse") { return ProcessResult(status: 0, stdout: Data((id + "\n").utf8), stderr: Data()) }
+            // No filter configured.
+            if args.contains("config") { return ProcessResult(status: 1, stdout: Data(), stderr: Data()) }
+            return ProcessResult(status: 0, stdout: Data("ok".utf8), stderr: Data())
+        }
+        let git = HardenedSupervisorGit(runner: fake)
+        let repo = URL(fileURLWithPath: "/p/demo")
+        #expect(await git.read(Request(subcommand: .diff, revisions: ["HEAD~1", "HEAD"]), in: repo) == .success("ok"))
+        let calls = fake.recorded
+        #expect(calls[0].suffix(5) == ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD~1^{commit}"])
+        #expect(calls[1].last == "HEAD^{commit}")
+        #expect(calls.last?.suffix(4) == ["--end-of-options", id, id, "--"])
+        #expect(await git.resolve(Request(subcommand: .lsTree, revisions: ["main"]), in: repo)?.revisions == [id])
+        #expect(fake.recorded.last?.last == "main^{tree}")
+        _ = await git.resolve(Request(subcommand: .show, revisions: ["HEAD:a.txt", "v1"]), in: repo)
+        #expect(fake.recorded.suffix(2).map(\.last) == ["HEAD:a.txt", "v1^{commit}"])
+        // log passes its revisions as given; a revision that resolves to nothing (`^@`) or to
+        // something that is not an id fails before the command runs.
+        #expect(await git.resolve(Request(subcommand: .log, revisions: ["main"]), in: repo)?.revisions == ["main"])
+        let empty = SupervisorFakeGit { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }
+        #expect(await HardenedSupervisorGit(runner: empty).read(Request(subcommand: .show, revisions: ["HEAD^@"]), in: repo)
+            == .failure(Request.failed))
+        #expect(empty.recorded.count == 1)
+        let odd = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("HEAD\n".utf8), stderr: Data()) }
+        #expect(await HardenedSupervisorGit(runner: odd).resolve(Request(subcommand: .show, revisions: ["x"]), in: repo) == nil)
     }
 
     @Test func aBlobReadEmptiesEveryConfiguredFilter() async {

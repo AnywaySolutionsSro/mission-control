@@ -1,14 +1,14 @@
 import Foundation
 
 /// The only git the supervisor's tools can reach: a closed set of read-only subcommands over
-/// commits and refs, run through the hardened git environment (`GitHardening`,
+/// commits, trees and refs, run through the hardened git environment (`GitHardening`,
 /// `/usr/bin/git`, no shell). There is no way to name another subcommand (no push, commit,
-/// checkout, fetch or status), to pass a flag the subcommand does not take, or to give an
-/// argument list of one's own: the model's values go only after `--end-of-options`
-/// (revisions) or as relative paths after the revisions.
+/// checkout, fetch, status or porcelain `diff`), to pass a flag the subcommand does not take,
+/// or to give an argument list of one's own: the model's values go only after
+/// `--end-of-options` (revisions) or as relative paths after the revisions.
 ///
-/// Nothing reads the working tree or the index, and no program the repository configures
-/// runs (`HardenedSupervisorGit`).
+/// Nothing reads the working tree or the index, and no program the repository (or one of
+/// its submodules) configures runs (`HardenedSupervisorGit`).
 protocol SupervisorGitReading: Sendable {
     /// What the request printed in `repo`, or why it was refused or failed.
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal>
@@ -18,13 +18,37 @@ protocol SupervisorGitReading: Sendable {
 struct SupervisorGitRequest: Equatable, Sendable {
     /// Subcommands that only read commits, trees and refs, whatever values follow them.
     enum Subcommand: String, CaseIterable, Sendable {
-        case log, show
-        /// Between two commits only: never the working tree or the index.
+        case log
+        /// One commit, or one blob or tree named `<revision>:<path>`.
+        case show
+        /// Between two commits, run as `diff-tree`: never the working tree or the index.
         case diff
+        /// Always with `--verify`: exactly one revision, never a file test.
         case revParse = "rev-parse"
         /// Exactly one tree.
         case lsTree = "ls-tree"
         case forEachRef = "for-each-ref"
+
+        /// The git words the subcommand runs as.
+        var command: [String] {
+            switch self {
+            case .diff: ["diff-tree", "-r"]
+            case .revParse: ["rev-parse", "--verify"]
+            case .log, .show, .lsTree, .forEachRef: [rawValue]
+            }
+        }
+
+        /// What a revision is resolved to before the command runs (a full object id), so no
+        /// revision can expand to nothing (`^@`, `^!`) and leave a command on the work tree;
+        /// nil when revisions are passed as given.
+        func target(of revision: String) -> String? {
+            switch self {
+            case .diff: revision + "^{commit}"
+            case .lsTree: revision + "^{tree}"
+            case .show: revision.contains(":") ? revision : revision + "^{commit}"
+            case .log, .revParse, .forEachRef: nil
+            }
+        }
 
         /// Whether it may read file contents, so the repository's diff and filter programs matter.
         var readsBlobs: Bool { [.log, .show, .diff].contains(self) }
@@ -35,7 +59,7 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .log: [.noColor, .oneline, .stat, .numstat, .nameOnly, .nameStatus, .noPatch, .noRenames, .maxCount, .format]
             case .show: [.noColor, .oneline, .stat, .numstat, .nameOnly, .nameStatus, .noPatch, .noRenames, .unified, .format]
             case .diff: [.noColor, .stat, .numstat, .nameOnly, .nameStatus, .noRenames, .unified]
-            case .revParse: [.verify, .abbrevRef]
+            case .revParse: [.abbrevRef]
             case .lsTree: [.recursive, .nameOnly]
             case .forEachRef: [.format]
             }
@@ -45,8 +69,8 @@ struct SupervisorGitRequest: Equatable, Sendable {
         var revisionCount: ClosedRange<Int> {
             switch self {
             case .diff: 2...2
-            case .lsTree: 1...1
-            case .log, .show, .revParse, .forEachRef: 0...SupervisorGitRequest.maxValues
+            case .lsTree, .revParse: 1...1
+            case .log, .show, .forEachRef: 0...SupervisorGitRequest.maxValues
             }
         }
     }
@@ -54,11 +78,11 @@ struct SupervisorGitRequest: Equatable, Sendable {
     /// Flags that only shape output.
     enum Option: Equatable, Sendable {
         enum Kind: Sendable {
-            case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, verify, recursive
+            case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, recursive
             case maxCount, unified, format
         }
 
-        case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, verify, recursive
+        case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, recursive
         case maxCount(Int)
         case unified(Int)
         /// A `--format=` placeholder string.
@@ -75,7 +99,6 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .noPatch: .noPatch
             case .noRenames: .noRenames
             case .abbrevRef: .abbrevRef
-            case .verify: .verify
             case .recursive: .recursive
             case .maxCount: .maxCount
             case .unified: .unified
@@ -94,7 +117,6 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .noPatch: "--no-patch"
             case .noRenames: "--no-renames"
             case .abbrevRef: "--abbrev-ref"
-            case .verify: "--verify"
             case .recursive: "-r"
             case .maxCount(let count): "--max-count=\(max(count, 1))"
             case .unified(let lines): "--unified=\(max(lines, 0))"
@@ -115,17 +137,27 @@ struct SupervisorGitRequest: Equatable, Sendable {
     /// Paths relative to the repository; placed after the revisions (after `--` for a blob reader).
     var paths: [String] = []
 
-    /// The argument list from the subcommand on, or nil when the request is not allowed.
-    /// A blob reader always gets `--no-ext-diff --no-textconv`, and `--` always ends its
-    /// revisions, so no value is ever taken for a file (`diff` would otherwise compare two
-    /// files outside any repository).
+    /// The flags every blob reader gets: no external diff or textconv, and submodules shown
+    /// as two object ids, so no child git starts in a submodule with its own config.
+    static let blobGuards = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"]
+
+    /// The argument list from the subcommand on, or nil when the request is not allowed. A
+    /// blob reader always gets `blobGuards`, and `--` always ends its revisions, so no value
+    /// is ever taken for a file. `diff` prints a patch unless a summary was asked for.
     var arguments: [String]? {
         guard isAllowed else { return nil }
-        let guards = subcommand.readsBlobs ? ["--no-ext-diff", "--no-textconv"] : []
-        var arguments = [subcommand.rawValue] + guards + options.map(\.argument)
+        let summary: Set<Option.Kind> = [.stat, .numstat, .nameOnly, .nameStatus]
+        let patch = subcommand == .diff && !options.contains { summary.contains($0.kind) } ? ["-p"] : []
+        let guards = subcommand.readsBlobs ? Self.blobGuards : []
+        var arguments = subcommand.command + patch + guards + options.map(\.argument)
         if !revisions.isEmpty { arguments += ["--end-of-options"] + revisions }
         if subcommand.readsBlobs { arguments.append("--") }
         return arguments + paths
+    }
+
+    /// The same request with its revisions replaced (by the object ids they resolved to).
+    func with(revisions: [String]) -> SupervisorGitRequest {
+        SupervisorGitRequest(subcommand: subcommand, options: options, revisions: revisions, paths: paths)
     }
 
     private var isAllowed: Bool {
@@ -144,10 +176,11 @@ struct SupervisorGitRequest: Equatable, Sendable {
             && !value.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
-    /// Not an option, not absolute, not from home, and no `..` component (also after a
-    /// `rev:` prefix): a value never names a file outside the repository.
+    /// Not an option, not absolute, not from home, not the index (`:path`, `:0:path`, `:/text`),
+    /// and no `..` component (also after a `rev:` prefix): a value never names a file outside
+    /// the repository, nor the index.
     static func staysInside(_ value: String) -> Bool {
-        !value.hasPrefix("-") && !value.hasPrefix("/") && !value.hasPrefix("~")
+        !value.hasPrefix("-") && !value.hasPrefix("/") && !value.hasPrefix("~") && !value.hasPrefix(":")
             && !value.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == ":" }).contains("..")
     }
 }

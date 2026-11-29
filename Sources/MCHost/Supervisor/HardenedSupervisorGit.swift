@@ -2,32 +2,58 @@ import Foundation
 
 /// `SupervisorGitReading` over a process runner.
 ///
-/// Every command runs with the whole `GitHardening` and with the repository as its work
-/// tree (`--work-tree`, whatever `core.worktree` says) and no mailmap file from outside it.
-/// A command that reads blobs also gets:
-/// - every filter the repository's or the user's config names emptied (`clean`, `smudge`
-///   and `process` set to nothing, `required` off), found with a hardened `git config`;
+/// Every git it starts runs with the whole `GitHardening`, with discovery stopped at the
+/// repository (`GIT_CEILING_DIRECTORIES` is its parent, so a folder that is not a repository
+/// never reads one around it), with the repository as its work tree (`--work-tree`, whatever
+/// `core.worktree` says), no mailmap file from outside it, and `diff.submodule=short`.
+///
+/// Before the command, each revision of `show`, `diff` and `ls-tree` is resolved with
+/// `rev-parse --verify` to one full object id (`Subcommand.target`); only those ids reach
+/// the command. A command that reads blobs also gets:
+/// - `SupervisorGitRequest.blobGuards` (no external diff, no textconv, submodules as ids);
+/// - every filter the configs name emptied (`clean`, `smudge` and `process` set to nothing,
+///   `required` off), found with `git config -z --get-regexp`;
 /// - the empty tree as its attribute source (`--attr-source`), so the work tree's
-///   `.gitattributes` assigns no driver; `.git/info/attributes` still may, which is why the
-///   drivers' programs are switched off as well (`--no-ext-diff --no-textconv`).
+///   `.gitattributes` assigns no driver. `.git/info/attributes` still may, which is why the
+///   drivers' programs are switched off as well.
 /// A config that cannot be read refuses the request: the filters would be unknown.
 struct HardenedSupervisorGit: SupervisorGitReading {
     static let emptyTreeSHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     static let emptyTreeSHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    static let git = URL(fileURLWithPath: "/usr/bin/git")
 
     let runner: any ProcessRunning
 
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal> {
-        guard let arguments = request.arguments else { return .failure(SupervisorGitRequest.invalid) }
-        var prefix = ["--work-tree=" + repo.path, "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob="]
+        guard request.arguments != nil else { return .failure(SupervisorGitRequest.invalid) }
+        guard let resolved = await resolve(request, in: repo), let arguments = resolved.arguments else {
+            return .failure(SupervisorGitRequest.failed)
+        }
+        var prefix: [String] = []
         if request.subcommand.readsBlobs {
             guard let blobs = await blobGuards(repo) else { return .failure(SupervisorGitRequest.failed) }
-            prefix += blobs
+            prefix = blobs
         }
         guard let output = await git(repo, prefix + arguments), output.status == 0 else {
             return .failure(SupervisorGitRequest.failed)
         }
         return .success(String(decoding: output.stdout, as: UTF8.self))
+    }
+
+    /// The request with each revision its subcommand resolves replaced by its full object id;
+    /// nil when one does not resolve.
+    func resolve(_ request: SupervisorGitRequest, in repo: URL) async -> SupervisorGitRequest? {
+        var ids: [String] = []
+        for revision in request.revisions {
+            guard let target = request.subcommand.target(of: revision) else { return request }
+            let query = ["rev-parse", "--verify", "--quiet", "--end-of-options", target]
+            guard let output = await git(repo, query), output.status == 0,
+                  let id = ProjectContextGatherer.sha(
+                    String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .newlines))
+            else { return nil }
+            ids.append(id)
+        }
+        return request.with(revisions: ids)
     }
 
     /// The filter overrides and the attribute source; nil when the config cannot be read.
@@ -63,7 +89,18 @@ struct HardenedSupervisorGit: SupervisorGitReading {
         return name
     }
 
+    /// `/usr/bin/env` arguments for one git in `repo`: discovery stopped at the repository,
+    /// the whole `GitHardening`, and the settings every supervisor read gets.
+    static func argv(_ repo: URL, _ command: [String]) -> [String] {
+        let ceiling = repo.resolvingSymlinksInPath().deletingLastPathComponent().path
+        let fixed = [
+            "-C", repo.path, "--no-pager", "-c", "core.pager=cat", "--work-tree=" + repo.path,
+            "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
+        ]
+        return ["GIT_CEILING_DIRECTORIES=" + ceiling] + GitHardening.arguments(git: git, fixed + command)
+    }
+
     private func git(_ repo: URL, _ command: [String]) async -> ProcessResult? {
-        try? await runner.run(GitHardening.env, ProjectContextGatherer.gitArguments(repo: repo, command), stdin: nil)
+        try? await runner.run(GitHardening.env, Self.argv(repo, command), stdin: nil)
     }
 }
