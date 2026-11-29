@@ -6,10 +6,12 @@ import Foundation
 ///
 /// Numbers are kept in their range wherever settings are made or read: one out of range
 /// moves to the nearest end. Folder rows (`exclusions`, `buildFolderProjects`) are full
-/// paths (`HousekeepingRows.isRow`). Reading a file expands `~/…` and fails on any other
-/// row that is not one, or on more than 50 rows, as on a value of the wrong type: a stored
-/// row is never dropped silently. `init` (code, and `normalized`) drops such rows.
-/// `problem` names what Settings must fix before saving.
+/// paths (`HousekeepingRows.isRow`). Reading a file expands `~/…` and keeps any other
+/// row as stored, even one that is not a full path, or more than 50: such a file is
+/// `damaged`, and the settings in force are then fail-closed (`HostConfig.effectiveHousekeeping`):
+/// no automatic clean-up, and a damaged "Never touch" list excludes everything. Nothing
+/// else in the host is affected. `init` (code) drops such rows. `problem` names what
+/// Settings must fix before saving.
 public struct HousekeepingConfig: Codable, Sendable, Equatable {
     public static let intervalHoursRange = 1...24
     public static let lowDiskGBRange = 1...1_000
@@ -62,21 +64,41 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let home = decoder.userInfo[Self.homeKey] as? String ?? NSHomeDirectory()
         func rows(_ key: CodingKeys) throws -> [String] {
-            let stored = try container.decodeIfPresent([String].self, forKey: key) ?? []
-            guard let rows = HousekeepingRows.read(stored, home: home) else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: key, in: container, debugDescription: "a folder row is not a full path, or there are over 50")
-            }
-            return rows
+            HousekeepingRows.read(try container.decodeIfPresent([String].self, forKey: key) ?? [], home: home)
         }
         let standard = Self.standard
+        let exclusions = try rows(.exclusions)
+        let buildFolderProjects = try rows(.buildFolderProjects)
         self.init(
             cleansAutomatically: try container.decodeIfPresent(Bool.self, forKey: .cleansAutomatically) ?? standard.cleansAutomatically,
             intervalHours: try container.decodeIfPresent(Int.self, forKey: .intervalHours) ?? standard.intervalHours,
             lowDiskGB: try container.decodeIfPresent(Int.self, forKey: .lowDiskGB),
             scratchpadDays: try container.decodeIfPresent(Int.self, forKey: .scratchpadDays) ?? standard.scratchpadDays,
             buildFolderDays: try container.decodeIfPresent(Int.self, forKey: .buildFolderDays) ?? standard.buildFolderDays,
-            exclusions: try rows(.exclusions), buildFolderProjects: try rows(.buildFolderProjects))
+            exclusions: exclusions, buildFolderProjects: buildFolderProjects)
+        // (As stored: a row `init` would drop stays, so that it is seen and fixed.)
+        self.exclusions = exclusions
+        self.buildFolderProjects = buildFolderProjects
+    }
+
+    /// The first stored row that is not a full path, or a list of over 50, said for
+    /// Settings; nil when both lists are sound.
+    public var damage: String? {
+        if let row = (exclusions + buildFolderProjects).first(where: { !HousekeepingRows.isRow($0) }) { return "“\(row)”" }
+        if exclusions.count > Self.maxExclusions || buildFolderProjects.count > Self.maxExclusions { return "a list of over 50 folders" }
+        return nil
+    }
+
+    /// The settings in force: every value in range; with a damaged file, no automatic
+    /// clean-up, and a damaged "Never touch" list that excludes everything ("/"), so that
+    /// not even the user's click removes what the list may have meant to keep.
+    var inForce: HousekeepingConfig {
+        var kept = normalized
+        guard damage != nil else { return kept }
+        kept.cleansAutomatically = false
+        let exclusionsDamaged = exclusions.count > Self.maxExclusions || !exclusions.allSatisfy(HousekeepingRows.isRow)
+        if exclusionsDamaged { kept.exclusions = ["/"] }
+        return kept
     }
 
     /// The same settings with every value in its range (fields can be edited in place).
@@ -123,9 +145,10 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
 }
 
 extension HostConfig {
-    /// The housekeeping settings in force: the stored ones, in range, or `standard` (on)
-    /// when the file has none.
+    /// The housekeeping settings in force: the stored ones, in range (fail-closed when
+    /// `damage` says the file holds a row it cannot use), or `standard` (on) when the file
+    /// has none.
     public var effectiveHousekeeping: HousekeepingConfig {
-        housekeeping?.normalized ?? .standard
+        housekeeping?.inForce ?? .standard
     }
 }

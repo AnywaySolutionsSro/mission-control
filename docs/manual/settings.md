@@ -60,13 +60,15 @@ On the Studio only. Press **Save** under the card; the running host applies the 
 - Old build folders in checkouts where Octopod ran a session (or that you list) and old scratchpads of sessions Octopod ran go to the Trash.
 - Everything else waits for your click on Home.
 
+Projects you already had join the 90-day rule on their next Octopod session, or at once when you list them under **Also clean build folders in**.
+
 **Also clean build folders in** lists folders whose checkouts' build folders may go by themselves even when Octopod ran no session there lately: a project you edit outside Octopod. A project you only run (and never edit) is better left off, so that its `node_modules` or `.venv` stays. Add and remove folders as for **Never touch** below.
 
 **Never touch** lists folders housekeeping leaves alone. Type a full path that starts with `/` and press **Add** (or Return), or press **Choose…** to pick a folder. **Remove** takes a folder off the list. Up to 50 folders.
 
 - Anything inside a listed folder, or holding one, is never removed: not by a scheduled run, not by **Clean up safe items…**, not by a supervisor proposal. It shows in the Housekeeping card as "under a folder housekeeping is told never to touch".
 - A listed project keeps its worktrees and its scratchpads too.
-- A row that is empty, not a full path, or has `.` or `..` in it is refused with a reason. If the host's config file was edited by hand and holds such a row, the host does not start with it, and Settings say the file has a value it can't use. A folder outside your home folder, your projects and the scratch folder (such as `/etc`) can be listed, but has no effect: housekeeping never looks there.
+- A row that is empty, not a full path, or has `.` or `..` in it is refused with a reason. If the host's config file was edited by hand and holds such a row (or over 50 folders), the Studio runs as usual but housekeeping holds back: automatic clean-up is off, and for a bad **Never touch** row nothing is removed, not even by your click. The Housekeeping card names the row; remove it and press **Save**. A folder outside your home folder, your projects and the scratch folder (such as `/etc`) can be listed, but has no effect: housekeeping never looks there.
 
 ## Supervisor
 

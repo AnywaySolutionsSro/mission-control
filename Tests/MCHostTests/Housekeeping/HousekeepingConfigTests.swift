@@ -73,7 +73,9 @@ import Testing
         edited.exclusions = ["relative"]
         var host = HostConfig(projectRoots: [], ntfy: .generate(), claudePath: "/c", tmuxPath: "/t")
         host.housekeeping = edited
-        #expect(host.effectiveHousekeeping.intervalHours == 1 && host.effectiveHousekeeping.exclusions.isEmpty)
+        #expect(host.effectiveHousekeeping.intervalHours == 1)
+        // (A row that is not a full path holds housekeeping back: see `aStoredRowThatIsNotAFullPathHoldsHousekeepingBackOnly`.)
+        #expect(host.effectiveHousekeeping.exclusions == ["/"] && !host.effectiveHousekeeping.cleansAutomatically)
     }
 
     @Test func theProblemNamesWhatToFixBeforeSaving() {
@@ -109,24 +111,32 @@ import Testing
         #expect(HousekeepingConfig.exclusionProblem("/Users/someone/keep") == nil)
     }
 
-    @Test func aStoredRowThatIsNotAFullPathFailsTheLoad() throws {
+    @Test func aStoredRowThatIsNotAFullPathHoldsHousekeepingBackOnly() throws {
         let decoder = JSONDecoder()
         decoder.userInfo[HousekeepingConfig.homeKey] = "/Users/someone"
         func read(_ json: String) throws -> HousekeepingConfig { try decoder.decode(HousekeepingConfig.self, from: Data(json.utf8)) }
         // `~` opens into the home folder.
         let opened = try read(#"{"exclusions":["~/code/keep","~","/fine/é 🙂","/fine/é 🙂"],"buildFolderProjects":["~/code/site"]}"#)
         #expect(opened.exclusions == ["/Users/someone/code/keep", "/Users/someone", "/fine/é 🙂"])
-        #expect(opened.buildFolderProjects == ["/Users/someone/code/site"])
-        // Any other row that is not a full path, or a 51st row, is refused, never dropped.
+        #expect(opened.buildFolderProjects == ["/Users/someone/code/site"] && opened.damage == nil)
+        var host = HostConfig(projectRoots: [], ntfy: .generate(), claudePath: "/c", tmuxPath: "/t")
+        // Any other bad row is kept as stored and said; nothing else is lost.
         let long = "/" + String(repeating: "x", count: 1_100)
         for row in ["relative", "", "-x", "/a/../b", "~user/x", "/a\nb", long] {
-            let json = String(data: try JSONEncoder().encode(["exclusions": [row]]), encoding: .utf8)!
-            #expect(throws: DecodingError.self) { try read(json) }
-            let marked = String(data: try JSONEncoder().encode(["buildFolderProjects": [row]]), encoding: .utf8)!
-            #expect(throws: DecodingError.self) { try read(marked) }
+            let never = try read(String(data: try JSONEncoder().encode(["exclusions": ["/keep", row]]), encoding: .utf8)!)
+            #expect(never.exclusions == ["/keep", row] && never.damage == "“\(row)”")
+            host.housekeeping = never
+            // In force: no automatic clean-up, and a damaged "Never touch" covers everything.
+            #expect(!host.effectiveHousekeeping.cleansAutomatically && host.effectiveHousekeeping.exclusions == ["/"])
+            let marked = try read(String(data: try JSONEncoder().encode(["buildFolderProjects": [row], "exclusions": ["/keep"]]), encoding: .utf8)!)
+            host.housekeeping = marked
+            #expect(marked.damage != nil && !host.effectiveHousekeeping.cleansAutomatically)
+            #expect(host.effectiveHousekeeping.exclusions == ["/keep"] && host.effectiveHousekeeping.buildFolderProjects.isEmpty)
         }
-        let many = String(data: try JSONEncoder().encode(["exclusions": (0...50).map { "/folder/\($0)" }]), encoding: .utf8)!
-        #expect(throws: DecodingError.self) { try read(many) }
+        let many = try read(String(data: try JSONEncoder().encode(["exclusions": (0...50).map { "/folder/\($0)" }]), encoding: .utf8)!)
+        #expect(many.exclusions.count == 51 && many.damage == "a list of over 50 folders")
+        host.housekeeping = many
+        #expect(host.effectiveHousekeeping.exclusions == ["/"] && !host.effectiveHousekeeping.cleansAutomatically)
         // Without a home given, the process's own is used (only the text: nothing is read).
         #expect(try decode(#"{"exclusions":["~/x"]}"#).exclusions == [NSHomeDirectory() + "/x"])
     }
@@ -237,6 +247,25 @@ import Testing
         await r.h.engine.reconfigure(config, notifier: nil)
         await r.tick(after: 601)
         #expect(try #require(await r.h.engine.lastReport()).scannedAt > third)
+    }
+}
+
+/// A config file with a housekeeping row the host cannot use.
+@Suite struct DamagedHousekeepingTests {
+    @Test func aBadRowScansButRemovesNothing() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        for path in [r.scratchpad, r.userBuild] { try r.folder(path) }
+        r.age(r.project)
+        let stored = try JSONDecoder().decode(HousekeepingConfig.self, from: Data(#"{"exclusions":["relative"]}"#.utf8))
+        await r.start(housekeeping: stored)
+        await r.tick(after: 601)
+        // The scan still runs and reports; nothing goes, not even on the user's click.
+        let report = try #require(await r.h.engine.lastReport())
+        #expect(report.items.contains { $0.path == r.userBuild } && report.items.allSatisfy { $0.cleanupClass == "never" })
+        _ = await r.h.engine.handleHousekeeping(.cleanUpLeftovers(ids: report.items.map(\.id)))
+        #expect(r.exists(r.userBuild) && r.exists(r.scratchpad) && r.trash.withLock { $0 }.isEmpty)
+        #expect(await r.h.engine.cleanups().isEmpty)
     }
 }
 

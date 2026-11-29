@@ -14,6 +14,9 @@ struct HousekeepingSettingsCard: View {
 
     var body: some View {
         SettingsCard(title: "Housekeeping") {
+            if let invalid = HostSettings.invalidFile(draft.housekeeping) {
+                SettingsNote(symbol: "exclamationmark.triangle.fill", text: invalid, color: Palette.danger)
+            }
             SettingsRow(title: "Clean up automatically", detail: Self.switchDetail) {
                 SettingsSwitch(isOn: $draft.housekeeping.cleansAutomatically)
             }

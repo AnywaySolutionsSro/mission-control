@@ -41,7 +41,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyKinds: config.ntfy.pushKinds,
             phoneApprovals: config.phone?.enabled ?? false
         )
-        housekeeping = config.effectiveHousekeeping
+        // As stored, so that a row the host cannot use is shown, and must go before saving.
+        housekeeping = config.housekeeping ?? .standard
     }
 
     /// Stands in for a server that does not parse, so it fails `NtfyConfig`'s checks.
@@ -185,13 +186,24 @@ public final class HostSettings {
             loadProblem = nil
         } catch {
             loadProblem = FileManager.default.fileExists(atPath: url.path)
-                ? Self.invalidFile : "The host’s settings appear here once it has started."
+                ? Self.unreadableFile : "The host’s settings appear here once it has started."
         }
     }
 
-    /// Shown when the config file is there but does not load: a value in it (such as a
-    /// housekeeping folder that is not a full path) is refused rather than dropped.
-    static let invalidFile = "The host’s config file has a value it can’t use, so its settings can’t be shown. Fix or remove that value in config.json in the host’s data folder."
+    /// Shown when the config file is there but does not load (a value of the wrong type).
+    static let unreadableFile = "The host’s config file has a value it can’t use, so its settings can’t be shown. Fix or remove that value in config.json in the host’s data folder."
+
+    /// What Settings › Housekeeping says while the stored settings hold a folder row the
+    /// host cannot use (`HousekeepingConfig.damage`); nil when they hold none. The host
+    /// runs as usual; only housekeeping is held back.
+    public static func invalidFile(_ housekeeping: HousekeepingConfig) -> String? {
+        guard let damage = housekeeping.damage else { return nil }
+        let never = housekeeping.exclusions.count > HousekeepingConfig.maxExclusions
+            || housekeeping.exclusions.contains { HousekeepingConfig.exclusionProblem($0) != nil }
+        let held = never ? " Until then nothing is removed, not even by your click." : ""
+        return "The host’s config file has a housekeeping folder it can’t use: " + TextSanitizer.plain(damage, maxLength: 200)
+            + ". Automatic clean-up is off until you remove it here and save." + held
+    }
 
     public var hasChanges: Bool {
         guard let draft, let saved else { return false }

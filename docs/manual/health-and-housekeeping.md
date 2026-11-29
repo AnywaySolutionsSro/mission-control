@@ -69,7 +69,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 **What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; anything in or holding a **Never touch** folder; Claude transcripts and Codex sessions.
 
-**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`), and scratchpads of `claude` runs you started in a terminal.
+**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`; a project you already had joins on its next Octopod session, or when you list it), and scratchpads of `claude` runs you started in a terminal.
 
 Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
 

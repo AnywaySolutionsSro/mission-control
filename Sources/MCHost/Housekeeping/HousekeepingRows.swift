@@ -23,12 +23,12 @@ enum HousekeepingRows {
         return Array(rows.filter { isRow($0) && seen.insert($0).inserted }.prefix(HousekeepingConfig.maxExclusions))
     }
 
-    /// Rows as a file stores them, `~` and `~/…` opened into `home`; nil when any row is
-    /// still not a full path or there are over 50.
-    static func read(_ stored: [String], home: String) -> [String]? {
-        let opened = stored.map { $0 == "~" || $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
-        guard opened.count <= HousekeepingConfig.maxExclusions, opened.allSatisfy(isRow) else { return nil }
-        return kept(opened)
+    /// Rows as a file stores them, `~` and `~/…` opened into `home`, the first of each
+    /// kept. Rows that are still not full paths, or past the 50th, stay as they are
+    /// (`HousekeepingConfig.damage`).
+    static func read(_ stored: [String], home: String) -> [String] {
+        var seen = Set<String>()
+        return stored.map { $0 == "~" || $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }.filter { seen.insert($0).inserted }
     }
 
     /// The row with doubled and trailing slashes removed, and `.` and `..` (which only a

@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import MCClient
 import MCHost
 import MCProtocol
 import SwiftUI
@@ -129,18 +131,60 @@ struct HousekeepingSettingsTests {
         #expect(draft.housekeeping.lowDiskGB == nil)
     }
 
-    @Test func aConfigFileWithABadRowIsSaidInSettings() throws {
-        let rig = try HostSettingsRig()
-        var stored = try rig.stored
+    /// A config file with a housekeeping folder the host cannot use (edited by hand).
+    func writeBadRow(_ root: HostRoot) throws {
+        var stored = try HostConfig.load(from: root.paths.config)
         stored.housekeeping = .standard
-        try stored.save(to: rig.root.paths.config)
-        // A row the file must not hold (hand-edited): the load fails and Settings say why.
-        let text = try String(contentsOf: rig.root.paths.config, encoding: .utf8)
+        try stored.save(to: root.paths.config)
+        let text = try String(contentsOf: root.paths.config, encoding: .utf8)
             .replacingOccurrences(of: #""exclusions":[]"#, with: #""exclusions":["relative"]"#)
         #expect(text.contains("relative"))
-        try text.write(to: rig.root.paths.config, atomically: true, encoding: .utf8)
+        try text.write(to: root.paths.config, atomically: true, encoding: .utf8)
+    }
+
+    @Test func aConfigFileWithABadRowIsSaidInSettingsAndFixedThere() async throws {
+        let rig = try HostSettingsRig()
+        try writeBadRow(rig.root)
         rig.settings.load()
-        #expect(rig.settings.draft == nil && rig.settings.loadProblem == HostSettings.invalidFile)
+        let draft = try #require(rig.settings.draft)
+        #expect(rig.settings.loadProblem == nil && draft.housekeeping.exclusions == ["relative"])
+        #expect(HostSettings.invalidFile(draft.housekeeping)
+            == "The host’s config file has a housekeeping folder it can’t use: “relative”. Automatic clean-up is off until you remove it here and save. Until then nothing is removed, not even by your click.")
+        var marked = HousekeepingConfig.standard
+        marked.buildFolderProjects = ["relative"]
+        #expect(HostSettings.invalidFile(marked)?.hasSuffix("Automatic clean-up is off until you remove it here and save.") == true)
+        #expect(HostSettings.invalidFile(.standard) == nil)
+        render(HousekeepingSettingsCard(draft: .constant(draft)))
+        // It cannot be saved as it is; once the row is removed it can, and the file is sound again.
+        #expect(!rig.settings.canSave && draft.problem != nil)
+        rig.settings.draft?.removeRow("relative", from: Self.never)
+        #expect(rig.settings.canSave)
+        await rig.settings.save()
+        #expect(try rig.stored.housekeeping?.exclusions == [] && rig.stored.housekeeping?.damage == nil)
+        // A file that does not load at all is said too.
+        try Data("{".utf8).write(to: rig.root.paths.config)
+        let other = HostSettings(url: rig.root.paths.config, home: "/Users/someone") { true }
+        other.load()
+        #expect(other.loadProblem == HostSettings.unreadableFile)
+    }
+
+    @Test func aHostWithABadRowStartsAndServesItsSessions() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        try writeBadRow(root)
+        let runtime = makeRuntime(root)
+        try await runtime.start()
+        defer { runtime.stop() }
+        let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
+        var lines = channel.lines().makeAsyncIterator()
+        try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: nil)))
+        let first = try #require(try await lines.next())
+        #expect(try LineCodec.decode(ServerMessage.self, from: first) == .event(seq: 1, .snapshot(sessions: [], pending: [])))
+        await channel.close()
+    }
+
+    private func render(_ view: some View) {
+        #expect(renderPNG(NSHostingController(rootView: view.frame(width: 620)), size: CGSize(width: 680, height: 900)) != nil)
     }
 
     @Test func savingWritesTheWholeConfigAndReschedules() async throws {
