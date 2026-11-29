@@ -196,7 +196,7 @@ No handler is given anything that can change the app. `SupervisorAppAccess` hold
 
 Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
 
-The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them.
+The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). `memory` holds the [memory tools](#memory-tools); the other three hold no tools and no guidance yet, so no run is offered anything from them.
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
@@ -804,8 +804,34 @@ These rules hold for all of them:
 ## Memory
 
 - `MemoryKind`: `fact`, `preference`, `decision`. `MemoryScope`: `project`, `global`.
-- `SupervisorNote` has optional `kind`, `reason` and `scope`, and `ThreadAction.saveNote` has the same three. All are left out when nil. `SupervisorNotesStore` does not store them yet, so every saved note has none ([Notes](#notes)).
-- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project. `withHostReads` wires it to `SupervisorService.notes(projectPath:)`; for no project (the global notes) it gives none. No tool calls it yet.
+- `SupervisorNote` has optional `kind`, `reason` and `scope`, and `ThreadAction.saveNote` has the same three. All are left out when nil.
+- `SupervisorSelfReads.notes` gives a run's tools the saved notes of a project, or (nil) the global ones. `withHostReads` wires it to `SupervisorService.notes(projectPath:)`; for nil it still gives none, and runs still put the notes in their prompt with `SupervisorPrompts.withNotes` (see [Notes in the prompt](#notes-in-the-prompt)). The memory reads and the prompt part below are not wired into the service yet.
+
+### Kinds, scopes and dates in the store
+
+`Sources/MCHost/Supervisor/SupervisorNotesStore+Kinds.swift` extends `SupervisorNotesStore`.
+
+- **Columns.** It adds `kind`, `scope`, `reason`, `source_message` and `confirmed_at` to `supervisor_notes` (`memoryColumns`). Each memory method first runs the table's schema, reads `PRAGMA table_info(supervisor_notes)` and runs `ALTER TABLE … ADD COLUMN` only for a column that is missing, so running it twice is harmless and older rows stay.
+- **Global scope.** A global note is a row whose `project_path` is `SupervisorNotesStore.globalScope` (the empty string). `project_path` decides the scope; the `scope` column repeats it. Global notes count as one more project, so they have their own limit of `SupervisorNoteLimits.maxNotes` (20).
+- **`memory(projectPath:)`** reads one project's notes, or the global ones for `globalScope`, bounded like `notes(projectPath:)`. A note with no kind, or a kind this version does not know, reads as `fact`. Its `createdAt` is the time the user last vouched for it: `confirmed_at` when that is set and in `validTimes`, else `created_at`. `notes(projectPath:)` still reads `created_at`.
+- **`add(_:kind:reason:scope:source:id:at:)`** saves a note to a project's path or to `globalScope`, with `source` the id of the message it was accepted from. The text is cleaned like any note; the reason is one cleaned line of at most `BoardLimits.noteBytes` (500) bytes, and an empty reason is none. It throws `MemoryFailure.needsReason` for a decision without a reason, `MemoryFailure.secret` when the text or reason `looksSecret`, and `Failure.empty`, `.full` or `.duplicate` as `add(_:projectPath:id:at:)` does, in one transaction.
+- **`confirm(_:at:)`** sets `confirmed_at`; false for an unknown id.
+- **`replace(_:with:at:)`** changes the text and confirms the note. The new text is checked like a new note's (empty, secret, a repeat of another note in its scope); the kind, reason and scope stay. An unknown id throws `MemoryFailure.unknownNote`.
+- **Staleness.** `isStale(_:now:)` is true when the note's date is at least `staleAfter` (90 days) before `now`.
+- **State is not memory.** `looksDerivable` is true for a run of 7 or more hex characters with both a digit and a letter (a commit hash), a UUID (a session id), or "branch … is ahead/behind".
+- **Secrets.** `looksSecret` is true for a bearer token, an `sk-`, GitHub, Slack or AWS key, a JWT, or a run of 32 or more letters and digits. The words "key" or "token" alone are not.
+
+### Memory tools
+
+`Tools/MemoryTools.swift`, group `memory` (`SupervisorToolGroup.memory` is `MemoryTools.group`). Both tools propose; they are offered to a chat in a project thread and in the panel (`worksInPanel`).
+
+- **`propose_note`** takes `text`, and optionally `kind` (`fact` by default), `reason` and `scope` (`project` by default). It refuses a missing text, a text or reason over 500 bytes (checked before any other work), a text empty once cleaned, a text or reason that is state ("that is state, not memory") or a secret ("that looks like a secret"), a kind or scope this version does not know (never defaulted), a decision without a reason ("a decision needs its reason"), a project note outside a project thread, a note its scope already has (ignoring case), and a scope with 20 notes. It returns `.saveNote` with the thread's project path, the cleaned text and reason, the kind and the scope.
+- **`propose_note_retire`** takes `noteId`, `reason` and an optional `replacement`. The id must be a UUID of a note `SupervisorSelfReads.notes` returns for the thread's project or for the global scope; anything else is "unknown note". The reason is required ("give the reason"); the replacement is checked like a note's text, and one empty once cleaned is none. It returns `.retireNote`.
+- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id.
+
+### The memory prompt part
+
+`MemoryPrompt.part(thread:notes:now:fence:)` (in `Tools/MemoryTools.swift`) builds the notes part of a thread's prompt from a notes read such as `SupervisorSelfReads.notes`. The global notes go to every thread; a project's notes go only to a thread about that project (nil or empty is the global thread, which gets the global notes only). It starts with `MemoryPrompt.header` and puts "Global notes:" then "This project's notes:" inside the untrusted fence. Each line is `- kind: text (because: reason) (yyyy-MM-dd)`, with the date in UTC, or `(unconfirmed since yyyy-MM-dd)` when the note is stale. Each section is bounded by `SupervisorPrompts.notesBody` (4 KiB). It is nil when there are no notes.
 
 ## Follow
 

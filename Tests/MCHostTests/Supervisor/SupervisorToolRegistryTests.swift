@@ -49,8 +49,8 @@ import Testing
         }
         // Exactly the proposing tools are not read-only, and none of them can do anything.
         let mutating = tools.filter { $0["annotations"]?["readOnlyHint"] == .bool(false) }.compactMap { $0["name"]?.stringValue }
-        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action"])
-        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action"])
+        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action"] + JSONValue.memoryProposals)
+        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action"] + JSONValue.memoryProposals)
         // Nothing serves the registry to sessions.
         #expect(!SupervisorToolRegistry.isExposedToSessions)
         let read = try #require(Self.registry.tool(named: "read_file"))
@@ -69,7 +69,8 @@ import Testing
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
             == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action", "list_suggestions"])
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action", "list_suggestions"]
+            + JSONValue.memoryProposals)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
             == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
@@ -362,7 +363,7 @@ import Testing
             #expect(
                 panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
-                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
+                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject + JSONValue.memoryProposals)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

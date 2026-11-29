@@ -25,7 +25,7 @@ extension SupervisorToolGroup {
     static let delegation = SupervisorToolGroup(name: "delegation", tools: [], guidance: "")
 
     /// Note kinds, the global scope and retiring a note.
-    static let memory = SupervisorToolGroup(name: "memory", tools: [], guidance: "")
+    static let memory = MemoryTools.group
 
     /// What a session's checks say, what is ready to ship and what needs the user.
     static let follow = SupervisorToolGroup(name: "follow", tools: [], guidance: "")
