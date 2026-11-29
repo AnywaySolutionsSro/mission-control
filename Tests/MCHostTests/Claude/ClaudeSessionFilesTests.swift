@@ -194,9 +194,10 @@ struct ClaudeSessionFilesTests {
         try await session.start()
         let first = Task { try await session.send(Self.withImage("shot.png", id: H.first, text: "first")) }
         await H.eventually("the first send") { await session.sendTail != nil }
+        let afterFirst = await session.sendTail
         let second = Task { try await session.send(H.input("second", id: H.second)) }
-        await H.eventually("the second send") { await session.sendTail != nil }
-        try await Task.sleep(for: .milliseconds(10))
+        // Each send puts its own task at the tail: the second is in line once the tail changed.
+        await H.eventually("the second send") { await session.sendTail != afterFirst }
         let third = Task { try await session.send(Self.withImage("shot.png", id: UUID(), text: "third")) }
         _ = try await (first.value, second.value, third.value)
         let texts = transport.written.dropFirst().map { line in

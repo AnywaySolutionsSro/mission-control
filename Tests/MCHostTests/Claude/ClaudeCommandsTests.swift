@@ -186,6 +186,20 @@ struct ClaudeCommandsTests {
         #expect(transport.unmetExpectations.isEmpty)
     }
 
+    @Test func anAliasOfSuchACommandIsNotSentAsTextEither() async throws {
+        let listed = H.reply.replacingOccurrences(
+            of: #""commands":[]"#,
+            with: #""commands":[{"name":"login","builtin":true,"aliases":["signin"]},{"name":"deploy","aliases":["ship"]},{"name":"mcp","aliases":["servers"]}]"#)
+        let (session, transport) = H.make(H.script(reply: listed, [H.expectUser, H.expectUser]))
+        try await session.start()
+        // The refusal names the built-in, not what was typed.
+        await #expect(throws: AgentFailure.refused("Use the command palette for /login")) { _ = try await session.send(H.input("/signin now")) }
+        #expect(transport.written.count == 1)
+        // An alias of the user's own command, and one of an entry that is no built-in, still go.
+        #expect(try await session.send(H.input("/ship it")) == .startedTurn)
+        #expect(try await session.send(H.input("/servers", id: H.second)) == .injected)
+    }
+
     @Test func onlyAnotherConversationIsReadyAgain() {
         var mapper = MapperHarness.mapper()
         let first = mapper.map(MapperHarness.initLine(), at: MapperHarness.t0)

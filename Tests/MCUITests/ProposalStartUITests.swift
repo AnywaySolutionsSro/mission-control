@@ -52,11 +52,11 @@ struct ProposalStartUITests {
         #expect(model.startState(.message(Fixtures.id(203))) == .startable)
         for target in [StartTarget.idea(Fixtures.id(101)), .idea(Fixtures.id(102)), .message(Fixtures.id(201)), .message(Fixtures.id(202))] {
             model.openStartPicker(target)
-            model.startFromSupervisor(target, mode: .rules)
+            model.startShown(target, mode: .rules)
         }
         #expect(model.projectPage?.startPicker == nil)
         #expect(starts.isEmpty)
-        model.startFromSupervisor(.message(Fixtures.id(203)), mode: .rules)
+        model.startShown(.message(Fixtures.id(203)), mode: .rules)
         #expect(starts.count == 1)
     }
 
@@ -65,13 +65,13 @@ struct ProposalStartUITests {
     @Test func aStartedProposalStaysStartedAfterThePageIsOpenedAgain() {
         let model = opened(ideas: [], thread: [F.proposal(1, idea: nil)])
         let target = StartTarget.message(Fixtures.id(201))
-        model.startFromSupervisor(target, mode: .rules)
+        model.startShown(target, mode: .rules)
         #expect(model.startState(target) == .starting)
         model.closeProjectPage()
         model.openProject(F.path)
         model.apply(.projectState(F.state(ideas: [], thread: [F.proposal(1, idea: nil).with(started: F.liveStart)])))
         #expect(model.startState(target) == .running(sessionId: "s-c04e"))
-        model.startFromSupervisor(target, mode: .rules)
+        model.startShown(target, mode: .rules)
         #expect(starts.count == 1)
         // The host's push arrives while the page is open; then the session ends.
         model.apply(.threadMessage(F.proposal(1, idea: nil).with(started: F.liveStart)))
@@ -84,7 +84,7 @@ struct ProposalStartUITests {
         model.openStartedSession(.idea(Fixtures.id(102)))
         model.openStartedSession(.idea(Fixtures.id(103)))
         #expect(model.isShowingProject)
-        StartSessionButton(model: model, target: .message(Fixtures.id(201)), help: "").openSession()
+        StartSessionButton(model: model, target: .message(Fixtures.id(201)), help: "", canStart: true).openSession()
         #expect(!model.isShowingProject)
         #expect(model.selection.area == .sessions)
         #expect(model.selection.sessionId == "s-c04e")

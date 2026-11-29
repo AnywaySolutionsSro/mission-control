@@ -147,6 +147,8 @@ final class SupervisorFakeGit: ProcessRunning, Sendable {
     var recorded: [[String]] { calls.withLock { $0 } }
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        // What `HardenedGit` asks first is answered here and not recorded.
+        if let answer = GitPreflight.answer(args) { return answer }
         calls.withLock { $0.append([executable.path] + args) }
         return respond(args)
     }

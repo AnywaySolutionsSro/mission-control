@@ -42,13 +42,16 @@ enum CardText {
     }
 
     /// `plain`, and whether it cut anything: the sanitizer's own cut (its result differs from
-    /// an uncut sanitization), or the bounded prefix's. A cut text always ends with `…`.
+    /// an uncut sanitization, as UTF-8), a sanitizer limit (`SanitizedText.capped`), or the
+    /// bounded prefix's. A cut text always ends with `…`, unless only a limit changed it.
     static func plainResult(_ s: String, maxLength: Int) -> (text: String, truncated: Bool) {
         let prefix = boundedPrefix(s, maxLength: maxLength)
         let source = prefix ?? s
-        let text = TextSanitizer.plain(source, maxLength: maxLength)
+        let result = TextSanitizer.plainResult(source, maxLength: maxLength)
+        let text = result.text
         if prefix == nil {
-            return (text, text != TextSanitizer.plain(source, maxLength: source.utf8.count + 1))
+            let uncut = TextSanitizer.plain(source, maxLength: source.utf8.count + 1)
+            return (text, result.capped || !text.utf8.elementsEqual(uncut.utf8))
         }
         return (text.hasSuffix("…") ? text : ellipsized(text, maxLength: maxLength), true)
     }

@@ -14,16 +14,12 @@ import Testing
         try await body(repo)
     }
 
-    @Test func globalOptionsDisableEverythingThatRunsCode() {
-        let options = ChangeReview.globalOptions(root: URL(fileURLWithPath: "/p"))
-        #expect(options.starts(with: ["--no-pager", "--literal-pathspecs", "--no-optional-locks"]))
-        #expect(options.contains("core.fsmonitor=false"))
-        #expect(options.suffix(2) == ["-C", "/p"])
-        #expect(options.contains("diff.submodule=short"))
+    @Test func everyDiffIsRelativeToTheSessionsDirectory() {
         #expect(ChangeReview.diffOptions == [
-            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative", "--submodule=short",
-            "--src-prefix=a/", "--dst-prefix=b/",
+            "diff", "--no-color", "--find-renames", "--relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
         ])
+        // `HardenedGit` takes them as they are, and adds what keeps programs out.
+        #expect((try? GitHardening.shaped(ChangeReview.diffOptions + ["--"]))?.contains("--no-textconv") == true)
     }
 
     @Test func workingTreeAndIndexAgainstHead() async throws {
@@ -206,7 +202,7 @@ import Testing
     // MARK: - Fake git
 
     func fake(_ respond: @escaping @Sendable ([String]) throws -> ProcessResult) -> ChangeReview {
-        ChangeReview(git: URL(fileURLWithPath: "/usr/bin/git"), runner: FakeGit(respond: respond))
+        ChangeReview(git: GitTools.systemGit, runner: FakeGit(respond: respond))
     }
 
     static let head = String(repeating: "a", count: 40)
@@ -456,7 +452,8 @@ import Testing
     /// Runs `args` with the real git, synchronously (a fake's answer for the calls it does not replace).
     static func passThrough(_ review: ChangeReview, _ args: [String]) throws -> ProcessResult {
         let process = Process()
-        process.executableURL = review.git
+        // (The arguments are the sandbox's: `HardenedGit` runs every local git inside it.)
+        process.executableURL = GitHardening.sandbox
         process.arguments = args
         let out = Pipe()
         process.standardOutput = out
@@ -469,6 +466,6 @@ import Testing
 
     @Test func standardRunner() {
         let review = ChangeReview()
-        #expect(review.git.path == "/usr/bin/git")
+        #expect(review.git.git == GitTools.located.git)
     }
 }

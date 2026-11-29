@@ -77,9 +77,13 @@ extension ClaudeSession {
     /// True when `text`, sent as a message, is the CLI's clear command: `/clear`, or one of
     /// the aliases the CLI listed for its `clear` built-in.
     func isClear(_ text: String) -> Bool {
-        guard let name = Self.slashName(text) else { return false }
-        let listed = listing?.commands.first { $0.builtin && $0.name == Self.clearCommand }
-        return name == Self.clearCommand || (listed?.aliases ?? []).contains(String(name))
+        Self.slashName(text).map { builtinName($0) == Self.clearCommand } ?? false
+    }
+
+    /// The built-in a typed name runs: the listed built-in it is an alias of, or itself.
+    func builtinName(_ typed: Substring) -> String {
+        let name = String(typed)
+        return listing?.commands.first { $0.builtin && $0.aliases.contains(name) }?.name ?? name
     }
 
     /// Sends one of the CLI's own slash commands as the user's text, with an argument the
