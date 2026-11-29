@@ -75,6 +75,7 @@ public final class AppModel {
                 projectSelectionChanged(from: oldValue.projectPath)
             }
             selectionChanged(from: oldValue)
+            reviewReplyFollowsSelection()
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()
@@ -184,6 +185,8 @@ public final class AppModel {
     public internal(set) var commandArgument: CommandArgumentRequest?
     /// The latest command answer per session, until dismissed (`CommandOutputView`).
     public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
+    /// The Agents view (⌘⇧A) and the background tasks and stops it remembers (`AppModel+AgentsView`).
+    public internal(set) var agentsView = AgentsViewState()
     /// Raised when the model fills the composer: its caret goes to the end, or to
     /// `composerCaret` when that names the text it fills in.
     public internal(set) var composerCaretRequest = 0
@@ -284,9 +287,13 @@ public final class AppModel {
         settleUntil.map { clock() < $0 } ?? false
     }
 
-    /// The selected card, or the first card when the selection is stale.
+    /// The selected card, or the first card while none is selected. Nil while the selected
+    /// decision is not among `cards` (a search or filter hides it, or it was picked on a
+    /// supervisor's review card): the keys never fall back to another card. A card that
+    /// leaves moves the selection on through `clampSelection`, not through this.
     public var selectedCard: DecisionCardModel? {
-        cards.first { $0.id == selection.decisionId } ?? cards.first
+        guard let id = selection.decisionId else { return cards.first }
+        return cards.first { $0.id == id }
     }
 
     /// A session this window just asked the host to start, opened as soon as it appears.
@@ -577,6 +584,7 @@ public final class AppModel {
             return
         }
         agents.keepLifecycles(of: Set(sessions.map(\.id)))
+        noteAgentTasks()
         reconcileTimelines()
         reconcileHandoff()
         rebuild(userInitiated: false)
@@ -688,6 +696,7 @@ public final class AppModel {
         inFlight[entry.record.id] = nil
         guard let note = entry.message, !isReplying else { return }
         selection.decisionId = entry.record.id
+        selection.reviewReplyId = nil
         replyDraft = note
         isReplying = true
     }

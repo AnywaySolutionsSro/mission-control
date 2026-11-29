@@ -1766,7 +1766,7 @@ The client messages of a structured session reach its driver through these files
 
 1. The text is normalised (`normalizeLineBreaks`), capped at `HostEngine.maxTextBytes` ("text too long") and refused with control characters ("invalid characters").
 2. Mentions (`checkedMentions`): only known kinds (`[Mention].known`), at most 64, names up to 256 bytes without control characters, paths up to 4 096 bytes. A path is relative (`ClaudeReplies.isRelativePath`: no `..`, `.`, empty part or hidden character), except an image of the session's upload folder, named by its absolute path (`isUpload`: a file directly in `<root>/attachments/<sessionId>/`). Anything else is "invalid mention".
-3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal".
+3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal". A session the old engine runs (no `drive`) that still needs its terminal (a Codex session before its first hook) answers "session needs the terminal", and nothing is sent.
 4. A `clientId` the engine already tracks is acknowledged with its last known `inputState` and not sent again. The same id for another session is "invalid message".
 5. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
 6. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).

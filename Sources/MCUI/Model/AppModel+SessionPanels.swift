@@ -103,6 +103,9 @@ extension AppModel {
             showToast(.info, Self.forkedMessage)
             return true
         case .done:
+            if command == .stopTask {
+                agentStopAnswered(in: sessionId, requestId: requestId, refusal: nil)
+            }
             if let message = Self.doneMessage(command) {
                 showToast(.info, message)
                 return true
@@ -164,13 +167,18 @@ extension AppModel {
         }
     }
 
-    /// Every panel refresh, sign-in page and dry run asked before `cutoff` (all, when nil)
-    /// ends with `message`.
+    /// Every panel refresh, sign-in page, dry run and background-task stop asked before
+    /// `cutoff` (all, when nil) ends with `message`.
     func failCommands(askedBefore cutoff: Date?, _ message: String) {
         let next = panels.failingRefreshes(before: cutoff, message).failingSignIns(before: cutoff, message)
         if next != panels {
             panels = next
         }
         failRewind(askedBefore: cutoff, message)
+        // A stop never answered is refused, so its row can be stopped again.
+        let stops = agentsView.stopsFailed(message, sentBefore: cutoff)
+        if stops != agentsView {
+            agentsView = stops
+        }
     }
 }

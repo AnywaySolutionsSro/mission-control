@@ -127,7 +127,7 @@ import Testing
 
     @Test func aReadRunsHardenedGitAndRefusesBeforeAnyProcess() async {
         let fake = Self.own { _ in Self.ok("main\n") }
-        let git = HardenedSupervisorGit(runner: fake)
+        let git = HardenedSupervisorGit(runner: fake, tools: .fake)
         let repo = Self.repo
         let request = Request(subcommand: .revParse, options: [.abbrevRef], revisions: ["HEAD"])
         #expect(await git.read(request, in: repo) == .success("main\n"))
@@ -149,9 +149,9 @@ import Testing
         }
         #expect(await git.read(Request(subcommand: .log, revisions: ["-p"]), in: repo) == .failure(Request.invalid))
         #expect(fake.recorded.count == 2)
-        #expect(await HardenedSupervisorGit(runner: Self.own { _ in Self.ok("", status: 128) }).read(request, in: repo)
+        #expect(await HardenedSupervisorGit(runner: Self.own { _ in Self.ok("", status: 128) }, tools: .fake).read(request, in: repo)
             == .failure(Request.failed))
-        #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(HardenedSupervisorGit.notOwn))
+        #expect(await HardenedSupervisorGit(runner: ThrowingRunner(), tools: .fake).read(request, in: repo) == .failure(HardenedSupervisorGit.notOwn))
         // A folder that does not exist has no real path; its ceiling is its parent as given.
         #expect(HardenedSupervisorGit.ceiling(URL(fileURLWithPath: "/p/demo")) == "/p")
         for name in [
@@ -172,7 +172,7 @@ import Testing
             if args.contains("config") { return Self.ok("", status: 1) }
             return Self.ok("ok")
         }
-        let git = HardenedSupervisorGit(runner: fake)
+        let git = HardenedSupervisorGit(runner: fake, tools: .fake)
         let repo = Self.repo
         #expect(await git.read(Request(subcommand: .diff, revisions: ["HEAD~1", "HEAD"]), in: repo) == .success("ok"))
         let calls = fake.recorded
@@ -187,11 +187,11 @@ import Testing
         // something that is not an id fails before the command runs.
         #expect(await git.resolve(Request(subcommand: .log, revisions: ["main"]), in: repo)?.revisions == ["main"])
         let empty = Self.own { _ in Self.ok("", status: 1) }
-        #expect(await HardenedSupervisorGit(runner: empty).read(Request(subcommand: .show, revisions: ["HEAD^@"]), in: repo)
+        #expect(await HardenedSupervisorGit(runner: empty, tools: .fake).read(Request(subcommand: .show, revisions: ["HEAD^@"]), in: repo)
             == .failure(Request.failed))
         #expect(empty.recorded.count == 2)
         let odd = SupervisorFakeGit { _ in Self.ok("HEAD\n") }
-        #expect(await HardenedSupervisorGit(runner: odd).resolve(Request(subcommand: .show, revisions: ["x"]), in: repo) == nil)
+        #expect(await HardenedSupervisorGit(runner: odd, tools: .fake).resolve(Request(subcommand: .show, revisions: ["x"]), in: repo) == nil)
     }
 
     @Test func aBlobReadEmptiesEveryConfiguredFilter() async {
@@ -210,7 +210,7 @@ import Testing
         }
         let fake = runner(listing(["filter.lfs.clean\ngit-lfs clean", "filter.evil.process\nx", "filter.a=b.smudge\ny", "extensions.objectformat\nsha256"]))
         let repo = Self.repo
-        #expect(await HardenedSupervisorGit(runner: fake).read(Request(subcommand: .log), in: repo) == .success("ok"))
+        #expect(await HardenedSupervisorGit(runner: fake, tools: .fake).read(Request(subcommand: .log), in: repo) == .success("ok"))
         let last = fake.calls.last ?? []
         // Any name is safe to pass back: the settings go through the environment.
         for name in ["a=b", "evil", "lfs"] {
@@ -222,18 +222,18 @@ import Testing
         // Nothing configured, SHA-1 named or a bare key: the SHA-1 empty tree.
         for entries in [[], ["extensions.objectformat\nsha1"], ["extensions.objectformat"]] {
             let plain = runner(listing(entries))
-            #expect(await HardenedSupervisorGit(runner: plain).read(Request(subcommand: .log), in: repo) == .success("ok"))
+            #expect(await HardenedSupervisorGit(runner: plain, tools: .fake).read(Request(subcommand: .log), in: repo) == .success("ok"))
             #expect(plain.calls.last?.contains("--attr-source=" + HardenedSupervisorGit.emptyTreeSHA1) == true)
         }
         // A config that cannot be listed, or cannot be answered in full, refuses the read.
         for listed in [ProcessResult.fail("fatal: bad config", status: 128), .ok("local")] {
             let unreadable = runner(listed)
-            #expect(await HardenedSupervisorGit(runner: unreadable).read(Request(subcommand: .log), in: repo)
+            #expect(await HardenedSupervisorGit(runner: unreadable, tools: .fake).read(Request(subcommand: .log), in: repo)
                 == .failure(HardenedSupervisorGit.notOwn))
             #expect(!unreadable.calls.contains { $0.contains("log") })
         }
         let broken = Self.own { _ in Self.ok("", status: 128) }
-        #expect(await HardenedSupervisorGit(runner: broken).read(Request(subcommand: .show), in: repo) == .failure(Request.failed))
+        #expect(await HardenedSupervisorGit(runner: broken, tools: .fake).read(Request(subcommand: .show), in: repo) == .failure(Request.failed))
         #expect(broken.recorded.count == 2)
     }
 
@@ -289,11 +289,11 @@ import Testing
         // A colon in the parent, a missing folder, git failing or odd output: refused before any read.
         let colon = lab.base.appendingPathComponent("co:lon/demo")
         try FileManager.default.createDirectory(at: colon, withIntermediateDirectories: true)
-        let reader = HardenedSupervisorGit(runner: Self.own { _ in Self.ok("ok") })
+        let reader = HardenedSupervisorGit(runner: Self.own { _ in Self.ok("ok") }, tools: .fake)
         #expect(await reader.read(Request(subcommand: .log), in: colon) == .failure(HardenedSupervisorGit.notOwn))
         #expect(await reader.read(Request(subcommand: .log), in: lab.base.appendingPathComponent("gone")) == .failure(HardenedSupervisorGit.notOwn))
         for answer in [Self.ok("", status: 128), Self.ok(own + "\n"), Self.ok(own + "\n/nowhere/.git\n")] {
-            let odd = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in answer })
+            let odd = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in answer }, tools: .fake)
             #expect(await odd.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
         }
     }
@@ -357,16 +357,16 @@ import Testing
 
     @Test func anAnswerOverTheCapIsRefused() async {
         let huge = String(repeating: "x", count: HardenedSupervisorGit.maxOutputBytes + 1)
-        let big = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(huge) })
+        let big = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(huge) }, tools: .fake)
         #expect(await big.read(Request(subcommand: .log), in: Self.repo) == .failure(HardenedSupervisorGit.tooLarge))
         let exact = String(repeating: "x", count: HardenedSupervisorGit.maxOutputBytes)
-        let fits = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(exact) })
+        let fits = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(exact) }, tools: .fake)
         #expect(await fits.read(Request(subcommand: .log), in: Self.repo) == .success(exact))
         // The runner's own limit reads the same.
-        let limited = HardenedSupervisorGit(runner: LimitedRunner())
+        let limited = HardenedSupervisorGit(runner: LimitedRunner(), tools: .fake)
         #expect(await limited.read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(HardenedSupervisorGit.tooLarge))
         // Any other runner failure reads as git failing.
-        let broken = HardenedSupervisorGit(runner: LimitedRunner(failure: URLError(.cannotOpenFile)))
+        let broken = HardenedSupervisorGit(runner: LimitedRunner(failure: URLError(.cannotOpenFile)), tools: .fake)
         #expect(await broken.read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(Request.failed))
     }
 

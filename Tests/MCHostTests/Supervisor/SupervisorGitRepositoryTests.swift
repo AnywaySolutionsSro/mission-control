@@ -17,7 +17,7 @@ import Testing
     struct Repo {
         let project: TempProject
         var root: URL { project.root }
-        var git: SupervisorGit { SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: root) }
+        var git: SupervisorGit { SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()), root: root) }
 
         init() async throws {
             project = try TempProject()
@@ -269,7 +269,7 @@ import Testing
     @Test func aFolderThatIsNoRepositoryIsUnavailable() async throws {
         let plain = try TempProject()
         defer { plain.cleanup() }
-        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: plain.root)
+        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()), root: plain.root)
         for result in [await git.branches(), await git.worktrees(home: ""), await git.show(commit: "HEAD", path: nil),
                        await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil), await git.diff(base: "main", path: nil)] {
             #expect(result == .failure(.unavailable(HardenedSupervisorGit.notOwn.reason)))
@@ -280,7 +280,7 @@ import Testing
 
     /// Every read the tools make, in `repo`.
     static func everyRead(_ repo: URL) async -> [Result<String, SupervisorGit.Failure>] {
-        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: repo)
+        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()), root: repo)
         return [
             await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil),
             await git.log(ref: "HEAD", since: "HEAD~1", path: "a.txt", limit: 5, skip: 0),
@@ -336,7 +336,7 @@ import Testing
         try await Hostile.git(lab.root, ["config", "diff.srcPrefix", "a/x"])
         try await Hostile.git(lab.root, ["config", "diff.dstPrefix", "b/x"])
         lab.reset()
-        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: lab.root)
+        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()), root: lab.root)
         for result in await Self.everyRead(lab.root) {
             if case .failure(let failure) = result { #expect(failure == .unavailable(SupervisorGit.notOneFile)) }
             #expect((try? result.get())?.contains("changed in the work tree") != true)
@@ -370,7 +370,7 @@ import Testing
         }
         try Data("dirty in the submodule\n".utf8).write(to: sub.appendingPathComponent("a.txt"))
         lab.reset()
-        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: root)
+        let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()), root: root)
         let results = [
             await git.show(commit: "HEAD", path: nil), await git.show(commit: "HEAD", path: "sub"),
             await git.diff(base: "HEAD~1", path: nil), await git.diff(base: "HEAD~2", path: "sub"),

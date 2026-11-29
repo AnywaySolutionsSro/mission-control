@@ -59,8 +59,10 @@ struct CommandPaletteTests {
         let catalog = Self.catalog([Self.command("config", changes: true)])
         let codex = CommandPalette.rows(catalog: catalog, agent: .codex, query: "")
         let unknown = CommandPalette.rows(catalog: catalog, agent: .unknown, query: "")
-        #expect(codex.first?.caution == "Changes your Codex settings")
-        #expect(unknown.first?.caution == "Changes your agent's settings")
+        // The Agents row comes first and changes nothing.
+        #expect(codex.first?.caution == nil)
+        #expect(codex.last?.caution == "Changes your Codex settings")
+        #expect(unknown.last?.caution == "Changes your agent's settings")
     }
 
     @Test func rowsComeInSectionsOctopodCommandsSkillsAgents() {
@@ -77,7 +79,9 @@ struct CommandPaletteTests {
         #expect(agent?.title == "@code-reviewer")
         #expect(agent?.action == .insert("@code-reviewer "))
         #expect(Set(rows.map(\.id)).count == rows.count)
-        #expect(rows.allSatisfy { $0.keyHint == nil })
+        // Only the Agents row, first, has a key.
+        #expect(rows.first?.keyHint == "⇧⌘A")
+        #expect(rows.dropFirst().allSatisfy { $0.keyHint == nil })
     }
 
     /// A row Octopod has nothing to do with is not offered: the agent's own item-bound
@@ -146,8 +150,8 @@ struct CommandPaletteTests {
             Self.command("ok", "second"),
         ], agents: ["", "-x", "fine-agent", "fine-agent", "bad\u{202E}agent"])
         let rows = CommandPalette.rows(catalog: catalog, agent: .claude, query: "", limit: 500)
-        #expect(rows.map(\.title) == ["/ok", "@fine-agent"])
-        #expect(rows.first?.summary == "first")
+        #expect(rows.map(\.title) == ["Agents", "/ok", "@fine-agent"])
+        #expect(rows[1].summary == "first")
     }
 
     @Test func summariesAndReasonsAreSanitized() {
@@ -157,7 +161,8 @@ struct CommandPaletteTests {
             Self.command("c", "s", .terminal(reason: "why\u{0007}\u{1B}]8;;x\u{07}")),
             Self.command("d", "s", .terminal(reason: "")),
         ])
-        let rows = CommandPalette.rows(catalog: catalog, agent: .claude, query: "", limit: 500)
+        // After the Agents row.
+        let rows = Array(CommandPalette.rows(catalog: catalog, agent: .claude, query: "", limit: 500).dropFirst())
         #expect(rows[0].summary.contains("🙂"))
         #expect(!rows[0].summary.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x202E })
         #expect(rows[1].summary.count <= SessionCatalogStore.Text.summary + 1)
@@ -169,7 +174,8 @@ struct CommandPaletteTests {
     @Test func aHugeCatalogIsCutBeforeAnyWork() {
         let many = (0..<5_000).map { Self.command("c\($0)") }
         let rows = CommandPalette.rows(catalog: Self.catalog(many), agent: .claude, query: "", limit: 10_000)
-        #expect(rows.count == SessionCatalogStore.Limits.commands)
+        // The commands kept, and the Agents row.
+        #expect(rows.count == SessionCatalogStore.Limits.commands + 1)
     }
 
     /// Spec §8a.1: filtering grows with the catalog, never faster (no quadratic work). 250
@@ -228,8 +234,8 @@ struct CommandPaletteTests {
             Self.command("title", "A custom title", source: .custom),
         ])
         let rows = CommandPalette.rows(catalog: catalog, agent: .claude, query: "", limit: 50)
-        #expect(rows.map(\.title) == ["/context", "/rename"])
-        #expect(rows[0].action == .openPanel(.context))
+        #expect(rows.map(\.title) == ["Agents", "/context", "/rename"])
+        #expect(rows[1].action == .openPanel(.context))
         #expect(CommandPalette.resolve(typed: "/context", catalog: catalog) == .openPanel(.context))
         #expect(CommandPalette.resolve(typed: "/CONTEXT", catalog: catalog) == .openPanel(.context))
         #expect(CommandPalette.resolve(typed: "/title x", catalog: catalog) == .show(.rename, argument: "x"))

@@ -60,6 +60,7 @@ Each of these is true of the code today. A change that breaks one is a security 
 - The first decision wins. A resolved record never changes.
 - A question is answered, never approved. The phone never answers one.
 - `HostEngine.handle` calls `presenceRefusal` before anything else.
+- The supervisor never decides. `propose_decision_review` returns a request's id, a suggestion and a reason; the client draws its own record in the Inbox's `DecisionCard`, and only the user's click on it calls `AppModel.decide`. The tool refuses to suggest `allow` unless `DecisionReviewTools.mayAllow` holds: pending, `ruleReason == HostEngine.undecidedReason`, not secret-related, not truncated, and no question, plan or form. See [supervisor.md](supervisor.md#decision-review-tools).
 
 ### Input from a client
 

@@ -136,7 +136,7 @@ extension SupervisorService {
     /// The project's HEAD and its commit time, read with the hardened git; both nil when git
     /// fails or prints anything but one full object id and one time.
     private func headAndCommitTime(_ path: String) async -> (head: String?, committed: Date?) {
-        let git = HardenedGit(runner: gatherer.runner, git: GitTools.located.git)
+        let git = HardenedGit(runner: gatherer.runner, tools: gatherer.tools)
         guard let result = try? await git.run(Self.scheduledProbe, in: path), result.status == 0 else { return (nil, nil) }
         let fields = String(decoding: result.stdout.prefix(Self.maxProbeBytes), as: UTF8.self).split(whereSeparator: \.isWhitespace)
         guard fields.count == 2, let head = ProjectContextGatherer.sha(String(fields[0])),

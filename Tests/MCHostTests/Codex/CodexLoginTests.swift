@@ -83,7 +83,7 @@ import Testing
 
     /// A hand-driven app-server that answers `initialize`, and feeds `ends` before its reply
     /// to `account/login/start`: the ends are read before the session knows its login id.
-    private func early(_ ends: [JSONValue], clock: CodexClock = CodexClock()) async throws
+    private func early(_ ends: [JSONValue], clock: CodexClock = CodexClock(), log: CodexLog = CodexLog()) async throws
         -> (transport: CodexHandTransport, completed: @Sendable () async -> Bool)
     {
         let transport = CodexHandTransport()
@@ -97,7 +97,7 @@ import Testing
             }
             return nil
         }
-        let login = try await CodexLogin.start(transport: transport, clock: { clock.read() }, log: { _ in })
+        let login = try await CodexLogin.start(transport: transport, clock: { clock.read() }, log: { log.add($0) })
         return (transport, login.completed)
     }
 
@@ -122,12 +122,15 @@ import Testing
         #expect(flow.transport.written.last?["method"] == "account/login/cancel")
     }
 
-    /// After the start returned, the end is read with the login known.
-    @Test func anEndReadAfterTheStartCounts() async throws {
-        let flow = try await early([])
+    /// After the start returned, the end is read with the login known, and logged. The ends
+    /// are fed only then, so this never depends on which is read first.
+    @Test(arguments: [true, false]) func anEndReadAfterTheStartCounts(success: Bool) async throws {
+        let log = CodexLog()
+        let flow = try await early([], log: log)
         flow.transport.feed(["method": "account/login/completed", "params": ["loginId": "another", "success": true]])
-        flow.transport.feed(["method": "account/login/completed", "params": ["loginId": .string(Self.login), "success": true]])
-        #expect(await flow.completed())
+        flow.transport.feed(["method": "account/login/completed", "params": ["loginId": .string(Self.login), "success": .bool(success)]])
+        #expect(await flow.completed() == success)
+        #expect(log.lines == ["codex login: " + (success ? "completed" : "failed")])
     }
 
     @Test func theProcessEndingEndsTheWait() async throws {

@@ -251,8 +251,11 @@ struct CommandModelTests {
         // Mention puts `@` in the composer, where the picker opens on it.
         #expect(model.perform(.show(.mention, argument: nil), sessionId: Self.id))
         #expect(model.composerDraft(for: Self.id) == "@")
-        #expect(!model.perform(.show(.background, argument: nil), sessionId: Self.id))
-        #expect(model.toast?.message == AppModel.backgroundHint)
+        // Background work opens the Agents view (U11); asked again while it is open, it stays.
+        #expect(model.perform(.show(.background, argument: nil), sessionId: Self.id))
+        #expect(model.agentsView.open?.sessionId == Self.id)
+        #expect(model.perform(.show(.background, argument: nil), sessionId: Self.id))
+        #expect(model.agentsView.open?.sessionId == Self.id)
     }
 
     @Test func surfacesActOnlyOnTheShownSession() {
@@ -501,7 +504,7 @@ struct ShownCommandOutputTests {
 
 /// Spec §8a.3: ⌘K also lists the other sessions and the projects, and goes to them.
 @MainActor
-@Suite struct PalettePlacesTests {
+@Suite(.timeLimit(.minutes(15))) struct PalettePlacesTests {
     let base = CommandModelTests()
 
     @Test func thePaletteListsOtherSessionsAndProjectsAndGoesThere() throws {
