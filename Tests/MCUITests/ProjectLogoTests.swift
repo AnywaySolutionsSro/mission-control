@@ -95,6 +95,110 @@ struct ProjectLogoModelTests {
         #expect(!model.logos.hasLogo(F.path) && model.logos.image(for: F.path) == nil)
     }
 
+    /// Review round 2, N2: forty projects must not put forty logos on the link at once. A
+    /// few are asked for; each answer lets the next one go.
+    @Test func logosAreFetchedAFewAtATime() {
+        let model = makeModel(page: false)
+        let logos = (0..<10).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        model.apply(.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) }))
+        #expect(ProjectLogos.batch == 4)
+        #expect(sent.all == logos.prefix(4).map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        #expect(model.logos.inFlight.count == 4)
+        model.apply(.projectLogo(logos[0]))
+        model.apply(.projectLogo(logos[1]))
+        #expect(sent.all == logos.prefix(6).map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        for logo in logos { model.apply(.projectLogo(logo)) }
+        #expect(sent.all == logos.map { .fetchProjectLogo(projectPath: $0.projectPath) })
+        #expect(model.logos.inFlight.isEmpty)
+        #expect(logos.allSatisfy { model.logos.image(for: $0.projectPath) != nil })
+    }
+
+    /// Review round 3, M3: never more than four out, whatever arrives meanwhile. A new
+    /// list does not free places whose fetches are still out.
+    @Test func aNewListNeverPutsMoreThanFourFetchesOut() {
+        let model = makeModel(page: false)
+        let logos = (0..<10).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        let list = ServerMessage.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) })
+        for _ in 1...5 { model.apply(list) }
+        #expect(sent.all.count == 4)
+        #expect(model.logos.inFlight == logos.prefix(4).map(\.projectPath))
+        model.apply(.projectLogo(logos[2]))
+        model.apply(list)
+        #expect(sent.all.count == 5)
+        #expect(model.logos.inFlight.count == 4)
+    }
+
+    /// M3: an answer that is no logo frees its place too. "No logo" names no project, so it
+    /// is taken for the oldest fetch out; a logo that does not check out frees its own. Both
+    /// are asked for again only after the next list, and neither raises a toast.
+    @Test func anErrorOrABadLogoFreesItsPlaceAndIsRetriedAfterTheNextList() {
+        let model = makeModel(page: false)
+        let logos = (0..<6).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        let list = ServerMessage.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) })
+        func fetches(_ indices: [Int]) -> [ClientMessage] { indices.map { .fetchProjectLogo(projectPath: logos[$0].projectPath) } }
+        model.apply(list)
+        #expect(sent.all == fetches([0, 1, 2, 3]))
+
+        model.apply(.error(ProjectLogos.noLogoError))
+        #expect(model.toast == nil)
+        #expect(sent.all == fetches([0, 1, 2, 3, 4]))
+        // The bytes do not match the hash: not shown, place freed.
+        model.apply(.projectLogo(ProjectLogo(projectPath: logos[1].projectPath, hash: logos[1].hash, png: logos[0].png)))
+        #expect(model.logos.image(for: logos[1].projectPath) == nil)
+        #expect(sent.all == fetches([0, 1, 2, 3, 4, 5]))
+        #expect(model.logos.inFlight == [2, 3, 4, 5].map { logos[$0].projectPath })
+        #expect(model.logos.failed == [logos[0].hash, logos[1].hash])
+
+        // Not asked for again while nothing changes; the next list is a new chance, within
+        // the four places.
+        for index in 2...5 { model.apply(.projectLogo(logos[index])) }
+        #expect(sent.all.count == 6)
+        model.apply(list)
+        #expect(sent.all == fetches([0, 1, 2, 3, 4, 5, 0, 1]))
+        #expect(model.logos.failed.isEmpty)
+
+        // A current host names the project: that fetch's place is freed, not the oldest.
+        model.apply(.error(ProjectLogos.noLogoError + ": " + logos[1].projectPath))
+        #expect(model.logos.inFlight == [logos[0].projectPath])
+        #expect(model.logos.failed == [logos[1].hash])
+        #expect(model.toast == nil)
+        // Named for a project with no fetch out, it is an ordinary error.
+        model.apply(.error(ProjectLogos.noLogoError + ": /elsewhere"))
+        #expect(model.toast != nil)
+        model.dismissToast()
+        model.apply(.projectLogo(logos[0]))
+        model.apply(list)
+
+        // The same error with no fetch out is an ordinary error.
+        model.apply(.projectLogo(logos[1]))
+        #expect(model.logos.inFlight.isEmpty)
+        model.apply(.error(ProjectLogos.noLogoError))
+        #expect(model.toast != nil)
+        // A logo for a project that is not listed frees nothing and fails nothing.
+        model.apply(.projectLogo(ProjectLogo(projectPath: "/elsewhere", hash: "x", png: Data())))
+        #expect(model.logos.failed.isEmpty)
+    }
+
+    /// "unknown project" and "too many requests" name nothing and may answer a fetch: the
+    /// oldest fetch's place is freed so the batch never stalls, and the error is still shown.
+    @Test(arguments: ["unknown project", "too many requests"])
+    func anUnnamedRefusalFreesTheOldestPlaceAndIsStillShown(_ text: String) {
+        let model = makeModel(page: false)
+        let logos = (0..<6).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        model.apply(.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) }))
+        #expect(model.logos.inFlight == logos.prefix(4).map(\.projectPath))
+        model.apply(.error(text))
+        #expect(model.toast != nil)
+        #expect(model.logos.inFlight == logos[1...4].map(\.projectPath))
+        #expect(model.logos.failed == [logos[0].hash])
+        #expect(sent.all.count == 5)
+        // With no fetch out it is only an error.
+        for logo in logos[1...] { model.apply(.projectLogo(logo)) }
+        model.apply(.error(text))
+        #expect(model.logos.inFlight.isEmpty)
+        #expect(model.logos.failed == [logos[0].hash])
+    }
+
     @Test func aLogoThatDoesNotCheckOutIsNotShown() {
         let model = makeModel(page: false)
         let logo = LogoFixtures.logo(F.path)

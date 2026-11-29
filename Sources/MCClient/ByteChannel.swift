@@ -10,12 +10,17 @@ public protocol ByteChannel: Sendable {
     func write(_ data: Data) async throws
     /// Ends the link. Idempotent; finishes `lines()`.
     func close() async
+    /// Bytes read from the link so far, whole lines or not. It grows while a long line is
+    /// still arriving, which is how a slow link is told from a dead one. A channel that
+    /// cannot count reports 0.
+    var bytesReceived: Int64 { get }
     /// After `close()`: a short, sanitized explanation of why the link ended (for example
     /// the tail of ssh's stderr), or nil if there is none.
     func diagnostics() async -> String?
 }
 
 extension ByteChannel {
+    public var bytesReceived: Int64 { 0 }
     public func diagnostics() async -> String? { nil }
 }
 

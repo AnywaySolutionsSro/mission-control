@@ -1,0 +1,133 @@
+import Foundation
+
+/// End-to-end flow control on the control channel, carried by the heartbeat.
+///
+/// Between the host and a laptop sit `mc-relay`, sshd and the network, and sshd alone buffers
+/// megabytes. A host that only sees its socket drain cannot know how much is still on the
+/// way, so the client says how many bytes it has received: the count rides in the nonce of
+/// its `ClientMessage.ping`. A host that does not know this echoes the nonce as before, and
+/// a host that does never keeps more than a window of unacknowledged bytes on the way.
+///
+/// Both sides must know: a host announces `HostFeature.linkAck`, and only then does a client
+/// send these nonces.
+///
+/// The nonce: bit 62 marks it, the next 50 bits are the bytes received on this connection
+/// (every line plus its newline), and the low 12 bits tell two pings apart. An older
+/// client's nonces are small counters, so they never carry the mark.
+public enum LinkAck {
+    /// A client acknowledges whenever this many bytes arrived since its last ping. The
+    /// host's smallest window is a multiple of it, so a host that waits for an
+    /// acknowledgement is always owed one.
+    public static let ackEveryBytes = 8 * 1024
+
+    static let mark: Int64 = 1 << 62
+    static let sequenceBits: Int64 = 12
+    static let sequenceMask: Int64 = (1 << sequenceBits) - 1
+    static let receivedMask: Int64 = (1 << 50) - 1
+
+    /// The nonce of a ping that acknowledges `received` bytes.
+    public static func nonce(received: Int64, sequence: Int64) -> Int64 {
+        mark | ((max(received, 0) & receivedMask) << sequenceBits) | (sequence & sequenceMask)
+    }
+
+    /// The bytes a ping's nonce acknowledges, or nil for an older client's plain counter.
+    public static func received(in nonce: Int64) -> Int64? {
+        guard nonce > 0, nonce & mark != 0 else { return nil }
+        return (nonce & ~mark) >> sequenceBits
+    }
+}
+
+/// The client's half: counts what arrived and says when an acknowledgement is due.
+public struct ReceiveCounter: Sendable, Equatable {
+    /// Bytes received on this connection, newlines included.
+    public private(set) var received: Int64 = 0
+    private var acknowledged: Int64 = 0
+    private var sequence: Int64 = 0
+
+    public init() {}
+
+    /// Counts one line (given without its newline). True when an acknowledgement is due.
+    public mutating func receive(lineBytes: Int) -> Bool {
+        received += Int64(lineBytes) + 1
+        return received - acknowledged >= Int64(LinkAck.ackEveryBytes)
+    }
+
+    /// The nonce of the next ping, which acknowledges everything received so far:
+    /// the lines counted here, or `channelBytes` when that is more. The channel's own count
+    /// includes the bytes of a line still arriving, so a long line on a slow link shows as
+    /// progress to the host and is not mistaken for a stalled window.
+    public mutating func acknowledge(channelBytes: Int64 = 0) -> Int64 {
+        acknowledged = received
+        sequence += 1
+        return LinkAck.nonce(received: max(received, channelBytes), sequence: sequence)
+    }
+}
+
+/// The liveness bookkeeping of one connection, on the client: what was heard and when, the
+/// ping that is out, and the acknowledgement the next ping carries.
+public struct Pinger: Sendable {
+    /// Pings go out only to a host that announced it answers them.
+    public var isEnabled = false
+    /// Whether pings acknowledge received bytes: only for a host that announced
+    /// `HostFeature.linkAck`. Otherwise nonces are plain counters.
+    public var acknowledges = false
+    /// The newest ping sent and not yet answered, and when it was sent.
+    public private(set) var outstanding: (nonce: Int64, sentAt: ContinuousClock.Instant)?
+    /// When the host was last heard: a line, or bytes of one still arriving.
+    public private(set) var lastHeard: ContinuousClock.Instant?
+    /// How many lines the host has sent.
+    public private(set) var linesHeard = 0
+    /// Bytes of an unfinished line count as life only this many at a time: a link that
+    /// delivers less within the silence limit (a byte now and then) is as good as dead.
+    public static let progressFloorBytes: Int64 = 2 * 1024
+    /// The channel's byte count at the last look (`progress`), and at the last time it
+    /// counted as life.
+    public private(set) var bytesSeen: Int64 = 0
+    private var bytesCredited: Int64 = 0
+    private var counter = ReceiveCounter()
+    private var plainNonce: Int64 = 0
+
+    public init() {}
+
+    /// Notes a line of `lineBytes` (newline aside) from the host. True when enough arrived
+    /// since the last ping that an acknowledgement is due now.
+    public mutating func heard(lineBytes: Int, at time: ContinuousClock.Instant) -> Bool {
+        lastHeard = time
+        linesHeard += 1
+        return counter.receive(lineBytes: lineBytes) && acknowledges
+    }
+
+    /// Notes how many bytes the channel has read in all. Once `progressFloorBytes` more have
+    /// arrived than at the last time this counted, the host is being heard, even in the
+    /// middle of a long line: true, and `lastHeard` moves. Less is not proof of life.
+    @discardableResult
+    public mutating func progress(bytes: Int64, at time: ContinuousClock.Instant) -> Bool {
+        bytesSeen = max(bytesSeen, bytes)
+        guard bytes - bytesCredited >= Self.progressFloorBytes else { return false }
+        bytesCredited = bytes
+        lastHeard = time
+        return true
+    }
+
+    /// Whether the host has been silent for `limit`.
+    public func isSilent(for limit: Duration, at time: ContinuousClock.Instant) -> Bool {
+        lastHeard.map { time - $0 >= limit } ?? false
+    }
+
+    /// Records a ping sent at `time` and returns its nonce. `channelBytes` is the channel's
+    /// own count of bytes read, which an acknowledging nonce carries when it is ahead of
+    /// the lines counted (a line is still arriving).
+    public mutating func ping(at time: ContinuousClock.Instant, channelBytes: Int64 = 0) -> Int64 {
+        plainNonce += 1
+        let nonce = acknowledges ? counter.acknowledge(channelBytes: channelBytes) : plainNonce
+        outstanding = (nonce, time)
+        return nonce
+    }
+
+    /// The round-trip time when `nonce` answers the newest ping; nil for a late answer.
+    public mutating func answer(_ nonce: Int64, at time: ContinuousClock.Instant) -> Duration? {
+        guard let sent = outstanding, sent.nonce == nonce else { return nil }
+        outstanding = nil
+        return time - sent.sentAt
+    }
+}

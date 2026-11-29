@@ -71,6 +71,10 @@ import Testing
             try h.store.rawDatabase.execute("DROP TABLE supervisor_summaries")
             #expect(await h.service.addNote("Saved anyway", projectPath: h.path) == [.error("store failure")])
             #expect(await h.service.notes(projectPath: h.path).map(\.text) == ["Saved anyway"])
+            // A deleted note likewise: it is gone, but the state cannot be pushed.
+            let id = try #require(await h.service.notes(projectPath: h.path).first?.id)
+            #expect(await h.service.deleteNote(id, projectPath: h.path) == [.error("store failure")])
+            #expect(await h.service.notes(projectPath: h.path).isEmpty)
         }
     }
 

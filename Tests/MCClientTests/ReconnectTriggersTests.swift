@@ -42,6 +42,16 @@ final class ManualClock: Sendable {
         #expect([offline, wifi].map { fromOffline.update($0) } == [false, true])
     }
 
+    /// Audit finding 12: two Wi-Fi networks share `en0`; the gateway tells them apart.
+    @Test func anotherGatewayOnTheSameInterfaceIsAChange() {
+        let home = NetworkPath(isSatisfied: true, interfaces: ["en0"], gateways: ["192.168.1.1"])
+        let office = NetworkPath(isSatisfied: true, interfaces: ["en0"], gateways: ["10.0.0.1"])
+        var detector = PathChangeDetector()
+        let changes = [home, home, office, office, home].map { detector.update($0) }
+        #expect(changes == [false, false, true, false, true])
+        #expect(wifi.gateways.isEmpty)
+    }
+
     @Test func activationCountsOnlyAfterALongAbsence() {
         var tracker = ActivityTracker(threshold: .seconds(60))
         let start = ContinuousClock.now

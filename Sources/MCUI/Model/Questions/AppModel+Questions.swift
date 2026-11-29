@@ -77,9 +77,10 @@ extension AppModel {
     }
 
     private func finish(_ record: DecisionRecord, verdict: Verdict, sending message: ClientMessage) {
-        questionDrafts[record.id] = nil
+        // The draft stays while the answer is in flight: a lost one brings the card back as it was.
         editingFields.remove(.questionOther)
-        removeOptimistically(record, verdict: verdict, message: nil)
+        // Answers are not kept: a lost one is never re-sent as a bare verdict.
+        removeOptimistically(record, verdict: verdict, message: nil, resendable: false)
         onSend(message)
     }
 

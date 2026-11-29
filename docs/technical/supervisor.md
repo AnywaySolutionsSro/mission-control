@@ -123,7 +123,7 @@ Everything a run reads was written by a repository, a session or a model.
 - `UntrustedFence` wraps it in a block whose delimiters carry a random nonce. The text can neither close the block nor open a new one. The prompt tells the model to treat the inside as data.
 - Tool results are fenced the same way, and so are the project's saved notes ([Notes in the prompt](#notes-in-the-prompt)).
 - The fence paragraph of both system prompts names what is untrusted: repository content, commit messages, diffs, branch names, pull-request titles, check names, session titles and activity, artifact files, other projects' files, tool results, saved notes and earlier messages.
-- `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision the rules flag as touching secrets is described by the host's own tool name and headline only.
+- `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision that touches secrets is described by the host's own tool name and `SupervisorContext.shownHeadline` only.
 
 ## Tools
 
@@ -262,7 +262,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 |---|---|
 | `list_projects` | The projects: name, live sessions, whether it has a logo |
 | `list_sessions` | The sessions: id, name, project, status, agent, task |
-| `list_decisions` | Approval requests: waiting first, then the latest decided. A request that touches secrets is listed without its command |
+| `list_decisions` | Approval requests, each led by its id: waiting first, then the latest decided, at most 60. A request that touches secrets is listed without its command, and with `shownHeadline` |
 | `get_usage` | The subscription's limits and each session's context use and cost estimate |
 | `list_artifacts` | The files a session produced |
 | `read_session_timeline` | The latest messages of a session's conversation |
@@ -369,7 +369,44 @@ Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTes
 
 ### Self read tools
 
-`Tools/SelfReadTools.swift`, group `self`. No tools in this group yet.
+`Tools/SelfReadTools.swift`, group `self`. The supervisor's own records. Chat runs only (a project thread and the panel), reads only, and every call costs nothing beyond its output bytes.
+
+| Tool | Input | Answers | Limits |
+|---|---|---|---|
+| `read_decision` | `id` | One approval request: status, who decided, tool, session, headline, the rule's reason (`ruleReason`), the command | Command 4 KiB (`maxDecisionBytes`); other lines 200 bytes |
+| `list_ideas` | `status?` | The project's ideas, newest first: id, kind, status, title, the start of the rationale, the dismissal reason | 50 ideas (`maxIdeas`), 12 KiB (`maxIdeasBytes`), rationale 300 bytes (`maxRationaleBytes`) |
+| `read_summary` | `project` | A listed project's latest summary, with when it was made (UTC) and its head commit | Body 16 KiB (`maxSummaryBytes`) |
+| `supervisor_budget` | none | State, spent of the cap, the period, and why | Under 1 KiB |
+
+- **Where the data comes from.** `ToolContext.reads` (`SupervisorSelfReads`), filled by `SupervisorService.withHostReads`: the ledger's ideas and summary, and `SupervisorService.budget()`. Without a service the budget is refused (`noBudget`).
+- **Which requests a run sees.** A project run gets the recent decisions of that project's sessions only (`SupervisorService.decisions(of:)`). The panel and the global thread get all of them (`recentDecisions()`).
+- **`read_decision`.** The id must be exactly a UUID (any case) of a record `list_decisions` would list: the first 60 (`AppReadTools.maxListed`) of `ToolContext.decisions`. Anything else is refused with "refused: no listed request has that id". `list_decisions` puts the id first on each line for this.
+  - A request that touches secrets (`SupervisorContext.isSecretRelated`) shows "(command withheld: it touches secrets)" in place of the command.
+  - Its headline is `SupervisorContext.shownHeadline`: "<project> · <tool>", or the tool alone when its session is not listed. The host's own headline ("<project> · Bash: <command>") carries the command, so it is never shown for such a request. `list_decisions`, `SupervisorContextCheck` and the client's `SupervisorContextBuilder` (`decision`, `inbox(pending:)`, `decided(_:)`) use the same helper.
+  - The host's notes come before `detail:`, so the command is always last. "(the host could not show all of it: deny only)" marks a record the host already cut (`detailTruncated`). "(the command below is cut: the request is longer)" marks a command over 4 KiB, which is cut and ends in "…".
+  - The user's own reply (`DecisionRecord.reason`) is never shown.
+- **`list_ideas`** needs the run's project and reads `ToolContext.projectPath`. An unknown `status` is refused. When ideas are left out, the last line says how many.
+- **`read_summary`** finds the project with `ToolContext.project` (`ProjectLookup`): an unlisted name or one over 128 bytes is refused as unknown, two projects with the name as ambiguous. A project without a summary answers "(no summary yet)".
+- **`supervisor_budget`** answers, for example:
+
+  ```
+  state: active
+  spent: $12.40 of $200.00
+  period: 2026-11-01 to 2026-12-01
+  ```
+
+  - A `why:` line follows when the state has a reason (`BudgetPolicy.state`). With the default config the cap is $200, `limited` starts at $160 and `stopped` at $190.
+  - Amounts are written as `BudgetPolicy.usd` writes them. One that is not finite, negative or at least $1 000 000 000 reads "unknown"; a cap that is zero or unusable reads "no cap set".
+  - The period's days are in the host's time zone, as its billing calendar counts them. The end is the day the next period starts. Without a billing day the host reports an empty period, shown as "period: not set".
+  - A billing stop's reason starts with the API's own message. The tool never repeats it and says "the API refused for billing reasons; it resumes next period".
+  - The tool never reads the API key.
+- Every string is cleaned with `SupervisorText` (control, bidi and hidden characters removed) and bounded. The run fences the answer as untrusted.
+- **What counts as touching secrets** (`SupervisorContext.isSecretRelated`). The rules flagged a read of a sensitive path, or the tool, headline and command, with control and hidden characters removed, contain:
+  - a marker word (case-insensitive), such as `.ssh`, `.env`, `token`, `secret`, `password`, `bearer`, `sk-ant`, `sk_live_`, `sk_test_`, `ghp_`, `github_pat_` or `xox`;
+  - a URL with a user and a password (`scheme://user:pw@`);
+  - an AWS access key id (`AKIA` and 16 letters or digits);
+  - an assignment to a name ending in `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `PASSWD` (`NAME=`, case-insensitive).
+- Guidance: take a request's id from `list_decisions`; ideas and summaries were written by earlier runs from untrusted content.
 
 ### Git proposal tools
 
