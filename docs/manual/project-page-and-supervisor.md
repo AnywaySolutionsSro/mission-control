@@ -140,8 +140,8 @@ Ask the supervisor about a request that waits for you ("is this safe to approve?
 
 - **It shows the request.** Below the supervisor's words is the same approval card the Inbox shows, built from the request as the Studio recorded it: the session, the whole command, why the rules asked you, and the same warnings. The supervisor cannot change what the card says.
 - **You decide.** **Approve** and **Deny** are the Inbox's own buttons. Touch ID, App Lock and every rule of the Inbox apply. A request too long to show in full can only be denied, and a plan or a form is reviewed in its session.
-- **Once only.** **Approve** here approves this one request. There is no "for this session" on this card, even when the agent offered it; to approve for the session, use the request's card in the Inbox or the session.
-- **Nothing is preselected.** No button is chosen for you and no key acts on the card until you click it. Clicking the card selects the request, as in the Inbox; then `y` approves it once, `n` starts a deny with a reply, and `a` does nothing.
+- **Once only.** **Approve** here approves this one request. There is no "for this session" on this card, even when the agent offered it: the button then reads **Approve this time**. To approve for the session, pick the request's card in the Inbox or the session; until you do, that card offers only "this time" too.
+- **Nothing is preselected.** No button is chosen for you and no key acts on the card until you click it. Clicking the card selects the request. The keys then act on it only where its card is on screen and selected: in the Inbox (when a search or filter shows it) or on Home, `y` approves it once, `n` starts a deny with a reply, and `a` does nothing. Where its card is not shown (a search hides it, or the Sessions area shows another session), the keys do nothing until you pick a card there. **Reply** on this card always replies on this request.
 - **The suggestion is only an opinion.** "Supervisor suggests: approve" or "Supervisor suggests: deny" is a label, and "The supervisor says: …" is its reason. Neither does anything.
 - **When it will not suggest approving.** The supervisor can suggest deny, or nothing, for any waiting request. It is never allowed to suggest approving a request that:
   - the rules always send to you (a push, an edit outside the project, a request that turns the sandbox off, more permissions);
@@ -174,7 +174,7 @@ Newer supervisors can propose more kinds of cards. In this version they show wha
 
 The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
 
-![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
+![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
 ### The start picker
 

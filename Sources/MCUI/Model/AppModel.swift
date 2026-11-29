@@ -279,9 +279,13 @@ public final class AppModel {
         settleUntil.map { clock() < $0 } ?? false
     }
 
-    /// The selected card, or the first card when the selection is stale.
+    /// The selected card, or the first card while none is selected. Nil while the selected
+    /// decision is not among `cards` (a search or filter hides it, or it was picked on a
+    /// supervisor's review card): the keys never fall back to another card. A card that
+    /// leaves moves the selection on through `clampSelection`, not through this.
     public var selectedCard: DecisionCardModel? {
-        cards.first { $0.id == selection.decisionId } ?? cards.first
+        guard let id = selection.decisionId else { return cards.first }
+        return cards.first { $0.id == id }
     }
 
     /// A session this window just asked the host to start, opened as soon as it appears.

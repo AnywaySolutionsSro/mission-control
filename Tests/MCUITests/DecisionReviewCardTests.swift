@@ -119,6 +119,78 @@ struct DecisionReviewCardTests {
         #expect(sent.all == [.decide(id: F.scoped.id, verdict: .allow, message: nil)])
     }
 
+    /// Review finding: a search hides request X, the user taps X's review card. The keys
+    /// must not fall back to another card (Y): `y`, `a`, `n` and Return send nothing.
+    @Test func aHiddenPickNeverMovesTheKeysToAnotherRequest() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        model.query = "rm -rf"
+        #expect(model.cards.map(\.id) == [F.escalated.id])
+        let inner = card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id }))
+        inner.select()
+        #expect(model.selectedCard == nil && model.decidableCard == nil)
+        for intent in [KeyIntent.approvalAllow, .approvalAllowForSession, .approvalDeny, .confirm] {
+            _ = model.performFocusIntent(intent)
+        }
+        #expect(!model.performApproval(.allow) && !model.performApproval(.allowForSession))
+        #expect(!model.isReplying)
+        #expect(sent.all.isEmpty)
+        // Picking Y in the Inbox makes it the keys' card again.
+        model.select(decision: F.escalated.id)
+        #expect(model.decidableCard?.id == F.escalated.id)
+    }
+
+    /// In the Sessions area the keys act on the shown session's front card, never on it
+    /// while the last pick was another request on a review card.
+    @Test func aPickOnAReviewCardKeepsTheKeysOffTheSessionsFrontCard() throws {
+        let other = DecisionRecord(
+            id: Fixtures.id(7), sessionId: "s-21c9", requestId: "r-7", toolName: "Bash", headline: "billing · Bash: ls",
+            detail: "ls", status: .pending, decidedBy: nil, reason: nil, createdAt: Fixtures.ago(30), decidedAt: nil,
+            ruleReason: "not covered by rules")
+        let model = F.model([F.scoped, other], sent: sent)
+        model.show(.sessions)
+        model.select(session: "s-21c9")
+        #expect(model.decidableCard?.id == other.id)
+        card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id })).select()
+        #expect(model.decidableCard == nil)
+        #expect(model.performFocusIntent(.approvalAllow) != true)
+        #expect(model.performFocusIntent(.approvalDeny) != true)
+        #expect(!sent.all.contains { if case .decide = $0 { true } else { false } })
+        #expect(!model.isReplying)
+        model.select(decision: other.id)
+        #expect(model.decidableCard?.id == other.id)
+    }
+
+    /// Reply on the review card replies on its own request, even when the keys have no card.
+    @Test func aReplyOnTheReviewCardDeniesItsOwnRequest() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        model.query = "rm -rf"
+        let review = card(model, F.scoped)
+        let inbox = try #require(model.pendingCards.first { $0.id == F.scoped.id })
+        review.inner(inbox).reply()
+        #expect(model.isReplying && model.isReplyingOnReview(of: F.scoped.id))
+        #expect(review.inner(inbox).isReplying)
+        #expect(!model.isReplyingOnReview(of: F.escalated.id))
+        model.replyDraft = " use make test instead "
+        model.submitReply()
+        #expect(sent.all == [.decide(id: F.scoped.id, verdict: .deny, message: "use make test instead")])
+        // Nothing to reply on: a request already answered, or one not listed.
+        model.beginReply(onReviewOf: F.scoped.id)
+        model.beginReply(onReviewOf: Fixtures.id(999))
+        #expect(!model.isReplying)
+    }
+
+    @Test func theOnceOnlyApproveIsNamedWhereTheSessionWasOffered() throws {
+        let model = F.model([F.scoped, F.ordinary], sent: sent)
+        let scoped = card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id }))
+        let plain = card(model, F.ordinary).inner(try #require(model.pendingCards.first { $0.id == F.ordinary.id }))
+        #expect(scoped.approveTitle == "Approve this time" && ScopeControl.onceTitle == "Approve this time")
+        #expect(plain.approveTitle == "Approve")
+        let inbox = DecisionCard(
+            model: model, card: try #require(model.pendingCards.first { $0.id == F.scoped.id }), isSelected: false,
+            isReplying: false, canDecide: true)
+        #expect(inbox.approveTitle == "Approve")
+    }
+
     /// Opening the full command or replying from the review card selects it once only too.
     @Test func everyPickOnTheReviewCardIsOnceOnly() throws {
         let model = F.model([F.scoped], sent: sent)
@@ -127,7 +199,7 @@ struct DecisionReviewCardTests {
         #expect(model.selection.onceOnlyDecisionId == F.scoped.id)
         model.select(decision: F.scoped.id)
         inner.reply()
-        #expect(model.selection.onceOnlyDecisionId == F.scoped.id)
+        #expect(model.selection.onceOnlyDecisionId == F.scoped.id && model.isReplying)
         #expect(!model.offersSessionScope(F.scoped.id))
     }
 
@@ -202,6 +274,8 @@ struct DecisionReviewCardTests {
         #expect(sent.all == [.decide(id: F.truncated.id, verdict: .deny, message: nil)])
     }
 
+    /// The card's state once the host resolved the request, and that a stale card's buttons
+    /// send nothing. How it is drawn is in `theCardInEachState`.
     @Test func aDecidedRequestRendersAsAlreadyDecided() {
         let model = F.model([F.ordinary], sent: sent)
         let review = card(model, F.ordinary, .allow)

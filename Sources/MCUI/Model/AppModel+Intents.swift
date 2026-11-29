@@ -14,9 +14,16 @@ extension AppModel {
         case .inbox: return attention.showsApprovals ? selectedCard : nil
         // Home's "Needs you" shows every card, whatever the inbox's filter.
         case .home: return selectedCard
-        case .sessions: return sessionDecisionCard
+        case .sessions: return sessionDecisionCard.flatMap { isPickedElsewhere($0.id) ? nil : $0 }
         case .decided, .dashboard: return nil
         }
+    }
+
+    /// The last pick was another request, on a supervisor's review card: the keys act on
+    /// that one only, never on the session's front card instead.
+    private func isPickedElsewhere(_ id: UUID) -> Bool {
+        guard let picked = selection.onceOnlyDecisionId, selection.decisionId == picked else { return false }
+        return picked != id
     }
 
     /// Approves the card the decision keys act on. A plan or a form is never approved this
@@ -165,6 +172,20 @@ extension AppModel {
         isReplying = true
     }
 
+    /// Reply on a supervisor's review card: on that card's own request, never on the card
+    /// the keys act on. It selects the request once only; `submitReply` denies that one.
+    public func beginReply(onReviewOf id: UUID) {
+        guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }), record.question == nil
+        else { return }
+        select(decision: id, onceOnly: true)
+        isReplying = true
+    }
+
+    /// The reply on a review card's request is in progress (`beginReply(onReviewOf:)`).
+    public func isReplyingOnReview(of id: UUID) -> Bool {
+        isReplying && selection.decisionId == id && selection.onceOnlyDecisionId == id
+    }
+
     public func cancelReply() {
         endReply()
     }
@@ -198,7 +219,12 @@ extension AppModel {
     public func submitReply() {
         guard isReplying else { return }
         let note = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        denySelected(message: note.isEmpty ? nil : note)
+        let message = note.isEmpty ? nil : note
+        // A reply begun on a review card denies that card's request, whatever the keys act on.
+        if let id = selection.decisionId, selection.onceOnlyDecisionId == id {
+            return decide(id: id, verdict: .deny, message: message)
+        }
+        denySelected(message: message)
     }
 
     // MARK: Navigation

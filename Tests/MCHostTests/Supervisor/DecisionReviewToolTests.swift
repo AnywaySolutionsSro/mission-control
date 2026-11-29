@@ -139,7 +139,10 @@ import Testing
             == .success(.reviewDecision(decisionId: d, suggestion: nil, reason: String(repeating: "é", count: 150))))
         // Hidden scalars are removed first, and do not count.
         #expect(await propose(["decisionId": id, "reason": .string("safe\u{202E}\u{1B}[31m to run\u{200B}\n  ")])
-            == .success(.reviewDecision(decisionId: d, suggestion: nil, reason: "safe[31m to run")))
+            == .success(.reviewDecision(decisionId: d, suggestion: nil, reason: "safe to run")))
+        // Whole terminal sequences go, 8-bit CSI too; a lone ESC goes as a control scalar.
+        #expect(await propose(["decisionId": id, "reason": .string("a\u{1B}[2J\u{1B}[1;31mb\u{9B}0Kc\u{1B}d")])
+            == .success(.reviewDecision(decisionId: d, suggestion: nil, reason: "abcd")))
         #expect(await propose(["decisionId": id, "reason": .string(String(repeating: "\u{200B}", count: 400) + "ok")])
             == .success(.reviewDecision(decisionId: d, suggestion: nil, reason: "ok")))
     }
@@ -151,6 +154,38 @@ import Testing
         let action = try result.get()
         #expect(action == .reviewDecision(decisionId: Self.destructive.id, suggestion: .deny, reason: "It deletes a cache outside the project."))
         #expect(!String(decoding: try JSONEncoder().encode(action), as: UTF8.self).contains("rm -rf"))
+    }
+
+    /// Spec §8.5: a Codex permissions request never gets "allow". The driver marks every one
+    /// always-escalate, so the broker records it under `escalationReason` (or, unreadable,
+    /// `unreadableReason`), never `HostEngine.undecidedReason`, and `mayAllow` is false.
+    @Test func aCodexPermissionsRequestIsNeverSuggestedForApproval() throws {
+        let box = try BrokerBox()
+        defer { box.remove() }
+        for cwd in [box.root, "relative/dir"] {
+            var mapper = CodexEventMapper(sessionId: "s1")
+            let params: JSONValue = [
+                "threadId": "thr-1", "turnId": "t1", "itemId": "perm-1", "cwd": .string(cwd), "reason": "Needs network",
+                "permissions": ["network": ["enabled": true]],
+            ]
+            let request = try #require(
+                mapper.map(.request(id: .number(1), method: "item/permissions/requestApproval", params: params), at: Date())
+                    .first?.codexApproval)
+            #expect(request.alwaysEscalate)
+            let disposition = ApprovalBroker.dispose(
+                request, session: box.session(agent: .codex), checkout: URL(fileURLWithPath: box.root), rules: box.rules)
+            guard case .ask(let draft) = disposition else {
+                Issue.record("must ask, got \(disposition)")
+                continue
+            }
+            #expect(draft.ruleReason != HostEngine.undecidedReason)
+            #expect([ApprovalBroker.escalationReason, ApprovalBroker.unreadableReason].contains(draft.ruleReason))
+            let record = DecisionRecord(
+                id: UUID(), sessionId: "s1", requestId: "r", toolName: draft.toolName, headline: draft.headline,
+                detail: draft.detail, status: .pending, decidedBy: nil, reason: nil, createdAt: Date(), decidedAt: nil,
+                ruleReason: draft.ruleReason, detailTruncated: draft.detailTruncated, notes: draft.notes)
+            #expect(!DecisionReviewTools.mayAllow(record))
+        }
     }
 
     // MARK: Offering

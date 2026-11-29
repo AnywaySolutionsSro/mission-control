@@ -117,7 +117,7 @@ struct DecisionCard: View {
         } else if model.canApprove(card), offersSessionScope {
             ScopeControl(approveOnce: approve, approveForSession: approveForSession, showsKeys: isSelected)
         } else if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: key(.approvalAllow)) }
+            Button(action: approve) { PillLabel(title: approveTitle, symbol: "checkmark", key: key(.approvalAllow)) }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
@@ -132,6 +132,13 @@ struct DecisionCard: View {
         guard model.canApprove(card) else { return nil }
         if model.requiresTheCard(card.id) { return PlanApprovalCard.offlineNote }
         return offersSessionScope ? ScopeControl.offlineNote : nil
+    }
+
+    /// "Approve this time" on a once-only card whose agent offered the session, so the
+    /// choice not given is named; "Approve" otherwise.
+    var approveTitle: String {
+        let offered = model.pending.first { $0.id == card.id }?.offersSessionScope == true
+        return !allowsSessionScope && offered ? ScopeControl.onceTitle : "Approve"
     }
 
     /// "For this session" is drawn: the agent offered it and this card allows it.
@@ -160,7 +167,10 @@ struct DecisionCard: View {
         model.decide(id: card.id, verdict: .deny)
     }
 
+    /// The Inbox's reply on the card the keys act on; on a once-only (review) card, a reply
+    /// on this card's own request.
     func reply() {
+        guard allowsSessionScope else { return model.beginReply(onReviewOf: card.id) }
         select()
         model.beginReply()
     }

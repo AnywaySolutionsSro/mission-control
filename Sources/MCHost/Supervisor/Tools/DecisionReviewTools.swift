@@ -78,11 +78,17 @@ enum DecisionReviewTools {
         return !context.isProjectThread || readable.contains(record.sessionId) ? record : nil
     }
 
-    /// The reason cleaned (`SupervisorText.clean`) and trimmed; nil when it is not a string,
-    /// is empty once cleaned, or is longer than `maxReasonBytes` once cleaned.
+    /// A terminal control sequence (CSI: ESC or U+009B, then parameters and one final byte).
+    private static let controlSequence = try! NSRegularExpression(pattern: "(?:\u{1B}\\[|\u{9B})[0-?]*[ -/]*[@-~]")
+
+    /// The reason with whole terminal sequences removed, cleaned (`SupervisorText.clean`) and
+    /// trimmed; nil when it is not a string, is empty once cleaned, or is longer than
+    /// `maxReasonBytes` once cleaned.
     static func reason(_ value: JSONValue?) -> String? {
         guard case .string(let raw)? = value, raw.utf8.count <= maxRawReasonBytes else { return nil }
-        let text = SupervisorText.clean(raw, maxBytes: maxRawReasonBytes).trimmingCharacters(in: .whitespacesAndNewlines)
+        let plain = controlSequence.stringByReplacingMatches(
+            in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "")
+        let text = SupervisorText.clean(plain, maxBytes: maxRawReasonBytes).trimmingCharacters(in: .whitespacesAndNewlines)
         return (1...maxReasonBytes).contains(text.utf8.count) ? text : nil
     }
 }
