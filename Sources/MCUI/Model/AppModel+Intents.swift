@@ -183,6 +183,29 @@ extension AppModel {
         isReplying = true
     }
 
+    /// On every selection change: a reply begun on a review card ends (its draft dropped,
+    /// nothing sent) once another request is selected, by a click, a key or anything else,
+    /// so only one reply field exists, on the card it denies. A pinned request that left
+    /// `pending` is left to `endOrphanedReviewReply`, which says so.
+    func reviewReplyFollowsSelection() {
+        guard isReplying, let pinned = selection.reviewReplyId, selection.decisionId != pinned,
+              pending.contains(where: { $0.id == pinned }) else { return }
+        endReply()
+        replyDraft = ""
+    }
+
+    static let answeredElsewhereMessage = "That request was answered elsewhere"
+
+    /// After a rebuild: a review-card reply whose request left `pending` without this
+    /// window answering it ends, with a notice, rather than dropping its draft unseen.
+    func endOrphanedReviewReply() {
+        guard isReplying, let id = selection.reviewReplyId, !pending.contains(where: { $0.id == id }),
+              inFlight[id] == nil, !queue.decisionIds.contains(id) else { return }
+        endReply()
+        replyDraft = ""
+        showToast(.conflict, Self.answeredElsewhereMessage)
+    }
+
     /// The reply on a review card's request is in progress (`beginReply(onReviewOf:)`).
     public func isReplyingOnReview(of id: UUID) -> Bool {
         isReplying && selection.reviewReplyId == id

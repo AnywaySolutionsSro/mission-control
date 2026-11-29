@@ -75,6 +75,7 @@ public final class AppModel {
                 projectSelectionChanged(from: oldValue.projectPath)
             }
             selectionChanged(from: oldValue)
+            reviewReplyFollowsSelection()
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()

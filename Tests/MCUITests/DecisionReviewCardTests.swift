@@ -151,8 +151,7 @@ struct DecisionReviewCardTests {
         model.apply(.event(seq: 3, .decisionCreated(F.record(8))))
         #expect(model.selection.decisionId == F.scoped.id)
         #expect(model.selectedCard == nil && model.decidableCard == nil)
-        // The selection moving does not move the reply's target either.
-        model.select(decision: F.escalated.id)
+        // Return denies the request the reply began on.
         model.submitReply()
         #expect(sent.all == [.decide(id: F.scoped.id, verdict: .deny, message: "not now")])
         #expect(!model.isReplying && model.replyDraft.isEmpty)
@@ -178,13 +177,44 @@ struct DecisionReviewCardTests {
         #expect(model.decidableCard?.id == F.escalated.id)
     }
 
-    /// A reply whose request was decided elsewhere ends at Return and denies nothing else.
-    @Test func aReviewReplyWhoseRequestWentEndsAndSendsNothing() throws {
+    /// A reply whose request was answered elsewhere ends at once, with a notice; Return then
+    /// sends nothing.
+    @Test func aReviewReplyWhoseRequestWentEndsWithANotice() throws {
         let model = F.model([F.escalated, F.scoped], sent: sent)
         card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id })).reply()
+        model.replyDraft = "not now"
         resolve(model, F.scoped, .denied)
+        #expect(!model.isReplying && model.replyDraft.isEmpty)
+        #expect(model.toast?.message == "That request was answered elsewhere")
         model.submitReply()
-        #expect(sent.all.isEmpty && !model.isReplying)
+        #expect(sent.all.isEmpty)
+    }
+
+    /// Chosen rule: picking another request ends a review-card reply, and nothing is sent.
+    /// The next reply (on the Inbox card Z) is Z's own, so a deny never lands elsewhere.
+    @Test func pickingAnotherRequestEndsTheReviewReply() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        let inner = card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id }))
+        inner.reply()
+        model.replyDraft = "not now"
+        // Picking the same request again keeps the reply.
+        inner.select()
+        #expect(model.isReplyingOnReview(of: F.scoped.id))
+        model.select(decision: F.escalated.id)
+        #expect(!model.isReplying && model.replyDraft.isEmpty && model.selection.reviewReplyId == nil)
+        model.submitReply()
+        #expect(sent.all.isEmpty)
+        // A key that moves the selection ends it the same way.
+        inner.reply()
+        model.moveSelection(by: 1)
+        #expect(!model.isReplying)
+        model.submitReply()
+        #expect(sent.all.isEmpty)
+        model.select(decision: F.escalated.id)
+        model.beginReply()
+        model.replyDraft = "use the staging cache"
+        model.submitReply()
+        #expect(sent.all == [.decide(id: F.escalated.id, verdict: .deny, message: "use the staging cache")])
     }
 
     /// In the Sessions area the keys act on the shown session's front card, never on it

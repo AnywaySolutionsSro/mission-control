@@ -33,6 +33,7 @@ extension AppModel {
             selection.sessionId = nil
         }
         rebuildFiltered()
+        endOrphanedReviewReply()
         rebuildProjects()
         if !userInitiated, settlesAfterHostChange(from: focusedCard) {
             settleUntil = clock().addingTimeInterval(Self.settleDuration)
