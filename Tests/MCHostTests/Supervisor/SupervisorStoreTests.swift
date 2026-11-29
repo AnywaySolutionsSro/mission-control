@@ -29,7 +29,7 @@ import Testing
             ["log"] + GitHardening.diffingOptions + ["-n", "30", "--no-color", "--date=short", "--format=%h %ad %s", "--"],
         ])
         for call in git.recorded {
-            #expect(call.first == GitHardening.env.path)
+            #expect(call.first == GitHardening.sandbox.path)
             #expect(call.contains("core.pager=cat") && call.contains("--git-dir=/p/.git") && call.contains("--work-tree=/p"))
         }
     }

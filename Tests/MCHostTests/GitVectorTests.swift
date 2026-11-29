@@ -164,7 +164,7 @@ struct GitVectorTests {
             let service = f.service()
             let head = try f.git(["rev-parse", "HEAD"])
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
-            #expect(preview.command == ["git", "push", "origin", head + ":refs/heads/" + GitFixture.workBranch])
+            #expect(preview.command == ["git", "push", f.origin, head + ":refs/heads/" + GitFixture.workBranch])
             let result = try await service.execute(try await service.redeem(preview.token).get(), place: place(f)).get()
             #expect(result.succeeded, "\(result.message)")
             #expect(try f.run(["--git-dir", f.origin, "rev-parse", "refs/heads/" + GitFixture.workBranch]) == head)
@@ -274,6 +274,15 @@ struct GitVectorTests {
             let status = try await f.service().status(in: f.repo).get()
             #expect(status.changedFiles >= 3)
             _ = try await ChangeReview(git: GitFixture.git).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
+            #expect(p.ran == nil)
+            // What changed inside the submodule is not looked at; that it now sits at another
+            // commit still shows.
+            let inside = try await p.hardened.run(["status", "--porcelain"], in: f.repo)
+            #expect(!inside.stdoutText.contains(" M library"))
+            try f.run(Self.quiet + ["-c", "filter.sub.clean=", "-C", f.repo + "/library", "checkout", "-q", "-f", "--detach", "HEAD~1"])
+            p.forget()
+            let moved = try await p.hardened.run(["status", "--porcelain"], in: f.repo)
+            #expect(moved.stdoutText.contains("library"), "\(moved.stdoutText)")
             #expect(p.ran == nil)
         }
     }

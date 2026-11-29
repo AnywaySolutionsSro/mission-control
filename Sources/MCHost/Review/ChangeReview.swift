@@ -32,7 +32,7 @@ public struct ChangeReview: Sendable {
     let git: HardenedGit
 
     public init(
-        git: URL = GitTools.systemGit,
+        git: URL? = GitTools.located.git,
         runner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(30), outputLimit: ChangeReview.standardOutputLimit)
     ) {
         self.git = HardenedGit(runner: runner, git: git)

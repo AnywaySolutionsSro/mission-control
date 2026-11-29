@@ -21,6 +21,8 @@ public actor GitService {
     let reader: GitRunner
     let writer: GitRunner
     nonisolated let registry: WorktreeRegistry
+    /// Where the empty git directory of each push is made, and removed again.
+    let pushScratch: URL
     let clock: @Sendable () -> Date
     let log: @Sendable (String) -> Void
     var confirmations = GitConfirmations()
@@ -42,6 +44,7 @@ public actor GitService {
         self.reader = GitRunner(runner: read, tools: tools, listing: listing)
         self.writer = GitRunner(runner: write, tools: tools, listing: listing)
         registry = WorktreeRegistry(hostRoot: hostRoot)
+        pushScratch = hostRoot.appendingPathComponent("git-push")
         self.clock = clock
         self.log = log
     }

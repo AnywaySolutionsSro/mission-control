@@ -176,7 +176,7 @@ struct HostEngineGitTests {
             let head = try r.fixture.startWork(in: r.repo)
             guard case .gitActionPreview(let preview)? = await r.h.engine.handle(.previewGitAction(target: target, action: .push)).first
             else { Issue.record("no preview"); return }
-            #expect(preview.command == ["git", "push", "origin", head + ":refs/heads/mc/work"] && preview.directory == r.repo)
+            #expect(preview.command == ["git", "push", r.fixture.origin, head + ":refs/heads/mc/work"] && preview.directory == r.repo)
             #expect(preview.destination == r.fixture.origin)
             let remote = try r.git(["ls-remote", "origin"])
             #expect(remote == "")

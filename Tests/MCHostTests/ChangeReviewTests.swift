@@ -276,6 +276,6 @@ import Testing
 
     @Test func standardRunner() {
         let review = ChangeReview()
-        #expect(review.git.git == GitTools.systemGit)
+        #expect(review.git.git == GitTools.located.git)
     }
 }

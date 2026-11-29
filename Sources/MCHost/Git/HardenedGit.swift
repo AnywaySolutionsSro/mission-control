@@ -1,17 +1,20 @@
 import Foundation
 
-/// The one way the host starts git: every call, reading or writing, goes through `run`.
+/// The one way the host starts git: every call goes through `run`, `tool` or `push`.
 ///
-/// Before the command it asks git where the repository is and what its config names, then
-/// runs the command with the whole `GitHardening`:
-/// - the git directory is the one git found, and the work tree is the folder the host found
-///   it in, so the repository's `core.worktree` cannot point a read elsewhere;
-/// - every filter the config names (the repository's, and every file it includes) is made
-///   empty and optional, so no clean, smudge or process program runs;
-/// - no credential helper but the user's own is asked, and only by a push.
+/// `run` is for everything that stays on this Mac. Before the command it asks git where the
+/// repository is and what its config names, then runs the command with the whole
+/// `GitHardening`:
+/// - in a sandbox that lets git start only git's own programs, so whatever a repository's
+///   config or attributes name, at any moment, is refused by the kernel;
+/// - with the git directory git found and the work tree the host found it in, so the
+///   repository's `core.worktree` cannot point a read elsewhere;
+/// - with every filter the config names made empty and optional, so git does not fail on a
+///   filter the sandbox would refuse (a filter written after the listing is not emptied:
+///   git then reports that it could not run it).
 ///
-/// What it cannot close: the config is read just before the command, so a filter written
-/// into it between the two is not yet known (see docs/technical/security.md).
+/// `push` reaches another machine and cannot be sandboxed that way (ssh and credential
+/// helpers are programs), so it does not run in the repository at all.
 struct HardenedGit: Sendable {
     /// More filters than this in one config: nothing runs.
     static let maxFilters = 512
@@ -19,18 +22,25 @@ struct HardenedGit: Sendable {
     static let maxPathBytes = 4_096
     static let discovery = ["rev-parse", "--absolute-git-dir"]
     static let listing = ["config", "--list", "--show-scope", "--null", "--includes"]
+    static let objects = ["rev-parse", "--path-format=absolute", "--git-path", "objects"]
     /// What git itself exits with when it is not in a repository.
     static let notACheckout = ProcessResult(
         status: 128, stdout: Data(), stderr: Data("fatal: not a git checkout the app can read\n".utf8))
+    /// Scopes whose credential helpers are the repository's (or a caller's), not the user's.
+    static let untrustedScopes: Set<String> = ["local", "worktree", "command"]
+    /// What a push to a repository on this Mac may start besides git: the shell git runs
+    /// the receiving side through, and the stand-in for `core.alternateRefsCommand`.
+    static let localPushPrograms = ["/bin/sh", "/bin/bash", "/bin/dash", "/usr/bin/true"]
 
     let runner: any ProcessRunning
     let git: URL?
+    var installs: GitInstalls = .shared
 
     /// What the repository's config says that the command line has to answer.
     struct Facts: Equatable, Sendable {
         /// Every `filter.<name>` of any config file, sorted.
         var filters: [String] = []
-        /// The credential helpers of the user's own and the system's config, in order.
+        /// The credential helpers that are not the repository's own, in order.
         var helpers: [GitHardening.Setting] = []
 
         func merging(_ other: Facts) -> Facts {
@@ -44,57 +54,107 @@ struct HardenedGit: Sendable {
         case stopped(ProcessResult)
     }
 
-    /// Runs `command` (a subcommand and its arguments) from `directory`. `touching` names
-    /// other checkouts of the repository the command works in (the worktree a
-    /// `worktree remove` checks), whose own config counts too.
+    /// Runs `command` (a subcommand and its arguments) from `directory`, sandboxed.
+    /// `touching` names other checkouts of the repository the command works in (the
+    /// worktree a `worktree remove` checks), whose own config counts too.
     ///
-    /// Throws when nothing could be run: no git, a directory that is not absolute, a command
-    /// the host does not run, or a config it cannot answer. A directory that is not a
-    /// checkout comes back as git's failure.
+    /// Throws when nothing could be run: no git or one too old, a directory that is not
+    /// absolute, a command the host does not run, or a config it cannot answer. A directory
+    /// that is not a checkout comes back as git's failure.
     func run(_ command: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {
         guard let git else { throw GitToolError.gitMissing }
         guard ([directory] + touching).allSatisfy({ $0.hasPrefix("/") }) else { throw GitToolError.invalidDirectory }
         let shaped = try GitHardening.shaped(command)
-        switch try await found(git: git, in: directory, touching: touching) {
+        let install = try await installs.install(of: git)
+        switch try await found(install, in: directory, touching: touching) {
         case .stopped(let result):
             return result
         case .ready(let found):
-            let arguments = GitHardening.arguments(
+            return try await sandboxed(install, GitHardening.arguments(
                 git: git, directory: directory, checkout: found.checkout,
-                settings: GitHardening.settings(filters: found.facts.filters, helpers: found.facts.helpers, shaped: shaped),
-                command: shaped)
-            return try await runner.run(GitHardening.env, arguments, stdin: nil)
+                settings: GitHardening.emptied(filters: found.facts.filters), command: shaped))
         }
     }
 
     /// Runs a tool that starts git itself (GitHub's `gh`) from `directory`, with the
     /// hardening in its environment: the overrides, the pins and the emptied filters reach
-    /// every git it starts. `environment` is the tool's own.
+    /// every git it starts, which is the git the host located. `environment` is the tool's
+    /// own.
     ///
-    /// Weaker than `run` in one way: the tool chooses its gits' arguments, so nothing adds
-    /// `--no-ext-diff` or `--no-textconv` for it (`diff.external` is still overridden).
+    /// Weaker than `run` in two ways. The tool is not sandboxed (it reaches the network and
+    /// its own sign-in), so a filter written after the listing would run in a git it
+    /// starts. And it chooses its gits' arguments, so nothing adds `--no-ext-diff` or
+    /// `--no-textconv` for it (`diff.external` is still overridden).
     func tool(_ tool: URL, _ arguments: [String], environment: [String], in directory: String) async throws -> ProcessResult {
         guard let git else { throw GitToolError.gitMissing }
         guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
-        switch try await found(git: git, in: directory) {
+        let install = try await installs.install(of: git)
+        switch try await found(install, in: directory) {
         case .stopped(let result):
             return result
         case .ready(let found):
-            let settings = GitHardening.settings(filters: found.facts.filters, helpers: found.facts.helpers, shaped: ["push"])
-            let prefix = GitHardening.toolPrefix(directory: directory, checkout: found.checkout, settings: settings)
+            // No credential helper but the ones that are not the repository's.
+            let settings = [GitHardening.Setting(key: "credential.helper", value: "")] + found.facts.helpers
+                + GitHardening.emptied(filters: found.facts.filters)
+            let prefix = GitHardening.toolPrefix(git: git, directory: directory, checkout: found.checkout, settings: settings)
             return try await runner.run(GitHardening.env, prefix + environment + [tool.path] + arguments, stdin: nil)
         }
     }
 
+    /// Pushes `commit` (a full hash the repository at `directory` holds) to `branch` at
+    /// exactly `url`, and nowhere else.
+    ///
+    /// The push runs from an empty git directory the host makes under `scratch` and removes
+    /// again, which borrows the repository's objects. So the repository's config takes no
+    /// part in it (`GitHardening.pushArguments`). A push to a repository on this Mac is
+    /// sandboxed like every other local git; one to another machine is not.
+    func push(commit: String, branch: String, to url: String, from directory: String, scratch: URL) async throws -> ProcessResult {
+        guard let git else { throw GitToolError.gitMissing }
+        guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
+        guard CommitHash.isValid(commit), BranchName.isSafe(branch), PushDestination.isAcceptable(url) else {
+            throw GitToolError.refused("not a push the host makes")
+        }
+        let install = try await installs.install(of: git)
+        let found: Found
+        switch try await self.found(install, in: directory) {
+        case .stopped(let result): return result
+        case .ready(let ready): found = ready
+        }
+        let asked = try await sandboxed(install, GitHardening.arguments(
+            git: git, directory: directory, checkout: found.checkout,
+            settings: GitHardening.emptied(filters: found.facts.filters), command: Self.objects))
+        guard asked.status == 0 else { return asked }
+        guard let objects = Self.path(asked.stdout) else { return Self.notACheckout }
+
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let host = scratch.appendingPathComponent("push-" + UUID().uuidString + ".git").path
+        defer { try? FileManager.default.removeItem(atPath: host) }
+        let made = try await sandboxed(install, GitHardening.arguments(
+            git: git, directory: scratch.path, checkout: nil, settings: [],
+            command: ["init", "--quiet", "--bare", "--template=", host]))
+        guard made.status == 0 else { return made }
+        let arguments = GitHardening.pushArguments(
+            git: git, hostDirectory: host, objects: objects, url: url, commit: commit, branch: branch)
+        guard PushDestination.isLocal(url) else { return try await runner.run(GitHardening.env, arguments, stdin: nil) }
+        return try await sandboxed(install, arguments, also: Self.localPushPrograms)
+    }
+
+    /// Runs `env` with `arguments` in the sandbox of `install` (plus `also`, more programs
+    /// it may start).
+    private func sandboxed(_ install: GitInstall, _ arguments: [String], also: [String] = []) async throws -> ProcessResult {
+        try await runner.run(
+            GitHardening.sandbox, GitHardening.sandboxed(arguments, profile: install.profile(also: also)), stdin: nil)
+    }
+
     /// The checkout of `directory`, and what its config and that of each of `touching` name.
-    private func found(git: URL, in directory: String, touching: [String] = []) async throws -> Step<Found> {
+    private func found(_ install: GitInstall, in directory: String, touching: [String] = []) async throws -> Step<Found> {
         var found: Found
-        switch try await facts(git: git, directory: directory) {
+        switch try await facts(install, directory: directory) {
         case .stopped(let result): return .stopped(result)
         case .ready(let first): found = first
         }
         for place in touching {
-            switch try await facts(git: git, directory: place) {
+            switch try await facts(install, directory: place) {
             case .stopped(let result): return .stopped(result)
             case .ready(let other): found.facts = found.facts.merging(other.facts)
             }
@@ -108,19 +168,15 @@ struct HardenedGit: Sendable {
     }
 
     /// The checkout `directory` is in and what its config names.
-    private func facts(git: URL, directory: String) async throws -> Step<Found> {
-        let found = try await runner.run(
-            GitHardening.env,
-            GitHardening.arguments(git: git, directory: directory, checkout: nil, settings: [], command: Self.discovery),
-            stdin: nil)
+    private func facts(_ install: GitInstall, directory: String) async throws -> Step<Found> {
+        let found = try await sandboxed(install, GitHardening.arguments(
+            git: install.git, directory: directory, checkout: nil, settings: [], command: Self.discovery))
         guard found.status == 0 else { return .stopped(found) }
         guard let gitDirectory = Self.path(found.stdout),
               let checkout = Self.checkout(directory: directory, gitDirectory: gitDirectory)
         else { return .stopped(Self.notACheckout) }
-        let listed = try await runner.run(
-            GitHardening.env,
-            GitHardening.arguments(git: git, directory: directory, checkout: checkout, settings: [], command: Self.listing),
-            stdin: nil)
+        let listed = try await sandboxed(install, GitHardening.arguments(
+            git: install.git, directory: directory, checkout: checkout, settings: [], command: Self.listing))
         guard listed.status == 0 else { return .stopped(listed) }
         return .ready(Found(checkout: checkout, facts: try Self.facts(listed.stdout)))
     }
@@ -181,7 +237,7 @@ struct HardenedGit: Sendable {
             }
             if let name = subsection(of: key, in: "filter") {
                 filters.insert(name)
-            } else if isHelper(key), ["system", "global"].contains(String(decoding: tokens[index], as: UTF8.self)),
+            } else if isHelper(key), !untrustedScopes.contains(String(decoding: tokens[index], as: UTF8.self)),
                       let value = String(validating: entry[line...].dropFirst(), as: UTF8.self) {
                 helpers.append(GitHardening.Setting(key: key, value: value))
             }

@@ -15,8 +15,10 @@ struct GitHardeningReuseTests {
     ]
 
     private func expectHardened(_ call: [String], in directory: String) {
-        #expect(call.first == GitHardening.env.path)
-        let args = Array(call.dropFirst())
+        // In the sandbox: sandbox-exec -p <profile> env …
+        #expect(call.first == GitHardening.sandbox.path)
+        #expect(call[1] == "-p" && call[2].contains("(deny process-exec*)") && call[3] == GitHardening.env.path)
+        let args = Array(call.dropFirst(4))
         #expect(Array(args.prefix(2)) == ["-C", directory])
         #expect(args.contains("GIT_NO_LAZY_FETCH=1") && args.contains("GIT_TERMINAL_PROMPT=0"))
         // env sets the environment, then runs git, whose first options are the overrides.

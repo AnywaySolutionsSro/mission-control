@@ -91,7 +91,8 @@ struct FakeGit: ProcessRunning {
 enum GitPreflight {
     /// The directory `env -C` runs in.
     static func directory(_ args: [String]) -> String {
-        args.count > 1 && args[0] == "-C" ? args[1] : ""
+        guard let flag = args.firstIndex(of: "-C"), flag + 1 < args.count else { return "" }
+        return args[flag + 1]
     }
 
     /// The subcommand and its arguments: what follows git's own options and pins.
@@ -101,19 +102,22 @@ enum GitPreflight {
         return Array(args[(last + 1)...])
     }
 
+    /// The arguments of `env`, with or without the sandbox around it.
+    static func envArguments(_ args: [String]) -> [String] {
+        args.first == "-p" ? Array(args.dropFirst(3)) : args
+    }
+
     static func answer(_ args: [String]) -> ProcessResult? {
+        let directory = directory(args)
+        let real = realpath(directory, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        } ?? directory
         switch command(args) {
-        case HardenedGit.discovery:
-            let directory = directory(args)
-            let real = realpath(directory, nil).map { pointer in
-                defer { free(pointer) }
-                return String(cString: pointer)
-            }
-            return ProcessResult(status: 0, stdout: Data(((real ?? directory) + "/.git\n").utf8), stderr: Data())
-        case HardenedGit.listing:
-            return ProcessResult(status: 0, stdout: Data(), stderr: Data())
-        default:
-            return nil
+        case HardenedGit.discovery: return ProcessResult(status: 0, stdout: Data((real + "/.git\n").utf8), stderr: Data())
+        case HardenedGit.objects: return ProcessResult(status: 0, stdout: Data((real + "/.git/objects\n").utf8), stderr: Data())
+        case HardenedGit.listing: return ProcessResult(status: 0, stdout: Data(), stderr: Data())
+        default: return nil
         }
     }
 }

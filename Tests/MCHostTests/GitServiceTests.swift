@@ -118,7 +118,7 @@ struct GitServiceTests {
             let service = f.service(clock: { Self.now }, log: logs.append)
             let preview = try await service.preview(.push, target: .project(path: f.repo), place: place(f)).get()
             // The previewed commit, by hash, and where it goes.
-            #expect(preview.command == ["git", "push", "origin", head + ":refs/heads/mc/work"])
+            #expect(preview.command == ["git", "push", f.origin, head + ":refs/heads/mc/work"])
             #expect(preview.destination == f.origin)
             #expect(preview.directory == f.repo && preview.expiresAt == Self.now.addingTimeInterval(120))
             #expect((try? f.git(["ls-remote", "origin"])) == "")
@@ -162,13 +162,13 @@ struct GitServiceTests {
             let service = f.service()
             let preview = try await service.preview(.createDraftPR, target: .session(id: "s"), place: place(f)).get()
             // In the repository gh named at preview time, and nowhere else.
-            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "o/r"])
+            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "o/r", "--head", "mc/work"])
             #expect(preview.destination == "o/r on GitHub (not public)")
             let result = try await service.execute(try await service.redeem(preview.token).get(), place: place(f)).get()
             #expect(result == GitActionResult(
                 action: .createDraftPR, target: .session(id: "s"), succeeded: true, message: "Draft pull request created.",
                 url: "https://github.com/o/r/pull/9"))
-            #expect(f.ghCalls.last == "\(f.repo)|pr create --fill --draft --repo o/r")
+            #expect(f.ghCalls.last == "\(f.repo)|pr create --fill --draft --repo o/r --head mc/work")
             try f.setGh("pr-create.out", "")
             try f.setGh("pr-create.status", "1")
             let again = try await service.preview(.createDraftPR, target: .session(id: "s"), place: place(f)).get()

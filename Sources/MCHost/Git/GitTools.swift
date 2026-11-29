@@ -11,6 +11,9 @@ public struct GitTools: Sendable, Equatable {
     /// nil when GitHub's CLI is not installed: PRs and checks are then not shown.
     public let gh: URL?
 
+    /// The tools of this Mac, found once: every part of the host runs the same git.
+    public static let located = locate()
+
     public init(git: URL?, gh: URL?) {
         self.git = git
         self.gh = gh
@@ -37,6 +40,9 @@ public enum GitToolError: Error, Equatable, Sendable {
     /// The repository's config could not be answered in full (see `HardenedGit.facts`):
     /// nothing ran.
     case unsafeConfiguration
+    /// git is older than the releases the hardening relies on (`GitInstall.Version`):
+    /// nothing ran.
+    case gitTooOld
 }
 
 /// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory.
@@ -69,6 +75,11 @@ struct GitRunner: Sendable {
         return !listed.stdout.split(separator: 0).contains { entry in
             entry.first.map { $0 == UInt8(ascii: "S") || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
         }
+    }
+
+    /// See `HardenedGit.push`.
+    func push(commit: String, branch: String, to url: String, from directory: String, scratch: URL) async throws -> ProcessResult {
+        try await hardened.push(commit: commit, branch: branch, to: url, from: directory, scratch: scratch)
     }
 
     /// See `HardenedGit.tool`.

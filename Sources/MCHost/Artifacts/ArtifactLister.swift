@@ -93,7 +93,7 @@ struct ArtifactLister: Sendable {
 
     /// Empty when the project is not a git repository or git fails.
     private func changedInGit(_ project: String) async -> [String] {
-        let git = HardenedGit(runner: runner, git: GitTools.systemGit)
+        let git = HardenedGit(runner: runner, git: GitTools.located.git)
         guard let result = try? await git.run(Self.changedCommand, in: project), result.status == 0 else { return [] }
         return Self.parseNulSeparated(result.stdout)
     }

@@ -32,18 +32,18 @@ enum GitCommands {
         ["rev-list", "--count", "HEAD..refs/heads/" + branch]
     }
 
-    /// Exactly the previewed commit to the branch of the same name, never `--force` or
-    /// `+`: `commit` is a full hash and `BranchName.isSafe` keeps every other form out. A
-    /// commit made after the preview is not what this pushes. `local` says the previewed
-    /// destination is a repository on this Mac, whose receiving side then runs no hook
-    /// (`GitHardening.receivePack`).
-    static func push(branch: String, commit: String, local: Bool) -> [String] {
-        ["push", GitHardening.receivePack(local: local), "origin", commit + ":refs/heads/" + branch]
+    /// The push as the confirmation shows it: exactly the previewed commit, to the branch of
+    /// the same name at the previewed address, never `--force` or `+` (`commit` is a full
+    /// hash and `BranchName.isSafe` keeps every other form out). A commit made after the
+    /// preview is not what this pushes. What really runs is `HardenedGit.push`.
+    static func shownPush(destination: String, branch: String, commit: String) -> [String] {
+        ["push", destination, commit + ":refs/heads/" + branch]
     }
 
-    /// The push as the confirmation shows it: without the receiving side, which the host adds.
-    static func shownPush(branch: String, commit: String) -> [String] {
-        ["push", "origin", commit + ":refs/heads/" + branch]
+    /// After a push to `origin`'s address: what `origin` now has, as a push by name would
+    /// have noted it.
+    static func trackPushed(branch: String, commit: String) -> [String] {
+        ["update-ref", "refs/remotes/origin/" + branch, commit]
     }
 
     /// After a push: the branch follows what was just pushed (a push of a commit sets none).
@@ -51,8 +51,9 @@ enum GitCommands {
         ["branch", "--set-upstream-to=origin/" + branch, branch]
     }
 
-    /// Where `git push origin` sends, with the repository's URL rewrites applied.
-    static let pushURL = ["remote", "get-url", "--push", "origin"]
+    /// Every address `git push origin` would send to, with the repository's URL rewrites
+    /// applied, one a line.
+    static let pushURL = ["remote", "get-url", "--push", "--all", "origin"]
     /// The branch `origin` calls its default (`origin/main`); fails when it never said.
     static let defaultBranch = ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]
 
@@ -66,9 +67,10 @@ enum GitCommands {
     /// The repository `gh` would open a pull request in (for a fork, its upstream).
     static let ghRepository = ["repo", "view", "--json", "nameWithOwner,visibility"]
 
-    /// In the previewed repository and no other.
-    static func ghCreateDraft(repository: String) -> [String] {
-        ["pr", "create", "--fill", "--draft", "--repo", repository]
+    /// In the previewed repository and no other, from the previewed branch as `origin`
+    /// already has it: with `--head` gh never pushes anything itself.
+    static func ghCreateDraft(repository: String, branch: String) -> [String] {
+        ["pr", "create", "--fill", "--draft", "--repo", repository, "--head", branch]
     }
 }
 

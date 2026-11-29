@@ -43,8 +43,10 @@ struct HardenedGitTests {
         }
         // The executable is named in one place, and one file builds its argument vector.
         #expect(try files(#""[^"\s]*/bin/git""#) == ["MCHost/Git/GitTools.swift"])
-        #expect(try files(#"GitHardening\.(arguments|toolPrefix|env)\b"#) == ["MCHost/Git/HardenedGit.swift"])
+        #expect(try files(#"GitHardening\.(arguments|toolPrefix|pushArguments|sandboxed|sandbox)\b"#) == ["MCHost/Git/HardenedGit.swift"])
+        #expect(try files(#"GitHardening\.env\b"#) == ["MCHost/Git/HardenedGit.swift", "MCHost/Git/GitInstall.swift"])
         #expect(try files(#"GitHardening\.(options|configuration|prefix)\b"#).isEmpty)
+        #expect(try files(#"sandbox-exec"#) == ["MCHost/Git/GitHardening.swift"])
         // Nobody else hands a git executable, or a literal "git", to a process runner.
         #expect(try files(#"\.run\(\s*[^,\n]*\b[gG]it\b[^,\n]*,"#).subtracting(["MCHost/Git/HardenedGit.swift"]).isEmpty)
         #expect(try files(#"(arguments|args)\s*[:=]\s*\[\s*"git""#).isEmpty)
@@ -60,10 +62,11 @@ struct HardenedGitTests {
 
     @Test func onlyTheSubcommandsTheHostRunsAreAccepted() {
         #expect(refusal([]) == "not a git command the host runs")
-        for command in [["config", "--list"], ["difftool"], ["my-alias"], ["-c", "x=y", "status"], ["commit"], ["fetch"]] {
+        for command in [["config", "--list"], ["difftool"], ["my-alias"], ["-c", "x=y", "status"], ["commit"], ["fetch"],
+                        ["push", "origin", "a:b"], ["init"]] {
             #expect(refusal(command) == "not a git command the host runs", "\(command)")
         }
-        for subcommand in GitHardening.subcommands where subcommand != "push" {
+        for subcommand in GitHardening.subcommands {
             #expect(refusal([subcommand]) == nil, "\(subcommand)")
         }
     }
@@ -72,9 +75,9 @@ struct HardenedGitTests {
     static let other = String(repeating: "f", count: 64)
 
     @Test func eachSubcommandGetsTheOptionsThatKeepProgramsOut() throws {
-        let diffing = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"]
+        let diffing = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=dirty"]
         #expect(GitHardening.diffingOptions == diffing)
-        #expect(try GitHardening.shaped(["status", "--porcelain=v2"]) == ["status", "--ignore-submodules=all", "--porcelain=v2"])
+        #expect(try GitHardening.shaped(["status", "--porcelain=v2"]) == ["status", "--ignore-submodules=dirty", "--porcelain=v2"])
         #expect(try GitHardening.shaped(["diff", "--raw", Self.id, "--", "a b.txt"]) == ["diff"] + diffing + ["--raw", Self.id, "--", "a b.txt"])
         // A `--` is always there, so two words are never two paths.
         #expect(try GitHardening.shaped(["diff", Self.id, Self.other]) == ["diff"] + diffing + [Self.id, Self.other, "--"])
@@ -91,7 +94,7 @@ struct HardenedGitTests {
         let option = "an option the host never passes to git"
         for argument in [
             "--no-index", "--no-ind", "--output=/x", "--output", "--outp=/x", "--ext-diff", "--textconv", "--text",
-            "--exec=/x", "--upload-pack=/x", "--ignore-submodules=none", "--ignore-submodules", "--submodule=diff",
+            "--exec=/x", "--upload-pack=/x", "--receive-pack=/x", "--receive=/x", "--ignore-submodules=none", "--ignore-submodules", "--submodule=diff",
             "--submodule", "--recurse-submodules", "--no",
         ] {
             #expect(refusal(["diff", argument, Self.id]) == option, "\(argument)")
@@ -148,82 +151,77 @@ struct HardenedGitTests {
         }
     }
 
-    @Test func aPushNamesItsReceivingSideAndNothingElseDoes() {
-        let receiver = "a push names its receiving side, and nothing else does"
-        #expect(GitHardening.receivePack(local: false) == "--receive-pack=git-receive-pack")
-        #expect(GitHardening.receivePack(local: true).hasPrefix("--receive-pack=git -c core.hooksPath=/dev/null "))
-        #expect(GitHardening.receivePack(local: true).hasSuffix(" receive-pack"))
-        for local in [true, false] {
-            #expect(refusal(["push", GitHardening.receivePack(local: local), "origin", "a:b"]) == nil)
-        }
-        #expect(refusal(["push", "origin", "a:b"]) == receiver)
-        #expect(refusal(["push", "--receive-pack=/x", "origin"]) == receiver)
-        #expect(refusal(["push", "--receive=/x", "origin"]) == receiver)
-        #expect(refusal(["push", "--rece=/x", GitHardening.receivePack(local: false), "origin"]) == receiver)
-        #expect(refusal(["push", GitHardening.receivePack(local: false), GitHardening.receivePack(local: true)]) == receiver)
-        #expect(refusal(["log", GitHardening.receivePack(local: false)]) == receiver)
-        #expect(refusal(["push", GitHardening.receivePack(local: false), "--exec=/x"]) == "an option the host never passes to git")
-        #expect(!GitHardening.namesReceiver("--rec") && !GitHardening.namesReceiver("--receive-packs") && !GitHardening.namesReceiver("--recurse"))
-        #expect(PushDestination.isLocal("/a/b.git") && PushDestination.isLocal("FILE:///a/b.git"))
-        #expect(!PushDestination.isLocal("https://example.com/a.git") && !PushDestination.isLocal("git@example.com:a.git"))
-    }
-
     // MARK: - The argument vector
 
     @Test func theWholeVectorOverridesPinsAndEmptiesFilters() throws {
         let checkout = GitHardening.Checkout(gitDirectory: "/r/.git", workTree: "/r")
-        let helper = GitHardening.Setting(key: "credential.helper", value: "osxkeychain")
         let reading = GitHardening.arguments(
             git: Self.git, directory: "/r/sub", checkout: checkout,
-            settings: GitHardening.settings(filters: ["a=b c", "lfs"], helpers: [helper], shaped: ["status"]),
-            command: ["status"])
+            settings: GitHardening.emptied(filters: ["a=b c", "lfs"]), command: ["status"])
+        let unset = GitHardening.unsetArguments
         #expect(Array(reading.prefix(2)) == ["-C", "/r/sub"])
-        #expect(Array(reading[2..<(2 + 2 * GitHardening.unset.count)]) == GitHardening.unset.flatMap { ["-u", $0] })
+        #expect(Array(reading[2..<(2 + unset.count)]) == unset)
         let git = try #require(reading.firstIndex(of: "/usr/bin/git"))
-        #expect(Array(reading[(2 + 2 * GitHardening.unset.count)..<git]) == GitHardening.environment + [
-            "GIT_CONFIG_COUNT=9",
-            "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=",
-            "GIT_CONFIG_KEY_1=filter.a=b c.clean", "GIT_CONFIG_VALUE_1=",
-            "GIT_CONFIG_KEY_2=filter.a=b c.smudge", "GIT_CONFIG_VALUE_2=",
-            "GIT_CONFIG_KEY_3=filter.a=b c.process", "GIT_CONFIG_VALUE_3=",
-            "GIT_CONFIG_KEY_4=filter.a=b c.required", "GIT_CONFIG_VALUE_4=false",
-            "GIT_CONFIG_KEY_5=filter.lfs.clean", "GIT_CONFIG_VALUE_5=",
-            "GIT_CONFIG_KEY_6=filter.lfs.smudge", "GIT_CONFIG_VALUE_6=",
-            "GIT_CONFIG_KEY_7=filter.lfs.process", "GIT_CONFIG_VALUE_7=",
-            "GIT_CONFIG_KEY_8=filter.lfs.required", "GIT_CONFIG_VALUE_8=false",
+        #expect(Array(reading[(2 + unset.count)..<git]) == GitHardening.environment + [
+            "GIT_CONFIG_COUNT=8",
+            "GIT_CONFIG_KEY_0=filter.a=b c.clean", "GIT_CONFIG_VALUE_0=",
+            "GIT_CONFIG_KEY_1=filter.a=b c.smudge", "GIT_CONFIG_VALUE_1=",
+            "GIT_CONFIG_KEY_2=filter.a=b c.process", "GIT_CONFIG_VALUE_2=",
+            "GIT_CONFIG_KEY_3=filter.a=b c.required", "GIT_CONFIG_VALUE_3=false",
+            "GIT_CONFIG_KEY_4=filter.lfs.clean", "GIT_CONFIG_VALUE_4=",
+            "GIT_CONFIG_KEY_5=filter.lfs.smudge", "GIT_CONFIG_VALUE_5=",
+            "GIT_CONFIG_KEY_6=filter.lfs.process", "GIT_CONFIG_VALUE_6=",
+            "GIT_CONFIG_KEY_7=filter.lfs.required", "GIT_CONFIG_VALUE_7=false",
         ])
         #expect(Array(reading[(git + 1)...]) == GitHardening.options(for: "status") + ["--git-dir=/r/.git", "--work-tree=/r", "status"])
         for override in [
             "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat", "diff.external=", "core.sshCommand=false",
-            "core.askPass=", "core.editor=/usr/bin/false", "core.alternateRefsCommand=", "gpg.ssh.defaultKeyCommand=",
-            "submodule.recurse=false",
+            "core.askPass=", "core.editor=/usr/bin/false", "gpg.ssh.defaultKeyCommand=", "submodule.recurse=false",
+            "core.untrackedCache=false", "core.attributesFile=/dev/null", "color.diff=false", "diff.srcPrefix=a/",
+            "diff.dstPrefix=b/", "diff.mnemonicPrefix=false", "diff.context=3", "column.ui=never",
         ] {
             #expect(reading.contains(override), "\(override)")
         }
-        for name in GitHardening.unset + ["GIT_CONFIG_COUNT"] { #expect(name.hasPrefix("GIT_")) }
-
-        // A push gets the system's ssh and the user's own helpers, after the list is emptied.
-        let push = ["push", GitHardening.receivePack(local: false), "origin", "a:b"]
-        let writing = GitHardening.arguments(
-            git: Self.git, directory: "/r", checkout: checkout,
-            settings: GitHardening.settings(filters: [], helpers: [helper], shaped: push), command: push)
-        #expect(writing.contains("core.sshCommand=ssh") && !writing.contains("core.sshCommand=false"))
-        #expect(writing.contains("GIT_CONFIG_COUNT=2"))
-        #expect(writing.contains("GIT_CONFIG_KEY_1=credential.helper") && writing.contains("GIT_CONFIG_VALUE_1=osxkeychain"))
-        #expect(!GitHardening.reachesNetwork([]) && GitHardening.reachesNetwork(["push"]) && !GitHardening.reachesNetwork(["log"]))
+        // An empty alternate-refs command only makes git complain: it is not overridden.
+        #expect(!reading.contains { $0.hasPrefix("core.alternateRefsCommand") })
+        #expect(GitHardening.environment.contains("GIT_NO_REPLACE_OBJECTS=1"))
 
         // Finding the checkout has no pins yet.
         let finding = GitHardening.arguments(git: Self.git, directory: "/r", checkout: nil, settings: [], command: HardenedGit.discovery)
         #expect(!finding.contains { $0.hasPrefix("--git-dir") || $0.hasPrefix("--work-tree") })
         #expect(Array(finding.suffix(2)) == HardenedGit.discovery)
+        #expect(GitHardening.sandboxed(["-C", "/r"], profile: "(p)") == ["-p", "(p)", "/usr/bin/env", "-C", "/r"])
+    }
+
+    /// Review round 1 (8): no git variable of the host's own environment reaches a git the
+    /// host starts.
+    @Test func everyGitVariableOfTheHostsEnvironmentIsRemoved() {
+        let unset = GitHardening.unsetting(inherited: [
+            "PATH", "HOME", "GIT_TRACE_PACKET", "GIT_TRACE2_EVENT", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_AUTHOR_NAME",
+            "GIT_TRACE_PACKET", "NOT_GIT_X", "git_lowercase",
+        ])
+        let names = stride(from: 1, to: unset.count, by: 2).map { unset[$0] }
+        #expect(stride(from: 0, to: unset.count, by: 2).allSatisfy { unset[$0] == "-u" })
+        #expect(names == GitHardening.unset + ["GIT_AUTHOR_NAME", "GIT_TRACE2_EVENT", "GIT_TRACE_PACKET"])
+        for name in [
+            "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXEC_PATH", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_TRACE", "GIT_GLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS", "GIT_DIR", "GIT_EXTERNAL_DIFF",
+        ] {
+            #expect(names.contains(name), "\(name)")
+        }
+        #expect(!names.contains("GIT_ASKPASS") && !names.contains("PATH"))
+        #expect(GitHardening.unsetArguments.count >= 2 * GitHardening.unset.count)
     }
 
     @Test func aToolThatStartsGitInheritsTheHardening() throws {
         let prefix = GitHardening.toolPrefix(
-            directory: "/r", checkout: GitHardening.Checkout(gitDirectory: "/r/.git", workTree: "/r"),
+            git: URL(fileURLWithPath: "/opt/homebrew/bin/git"), directory: "/r",
+            checkout: GitHardening.Checkout(gitDirectory: "/r/.git", workTree: "/r"),
             settings: [GitHardening.Setting(key: "filter.x.clean", value: "")])
         #expect(Array(prefix.prefix(2)) == ["-C", "/r"])
         #expect(prefix.contains("GIT_DIR=/r/.git") && prefix.contains("GIT_WORK_TREE=/r") && prefix.contains("GIT_PAGER=cat"))
+        // The tool's own gits are the located git: its folder is first on PATH.
+        #expect(prefix.contains("PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"))
         let count = GitHardening.overrides.count + 2
         #expect(prefix.contains("GIT_CONFIG_COUNT=\(count)"))
         #expect(prefix.contains("GIT_CONFIG_KEY_1=core.hooksPath") && prefix.contains("GIT_CONFIG_VALUE_1=/dev/null"))
@@ -232,6 +230,133 @@ struct HardenedGitTests {
         #expect(prefix.contains("GIT_CONFIG_KEY_\(external)=diff.external") && prefix.contains("GIT_CONFIG_VALUE_\(external)="))
         #expect(prefix.contains("GIT_CONFIG_KEY_\(count - 2)=core.sshCommand") && prefix.contains("GIT_CONFIG_VALUE_\(count - 2)=ssh"))
         #expect(Array(prefix.suffix(2)) == ["GIT_CONFIG_KEY_\(count - 1)=filter.x.clean", "GIT_CONFIG_VALUE_\(count - 1)="])
+    }
+
+    // MARK: - Push
+
+    /// Review round 1 (2, 3): a push runs from a git directory of the host's own, to the
+    /// literal previewed address, over that address's transport only.
+    @Test func aPushRunsFromTheHostsOwnDirectoryToTheLiteralAddress() throws {
+        let remote = GitHardening.pushArguments(
+            git: Self.git, hostDirectory: "/host/push.git", objects: "/r/.git/objects", url: "https://example.com/o/r.git",
+            commit: Self.id, branch: "mc/a")
+        #expect(Array(remote.prefix(2)) == ["-C", "/host/push.git"])
+        // Set after the host's own value was removed.
+        let borrowed = try #require(remote.firstIndex(of: "GIT_ALTERNATE_OBJECT_DIRECTORIES=/r/.git/objects"))
+        #expect(try #require(remote.lastIndex(of: "GIT_ALTERNATE_OBJECT_DIRECTORIES")) < borrowed)
+        #expect(remote.contains("GIT_ALLOW_PROTOCOL=https:ssh") && remote.contains("GIT_CONFIG_COUNT=0"))
+        #expect(remote.contains("core.sshCommand=ssh") && !remote.contains("core.sshCommand=false"))
+        #expect(Array(remote.suffix(5)) == [
+            "--git-dir=/host/push.git", "push", "--receive-pack=git-receive-pack", "https://example.com/o/r.git",
+            Self.id + ":refs/heads/mc/a",
+        ])
+        // Never the repository, its work tree or the name of a remote.
+        #expect(!remote.contains { $0.hasPrefix("--work-tree") || $0 == "origin" || $0.hasPrefix("--git-dir=/r") })
+
+        let local = GitHardening.pushArguments(
+            git: Self.git, hostDirectory: "/host/push.git", objects: "/r/.git/objects", url: "/srv/o.git", commit: Self.id,
+            branch: "mc/a")
+        #expect(local.contains("GIT_ALLOW_PROTOCOL=file"))
+        let receiver = local[local.count - 3]
+        #expect(receiver == GitHardening.receivePack(local: true))
+        for setting in [
+            "core.hooksPath=/dev/null", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse",
+            "core.alternateRefsCommand=true", "gc.auto=0", "receive.autogc=false",
+        ] {
+            #expect(receiver.contains("-c " + setting + " "), "\(setting)")
+        }
+        #expect(receiver.hasPrefix("--receive-pack=git -c ") && receiver.hasSuffix(" receive-pack"))
+        #expect(PushDestination.isLocal("/a/b.git") && PushDestination.isLocal("FILE:///a/b.git"))
+        #expect(!PushDestination.isLocal("https://example.com/a.git") && !PushDestination.isLocal("git@example.com:a.git"))
+    }
+
+    @Test func onlyOnePushAddressIsADestination() {
+        #expect(PushDestination.single("https://example.com/o/r.git\n") == "https://example.com/o/r.git")
+        #expect(PushDestination.single("/srv/o.git") == "/srv/o.git")
+        for output in ["", "\n", "https://example.com/a.git\n/srv/evil.git\n", "http://example.com/a.git\n", "ext::sh -c x\n"] {
+            #expect(PushDestination.single(output) == nil, "\(output)")
+        }
+    }
+
+    // MARK: - The git itself
+
+    /// Review round 1 (9): a git older than the May 2024 security releases ignores
+    /// `GIT_NO_LAZY_FETCH`.
+    @Test func onlyAGitWithTheSecurityFixesIsUsed() {
+        typealias Version = GitInstall.Version
+        #expect(Version.parse("git version 2.54.0 (Apple Git-157)\n") == Version(major: 2, minor: 54, patch: 0))
+        #expect(Version.parse("git version 2.39.5") == Version(major: 2, minor: 39, patch: 5))
+        #expect(Version.parse("git version 2.45.1.windows.1") == Version(major: 2, minor: 45, patch: 1))
+        for bad in ["", "git", "git version", "version 2.1.0", "git version 2.1", "git version a.b.c", "hg version 2.50.0", "git version 2.-1.0"] {
+            #expect(Version.parse(bad) == nil, "\(bad)")
+        }
+        for (text, safe) in [
+            ("2.39.3", false), ("2.39.4", true), ("2.39.5", true), ("2.40.1", false), ("2.40.2", true), ("2.43.3", false),
+            ("2.43.4", true), ("2.44.0", false), ("2.44.1", true), ("2.45.0", false), ("2.45.1", true), ("2.46.0", true),
+            ("2.54.0", true), ("3.0.0", true), ("2.38.9", false), ("1.9.9", false), ("2.30.0", false),
+        ] {
+            #expect(Version.parse("git version " + text)?.isSafe == safe, "\(text)")
+        }
+    }
+
+    @Test func theSandboxLetsGitStartOnlyItsOwnPrograms() {
+        let install = GitInstall(
+            git: Self.git, version: .init(major: 2, minor: 54, patch: 0), programs: ["/usr/bin/git", "/dev/usr/bin/git"],
+            folders: ["/dev/usr/libexec/git-core"])
+        #expect(install.profile() == "(version 1)(allow default)(deny process-exec*)(allow process-exec* "
+            + "(literal \"/usr/bin/env\") (literal \"/usr/bin/git\") (literal \"/dev/usr/bin/git\") "
+            + "(subpath \"/dev/usr/libexec/git-core\"))")
+        #expect(install.profile(also: ["/bin/sh"]).contains("(literal \"/dev/usr/bin/git\") (literal \"/bin/sh\") (subpath"))
+        #expect(GitInstalls.path("/a/b c\n") == "/a/b c")
+        for bad in ["", "relative", "/a\"b", "/a\\b", "/a\nb\n", "/" + String(repeating: "x", count: GitInstalls.maxPathBytes)] {
+            #expect(GitInstalls.path(bad) == nil, "\(bad)")
+        }
+        // As given and as resolved, once each; what cannot be written into a profile is left out.
+        #expect(GitInstalls.forms(of: ["/tmp", "/tmp", "/nowhere-mc", "/a\"b"]) == ["/tmp", "/private/tmp", "/nowhere-mc"])
+    }
+
+    @Test func aGitIsLookedAtOnceAndRefusedWhenItCannotBeUsed() async throws {
+        func installs(_ answer: @escaping @Sendable ([String]) -> ProcessResult) -> (GitInstalls, RecordingRunner) {
+            let runner = RecordingRunner(respond: answer)
+            return (GitInstalls(runner: runner), runner)
+        }
+        @Sendable func standard(_ args: [String]) -> ProcessResult {
+            if args.contains("--version") { return .ok("git version 2.50.1\n") }
+            if args.contains("--exec-path") { return .ok("/opt/git/libexec/git-core\n") }
+            return .ok("/dev/tools/usr/bin/git\n")
+        }
+        // The system's git stands for the developer tools' own, which xcrun names.
+        let (system, systemRunner) = installs(standard)
+        let found = try await system.install(of: GitTools.systemGit)
+        #expect(found.version == .init(major: 2, minor: 50, patch: 1))
+        #expect(found.programs == ["/usr/bin/git", "/dev/tools/usr/bin/git"] && found.folders == ["/opt/git/libexec/git-core"])
+        #expect(systemRunner.calls == [
+            ["-C", "/", "/usr/bin/git", "--version"], ["-C", "/", "/usr/bin/xcrun", "-f", "git"],
+            ["-C", "/", "/usr/bin/git", "--exec-path"],
+        ])
+        #expect(try await system.install(of: GitTools.systemGit) == found)
+        #expect(systemRunner.calls.count == 3)
+
+        // Any other git is its own binary.
+        let (brew, brewRunner) = installs(standard)
+        #expect(try await brew.install(of: URL(fileURLWithPath: "/opt/mc-none/bin/git")).programs == ["/opt/mc-none/bin/git"])
+        #expect(brewRunner.calls.count == 2)
+
+        // Too old, silent, failing, or naming a path no profile can hold: nothing is remembered.
+        let (old, oldRunner) = installs { _ in .ok("git version 2.39.3\n") }
+        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: Self.git) }
+        #expect(oldRunner.calls.count == 2)
+        let (failing, _) = installs { _ in .fail() }
+        await #expect(throws: GitToolError.gitMissing) { try await failing.install(of: Self.git) }
+        let (binary, _) = installs { _ in ProcessResult(status: 0, stdout: Data([0xFF]), stderr: Data()) }
+        await #expect(throws: GitToolError.gitMissing) { try await binary.install(of: Self.git) }
+        let (noTools, _) = installs { args in args.contains("-f") ? .fail() : standard(args) }
+        await #expect(throws: GitToolError.gitMissing) { try await noTools.install(of: GitTools.systemGit) }
+        let (odd, _) = installs { args in args.contains("--exec-path") ? .ok("relative\n") : standard(args) }
+        await #expect(throws: GitToolError.gitMissing) { try await odd.install(of: Self.git) }
+        let throwing = GitInstalls(runner: FailingRunner())
+        await #expect(throws: GitToolError.gitMissing) { try await throwing.install(of: Self.git) }
     }
 
     // MARK: - What the config names
@@ -253,6 +378,7 @@ struct HardenedGitTests {
             ("local", "credential.helper\n/evil"),
             ("local", "credential.https://example.com.helper\n/evil"),
             ("command", "credential.helper\n"),
+            ("unknown", "credential.helper\nosxkeychain-bundled"),
             ("local", "filter.clean\nnot-a-filter"),
             ("local", "filters.x.clean\nnot-a-filter"),
             ("local", "diff.x.textconv\n/z"),
@@ -261,7 +387,10 @@ struct HardenedGitTests {
         #expect(facts.helpers == [
             GitHardening.Setting(key: "credential.helper", value: "osxkeychain"),
             GitHardening.Setting(key: "credential.https://example.com.helper", value: "!gh auth git-credential"),
+            // Apple's git carries its keychain helper in a config of its own, whose scope it calls unknown.
+            GitHardening.Setting(key: "credential.helper", value: "osxkeychain-bundled"),
         ])
+        #expect(HardenedGit.untrustedScopes == ["local", "worktree", "command"])
         #expect(try HardenedGit.facts(Data()) == HardenedGit.Facts())
         #expect(HardenedGit.subsection(of: "filter.a.b.clean", in: "filter") == "a.b")
         #expect(HardenedGit.subsection(of: "filter..clean", in: "filter") == "")
@@ -398,15 +527,81 @@ struct HardenedGitTests {
         }
         #expect(try await git.run(["worktree", "remove", "/w"], in: "/r", touching: ["/w"]).stdoutText == "ran")
         let call = try #require(runner.calls.last)
-        #expect(call.contains("GIT_CONFIG_KEY_1=filter.main.clean") && call.contains("GIT_CONFIG_KEY_5=filter.tree.clean"))
+        #expect(call.contains("GIT_CONFIG_KEY_0=filter.main.clean") && call.contains("GIT_CONFIG_KEY_4=filter.tree.clean"))
         // The pins are the directory's own, and a command that stays here gets no helper.
         #expect(call.contains("--git-dir=/r/.git") && call.contains("--work-tree=/r"))
         #expect(!call.contains { $0.hasSuffix("=store") })
+        // Every git that stays on this Mac ran in the sandbox.
+        #expect(runner.executables.allSatisfy { $0 == GitHardening.sandbox.path })
+        #expect(runner.calls.allSatisfy { $0[0] == "-p" && $0[1].contains("(deny process-exec*)") && $0[2] == GitHardening.env.path })
 
         _ = try await git.tool(URL(fileURLWithPath: "/opt/gh"), ["pr", "view"], environment: ["A=b"], in: "/r")
         let tool = try #require(runner.calls.last)
         #expect(Array(tool.suffix(4)) == ["A=b", "/opt/gh", "pr", "view"])
-        #expect(tool.contains { $0.hasSuffix("=filter.main.clean") } && tool.contains { $0.hasSuffix("=store") })
-        #expect(runner.executables.allSatisfy { $0 == GitHardening.env.path })
+        // The helper list is emptied, then the user's own come back.
+        let emptied = try #require(tool.firstIndex { $0.hasSuffix("=credential.helper") })
+        #expect(tool[emptied + 1].hasSuffix("=") && tool[emptied + 2].hasSuffix("=credential.helper") && tool[emptied + 3].hasSuffix("=store"))
+        #expect(tool.contains { $0.hasSuffix("=filter.main.clean") })
+        #expect(runner.executables.last == GitHardening.env.path)
+    }
+
+    @Test func aPushAsksTheRepositoryOnlyForItsObjects() async throws {
+        let scratch = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-push-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let (git, runner) = hardened { GitPreflight.answer($0) ?? .ok("pushed") }
+        let pushed = try await git.push(
+            commit: Self.id, branch: "mc/a", to: "https://example.com/o/r.git", from: "/r", scratch: scratch)
+        #expect(pushed.stdoutText == "pushed")
+        #expect(runner.calls.prefix(4).map { GitPreflight.command($0) }.prefix(3) == [HardenedGit.discovery, HardenedGit.listing, HardenedGit.objects])
+        let made = GitPreflight.command(runner.calls[3])
+        #expect(Array(made.prefix(4)) == ["init", "--quiet", "--bare", "--template="] && made[4].hasPrefix(scratch.path + "/push-"))
+        // Everything in the sandbox but the push to another machine.
+        #expect(runner.executables == Array(repeating: GitHardening.sandbox.path, count: 4) + [GitHardening.env.path])
+        let push = runner.calls[4]
+        #expect(Array(push.prefix(2)) == ["-C", made[4]] && push.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES=/r/.git/objects"))
+        #expect(Array(push.suffix(2)) == ["https://example.com/o/r.git", Self.id + ":refs/heads/mc/a"])
+        // The host's directory is gone again; its folder is the user's alone.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+        #expect(try FileManager.default.attributesOfItem(atPath: scratch.path)[.posixPermissions] as? Int == 0o700)
+
+        // A push to a repository on this Mac stays in the sandbox, which also lets the shell start.
+        _ = try await git.push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "/r", scratch: scratch)
+        #expect(runner.executables.last == GitHardening.sandbox.path)
+        let local = try #require(runner.calls.last)
+        #expect(local[1].contains("(literal \"/bin/sh\")") && !runner.calls[0][1].contains("/bin/sh"))
+
+        // What is not a push the host makes asks git nothing.
+        let before = runner.calls.count
+        for (commit, branch, url) in [("HEAD", "mc/a", "/srv/o.git"), (Self.id, "+mc/a", "/srv/o.git"), (Self.id, "mc/a", "ext::sh -c x")] {
+            await #expect(throws: GitToolError.refused("not a push the host makes")) {
+                try await git.push(commit: commit, branch: branch, to: url, from: "/r", scratch: scratch)
+            }
+        }
+        await #expect(throws: GitToolError.invalidDirectory) {
+            try await git.push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "r", scratch: scratch)
+        }
+        await #expect(throws: GitToolError.gitMissing) {
+            try await HardenedGit(runner: runner, git: nil).push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "/r", scratch: scratch)
+        }
+        #expect(runner.calls.count == before)
+    }
+
+    @Test func aPushStopsAtTheFirstStepThatFails() async throws {
+        let scratch = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-push-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        func push(_ respond: @escaping @Sendable ([String]) -> ProcessResult?) async throws -> (ProcessResult, Int) {
+            let (git, runner) = hardened { respond($0) ?? GitPreflight.answer($0) ?? .ok("pushed") }
+            let result = try await git.push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "/r", scratch: scratch)
+            return (result, runner.calls.count)
+        }
+        // Not a checkout; objects that cannot be named; a directory git cannot make.
+        var (result, calls) = try await push { GitPreflight.command($0) == HardenedGit.discovery ? .fail("fatal: no", status: 128) : nil }
+        #expect(result.status == 128 && calls == 1)
+        (result, calls) = try await push { GitPreflight.command($0) == HardenedGit.objects ? .fail("fatal: objects", status: 128) : nil }
+        #expect(result.stderrText == "fatal: objects" && calls == 3)
+        (result, calls) = try await push { GitPreflight.command($0) == HardenedGit.objects ? .ok("relative/objects\n") : nil }
+        #expect(result == HardenedGit.notACheckout && calls == 3)
+        (result, calls) = try await push { GitPreflight.command($0).first == "init" ? .fail("fatal: init", status: 128) : nil }
+        #expect(result.stderrText == "fatal: init" && calls == 4)
     }
 }

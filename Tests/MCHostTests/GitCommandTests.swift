@@ -15,23 +15,22 @@ struct GitCommandTests {
         #expect(GitCommands.deleteMergedBranch("mc/a") == ["branch", "-d", "mc/a"])
         #expect(GitCommands.unmergedCount(branch: "mc/a") == ["rev-list", "--count", "HEAD..refs/heads/mc/a"])
         let commit = "0123456789abcdef0123456789abcdef01234567"
-        #expect(GitCommands.push(branch: "mc/a", commit: commit, local: false)
-            == ["push", "--receive-pack=git-receive-pack", "origin", commit + ":refs/heads/mc/a"])
-        #expect(GitCommands.push(branch: "mc/a", commit: commit, local: true)
-            == ["push", GitHardening.receivePack(local: true), "origin", commit + ":refs/heads/mc/a"])
-        #expect(GitCommands.shownPush(branch: "mc/a", commit: commit) == ["push", "origin", commit + ":refs/heads/mc/a"])
+        #expect(GitCommands.shownPush(destination: "https://example.com/o/r.git", branch: "mc/a", commit: commit)
+            == ["push", "https://example.com/o/r.git", commit + ":refs/heads/mc/a"])
+        #expect(GitCommands.trackPushed(branch: "mc/a", commit: commit) == ["update-ref", "refs/remotes/origin/mc/a", commit])
         #expect(GitCommands.setUpstream(branch: "mc/a") == ["branch", "--set-upstream-to=origin/mc/a", "mc/a"])
-        #expect(GitCommands.pushURL == ["remote", "get-url", "--push", "origin"])
+        #expect(GitCommands.pushURL == ["remote", "get-url", "--push", "--all", "origin"])
         #expect(GitCommands.defaultBranch == ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
         #expect(GitCommands.ghRepository == ["repo", "view", "--json", "nameWithOwner,visibility"])
         #expect(GitCommands.ghAuthStatus == ["auth", "status", "--hostname", "github.com"])
         #expect(GitCommands.ghPullRequest(branch: "mc/a") == [
             "pr", "view", "mc/a", "--json", "number,title,state,url,isDraft,reviewDecision,mergeable,statusCheckRollup",
         ])
-        #expect(GitCommands.ghCreateDraft(repository: "o/r") == ["pr", "create", "--fill", "--draft", "--repo", "o/r"])
+        #expect(GitCommands.ghCreateDraft(repository: "o/r", branch: "mc/a")
+            == ["pr", "create", "--fill", "--draft", "--repo", "o/r", "--head", "mc/a"])
         let all = [
-            GitCommands.worktreeRemove(path: "/w"), GitCommands.push(branch: "b", commit: commit, local: false),
-            GitCommands.ghCreateDraft(repository: "o/r"),
+            GitCommands.worktreeRemove(path: "/w"), GitCommands.shownPush(destination: "/o.git", branch: "b", commit: commit),
+            GitCommands.ghCreateDraft(repository: "o/r", branch: "b"),
         ]
         #expect(!all.joined().contains { $0.contains("force") || $0 == "-D" || $0 == "-f" || $0.contains("merge") })
     }
@@ -81,20 +80,23 @@ struct GitCommandTests {
             tools: GitTools(git: GitTools.systemGit, gh: URL(fileURLWithPath: "/opt/homebrew/bin/gh")))
         _ = try await git.git(["status"], in: "/repo dir")
         _ = try await git.gh(["auth", "status"], in: "/repo dir")
-        #expect(runner.executables.allSatisfy { $0 == "/usr/bin/env" })
+        // git runs in the sandbox; gh, which reaches the network, through env alone.
+        #expect(runner.executables == Array(repeating: "/usr/bin/sandbox-exec", count: 5) + ["/usr/bin/env"])
         // Each asks git where the checkout is and what its config names, then runs.
-        #expect(runner.calls.count == 6)
         #expect(runner.calls.prefix(5).map { GitPreflight.command($0) } == [
-            HardenedGit.discovery, HardenedGit.listing, ["status", "--ignore-submodules=all"],
+            HardenedGit.discovery, HardenedGit.listing, ["status", "--ignore-submodules=dirty"],
             HardenedGit.discovery, HardenedGit.listing,
         ])
         let status = runner.calls[2]
-        #expect(Array(status.prefix(2)) == ["-C", "/repo dir"])
-        #expect(Array(status.suffix(4)) == ["--git-dir=/repo dir/.git", "--work-tree=/repo dir", "status", "--ignore-submodules=all"])
+        #expect(status[0] == "-p" && status[1].hasPrefix("(version 1)(allow default)(deny process-exec*)"))
+        #expect(Array(status[2...4]) == ["/usr/bin/env", "-C", "/repo dir"])
+        #expect(Array(status.suffix(4)) == ["--git-dir=/repo dir/.git", "--work-tree=/repo dir", "status", "--ignore-submodules=dirty"])
         let gh = runner.calls[5]
+        #expect(Array(gh.prefix(2)) == ["-C", "/repo dir"])
         #expect(Array(gh.suffix(8)) == GitRunner.ghEnvironment + ["/opt/homebrew/bin/gh", "auth", "status"])
         #expect(gh.contains("GIT_DIR=/repo dir/.git") && gh.contains("GIT_WORK_TREE=/repo dir"))
-        #expect(!gh.contains("/usr/bin/git"))
+        // gh's own gits are the located git, first on its PATH.
+        #expect(gh.contains("PATH=/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin") && !gh.contains("/usr/bin/git"))
     }
 
     @Test func missingToolsAndRelativeDirectoriesRunNothing() async {

@@ -10,64 +10,86 @@ import MCProtocol
 /// that edits freely (or a sandboxed agent that can only write its workspace) would
 /// otherwise turn the next panel refresh into running that program as the host's user.
 ///
-/// `HardenedGit` is the only caller: it adds what depends on the repository (where it is,
-/// and the filters its config names). Options on the command line and in the environment
-/// win over the repository's, the user's and the system's config.
+/// `HardenedGit` is the only caller. Two things keep such a program from running:
+/// - the boundary: every git that stays on this Mac runs in a sandbox that lets it start
+///   only git's own programs (`GitInstall.profile`);
+/// - the courtesy, so that git does not fail on what the sandbox refuses: every such
+///   setting is overridden, and every filter the config names is emptied. Options on the
+///   command line and in the environment win over every config file.
 enum GitHardening {
     /// What starts git with the environment set (an argument array, never a shell).
     static let env = URL(fileURLWithPath: "/usr/bin/env")
+    /// What starts `env` inside the sandbox.
+    static let sandbox = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
 
-    /// The subcommands the host runs. Anything else is refused, so no alias ever runs.
+    /// The subcommands the host runs in a repository. Anything else is refused, so no alias
+    /// ever runs. (A push does not run in the repository at all: `pushArguments`.)
     static let subcommands: Set<String> = [
-        "branch", "check-ignore", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "push", "remote",
-        "rev-list", "rev-parse", "show", "status", "symbolic-ref", "worktree",
+        "branch", "check-ignore", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "remote",
+        "rev-list", "rev-parse", "show", "status", "symbolic-ref", "update-ref", "worktree",
     ]
-    /// The ones that reach another machine: only they get an ssh and the user's own
-    /// credential helpers.
-    static let network: Set<String> = ["push"]
     /// The ones that format changes: they never run an external diff or a textconv.
     static let diffing: Set<String> = ["diff", "log", "show"]
     /// What keeps a diffing command from running a program: no external diff, no textconv,
     /// and no git started inside a submodule (which would obey the submodule's own config).
-    static let diffingOptions = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"]
+    /// A submodule moved to another commit still shows, as one line; what changed inside
+    /// it does not.
+    static let diffingOptions = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=dirty"]
     /// `status` would start a git inside each submodule to see whether it is dirty.
-    static let statusOptions = ["--ignore-submodules=all"]
+    static let statusOptions = ["--ignore-submodules=dirty"]
     /// The ones that take revisions, then paths: a `--` is always there, so a revision is
     /// never read as a path (and two paths never make git compare files outside a repository).
     static let revisionTaking: Set<String> = ["diff", "log", "show", "rev-list"]
+    /// The ones git cannot run with literal pathspecs (they take plain names, not pathspecs).
+    static let plainNamed: Set<String> = ["check-ignore"]
 
     /// Options no caller may pass, in any abbreviation git would accept: they write a file,
     /// leave the repository, look into submodules or name a program.
     static let refusedOptions = [
-        "--no-index", "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--ignore-submodules",
-        "--submodule", "--recurse-submodules",
+        "--no-index", "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--receive-pack",
+        "--ignore-submodules", "--submodule", "--recurse-submodules",
     ]
-    static let receivePackOption = "--receive-pack"
-    /// The shortest abbreviation of `receivePackOption` git accepts (`--rec` could also be
-    /// `--recurse-submodules`).
-    static let receivePackShortest = "--rece"
 
-    /// Git variables of the host's own environment that would point git elsewhere.
+    /// Git variables that would point git elsewhere or name a program, removed whatever the
+    /// host's own environment holds.
     static let unset = [
         "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
-        "GIT_EXTERNAL_DIFF", "GIT_CONFIG_PARAMETERS", "GIT_ATTR_SOURCE",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_EXTERNAL_DIFF", "GIT_CONFIG_PARAMETERS", "GIT_ATTR_SOURCE",
+        "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PROXY_COMMAND",
+        "GIT_ALLOW_PROTOCOL", "GIT_TRACE", "GIT_TRACE2", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+    ]
+    /// The host's ask-pass program is the user's own and stays.
+    static let kept: Set<String> = ["GIT_ASKPASS"]
+
+    /// `unset`, and every other `GIT_` variable among `inherited` (the names in the host's
+    /// own environment), as arguments of `env`: none of them reaches a git the host starts.
+    static func unsetting(inherited: some Sequence<String>) -> [String] {
+        let others = Set(inherited).filter { $0.hasPrefix("GIT_") && !kept.contains($0) }.subtracting(unset).sorted()
+        return (unset + others).flatMap { ["-u", $0] }
+    }
+
+    /// `unsetting` for this process, read once.
+    static let unsetArguments = unsetting(inherited: ProcessInfo.processInfo.environment.keys)
+
+    /// No prompt (the host has no terminal), no lock taken by a read, no object fetched
+    /// behind a read's back in a partial clone (which would run the remote's transport),
+    /// and no replace ref standing in for the object a caller named.
+    static let environment = [
+        "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
     ]
 
-    /// No prompt (the host has no terminal), no lock taken by a read, and no object fetched
-    /// behind a read's back in a partial clone (which would run the remote's transport).
-    static let environment = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"]
-
-    /// Every setting that names a program, overridden.
+    /// Every setting that names a program, hides work or shapes what the parsers read,
+    /// overridden.
     static let overrides = [
         "core.fsmonitor=false",
-        // No hook runs: not `pre-push` on a push, not `post-checkout` on a new worktree.
+        // No hook runs: not `post-checkout` on a new worktree.
         "core.hooksPath=/dev/null",
         "core.pager=cat",
         "core.askPass=",
         "core.editor=/usr/bin/false",
         "sequence.editor=/usr/bin/false",
         "core.gitProxy=",
-        "core.alternateRefsCommand=",
         "diff.external=",
         // Nothing is verified or signed, so no signature program is ever started.
         "log.showSignature=false",
@@ -87,39 +109,40 @@ enum GitHardening {
         "fetch.recurseSubmodules=false",
         "status.submoduleSummary=false",
         "diff.submodule=short",
+        "diff.ignoreSubmodules=dirty",
         // An untracked file always counts, for the host's "is it clean?" and for the check
-        // `git worktree remove` makes itself.
+        // `git worktree remove` makes itself; a cache of them is not believed.
         "status.showUntrackedFiles=all",
+        "core.untrackedCache=false",
         // An edit is found by every stat field git knows: with `core.trustctime=false` (or
         // `core.checkStat=minimal`) one of the same size with its mtime put back is not seen.
         "core.trustctime=true",
         "core.checkStat=default",
         // Output the parsers can rely on.
         "core.quotePath=true",
-        "diff.noprefix=false",
+        "core.attributesFile=/dev/null",
         "color.ui=false",
+        "color.diff=false",
+        "color.status=false",
+        "column.ui=never",
+        "diff.noprefix=false",
+        "diff.mnemonicPrefix=false",
+        "diff.srcPrefix=a/",
+        "diff.dstPrefix=b/",
+        "diff.context=3",
+        "diff.interHunkContext=0",
+        "diff.renames=true",
+        "diff.relative=false",
+        "diff.algorithm=myers",
     ]
 
-    /// The ones git cannot run with literal pathspecs (they take plain names, not pathspecs).
-    static let plainNamed: Set<String> = ["check-ignore"]
-
-    /// git's own options, before `subcommand`. The ssh is the system's for a command that
-    /// reaches another machine, whatever the repository asks for, and `false` otherwise.
-    /// Pathspecs are literal wherever the subcommand takes any.
-    static func options(for subcommand: String?) -> [String] {
-        let network = subcommand.map(Self.network.contains) == true
+    /// git's own options, before `subcommand`. The ssh is the system's for a push, whatever
+    /// anyone asks for, and `false` otherwise. Pathspecs are literal wherever the subcommand
+    /// takes any.
+    static func options(for subcommand: String?, network: Bool = false) -> [String] {
         let literal = subcommand.map(plainNamed.contains) == true ? [] : ["--literal-pathspecs"]
         return (overrides + ["core.sshCommand=" + (network ? "ssh" : "false")]).flatMap { ["-c", $0] } + ["--no-pager"] + literal
     }
-
-    /// How a push starts the receiving side. For a destination on this Mac that side is a
-    /// git this host runs, in a repository the agent may have written: no hook of it runs.
-    static func receivePack(local: Bool) -> String {
-        receivePackOption + "=" + (local ? localReceivePack : "git-receive-pack")
-    }
-
-    static let localReceivePack = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.alternateRefsCommand="
-        + " -c receive.autogc=false -c gc.auto=0 -c maintenance.auto=false receive-pack"
 
     // MARK: - The command
 
@@ -139,10 +162,6 @@ enum GitHardening {
         let paths = separator.map { Array(command[($0 + 1)...]) } ?? []
         guard !leading.contains(where: isRefused) else { throw .refused("an option the host never passes to git") }
         guard paths.allSatisfy(isInside) else { throw .refused("a path outside the checkout") }
-        let receivers = leading.filter(namesReceiver)
-        guard receivers.count == (subcommand == "push" ? 1 : 0), receivers.allSatisfy(isKnownReceiver) else {
-            throw .refused("a push names its receiving side, and nothing else does")
-        }
         let words = leading.filter { !$0.hasPrefix("-") }
         if subcommand == "diff", !words.allSatisfy(CommitHash.isValid) {
             throw .refused("a diff takes full object ids, resolved first")
@@ -155,27 +174,12 @@ enum GitHardening {
         return [subcommand] + added + command.dropFirst() + closing
     }
 
-    /// The option's name: `argument` up to its value.
-    private static func name(of argument: String) -> String {
-        String(argument.prefix { $0 != "=" })
-    }
-
     /// Whether `argument` is one of `refusedOptions`, whole or abbreviated, with or without
     /// a value.
     static func isRefused(_ argument: String) -> Bool {
-        let name = name(of: argument)
+        let name = String(argument.prefix { $0 != "=" })
         guard name.hasPrefix("--"), name.count > 2 else { return false }
         return refusedOptions.contains { $0.hasPrefix(name) }
-    }
-
-    /// Whether `argument` is `--receive-pack`, whole or abbreviated.
-    static func namesReceiver(_ argument: String) -> Bool {
-        let name = name(of: argument)
-        return name.hasPrefix(receivePackShortest) && receivePackOption.hasPrefix(name)
-    }
-
-    static func isKnownReceiver(_ argument: String) -> Bool {
-        argument == receivePack(local: true) || argument == receivePack(local: false)
     }
 
     /// A pathspec that stays in the checkout: relative, with no `..` step.
@@ -198,16 +202,9 @@ enum GitHardening {
         let workTree: String
     }
 
-    /// Whether a shaped command reaches another machine.
-    static func reachesNetwork(_ shaped: [String]) -> Bool {
-        shaped.first.map(network.contains) == true
-    }
-
-    /// The settings that depend on the repository, in the order git reads them: no
-    /// credential helper but the user's own (`helpers`, and those only for a command that
-    /// reaches another machine), and every filter the config names made empty and optional.
-    static func settings(filters: [String], helpers: [Setting], shaped: [String]) -> [Setting] {
-        [Setting(key: "credential.helper", value: "")] + (reachesNetwork(shaped) ? helpers : []) + filters.flatMap { name in
+    /// Every filter the config names, made empty and optional.
+    static func emptied(filters: [String]) -> [Setting] {
+        filters.flatMap { name in
             [
                 Setting(key: "filter.\(name).clean", value: ""),
                 Setting(key: "filter.\(name).smudge", value: ""),
@@ -226,7 +223,7 @@ enum GitHardening {
 
     /// What `env` is told before the program: where to run, what to forget, what to set.
     static func prefix(directory: String) -> [String] {
-        ["-C", directory] + unset.flatMap { ["-u", $0] } + environment
+        ["-C", directory] + unsetArguments + environment
     }
 
     /// The arguments of `env` that run git on `command` from `directory`:
@@ -240,21 +237,61 @@ enum GitHardening {
             + options(for: command.first) + pins + command
     }
 
+    /// The arguments of `sandbox-exec` that run `env` with `arguments` under `profile`.
+    static func sandboxed(_ arguments: [String], profile: String) -> [String] {
+        ["-p", profile, env.path] + arguments
+    }
+
     /// The arguments of `env` before a tool that starts git itself (GitHub's `gh`): every git
     /// it starts in `checkout` inherits the overrides, the pins and `settings` from the
-    /// environment. (Such a git still chooses its own arguments: see `HardenedGit.tool`.)
-    static func toolPrefix(directory: String, checkout: Checkout, settings: [Setting]) -> [String] {
+    /// environment, and is the git the host located (first on `PATH`). Such a git still
+    /// chooses its own arguments and is not sandboxed: see `HardenedGit.tool`.
+    static func toolPrefix(git: URL, directory: String, checkout: Checkout, settings: [Setting]) -> [String] {
         let fixed = (overrides + ["core.sshCommand=ssh"]).map { override in
             let parts = override.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             return Setting(key: String(parts[0]), value: String(parts[1]))
         }
         return prefix(directory: directory)
-            + ["GIT_DIR=" + checkout.gitDirectory, "GIT_WORK_TREE=" + checkout.workTree, "GIT_PAGER=cat"]
+            + [
+                "GIT_DIR=" + checkout.gitDirectory, "GIT_WORK_TREE=" + checkout.workTree, "GIT_PAGER=cat",
+                "PATH=" + git.deletingLastPathComponent().path + ":/usr/bin:/bin:/usr/sbin:/sbin",
+            ]
             + configuration(fixed + settings)
+    }
+
+    // MARK: - Push
+
+    /// How a push starts the receiving side. For a destination on this Mac that side is a
+    /// git this host runs, in a repository the agent may have written: none of its hooks
+    /// runs, it starts no maintenance, and it never touches a checked-out branch (which
+    /// would write that repository's work tree through its own filters).
+    static func receivePack(local: Bool) -> String {
+        "--receive-pack=" + (local ? localReceivePack : "git-receive-pack")
+    }
+
+    static let localReceivePack = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.alternateRefsCommand=true"
+        + " -c receive.denyCurrentBranch=refuse -c receive.denyDeleteCurrent=refuse"
+        + " -c receive.autogc=false -c gc.auto=0 -c maintenance.auto=false receive-pack"
+
+    /// The arguments of `env` that push `commit` to `branch` at `url`, from `hostDirectory`:
+    /// an empty git directory the host made, which borrows the repository's `objects`.
+    ///
+    /// The repository's config never takes part: no `pushurl`, `insteadOf`, `receivepack`,
+    /// `http.*`, push option or followed tag of its own. The user's and the system's config
+    /// (and their credential helpers) apply as for any push the user makes. Only the
+    /// transport of the previewed address may be used.
+    static func pushArguments(
+        git: URL, hostDirectory: String, objects: String, url: String, commit: String, branch: String
+    ) -> [String] {
+        let local = PushDestination.isLocal(url)
+        return prefix(directory: hostDirectory)
+            + ["GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects, "GIT_ALLOW_PROTOCOL=" + (local ? "file" : "https:ssh")]
+            + configuration([]) + [git.path] + options(for: "push", network: true) + ["--git-dir=" + hostDirectory]
+            + ["push", receivePack(local: local), url, commit + ":refs/heads/" + branch]
     }
 }
 
-/// Where a push goes, as `git remote get-url --push origin` resolved it (with every
+/// Where a push goes, as `git remote get-url --push --all origin` resolved it (with every
 /// `insteadOf` and `pushurl` rule of the repository applied).
 enum PushDestination {
     static let maxLength = 300
@@ -278,6 +315,14 @@ enum PushDestination {
     /// Whether an acceptable destination is a repository on this Mac.
     static func isLocal(_ url: String) -> Bool {
         url.hasPrefix("/") || url.lowercased().hasPrefix("file://")
+    }
+
+    /// The one destination among the lines git printed, or nil: a remote with several push
+    /// addresses would send to all of them, and the preview shows one.
+    static func single(_ output: String) -> String? {
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        guard lines.count == 1, isAcceptable(lines[0]) else { return nil }
+        return lines[0]
     }
 
     /// The destination as shown to the user: sanitized, bounded, and without the user name

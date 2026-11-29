@@ -42,7 +42,7 @@ struct ProjectContextGatherer: Sendable {
 
     /// The output lines of a successful git command; none on any failure.
     private func git(_ repo: URL, _ command: [String]) async -> [String] {
-        let git = HardenedGit(runner: runner, git: GitTools.systemGit)
+        let git = HardenedGit(runner: runner, git: GitTools.located.git)
         guard let result = try? await git.run(command, in: repo.path), result.status == 0 else { return [] }
         return String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").map(String.init)
     }

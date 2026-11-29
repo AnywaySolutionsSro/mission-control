@@ -94,7 +94,7 @@ struct GitSafetyTests {
             "gpg.x509.program=/usr/bin/false", "protocol.ext.allow=never",
         ]
         for subcommand in ["status", "push", "check-ignore", nil] {
-            let options = GitHardening.options(for: subcommand)
+            let options = GitHardening.options(for: subcommand, network: subcommand == "push")
             for option in expected { #expect(options.contains(option), "\(option)") }
             #expect(options.contains("core.sshCommand=" + (subcommand == "push" ? "ssh" : "false")))
             // check-ignore takes plain names, and git refuses it literal pathspecs.
@@ -243,7 +243,7 @@ struct GitSafetyTests {
             let service = f.service()
             let preview = try await service.preview(.createDraftPR, target: target(f), place: place(f)).get()
             #expect(preview.destination == "upstream/widely-read on GitHub (public: anyone can read it)")
-            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "upstream/widely-read"])
+            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "upstream/widely-read", "--head", "mc/work"])
             // gh would now choose another repository: nothing is created.
             try f.setGh("repo-view.json", #"{"nameWithOwner":"someone/else","visibility":"PUBLIC"}"#)
             #expect(await service.execute(try await service.redeem(preview.token).get(), place: place(f))
