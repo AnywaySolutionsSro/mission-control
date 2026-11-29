@@ -44,7 +44,7 @@ extension HostRuntime {
         HostRuntime(
             paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer,
             home: home ?? paths.root.deletingLastPathComponent().appendingPathComponent("fake-home").path,
-            runner: runner, updateRunner: updateRunner, git: .none, http: http, replies: replies, secrets: secrets,
+            runner: runner, updateRunner: updateRunner, git: .none, portRunner: runner, http: http, replies: replies, secrets: secrets,
             loginItem: loginItem, loginPath: loginPath, keys: keys, powerAssertions: powerAssertions, bootTime: bootTime,
             agentRuntime: agentRuntime, orphanProbe: orphanProbe, runsInitiative: runsInitiative, log: log)
     }

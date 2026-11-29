@@ -33,7 +33,7 @@ import Testing
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
             "Sources/MCAccess/AppKeyStore.swift", "Sources/MCAccess/HostKeyPinner.swift",
-            "Sources/MCHost/Artifacts/ArtifactService.swift", "Sources/MCHost/Git/GitService.swift", "Sources/MCHost/Ports/HostEngine+Ports.swift",
+            "Sources/MCHost/Artifacts/ArtifactService.swift", "Sources/MCHost/Git/GitService.swift",
             "Sources/MCHost/Process/LoginShellPath.swift", "Sources/MCHost/Review/ChangeReview.swift",
             "Sources/MCHost/Supervisor/SupervisorService.swift",
         ],

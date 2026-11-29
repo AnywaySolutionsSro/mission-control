@@ -114,7 +114,7 @@ public struct RootView: View {
     /// The sign-in a session (its banner or agent menu) started.
     @ViewBuilder private var signIn: some View {
         if let flow = model.agents.login, flow.origin == .session {
-            SignInSheet(model: model, flow: flow)
+            SignInSheet(model: model, flow: flow, terminalHost: terminalHost)
                 .transition(.opacity)
         }
     }

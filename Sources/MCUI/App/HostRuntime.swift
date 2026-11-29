@@ -29,6 +29,8 @@ public final class HostRuntime {
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
     private let git: GitTools
+    /// Runs the port scanner's `ps` and `lsof` (`PortScanner.timeout`, `outputLimit`).
+    private let portRunner: any ProcessRunning
     private let http: any HTTPPosting
     private let replies: any NtfyStreaming
     private let secrets: any PhoneSecretStoring
@@ -76,6 +78,7 @@ public final class HostRuntime {
         runner: any ProcessRunning,
         updateRunner: any ProcessRunning,
         git: GitTools,
+        portRunner: any ProcessRunning,
         http: any HTTPPosting,
         replies: any NtfyStreaming,
         secrets: any PhoneSecretStoring,
@@ -103,6 +106,7 @@ public final class HostRuntime {
         self.runner = runner
         self.updateRunner = updateRunner
         self.git = git
+        self.portRunner = portRunner
         self.http = http
         self.replies = replies
         self.secrets = secrets
@@ -152,11 +156,10 @@ public final class HostRuntime {
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
-            let health = HealthMonitor.forHost(
-                engine: engine, runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), tmuxServer: tmuxServer,
-                home: home)
+            let health = HealthMonitor.forHost(engine: engine, runner: runner, home: home)
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
+                ports: engine.makePortWatcher(runner: portRunner),
                 relay: .executable(at: paths.installedRelay))
             try control.start()
             servers = (control, lock, engine)
@@ -298,7 +301,7 @@ public final class HostRuntime {
             supervisor: supervisor,
             gitTools: git,
             lifecycle: .standard(
-                runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
+                runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
             home: home,
             runtime: agentRuntime,

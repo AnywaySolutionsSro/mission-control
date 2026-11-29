@@ -69,15 +69,29 @@ Every command is typed only into a pane that shows the agent's prompt right then
 
 ## Signing an agent in
 
-`Sources/MCHost/Lifecycle/HostEngine+Login.swift`, `LoginCoordinator.swift`, `LoginScreen.swift`.
+`Sources/MCHost/Lifecycle/HostEngine+Login.swift`, `LoginCoordinator.swift`; on the client `Sources/MCUI/Model/Agents/LoginFlow.swift`, `AgentStore.swift`, `AppModel+Agents.swift`, `Sources/MCUI/Model/SignIn/SignInModel+Login.swift` and `Sources/MCUI/Views/SignInSheet.swift`. Nothing is typed into a window and no screen is read (spec §9.3, R14).
 
-1. `beginLogin(agent:)` starts the agent's sign-in command (`claude auth login` or `codex login --device-auth`) in a hidden window of a private tmux server, `mission-control-login`.
-2. `LoginScreen` reads the link, and Codex's code, from that window. Only an `https` link on the agent's own sign-in hosts is passed on.
-3. Every client gets `loginPrompt(agent:url:userCode:expiresAt:)`.
-4. For Claude, the user pastes the code the page shows. `submitLoginCode(agent:code:)` types it into the window.
-5. The host watches the window and sends `loginCompleted` or `loginFailed`.
+**Codex** (`beginLogin(agent: .codex)`):
 
-`cancelLogin` ends it. There is one sign-in per agent for the whole host. Running sessions of the same account pick the new sign-in up themselves.
+1. The host starts a short-lived `codex app-server` through the engine's `AgentRuntime.makeTransport`: the probed executable, `CodexLaunch.arguments`, the sessions' environment scrubbed by `AgentEnvironment.scrubbed` and without `CodexLaunch.forbiddenEnvironment` (no `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_HOME` or `ANTHROPIC_*`), with `BROWSER=/usr/bin/true`, in the home folder. `LoginCoordinator.keep(codex:)` holds the transport; a newer sign-in or a cancel stops it.
+2. `CodexLogin.start` runs `initialize`, `initialized` and `account/login/start` (`type: chatgpt`) and returns the `https` address.
+3. The address must be an `https` page on `HostEngine.codexLoginHosts` (`auth.openai.com`) with no user, password or port (`isCodexLoginPage`). Any other ends the sign-in with "Codex gave a sign-in page that is not OpenAI's, so it was not shown." and stops Codex.
+4. Every client gets `loginPrompt(agent: .codex, url:, userCode: nil, expiresAt:)`, with `expiresAt` 600 s ahead (`CodexLogin.defaultLoginTimeout`).
+5. `account/login/completed` for this login id ends it: `loginCompleted`, or `loginFailed` with "The sign-in did not complete." A start that fails sends "The sign-in could not start."
+
+The client shows the page (`LoginFlow.Phase.prompt`); no code field. A `userCode` (sent only by a host from before structured sessions, which runs `codex login --device-auth`) is kept after `LoginPrompt.cleanCode` and shown with Copy (`SignInDeviceCode`). **Open in browser** runs `SignInModel.openLogin`: on a client it first forwards the page's `redirect_uri` port (`SignInLinks.callback`) with the same forwarder as a session's sign-in links, under the owner `login-codex` and with `exactLocalPort`, then opens the page. A forward that fails is shown with `SignInModel.describeLogin` and nothing opens. The forward ends when the sheet closes or a new sign-in starts (`AppModel.endLoginForward`). With the app's own key the forward goes through `mc-relay`'s `authorizeForward`. `PortWatcher.authorize` allows it while the sign-in is under way, for exactly the callback port of the page the host received, and only when the sign-in's own app-server listens on it (`LoginCallback`, `HostEngine.loginCallbacks`, `scanRoots`); see [security.md](security.md).
+
+**Claude** (`openSignInTerminal(agent: .claude, proof:)`, sent only to a host that announces `HostFeature.signInTerminal`):
+
+0. From a laptop, the request needs a presence proof for `PresenceStatement.signIn(agent: .claude)` (`HostEngine.refuseSignIn`, through `PresenceGate`), and so does the older `beginLogin(agent: .claude, proof:)`: either opens a terminal that types into the Studio's own sign-in. The client signs it with `sendProven` (reason "open Claude sign-in on the Studio"); a declined prompt sends nothing and offers the button again (`AgentStore.markTerminalReady`). Codex's `beginLogin` needs no proof.
+
+1. `handleOpenSignInTerminal` calls `HostEngine.openSignInTerminal(_:)` (`Sources/MCHost/Engine/HostEngine+Handoff.swift`), which starts `claude auth login` (`TerminalHandoff.signInCommand`, never `--console`) in the window `login-claude` on the sessions' tmux server, or keeps the one already there. It answers `signInTerminal(agent: .claude, window: "login-claude")`. A `beginLogin(agent: .claude)` from an older client opens the same window and answers nothing. A window that cannot be opened sends `loginFailed` with "The sign-in terminal could not be opened on the Studio."
+2. The host looks every `LifecycleTiming.loginPoll`: whether the window is still there (`signInTerminalIsOpen`), and every 5th look (`claudeLoginProbeEvery`), or once the window is gone, Claude's `claude auth status` alone (`AgentInventory.refreshClaudeAuth`).
+3. It sends `loginCompleted` when the probe turns signed-in (when it already read signed-in at the start, only once the window has gone), and `loginFailed` when the window ends signed out or after `loginPolls` looks. Either way it closes the window (`closeSignInTerminal`).
+
+The client starts Claude's flow at `LoginFlow.TerminalStep.ready` and sends nothing until **Open sign-in in terminal**. It attaches only to a window named `LoginFlow.windowName(agent)`; any other name fails the sign-in. The sheet shows it in a `TerminalPane`: on the Studio a local `tmux attach`, on a laptop through `mc-relay`.
+
+`submitLoginCode` is refused for both agents ("this agent takes no code"). `cancelLogin` closes Claude's window or stops Codex's process, and sends `loginFailed` with "Sign-in cancelled.". There is one sign-in per agent for the whole host; each is numbered (`LifecycleRuntime.loginGenerations`), and the watcher of a replaced or cancelled one ends without a message. Running sessions of the same account pick the new sign-in up themselves.
 
 The host notices that a sign-in is needed in two ways: a `StopFailure` hook with a sign-in error, and a scan of the bottom of each session's screen on the inventory tick.
 

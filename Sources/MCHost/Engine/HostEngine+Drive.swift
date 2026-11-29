@@ -39,6 +39,8 @@ struct DriveState {
     var unreachable: Set<String> = []
     /// The host is quitting: nothing is started any more.
     var stopping = false
+    /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
+    var recentOutput: [String: RecentOutput] = [:]
 }
 
 /// The transport a driver was made over. The runtime hands the engine a driver, not its
@@ -435,6 +437,7 @@ extension HostEngine {
         drive.looked.remove(sessionId)
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
+        drive.recentOutput[sessionId] = nil
         backgroundTasks[sessionId] = nil
         _ = pending.cancelAll(sessionId: sessionId)
     }

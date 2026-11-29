@@ -136,68 +136,6 @@ extension Result {
     }
 }
 
-@Suite struct LoginScreenTests {
-    @Test func claudesLinkIsRead() {
-        let screen = """
-            Opening browser to sign in…
-            If the browser didn't open, visit: https://evil.example.com/x https://claude.ai/oauth/authorize?code=true&x=1
-            Paste code here if prompted >
-            """
-        #expect(LoginScreen.request(agent: .claude, screen: screen)
-            == LoginRequest(url: "https://claude.ai/oauth/authorize?code=true&x=1", userCode: nil))
-    }
-
-    @Test func codexsLinkAndCodeAreRead() {
-        let screen = """
-            1. Open this link in your browser and sign in to your account
-               https://auth.openai.com/codex/device
-            2. Enter this one-time code (expires in 15 minutes)
-               AB12-CD345
-            """
-        #expect(LoginScreen.request(agent: .codex, screen: screen)
-            == LoginRequest(url: "https://auth.openai.com/codex/device", userCode: "AB12-CD345"))
-        #expect(LoginScreen.request(agent: .codex, screen: "https://auth.openai.com/codex/device") == nil)
-    }
-
-    @Test(arguments: [
-        "http://claude.ai/x", "https://claude.ai.evil.com/x", "https://user@claude.ai/x", "https://claude.ai:8443/x",
-        "https://" + String(repeating: "a", count: 4_100),
-    ])
-    func otherLinksAreRefused(_ link: String) {
-        #expect(!LoginScreen.isAllowed(link, hosts: LoginScreen.claudeHosts))
-        #expect(LoginScreen.request(agent: .claude, screen: "visit: " + link) == nil)
-    }
-
-    @Test func codesAreChecked() {
-        #expect(LoginScreen.isValidCode("abcDEF12_-.~#state99"))
-        #expect(!LoginScreen.isValidCode("short"))
-        #expect(!LoginScreen.isValidCode("abc def ghi"))
-        #expect(!LoginScreen.isValidCode("abcdefgh\n/exit"))
-        #expect(!LoginScreen.isValidCode(String(repeating: "a", count: 513)))
-    }
-
-    @Test func outcomesAreRecognised() {
-        #expect(LoginScreen.outcome(agent: .claude, screen: "Login successful") == .succeeded)
-        #expect(LoginScreen.outcome(agent: .codex, screen: "Successfully logged in") == .succeeded)
-        #expect(LoginScreen.outcome(agent: .codex, screen: "Login successful") == .waiting)
-        #expect(LoginScreen.outcome(agent: .codex, screen: "error: device code login is not enabled for x")
-            == .failed("Device code sign-in is turned off in your ChatGPT security settings."))
-        #expect(LoginScreen.outcome(agent: .codex, screen: "device auth timed out after 15 minutes")
-            == .failed("The sign-in timed out."))
-        #expect(LoginScreen.outcome(agent: .claude, screen: "OAuth error: bad") == .failed("The sign-in failed."))
-        #expect(LoginScreen.outcome(agent: .claude, screen: "Login failed") == .failed("The sign-in failed."))
-        #expect(LoginScreen.command(agent: .claude, executable: "/c") == ["/c", "auth", "login", "--claudeai"])
-        #expect(LoginScreen.command(agent: .codex, executable: "/x") == ["/x", "login", "--device-auth"])
-    }
-
-    @Test func signInErrorsPerAgent() {
-        #expect(SignInErrors.matches(agent: .claude, screen: "Login expired · Please run /login"))
-        #expect(SignInErrors.matches(agent: .codex, screen: "Your access token could not be refreshed."))
-        #expect(!SignInErrors.matches(agent: .claude, screen: "could not be refreshed"))
-        #expect(!SignInErrors.matches(agent: .unknown, screen: "Not logged in"))
-    }
-}
-
 @Suite struct ClaudeEffortSliderTests {
     @Test func readsTheFooter() {
         #expect(ClaudeEffortSlider.currentLevel(in: "  ◐ medium · /effort  ") == "medium")

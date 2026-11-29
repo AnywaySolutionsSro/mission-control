@@ -104,8 +104,8 @@ extension HostErrorCode {
         "text too long": .invalid,
         "message too long": .invalid,
         "empty message": .invalid,
-        "invalid code": .invalid,
         "invalid conversation": .invalid,
+        HostEngine.noTerminalSignIn: .invalid,
         "tmux failed": .failed,
         "could not resume the conversation": .failed,
     ]
