@@ -114,9 +114,10 @@ extension SupervisorService {
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        switch await agent.run(task, gate: gate) {
-        case .failure(let error):
-            return await note(error)
+        let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin)
+        switch await BrainEvent.answer(of: brain(gate).turn(turn)) {
+        case .failure(let failure):
+            return await note(failure)
         case .success(let answer):
             backoff = 0
             do {
@@ -264,12 +265,12 @@ extension SupervisorService {
         await broadcastBudget()
     }
 
-    /// Records what an error says about the key, the rate limit or billing; returns its text.
-    func note(_ error: SupervisorAgentError) async -> String {
-        switch error {
-        case .missingAPIKey:
+    /// Records what a brain's failure says about the key, the rate limit or billing; returns its text.
+    func note(_ failure: BrainFailure) async -> String {
+        switch failure {
+        case .missingKey:
             return "no API key stored"
-        case .refused(let reason):
+        case .budget(let reason):
             return reason
         case .runCap:
             return "the run reached its own spending cap"

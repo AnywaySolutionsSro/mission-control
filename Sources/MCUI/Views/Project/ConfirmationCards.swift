@@ -1,3 +1,4 @@
+import MCProtocol
 import SwiftUI
 
 /// The confirmation cards of what the supervisor's mutating tools propose, beside
@@ -87,5 +88,93 @@ struct ReplyProposalCard: View {
 
     func expand() {
         openedText = proposal.text
+    }
+}
+
+/// One of the assistant's proposals (a plan, a session brief, a batch, a note to retire, a
+/// grant) as this build can show it: what it is and a few facts, sanitized. This build has no
+/// button for them, so nothing here is ever sent.
+struct InertActionModel: Equatable, Sendable {
+    /// Facts one card lists at most.
+    static let maxFacts = BoardLimits.batch + 1
+
+    let title: String
+    let symbol: String
+    /// One line each, sanitized and cut; empty ones are left out.
+    let facts: [String]
+
+    /// Nil for an action that has a card of its own, or none.
+    init?(_ action: ThreadAction) {
+        let raw: [String]
+        switch action {
+        case .savePlan(let draft):
+            (title, symbol) = ("Proposed plan", "list.bullet.rectangle")
+            raw = [draft.goalTitle, Self.count(draft.steps.count, "step")]
+        case .startBrief(let brief):
+            (title, symbol) = ("Proposed session", "play.rectangle")
+            raw = [brief.title, Self.conditions(of: brief)]
+        case .startBriefs(let briefs):
+            (title, symbol) = ("Proposed sessions", "rectangle.stack")
+            raw = [Self.count(briefs.count, "session")] + briefs.prefix(BoardLimits.batch).map(\.title)
+        case .retireNote(_, let reason, let replacement):
+            (title, symbol) = (replacement == nil ? "Proposed: retire a note" : "Proposed: replace a note", "note.text")
+            raw = [reason]
+        case .giveGrant(let grant):
+            (title, symbol) = ("Proposed grant", "key")
+            raw = [Self.scope(grant.scope), URL(fileURLWithPath: grant.projectPath).lastPathComponent, Self.duration(grant.durationSeconds)]
+        default:
+            return nil
+        }
+        facts = raw.map(Self.fact).filter { !$0.isEmpty }.prefix(Self.maxFacts).map { $0 }
+    }
+
+    /// One line, sanitized and cut to a title's length. A long input is not scanned in full.
+    static func fact(_ raw: String) -> String {
+        let bounded = String(raw.unicodeScalars.prefix(BoardLimits.titleBytes * 4))
+        return ActionCardText.cut(TextSanitizer.plain(bounded, maxLength: BoardLimits.titleBytes), maxBytes: BoardLimits.titleBytes)
+    }
+
+    static func count(_ count: Int, _ noun: String) -> String {
+        count == 1 ? "1 \(noun)" : "\(count) \(noun)s"
+    }
+
+    /// The workflow, the mode and where the session would work.
+    static func conditions(of brief: SessionBrief) -> String {
+        let place = brief.isolation == .worktree ? "own worktree" : "project checkout"
+        return "\(brief.workflow.rawValue) · \(brief.mode.rawValue) mode · \(place)"
+    }
+
+    static func scope(_ scope: SupervisorGrant.Scope) -> String {
+        switch scope {
+        case .startSessions(let max, let modes, let worktreeOnly):
+            let named = modes.map(\.rawValue).sorted().joined(separator: " or ")
+            return "Start up to \(count(max, "session")) in \(named) mode" + (worktreeOnly ? ", in worktrees only" : "")
+        case .messageOwnSessions(let maxPerHour):
+            return "Message the sessions it started, up to \(maxPerHour) an hour"
+        case .controlOwnSessions:
+            return "Interrupt or compact the sessions it started"
+        }
+    }
+
+    /// Whole hours as hours, anything else in minutes, rounded up.
+    static func duration(_ seconds: Int) -> String {
+        let minutes = (seconds + 59) / 60
+        return minutes % 60 == 0 ? "For \(minutes / 60) h" : "For \(minutes) min"
+    }
+}
+
+/// The card of an assistant proposal this build cannot act on: what it is, its facts, and
+/// where the button will be. It has no control and takes no focus.
+struct InertActionCard: View {
+    let proposal: InertActionModel
+
+    var body: some View {
+        ActionCardFrame {
+            Chip(text: proposal.title, tone: .accent, symbol: proposal.symbol)
+            ForEach(Array(proposal.facts.enumerated()), id: \.offset) { fact in
+                CardFact(text: fact.element)
+            }
+            InertCardLine()
+        }
     }
 }

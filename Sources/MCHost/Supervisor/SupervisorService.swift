@@ -26,7 +26,9 @@ public actor SupervisorService {
 
     let ledger: SupervisorStore
     let sessions: Store
-    let agent: SupervisorAgent
+    /// The brain that answers a run, given the run's spend gate (`Brain/SupervisorBrain.swift`).
+    /// Today always an `APIBrain` over the Anthropic client; the service reads only its events.
+    let brain: BrainSource
     let keys: any APIKeyProvider
     let gatherer: ProjectContextGatherer
     let projects: @Sendable () async -> [ProjectInfo]?
@@ -78,11 +80,12 @@ public actor SupervisorService {
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
-        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil
+        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil, brain: BrainSource? = nil
     ) {
         ledger = SupervisorStore(store: store)
         sessions = store
-        agent = SupervisorAgent(client: AnthropicClient(http: http), keys: keys)
+        let agent = SupervisorAgent(client: AnthropicClient(http: http), keys: keys)
+        self.brain = brain ?? { gate in APIBrain(agent: agent, gate: gate) }
         self.keys = keys
         gatherer = ProjectContextGatherer(runner: runner)
         self.projects = projects
@@ -206,8 +209,27 @@ public actor SupervisorService {
         case .reviewDecision(_, _, let reason): reason.utf8.count + 64
         case .gitAction(.session(let id), _): id.utf8.count + 64
         case .gitAction(.project(let path), _): path.utf8.count + 64
+        case .savePlan(let draft):
+            draft.steps.reduce(draft.goalTitle.utf8.count + (draft.projectPath?.utf8.count ?? 0)) {
+                $0 + $1.title.utf8.count + ($1.note?.utf8.count ?? 0) + stepOverheadBytes
+            }
+        case .startBrief(let brief): bytes(of: brief)
+        case .startBriefs(let briefs): briefs.reduce(0) { $0 + bytes(of: $1) }
+        case .retireNote(_, let reason, let replacement): reason.utf8.count + (replacement?.utf8.count ?? 0) + 64
+        case .giveGrant(let grant): grant.projectPath.utf8.count + briefOverheadBytes
         case .unknown, nil: 0
         }
+    }
+
+    /// Room for a draft step's ids, workflow, dependencies and keys.
+    static let stepOverheadBytes = 96
+    /// Room for a brief's (or a grant's) ids, names and keys.
+    static let briefOverheadBytes = 192
+
+    /// The text a brief carries, plus room for the rest.
+    private static func bytes(of brief: SessionBrief) -> Int {
+        brief.title.utf8.count + brief.prompt.utf8.count + (brief.model?.utf8.count ?? 0) + (brief.effort?.utf8.count ?? 0)
+            + briefOverheadBytes
     }
 
     /// The text a session control carries, plus room for its keys.

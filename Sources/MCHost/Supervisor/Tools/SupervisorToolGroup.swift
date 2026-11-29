@@ -15,14 +15,32 @@ struct SupervisorToolGroup: Sendable {
     var guidanceTools: Set<String> = []
 }
 
+/// The assistant's groups, empty until their tasks give them tools. A run offered none of
+/// their tools gets none of their guidance.
+extension SupervisorToolGroup {
+    /// Goals and plans: reading the board and proposing a plan.
+    static let plan = SupervisorToolGroup(name: "plan", tools: [], guidance: "")
+
+    /// Session briefs and batches of them.
+    static let delegation = SupervisorToolGroup(name: "delegation", tools: [], guidance: "")
+
+    /// Note kinds, the global scope and retiring a note.
+    static let memory = SupervisorToolGroup(name: "memory", tools: [], guidance: "")
+
+    /// What a session's checks say, what is ready to ship and what needs the user.
+    static let follow = SupervisorToolGroup(name: "follow", tools: [], guidance: "")
+}
+
 extension SupervisorTools {
-    /// Every group, v1 first, then the second set in the order of the plan's file map. The
+    /// Every group, v1 first, then the second set in the order of the plan's file map, then the
+    /// assistant's. The
     /// registry is their concatenation, so the order is also the order tools are offered in.
     static let groups: [SupervisorToolGroup] = [
         ProjectReadTools.group, AppReadTools.group, ProposalTools.group, HousekeepingTools.group,
         GitReadTools.group, ProjectNavTools.group, ReviewReadTools.group, SelfReadTools.group, GitProposalTools.group,
         NoteTools.group, SessionReadTools.group, SessionControlTools.group, DecisionReviewTools.group,
         StudioReadTools.group, SuggestionTools.group, DoctorReadTools.group, DoctorProposalTools.group,
+        .plan, .delegation, .memory, .follow,
     ]
 
     /// Bytes the tool definitions offered to one run may total (`submit_ideas` aside). Every

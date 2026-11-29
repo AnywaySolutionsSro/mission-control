@@ -1,10 +1,11 @@
 import Foundation
+import MCProtocol
 
 /// The supervisor's monthly spend limits against the API credit. Only the supervisor uses
 /// the API key; work sessions never do.
 public struct SupervisorConfig: Codable, Sendable, Equatable {
     public static let standard = SupervisorConfig(
-        enabled: false, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 190, billingDay: 1
+        enabled: false, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 190, billingDay: 1, brain: .apiOnly
     )
     /// Far above the credit, but low enough that a typo of an extra digit is refused.
     public static let maxCapUSD = SupervisorBudgetConfig.creditUSD
@@ -20,8 +21,15 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
     public var hardStopUSD: Double
     /// The day of the month the period starts (clamped to short months).
     public var billingDay: Int
+    /// Which brain answers. Only stored so far: every run is answered by the API key
+    /// (`APIBrain`) whatever it says.
+    public var brain: BrainChoice
 
-    public init(enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int) {
+    public init(
+        enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int,
+        brain: BrainChoice = .apiOnly
+    ) {
+        self.brain = brain
         self.enabled = enabled
         self.monthlyCapUSD = monthlyCapUSD
         self.warnUSD = warnUSD
@@ -38,6 +46,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
         warnUSD = try container.decodeIfPresent(Double.self, forKey: .warnUSD) ?? standard.warnUSD
         hardStopUSD = try container.decodeIfPresent(Double.self, forKey: .hardStopUSD) ?? standard.hardStopUSD
         billingDay = try container.decodeIfPresent(Int.self, forKey: .billingDay) ?? standard.billingDay
+        brain = try container.decodeIfPresent(BrainChoice.self, forKey: .brain) ?? standard.brain
     }
 
     /// What is wrong with the limits, in a line for Settings, or nil when they are usable.

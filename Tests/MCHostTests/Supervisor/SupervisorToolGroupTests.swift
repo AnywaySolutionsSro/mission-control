@@ -23,6 +23,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.groups.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "notes",
             "sessions", "sessionControl", "decisionReview", "studio", "suggestions", "doctor", "doctorProposal",
+            "plan", "delegation", "memory", "follow",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.

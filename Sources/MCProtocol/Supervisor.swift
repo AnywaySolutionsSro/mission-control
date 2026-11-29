@@ -167,15 +167,27 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     /// A pending approval request put in front of the user, with the supervisor's suggestion
     /// (none, or a verdict) and its reason. The decision stays the user's.
     case reviewDecision(decisionId: UUID, suggestion: Verdict?, reason: String)
+    /// A plan for a goal, saved to the board only if the user saves it.
+    case savePlan(PlanDraft)
+    /// A session described in full (`SessionBrief`), started only by the user.
+    case startBrief(SessionBrief)
+    /// One to `BoardLimits.batch` sessions for steps that do not depend on each other; the
+    /// user picks which start.
+    case startBriefs([SessionBrief])
+    /// Retire a note the user saved, or replace its text, once the user confirms.
+    case retireNote(noteId: UUID, reason: String, replacement: String?)
+    /// A standing grant, given only by the user.
+    case giveGrant(GrantDraft)
     case unknown
 
-    private enum Case: String, CodingKey {
+    fileprivate enum Case: String, CodingKey {
         case startSession, chooseProjectLogo, replyToSession, cleanUp, gitAction, saveNote, sessionControl, reviewDecision
+        case savePlan, startBrief, startBriefs, retireNote, giveGrant
     }
 
-    private enum Fields: String, CodingKey {
+    fileprivate enum Fields: String, CodingKey {
         case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
-        case suggestion
+        case suggestion, draft, brief, briefs, noteId, replacement, grant
     }
 
     public init(from decoder: any Decoder) throws {
@@ -218,6 +230,16 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 decisionId: try fields.decode(UUID.self, forKey: .decisionId),
                 suggestion: try fields.decodeIfPresent(Verdict.self, forKey: .suggestion),
                 reason: try fields.decode(String.self, forKey: .reason))
+        case .savePlan:
+            self = .savePlan(try fields.decode(PlanDraft.self, forKey: .draft))
+        case .startBrief:
+            self = .startBrief(try fields.decode(SessionBrief.self, forKey: .brief))
+        case .startBriefs:
+            self = try Self.batch(fields)
+        case .retireNote:
+            self = try Self.retireNote(fields)
+        case .giveGrant:
+            self = .giveGrant(try fields.decode(GrantDraft.self, forKey: .grant))
         }
     }
 
@@ -257,10 +279,49 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             try fields.encode(decisionId, forKey: .decisionId)
             try fields.encodeIfPresent(suggestion, forKey: .suggestion)
             try fields.encode(reason, forKey: .reason)
+        case .savePlan(let draft):
+            try Self.write(draft, .draft, in: .savePlan, to: &container)
+        case .startBrief(let brief):
+            try Self.write(brief, .brief, in: .startBrief, to: &container)
+        case .startBriefs(let briefs):
+            try Self.write(briefs, .briefs, in: .startBriefs, to: &container)
+        case .retireNote(let noteId, let reason, let replacement):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .retireNote)
+            try fields.encode(noteId, forKey: .noteId)
+            try fields.encode(reason, forKey: .reason)
+            try fields.encodeIfPresent(replacement, forKey: .replacement)
+        case .giveGrant(let grant):
+            try Self.write(grant, .grant, in: .giveGrant, to: &container)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
         }
+    }
+}
+
+/// The assistant's actions (`SupervisorAssistant.swift`) on the wire.
+extension ThreadAction {
+    /// A batch: one to `BoardLimits.batch` briefs. Any other number does not decode.
+    fileprivate static func batch(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let briefs = try fields.decode([SessionBrief].self, forKey: .briefs)
+        guard (1...BoardLimits.batch).contains(briefs.count) else {
+            throw DecodingError.dataCorruptedError(forKey: .briefs, in: fields, debugDescription: "not one to four briefs")
+        }
+        return .startBriefs(briefs)
+    }
+
+    fileprivate static func retireNote(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        .retireNote(
+            noteId: try fields.decode(UUID.self, forKey: .noteId), reason: try fields.decode(String.self, forKey: .reason),
+            replacement: try fields.decodeIfPresent(String.self, forKey: .replacement))
+    }
+
+    /// Writes `{"<kind>":{"<field>":value}}`.
+    fileprivate static func write<Value: Encodable>(
+        _ value: Value, _ field: Fields, in kind: Case, to container: inout KeyedEncodingContainer<Case>
+    ) throws {
+        var fields = container.nestedContainer(keyedBy: Fields.self, forKey: kind)
+        try fields.encode(value, forKey: field)
     }
 }
 

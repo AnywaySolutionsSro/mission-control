@@ -3,7 +3,7 @@
 The supervisor writes project summaries, proposes ideas and answers in discussion threads. It calls the Anthropic Messages API with its own API key, under a monthly budget. It reads and proposes. It never edits a file, runs a command, starts a session or sends text to one.
 
 - Host code: `Sources/MCHost/Supervisor/`.
-- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorActions.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
+- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorActions.swift`, `SupervisorAssistant.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
 - Client code: `Sources/MCUI/Model/Supervisor/`, `Sources/MCUI/Model/Project/`, `Sources/MCUI/Views/Supervisor/`, `Sources/MCUI/Views/Project/`.
 
 Work sessions never use the API key. They run on the user's agent subscriptions.
@@ -13,7 +13,8 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | Type | File | Role |
 |---|---|---|
 | `SupervisorService` | `SupervisorService.swift`, `+Runs`, `+Global`, `+Starts` | The actor. Handles client messages, admits runs, stores and pushes results |
-| `SupervisorAgent` | `SupervisorAgent.swift` | The model loop: a request, the tools it asks for, and again |
+| `SupervisorBrain`, `APIBrain` | `Brain/SupervisorBrain.swift`, `Brain/APIBrain.swift` | The seam between the service and the model, and the one brain behind it. See [The brain](#the-brain) |
+| `SupervisorAgent` | `SupervisorAgent.swift` | The model loop: a request, the tools it asks for, and again. Run by `APIBrain` |
 | `AnthropicClient` | `AnthropicClient.swift` | `POST https://api.anthropic.com/v1/messages`, the key in `x-api-key` only |
 | `SupervisorStore` | `SupervisorStore.swift`, `+Global`, `+Starts` | Ledger, summaries, ideas, messages. See [store.md](store.md) |
 | `SupervisorNotesStore` | `SupervisorNotesStore.swift`, `SupervisorService+Notes.swift` | The notes the user saved per project. See [Notes](#notes) |
@@ -72,7 +73,7 @@ An ideas run must answer through the `submit_ideas` tool. `IdeaSchema` validates
 
 ## Budget
 
-The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`.
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`. The same type holds `brain` ([The brain](#the-brain)).
 
 - The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
 - Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
@@ -129,6 +130,42 @@ Everything a run reads was written by a repository, a session or a model.
 - The fence paragraph of both system prompts names what is untrusted: repository content, commit messages, diffs, branch names, pull-request titles, check names, session titles and activity, artifact files, other projects' files, tool results, saved notes and earlier messages.
 - `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision that touches secrets is described by the host's own tool name and `SupervisorContext.shownHeadline` only.
 
+## The brain
+
+"The brain" is whatever model process answers for the supervisor. `SupervisorService` does not call the model. It calls a `SupervisorBrain` (`Sources/MCHost/Supervisor/Brain/SupervisorBrain.swift`) and reads the events that come back.
+
+```swift
+protocol SupervisorBrain: Sendable {
+    func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent>
+    func cancel(thread: ThreadKey) async
+}
+```
+
+- `BrainTurn` is one turn: the `ThreadKey` (`.global`, `.project(path)` or `.doctor`), the run kind and origin, a `BrainPrompt` (system text, user text, the `UntrustedFence`) and the `ToolContext` its tool calls may see.
+- `BrainEvent` is `.textDelta`, `.activity(toolName:state:)`, `.proposal(ThreadAction)`, `.ideas(JSONValue)`, `.finished(text:usage:)` or `.failed(BrainFailure)`.
+- `BrainFailure` is `.missingKey`, `.budget(reason)`, `.runCap`, `.api(AnthropicError)` or `.noAnswer(reason)`.
+- `BrainUsage` is `.dollars`: the estimated charge of the turn's requests, margin included.
+
+A brain cannot act. Besides text it is given only a `ToolContext`, whose tools read or propose ([Tools](#tools)).
+
+### One brain: `APIBrain`
+
+`APIBrain` (`Brain/APIBrain.swift`) is the only brain. It wraps `SupervisorAgent` unchanged.
+
+- `turn` runs the agent once. A proposal becomes `.proposal`, the input of `submit_ideas` becomes `.ideas`, and then `.finished` carries the text and what the turn's requests were charged. An error becomes one `.failed`. It sends no `.textDelta` and no `.activity`: the agent does not stream.
+- Every request still passes the run's `SupervisorSpendGate` before it is sent and is settled after ([How spending is counted](#how-spending-is-counted)). `APIBrain` only adds up the charges for `.finished`.
+- `cancel(thread:)` cancels the thread's turn. So does dropping the stream. The agent settles a request cut this way as possibly billed, and the turn ends with `.failed(.api(.transport))`.
+- The API key is handled as before: the agent reads it from its `APIKeyProvider` for each run and puts it only in the request's `x-api-key` header. The seam does not carry, store or log it.
+
+### How the service uses it
+
+- `SupervisorService.brain` is a `BrainSource`: a closure from a run's spend gate to the brain for that run. `SupervisorService.init` builds it as `APIBrain(agent:gate:)`. Tests pass their own.
+- `SupervisorService+Runs.swift` (`perform`) and `SupervisorService+Global.swift` (`performGlobal`) build the `SupervisorTask` as before, turn it into a `BrainTurn`, and fold the events with `BrainEvent.answer(of:)`. A project run's thread is `.project(path)`. A panel run's is `.global`, or `.doctor` for a doctor run.
+- `BrainEvent.answer(of:)` gives the `SupervisorAnswer` the service stores. It keeps the first proposal and never an `.unknown` one. It ignores `.textDelta` and `.activity`. It reads nothing after `.finished` or `.failed`. A stream that ends without either is the failure "the supervisor stopped before it answered".
+- `SupervisorService.note(_:)` turns a `BrainFailure` into the error line and records what it says about the key, the rate limit or billing ([Errors from the API](#errors-from-the-api)).
+
+`SupervisorConfig.brain` (`BrainChoice`: `apiOnly`, `hybrid`, `subscriptionOnly`) is stored in `config.json` and defaults to `apiOnly`. Nothing reads it yet: every run is answered by `APIBrain`. A value this version does not know reads as `apiOnly`.
+
 ## Tools
 
 `SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema, the run kinds it is offered to, a `cost` (`.none`, `.subprocess` or `.external`) and a handler (`Tools/SupervisorTool.swift`).
@@ -143,6 +180,8 @@ No handler is given anything that can change the app. `SupervisorAppAccess` hold
 ### Groups
 
 Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
+
+The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them.
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
@@ -620,9 +659,20 @@ The gate guards these buttons:
 - the session's name and status (`SessionRowModel`), or "Session ended";
 - the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
 
+### The assistant's cards
+
+`InertActionModel` and `InertActionCard` (`Views/Project/ConfirmationCards.swift`) show an assistant action (`savePlan`, `startBrief`, `startBriefs`, `retireNote`, `giveGrant`) in a build that has no button for it.
+
+- The model is nil for any other action. It holds a title, a symbol and up to five facts.
+- The facts are the goal's title and step count, a brief's title with its workflow, mode and place, a batch's count and titles, a note's reason, or a grant's scope, project name and duration.
+- Each fact goes through `InertActionModel.fact`: `TextSanitizer.plain` on a bounded prefix, cut to `BoardLimits.titleBytes` bytes. A fact that is empty once cleaned is left out.
+- The card draws a chip, the facts as `CardFact` lines and "Open this in a newer Octopod". It has no control.
+
+No thread draws this card yet: the host has no tool that proposes these actions.
+
 ## Sessions started from proposals
 
-A session started from a proposal carries a `StartOrigin` in `startSession`.
+A session started from a proposal carries a `StartOrigin` in `startSession`: `messageId`, `ideaId` and `proposalId`. The host does not read `proposalId` yet.
 
 - `HostEngine+Proposals.swift` refuses a second start of the same proposal with "that proposal already started a session".
 - `SupervisorStore+Starts.swift` records the start in `supervisor_proposal_starts`.
@@ -683,6 +733,52 @@ The supervisor panel's **Doctor** switch asks about the agents' setup on the Stu
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+
+## The assistant's contracts
+
+`Sources/MCProtocol/SupervisorAssistant.swift` holds the types of the supervisor as a development assistant (spec `docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md`). Only the types and the wire form exist. No store, tool or client view uses them yet; the sections below say what each area has today.
+
+Three rules hold for every one of them:
+
+- What would widen a session or a grant does not decode, so the message that carried it reads as having no action.
+- Enums here are strict: a value this version does not know fails to decode. `BrainChoice` is the exception and reads as `apiOnly`.
+- `BoardLimits` holds the bounds: 30 goals, 40 steps, 120-byte titles, 500-byte step notes, 8 KiB prompts, 4 briefs a batch, 80-byte brief titles. Decoding enforces the step and batch counts. The byte bounds are for the code that builds these values.
+
+## Board
+
+- `Goal`: `id`, `title`, `projectPath?`, `status` (`active`, `paused`, `done`, `dropped`), `follows`, `createdAt`.
+- `GoalStep`: `id`, `goalId`, `order`, `title`, `note?`, `workflow`, `dependsOn` (step ids), `manual` (`todo`, `done`, `skipped`), `sessionId?`, `derived?` (`DerivedStatus`: `proposed`, `running`, `needsYou`, `finished`, `failed`). The plan calls it `PlanStep`; that name is taken by a step of an agent's own plan (`Timeline.swift`).
+- `PlanDraft`: `goalId?`, `goalTitle`, `projectPath?`, `steps` (`DraftStep`), `baseRevision?`. More than 40 steps do not decode.
+- `DraftStep`: `stepId?` (the existing step it keeps), `title`, `note?`, `workflow`, `dependsOn` (positions in the draft's `steps`; absent means none).
+
+## Delegation
+
+- `DelegationWorkflow`: `brainstorm`, `plan`, `implement`, `review`, `debug`, `research`, `free`. `defaultIsolation` is a worktree for `implement` and `debug`, the project's checkout for the rest.
+- `SessionBrief`: `title`, `prompt`, `workflow`, `agent?`, `model?`, `effort?`, `mode`, `isolation`, `stepId?`.
+  - `mode` is `plan` or `rules` (`SessionBrief.allowedModes`). The initializer returns nil for `acceptEdits` and `bypass`, and decoding fails for them and for any mode name this version does not know.
+  - `mode` and `isolation` are read by their exact names. The lenient readings of `PermissionMode` (unknown reads as `rules`) and `SessionIsolation` (unknown reads as the project's checkout) are not used.
+
+## Memory
+
+- `MemoryKind`: `fact`, `preference`, `decision`. Notes do not carry a kind yet ([Notes](#notes)).
+
+## Follow
+
+Nothing yet beyond the empty `follow` tool group ([Groups](#groups)).
+
+## Grants
+
+- `SupervisorGrant`: `id`, `scope`, `projectPath`, `goalId?`, `createdAt`, `expiresAt`, `uses`, `revokedAt?`.
+- `SupervisorGrant.Scope`: `startSessions(max, modes, worktreeOnly)`, `messageOwnSessions(maxPerHour)` or `controlOwnSessions`.
+- `GrantDraft`: `scope`, `projectPath`, `goalId?`, `durationSeconds`.
+- `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
+- A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, an empty project path, a negative use count, or a life that is not above zero and at most 8 hours.
+
+No code gives, stores or uses a grant. The supervisor still acts only on the user's click.
+
+## Proposal records
+
+`SupervisorProposal`: `id`, `messageId`, `action`, `state` (`open`, `done`, `dismissed`, `stale`), `doneBy?` (`user` or `grant(id)`). `with(state:doneBy:)` returns a copy in another state. Nothing stores one yet; a proposal still lives on its `ThreadMessage`.
 
 ## Suggestions
 
