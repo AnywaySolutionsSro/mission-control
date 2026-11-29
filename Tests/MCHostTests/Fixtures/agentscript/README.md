@@ -102,3 +102,11 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 |---|---|---|
 | `claude/handshake.agentscript` | claude 2.1.332 | `initialize`, a SessionStart hook, then the reply. `system/init` arrives only after the first client line: in every recorded run, `init` came after the first user message, never before it. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |
+| `codex/handshake-trusted.agentscript` | not recorded | The same start in a folder Codex trusts: `config/read` names `/tmp/octopod-scripted` as trusted, and the thread is loaded `workspace-write`. Use the default `${CWD}` with it. |
+| `codex/handshake-reads.agentscript` | not recorded | What follows either start: `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list`. |
+| `codex/turn.agentscript`, `steer`, `steer-idle`, `interrupt`, `crash` | not recorded | One turn each, after a start: a streamed answer; a steer; a steer answered "no active turn"; an interrupt; the process dying with a command running and an approval open. |
+| `codex/approval-accept.agentscript`, `approval-decline`, `user-input`, `elicitation`, `untrusted` | not recorded | Server requests and the client's answers: commands (with and without the session offered), `request_user_input` with a secret, a form and an MCP tool approval, a patch in a read-only turn. |
+| `codex/api-key.agentscript`, `wrong-version` | not recorded | Starts that must fail: an API-key account, and Codex 0.180.0. |
+
+The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
+first line says so. A test joins them: a start, then `handshake-reads`, then one turn.

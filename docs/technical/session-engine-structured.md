@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire, launch policy and event mapper are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire, launch policy, event mapper and session driver (`CodexSession`) are in `Sources/`. The engine does not start a session through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -389,8 +389,33 @@ This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, th
 app-server schema Octopod uses, the closed list of requests it can send, and the launch line
 with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
 default. The part also holds the `0.172` version gate, and `CodexEventMapper`, which turns
-app-server's messages into `AgentEvent`s. No driver uses them yet. The details are in
+app-server's messages into `AgentEvent`s. The details are in
 [codex-app-server.md](codex-app-server.md).
+
+## Codex session driver
+
+`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its three
+extensions) is the `AgentSession` for Codex. It is tested alone against scripted transports;
+the engine does not start one yet.
+
+- **Handshake:** `initialize`, `initialized`, `account/read`, `config/read` (only when the
+  launch spec says the folder is trusted), `thread/start` or `thread/resume`, then the
+  optional reads. It stops the process when the Codex minor is not `0.172`, when the account
+  is not the ChatGPT subscription (`apiKeyInUse`), or when the thread is not the one asked for.
+- **Folder trust:** a folder is loaded writable only when `AgentLaunchSpec.folderTrusted` is
+  true and Codex's `config/read` holds a `trusted` entry for the folder itself
+  (`CodexTrust.recordsTrust`). Otherwise the thread and every turn are read-only and ask
+  before everything, and bypass is refused.
+- **Turns:** `send` is `turn/start`, or `turn/steer` while a turn runs. Every turn carries
+  its whole policy.
+- **Answers:** only for a request that is open, once, never an allow on an error path. A
+  request whose answer could not be written is shown again.
+- **Bounds:** every request has a deadline on the injected clock, and events wait in a
+  bounded queue that holds the reading back.
+- **Not yet:** commands, file search, history, queued messages and a fork at launch throw
+  `unsupported`.
+
+The details are in [codex-app-server.md](codex-app-server.md#session-driver).
 
 ## Approval broker
 

@@ -2,7 +2,8 @@
 
 > This area is being rebuilt (structured sessions, spec
 > `docs/superpowers/specs/2026-11-29-structured-sessions-design.md` §4.3, §7.2, §7.3). Today the
-> code holds the wire layer and the event mapper. `CodexSession` (which drives them) comes next.
+> code holds the wire layer, the event mapper and the session driver (`CodexSession`). The
+> engine does not start one yet, and commands, file search, history and the queue come next.
 
 A structured Codex session runs one `codex app-server` per session over stdio. Each line is
 one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
@@ -23,6 +24,13 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexEventMapper+Requests.swift` | server requests as approvals, and the automatic refusals |
 | `CodexUsage.swift` | rate-limit windows and context use |
 | `CodexShown.swift` | the text bounds (`CodexShown`) and the bounded table (`CodexRecentTable`) |
+| `CodexSession.swift` | `CodexSession`: the actor, its line pump, its end and its log |
+| `CodexSession+Handshake.swift` | the handshake, the folder-trust check and the catalog |
+| `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
+| `CodexSession+Requests.swift` | the answers to app-server's requests |
+| `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
+| `CodexEventQueue.swift` | the bounded queue between the session and the consumer of its events |
+| `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
 
 ## Decoding
 
@@ -65,7 +73,7 @@ Every inbound line is untrusted.
 ## Sending
 
 - `JSONRPCMessage.request(id:_:)` takes a `CodexMethod`, so only a listed method can be
-  sent. The session's writer (X3) must accept requests only in that form, never as a bare
+  sent. `CodexSession.call` takes requests only in that form, never as a bare
   `.request(id:method:params:)` with a method string. The rule of spec §7.2 holds only while
   that is the one door. The writers of spec §7.2 are not cases: config, plugin, skills-config, account
   logout, memory reset, `fs/*`, `command/exec`, `process/spawn` and `thread/shellCommand`.
@@ -244,8 +252,8 @@ its JSON-RPC id: the number, or `s:` and the string.
   - a patch that is not this thread's and this turn's, was not seen, has an unreadable
     change, a change without a text `diff` or of an unknown kind, is empty, has more than 64
     files, or is over 16 KiB;
-  - an MCP tool approval whose names are not shown exactly as sent, whose message is longer
-    than the 4 KiB shown, or that also asks for fields or a page;
+  - an MCP tool approval whose names are not shown exactly as sent, whose cleaned message
+    is not shown whole (it is cut at 4 KiB), or that also asks for fields or a page;
   - a question list in which any question or option could not be read, or that has more
     than four questions or four options;
   - a form or page `FormSchema` cannot show in full.
@@ -264,8 +272,8 @@ its JSON-RPC id: the number, or `s:` and the string.
   for the session.
 - `serverRequest/resolved` for a request still open emits `approvalCancelled`. The session
   calls `takeRequest` before it answers, so its own answers cancel nothing. `takeRequest`
-  drops the request before the answer is written: if the write fails, the request cannot be
-  answered again, and Codex waits until the turn or the process ends.
+  drops the request before the answer is written. If the write then fails, the session puts
+  the request back and shows it again (see [Answers](#answers)).
 
 ### Notices, usage and servers
 
@@ -297,6 +305,172 @@ Every string passes through `CodexShown`, which uses `TextSanitizer`:
 Two things pass as sent: a message delta, which `LiveTimeline` cleans once joined, and the
 input of an approval, which the rules read and the card shows with nothing hidden.
 
+## Session driver
+
+`CodexSession` is an actor and an `AgentSession`. It owns one `AgentTransport`, one
+`RPCCorrelator` and one `CodexEventMapper`, and knows nothing of the engine, the store or the
+UI. `CodexSession.make(spec:makeTransport:…)` builds the transport spec from
+`CodexLaunch.transportSpec` and passes its environment through `AgentEnvironment.scrubbed`
+again, so no API key and no `CODEX_HOME` reaches the child whatever the caller passed.
+`hooksEnabled` (default true) goes to both the launch line and every thread load.
+
+### Handshake
+
+`start()` runs these steps in order. Steps 1 to 5 must succeed; on any failure the process
+is stopped before `start()` throws.
+
+| # | Step | Fails with |
+|---|---|---|
+| 1 | The launch spec is checked before anything is sent: a model and an effort that pass `LaunchRecord.isSafeOption`, a working directory that is an absolute path without hidden characters, a resumed thread id that is a UUID, and no fork | `launchFailed`, `handshakeFailed("thread id")`, `unsupported("fork at launch")` |
+| 2 | `initialize` (with `experimentalApi`), then `initialized`. `userAgent` must name Codex `0.172.x` | `versionUnsupported(found:supported:)` |
+| 3 | `account/read`. `account.type` must be `chatgpt`. No account emits `notice(.authRequired)` | `apiKeyInUse`; `handshakeFailed("not signed in")` |
+| 4 | `config/read`, only when the spec says the folder is trusted (see [Folder trust](#folder-trust)) | the process ending, or a timeout |
+| 5 | `thread/start`, or `thread/resume` for `.resume`, with `CodexLaunch.policy` for the mode and the trust, the spec's model and effort, and the `config` map | `handshakeFailed("unreadable thread")`, `("thread mismatch")`, `("sandbox is not read-only")` |
+| 6 | `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list` | nothing: each is optional |
+
+- A fork is not loaded at launch. The engine resumes the thread that `thread/fork` returns.
+- A resumed thread must come back under the id that was asked for.
+- In a folder that is not trusted, the thread's reply must report the `readOnly` sandbox, or
+  the session stops.
+- After step 6 the session emits `ready` and `metrics` (from the mapper's `threadOpened`),
+  then `catalog`, then `limits`. `ready.subscription` is `chatgpt`: nothing else of the
+  account is kept. Notifications that arrive during the handshake are emitted as they come.
+- A read of step 6 that is refused leaves its part empty. After one that times out, or when
+  the process is gone, the rest are not sent.
+- The process ending during the handshake fails `start()` with
+  `handshakeFailed("process ended")`.
+- `account/updated` with an `authMode` other than `chatgpt` stops the session at any time
+  with `apiKeyInUse`. Every waiting and later call throws it, and no later line is shown.
+- The catalog is built by `CodexSession.catalog`: visible models with a safe id (each
+  once, with its safe efforts, at most 16), the enabled skills as commands by name (one
+  word, nothing hidden, at most 512), and the modes. `acceptEdits` and `bypass` are offered
+  only in a trusted folder, and `plan` only when `collaborationMode/list` names it.
+
+### Folder trust
+
+Codex records trust per folder in the `projects` table of `~/.codex/config.toml`. A
+writable thread load in a folder Codex does not trust makes Codex write that trust itself
+(spec §7.3). Octopod never reads or writes that file from a session. `CodexTrust` has two
+readings:
+
+- `CodexTrust.level(cwd:configRead:)` and `level(cwd:configText:)` follow the design: the
+  nearest entry for the folder or one of its parents decides. `configRead` is the result of
+  `config/read`; `nil` means it has no `config` object. `configText` is the config file's
+  text as the caller read it: at most 1 MiB, a line scan for `[projects."<path>"]` tables
+  (the form Codex writes), nothing inside a multi-line string, and any other spelling is
+  not recognised. Nothing in `Sources/` calls these two yet.
+- `CodexTrust.recordsTrust(cwd:configRead:)` is true only when `config/read` holds a
+  `trusted` entry for the folder itself. This is what the session uses.
+
+In both, a path must be absolute without `.` or `..` parts, paths are compared as written
+(the caller passes the real path), two spellings of one folder must agree, and anything
+unreadable is untrusted.
+
+A session treats its folder as trusted only when both hold:
+
+1. `AgentLaunchSpec.folderTrusted` is true, and
+2. `config/read` answers and `recordsTrust` is true for the working directory.
+
+The read can only narrow. A spec that says "untrusted" is not asked about. When the spec
+says "trusted" and Codex does not confirm it, the session runs untrusted and emits
+`notice(.warning("codex-folder-untrusted"))`.
+
+The session's rule is narrower than the design's "or a parent" on purpose. Codex looks the
+folder itself up first, so the folder's own entry is enough whatever else Codex accepts.
+Which parents Codex accepts is its own rule (it resolves the Git repository's root), and a
+wrong guess would load a writable thread where Codex then records the trust. The cost: a
+session in a subfolder or a worktree of a trusted repository runs untrusted until the
+folder has its own entry.
+
+An untrusted session:
+
+- loads its thread `read-only` with `on-request`, and sends every turn with the `readOnly`
+  sandbox and `on-request`, in every mode;
+- refuses to start in `bypass`, and `apply(.mode(.bypass))` throws
+  `refused("Codex does not trust this folder")`;
+- offers only `rules` and `plan` in its catalog.
+
+### Turns
+
+- `send` writes `turn/start` when no turn runs, and `turn/steer` with the running turn's id
+  when one does. The receipt is `startedTurn` or `injected`. A steer that app-server answers
+  with `-32600` and "no active turn" is sent once more as a `turn/start` with the same
+  input and client id.
+- Every `turn/start` carries the policy of the mode as it is now and of the folder's trust,
+  the model and the effort. The model is the spec's, else the thread's; without one the
+  message is refused. The effort is the spec's, else the thread's `reasoningEffort`.
+- The turn's id is noted when the answer to `turn/start` is read, in line order. A message
+  sent before `turn/started` arrives therefore steers that turn.
+- Messages and interrupts are sent one at a time, in the order they were given. At most 64
+  wait; one more is refused.
+- A message is at most 1 MiB of text and 64 mentions. An image mention becomes a
+  `localImage` under the working directory: its path must be relative, without `.`, `..`
+  or empty parts and without hidden characters. The path is not resolved; the engine checks
+  what a mention points at. Other mentions ride in the text.
+- `interrupt` writes `turn/interrupt` for the running turn, and does nothing when none runs.
+- `apply` changes the mode, the model or the effort for the next turn. A model or effort
+  must pass `LaunchRecord.isSafeOption`.
+- `turnEnded.startedByAgent` is false only for a turn that follows a `turn/start` the
+  session wrote and app-server accepted.
+- `cancelInput`, `perform`, `searchFiles`, `history`, a queued message and
+  `thinkingTokens` throw `unsupported`.
+
+### Answers
+
+`answer(_:with:)` writes the result of a request that is open, once. Any other id throws
+`refused("unknown request")` and writes nothing. The result is built from the request the
+mapper holds, not from the event that was shown, and an answer that does not fit leaves the
+request open.
+
+| Request | Answer | Result |
+|---|---|---|
+| command | `.deny` | `{"decision":"decline"}` |
+| command | `.allow(.once)` | `{"decision":"accept"}`; needs `readable`, and `accept` among `availableDecisions` when Codex lists them |
+| command | `.allow(.session)` | `{"decision":"acceptForSession"}`; also needs `acceptForSession` listed |
+| patch | `.deny` / `.allow(.once)` | `decline` / `accept`; the allow needs `readable` and a patch of this thread's running turn. Never for the session |
+| permissions | `.deny` / `.allow(.once)` | `{"permissions":{},"scope":"turn"}` / the profile as asked, without its null members, for the turn. Never for the session |
+| questions | `.answers` | `{"answers":{<question id>:{"answers":[…]}}}`: the labels picked, as Codex sent them, then the typed text |
+| questions | `.deny`, `.skipQuestion` | `{"answers":{}}` |
+| form or page | `.form(accepted: true, values)` | `{"action":"accept","content":…,"_meta":null}`; the values must pass `FormSchema.validated`, and the form must carry the whole message (`FormSchema.carries`). A page has no content |
+| MCP tool approval | `.allow(.once)` | `{"action":"accept","content":null,"_meta":null}`; needs `readable` |
+| any elicitation | `.deny`, `.form(accepted: false)` | `{"action":"decline","content":null,"_meta":null}` |
+
+- Any other pairing, and an allow with `switchMode`, throws `refused`. `cancel` is never
+  sent: a decline keeps the turn. No result can carry an amendment decision.
+- Answers to questions are checked with `QuestionPrompt.validated`. Typed text is taken
+  only where the question has `isOther` or no options. A secret's text is sent as typed; it
+  is not cleaned, stored or logged. Two questions under one id cannot be answered, only
+  skipped.
+- If the write fails, the request is put back and emitted again as `approval`, so it can be
+  answered again. When its turn ended meanwhile, `approvalCancelled` is emitted instead.
+  Nothing is emitted when the process ended (its end withdrew everything) or when Codex
+  sent the same id again meanwhile (the new request stands).
+- The mapper's refusals (`takeReplies`) are written after every notification and request.
+  One that cannot be written is kept (at most 256) and tried again with a later line, but
+  not within one second of a failed write.
+
+### Requests, deadlines and the end
+
+- Every request of Octopod's has a deadline of `requestTimeout` (30 s by default) on the
+  injected clock. A watchdog checks the deadlines at least every 100 ms while a request is
+  open. A timeout throws `timedOut(<method>)` for that call and never ends the session. An
+  answer that arrives later is counted and dropped. At most 64 requests are open at once.
+- A JSON-RPC error throws `refused("rpc error <code>")`. Its message is never logged or
+  passed on.
+- A write that fails throws `notRunning`, or `refused("line too long")` for a line the
+  transport cannot carry.
+- Before each line the session waits for room in `CodexEventQueue` (4 096 events). A
+  consumer that does not read therefore stops the reading, and the transport's own bounds
+  push back on the process.
+- `stop()` interrupts a running turn, waits at most 5 s for it to end, then stops the
+  transport with a 5 s grace. It is safe to call at any time and more than once. A consumer
+  that cancels the event stream stops the transport too.
+- When the process ends, every waiting call throws `notRunning`, the mapper closes the
+  turn and withdraws the open requests, and `exited` is the last event. Its stderr tail is
+  cleaned by `CodexShown.tail`. A stream that ends without `exited` counts as a crash.
+- The log gets counts and Octopod's own words: never a line's text, an error's message, an
+  answer or an account detail.
+
 ## Tests
 
 `Tests/MCHostTests/Codex/`: `JSONRPCTests`, `CodexWireTests`, `CodexServerRequestTests`,
@@ -306,3 +480,15 @@ input of an approval, which the rules read and the card shows with nothing hidde
 `Tests/MCHostTests/Fixtures/agentscript/codex/` (`lines-turn`, `lines-approvals` and
 `lines-malformed`), loaded by `CodexFixtures.swift`. The lines are hand-built from the 0.172
 schema and the research note, not recorded from a live run.
+
+The session driver's suites are `CodexSessionStartTests`, `CodexSessionTurnTests`,
+`CodexSessionApprovalTests` and `CodexSessionLifecycleTests`, with `CodexTrustTests`,
+`RPCCorrelatorTests` and `CodexEventQueueTests`. `CodexSessionHarness.swift` holds what they
+share: a clock moved by hand, a transport that can refuse a write, and a transport driven
+by hand. They replay the `.agentscript` fixtures of the same folder through
+`ScriptedTransport`. A whole start is `handshake` (untrusted) or `handshake-trusted`,
+followed by `handshake-reads`; `turn`, `steer`, `steer-idle`, `approval-accept`,
+`approval-decline`, `user-input`, `elicitation`, `interrupt`, `crash` and `untrusted` each
+continue from there, and `api-key` and `wrong-version` are starts that fail. Only
+`handshake` is a recording; the others are written by hand from the 0.172 schema. No test
+runs `codex` or reads `~/.codex`.
