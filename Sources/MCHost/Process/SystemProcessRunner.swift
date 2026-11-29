@@ -136,15 +136,21 @@ public struct SystemProcessRunner: ProcessRunning {
     /// How long a reader waits for output before it looks whether the run let go of it.
     static let readerPoll: Int32 = 100
 
-    /// Reads what arrives, as it arrives, until EOF or a read error, or until `abandoned` is
-    /// set; calls `onOverflow` and stops once more than `limit` bytes arrived.
+    /// Reads what arrives, as it arrives, until EOF or an error other than `EINTR` (which is
+    /// retried), or until `abandoned` is set; calls `onOverflow` and stops once more than `limit` bytes arrived.
     private static func drain(_ handle: FileHandle, into box: DataBox, limit: Int, until abandoned: Flag, onOverflow: () -> Void) {
         let descriptor = handle.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while !abandoned.isSet {
             var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-            guard poll(&ready, 1, readerPoll) != 0 else { continue }
-            let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            let polled = poll(&ready, 1, readerPoll)
+            // A signal ends the wait early: look again. Any other error ends the reading.
+            if polled < 0 { if errno == EINTR { continue } else { return } }
+            guard polled > 0 else { continue }
+            var count: Int
+            repeat {
+                count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            } while count < 0 && errno == EINTR
             guard count > 0 else { return }
             if box.append(Data(buffer[0..<count])) > limit {
                 onOverflow()
