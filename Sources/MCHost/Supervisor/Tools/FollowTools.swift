@@ -182,14 +182,17 @@ enum FollowTools {
     /// The first of `command`'s commands (`segments`) whose words, after any leading
     /// `NAME=value` settings, begin with a runner's (a leading `./` aside): its words from the
     /// runner on, and whether the line's status is its own (it is the last command, and every
-    /// operator before it is `&&`). Nil when none does.
+    /// operator before it is `&&`, and the line holds no `$(`, backtick, `<(` or `>(` and does not
+    /// end inside a quote or after a backslash). Nil when none does.
     static func check(_ command: String, runners: [[String]]) -> (headline: String, ownStatus: Bool)? {
-        let segments = segments(command)
+        let (segments, open) = scan(command)
+        // A substitution or a line that ends open can hide another command: no status of its own.
+        let hidden = open || ["$(", "`", "<(", ">("].contains(where: command.contains)
         for (index, segment) in segments.enumerated() {
             let words = segment.text.split(whereSeparator: \.isWhitespace).map(String.init).drop(while: isSetting)
             let normal = words.first.map { [$0.hasPrefix("./") ? String($0.dropFirst(2)) : $0] + words.dropFirst() } ?? []
             guard runners.contains(where: { !$0.isEmpty && normal.starts(with: $0) }) else { continue }
-            let own = index == segments.count - 1 && segments.allSatisfy { $0.joinedBy == nil || $0.joinedBy == "&&" }
+            let own = !hidden && index == segments.count - 1 && segments.allSatisfy { $0.joinedBy == nil || $0.joinedBy == "&&" }
             return (normal.joined(separator: " "), own)
         }
         return nil
@@ -199,6 +202,11 @@ enum FollowTools {
     /// quotes nothing is special; inside double quotes and outside quotes a backslash keeps
     /// the next character. `>&` and `<&` (redirections such as `2>&1`) are not operators.
     static func segments(_ command: String) -> [Segment] {
+        scan(command).segments
+    }
+
+    /// `segments`, and whether the line ends inside a quote or after a backslash.
+    static func scan(_ command: String) -> (segments: [Segment], open: Bool) {
         var segments: [Segment] = []
         var current = ""
         var joined: String?
@@ -241,7 +249,7 @@ enum FollowTools {
             (current, joined) = ("", op)
         }
         segments.append(Segment(text: current, joinedBy: joined))
-        return segments
+        return (segments, quote != nil || escaped)
     }
 
     /// `NAME=value`: a variable set for the command, not the command.

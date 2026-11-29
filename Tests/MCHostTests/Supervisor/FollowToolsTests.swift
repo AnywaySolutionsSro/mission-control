@@ -200,6 +200,8 @@ import Testing
             "\"swift test\" · duration unknown · status unknown (piped)",
             "\"swift test 2>&1\" · duration unknown · passed",
         ])
+        let substituted = await read("session_checks", context(work([call("Bash", "swift test \"$(echo '\"')\" | tail", at: 1)])))
+        #expect(substituted.hasSuffix(FollowTools.unknownStatus))
         // A piped check never makes a checkout ready.
         let piped = await read("ship_readiness", context(readinessApp(git(), calls: [call("Bash", "npm test | tee log", at: 1)])))
         #expect(piped.hasPrefix("not ready: the newest check after the last change did not pass (status unknown (piped))"))
@@ -228,6 +230,16 @@ import Testing
         #expect(ops("echo \"a\\\"b|c\" | d") == [nil, "|"])
         #expect(FollowTools.check("npm test -- --grep 'a | b'", runners: FollowTools.knownRunners)?.ownStatus == true)
         #expect(FollowTools.segments("") == [FollowTools.Segment(text: "", joinedBy: nil)])
+        // A substitution, or a line that ends inside a quote or after a backslash, can hide
+        // another command: the status is never the check's own.
+        let runners = FollowTools.knownRunners
+        for hidden in [
+            "swift test \"$(echo '\"')\" | tail", "swift test $(true)", "swift test `true`", "swift test <(x)", "swift test >(x)",
+            "swift test \"unbalanced", "swift test 'unbalanced", "swift test \\",
+        ] {
+            #expect(FollowTools.check(hidden, runners: runners)?.ownStatus == false, "\(hidden)")
+        }
+        #expect(FollowTools.check("swift test 'a b'", runners: runners)?.ownStatus == true)
     }
 
     // MARK: ship_readiness
