@@ -18,7 +18,7 @@ extension ClaudeInbound {
         }
         switch response["subtype"]?.stringValue {
         case "success":
-            return .controlResponse(id: id, .success(response["response"] ?? .null))
+            return .controlResponse(id: id, .success(ClaudePrivacy.scrubbed(response["response"] ?? .null)))
         case "error":
             let error = ClaudeControlError(
                 message: response["error"]?.stringValue ?? "", code: ClaudeWireRead.identifier(response["error_code"]))
@@ -114,8 +114,8 @@ struct ClaudeElicitation: Sendable, Equatable {
     }
 }
 
-/// A control request of Octopod's that the CLI refused. The message is the agent's: for the
-/// log, never shown as is.
+/// A control request of Octopod's that the CLI refused. `message` is the CLI's own text: it is
+/// neither logged nor shown. Only `code` may be logged.
 struct ClaudeControlError: Error, Sendable, Equatable {
     let message: String
     /// `bypass_not_launched`, …
@@ -201,6 +201,39 @@ struct ClaudeInitializeReply: Sendable, Equatable {
     }
 }
 
+// MARK: Privacy
+
+/// Removes who the account belongs to from a reply before anything else sees it (spec §4.2,
+/// §7.1). `account` keeps only `subscriptionType` and `apiProvider`, and every member named
+/// in `personalKeys` is removed at any depth.
+enum ClaudePrivacy {
+    static let accountKeys: Set<String> = ["subscriptionType", "apiProvider"]
+    static let personalKeys: Set<String> = [
+        "email", "emailAddress", "email_address", "organization", "organizationName", "organization_name",
+        "organizationUuid", "organization_uuid", "accountUuid", "account_uuid",
+    ]
+
+    static func scrubbed(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .array(let items):
+            return .array(items.map(scrubbed))
+        case .object(let members):
+            var kept: [String: JSONValue] = [:]
+            for (key, member) in members where !personalKeys.contains(key) {
+                kept[key] = key == "account" ? account(member) : scrubbed(member)
+            }
+            return .object(kept)
+        default:
+            return value
+        }
+    }
+
+    private static func account(_ value: JSONValue) -> JSONValue {
+        guard case .object(let members) = value else { return .null }
+        return .object(members.filter { accountKeys.contains($0.key) })
+    }
+}
+
 // MARK: Readers
 
 /// Tolerant, bounded readers for stream-json values: a value of the wrong type is `nil`.
@@ -208,6 +241,7 @@ enum ClaudeWireRead {
     /// Ids (`toolu_…`, uuids, request ids) and names of types.
     static let maxIdentifierBytes = 128
     static let maxTypeBytes = 64
+    static let uuidBytes = 36
     /// Short fields: names, models, statuses.
     static let maxShortBytes = 256
     /// Blocks per message, servers, suggestions and other lists.
@@ -222,6 +256,14 @@ enum ClaudeWireRead {
         guard let text = value?.stringValue, (1...maxBytes).contains(text.utf8.count),
               text.utf8.allSatisfy(isIdentifierByte)
         else { return nil }
+        return text
+    }
+
+    /// A conversation id: a UUID in its 36-character text form (which is also a safe id).
+    static func uuid(_ value: JSONValue?) -> String? {
+        guard let text = value?.stringValue, text.utf8.count == uuidBytes, UUID(uuidString: text) != nil else {
+            return nil
+        }
         return text
     }
 

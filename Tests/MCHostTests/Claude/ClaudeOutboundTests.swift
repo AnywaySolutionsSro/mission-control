@@ -40,6 +40,7 @@ struct ClaudeOutboundTests {
         .object(["type": .string("addRules")]),
         .object(["destination": .number(1)]),
         .string("session"),
+        .object(["type": .string("setMode"), "mode": .string("bypassPermissions"), "destination": .string("session")]),
     ]
 
     static func text(_ message: ClaudeOutbound, _ requestId: String = "req_1") -> String {
@@ -58,6 +59,7 @@ struct ClaudeOutboundTests {
         #expect(!all.contains("projectSettings"))
         #expect(!all.contains("dangerously"))
         #expect(!all.contains("mcp_set_servers"))
+        #expect(!all.contains("bypassPermissions"))
     }
 
     @Test func everyLineIsOneLineOfJSON() throws {

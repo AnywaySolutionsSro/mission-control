@@ -13,10 +13,11 @@ struct ClaudeLaunchTests {
     static func spec(
         conversation: AgentLaunchSpec.Conversation = .new(id: uuid), mode: PermissionMode = .rules,
         model: String? = nil, effort: String? = nil, directories: [String] = [], agent: AgentKind = .claude,
-        environment: [String: String] = ["PATH": "/usr/bin:/bin"]
+        environment: [String: String] = ["PATH": "/usr/bin:/bin"], executable: URL = claude,
+        workingDirectory: URL = URL(fileURLWithPath: "/tmp/project")
     ) -> AgentLaunchSpec {
         AgentLaunchSpec(
-            sessionId: "s1", agent: agent, executable: claude, workingDirectory: URL(fileURLWithPath: "/tmp/project"),
+            sessionId: "s1", agent: agent, executable: executable, workingDirectory: workingDirectory,
             conversation: conversation, mode: mode, model: model, effort: effort, extraDirectories: directories,
             folderTrusted: true, environment: environment)
     }
@@ -126,8 +127,9 @@ struct ClaudeLaunchTests {
 
     @Test(arguments: [
         AgentLaunchSpec.Conversation.new(id: "x; rm"), .new(id: "-p"), .new(id: "not-a-uuid"),
-        .resume(id: "--settings"), .resume(id: ""), .fork(id: "a b", at: nil),
-        .fork(id: uuid, at: "--fork-session"), .fork(id: uuid, at: "x\ny"),
+        .resume(id: "--settings"), .resume(id: ""), .resume(id: ".."), .resume(id: "--resume"), .resume(id: "-p"),
+        .resume(id: "not-a-uuid"), .fork(id: "a b", at: nil), .fork(id: "not-a-uuid", at: nil),
+        .fork(id: uuid, at: "--fork-session"), .fork(id: uuid, at: "x\ny"), .fork(id: uuid, at: "msg_1"),
     ])
     func aLaunchIdThatIsNotSafeIsRefused(_ conversation: AgentLaunchSpec.Conversation) {
         let spec = Self.spec(conversation: conversation)
@@ -140,6 +142,7 @@ struct ClaudeLaunchTests {
             Self.spec(model: "--settings"), Self.spec(model: "opus x"), Self.spec(effort: "-high"),
             Self.spec(effort: String(repeating: "a", count: 200)), Self.spec(directories: ["relative/path"]),
             Self.spec(directories: ["/tmp/a\u{0}b"]), Self.spec(directories: ["/tmp/\n"]),
+            Self.spec(directories: ["/tmp/a\tb"]), Self.spec(directories: ["/tmp/a\u{85}b"]),
             Self.spec(directories: ["/" + String(repeating: "a", count: 5_000)]),
             Self.spec(directories: Array(repeating: "/tmp/a", count: 65)),
         ]
@@ -152,13 +155,18 @@ struct ClaudeLaunchTests {
         let environment = [
             "PATH": "/usr/bin", "HOME": "/Users/someone", "ANTHROPIC_API_KEY": "sk-secret", "CLAUDECODE": "1",
             "CLAUDE_CODE_ENTRYPOINT": "cli", "ANTHROPIC_BASE_URL": "https://example.invalid",
+            "CLAUDE_CONFIG_DIR": "/Users/someone/.claude-work", "CLAUDE": "x", "MY_CLAUDE": "y",
+            "ANTHROPIC_AUTH_TOKEN": "t",
         ]
         let spec = Self.spec(mode: .plan, environment: environment)
         let transport = try ClaudeLaunch.transportSpec(spec)
         #expect(transport.executable == Self.claude)
         #expect(transport.arguments == ClaudeLaunch.arguments(spec))
         #expect(transport.workingDirectory == URL(fileURLWithPath: "/tmp/project"))
-        #expect(transport.environment == ["PATH": "/usr/bin", "HOME": "/Users/someone"])
+        #expect(transport.environment == [
+            "PATH": "/usr/bin", "HOME": "/Users/someone", "CLAUDE_CONFIG_DIR": "/Users/someone/.claude-work",
+            "MY_CLAUDE": "y",
+        ])
     }
 
     @Test func aCodexSpecIsNotLaunchedAsClaude() {
@@ -167,10 +175,29 @@ struct ClaudeLaunchTests {
         }
     }
 
-    @Test func aRefusedLaunchSaysWhy() {
-        #expect(throws: AgentFailure.launchFailed("unsafe launch values")) {
-            try ClaudeLaunch.transportSpec(Self.spec(conversation: .resume(id: "x; rm")))
+    @Test func aRefusedLaunchNamesTheValue() {
+        let cases: [(AgentLaunchSpec, String)] = [
+            (Self.spec(conversation: .resume(id: "x; rm")), "unsafe conversation id: x; rm"),
+            (Self.spec(conversation: .fork(id: Self.uuid, at: "msg_1")), "unsafe message id: msg_1"),
+            (Self.spec(model: "--settings"), "unsafe model: --settings"),
+            (Self.spec(effort: "-high"), "unsafe effort: -high"),
+            (Self.spec(directories: ["/tmp/a\nb"]), "unsafe folder: /tmp/a b"),
+            (Self.spec(directories: Array(repeating: "/tmp/a", count: 65)), "unsafe folder count: 65"),
+            (Self.spec(executable: URL(string: "https://example.invalid/claude")!), "unsafe executable: /claude"),
+            (Self.spec(workingDirectory: URL(string: "https://example.invalid/p")!), "unsafe working directory: /p"),
+        ]
+        for (spec, message) in cases {
+            #expect(throws: AgentFailure.launchFailed(message)) { try ClaudeLaunch.transportSpec(spec) }
         }
+        let long = String(repeating: "a", count: 300)
+        #expect(throws: AgentFailure.launchFailed("unsafe folder: " + String(repeating: "a", count: 79) + "…")) {
+            try ClaudeLaunch.transportSpec(Self.spec(directories: [long]))
+        }
+    }
+
+    @Test func formatCharactersAreAllowedInAFolder() {
+        let arguments = ClaudeLaunch.arguments(Self.spec(directories: ["/tmp/a\u{200B}b\u{200E}"]))
+        #expect(Array(arguments.suffix(2)) == ["--add-dir", "/tmp/a\u{200B}b\u{200E}"])
     }
 
     @Test func theTerminalResumesTheSameConversationInTheSameMode() {
@@ -184,6 +211,7 @@ struct ClaudeLaunchTests {
 
     @Test func theTerminalRefusesAnUnsafeIdOrExecutable() {
         #expect(ClaudeLaunch.terminalResume(executable: Self.claude.path, conversationId: "x; rm", mode: .rules).isEmpty)
+        #expect(ClaudeLaunch.terminalResume(executable: Self.claude.path, conversationId: "not-a-uuid", mode: .rules).isEmpty)
         #expect(ClaudeLaunch.terminalResume(executable: "claude", conversationId: Self.uuid, mode: .rules).isEmpty)
         #expect(ClaudeLaunch.terminalResume(executable: "/bin/cl\naude", conversationId: Self.uuid, mode: .rules).isEmpty)
     }

@@ -19,7 +19,8 @@ enum ClaudeOutbound: Sendable, Equatable {
     /// A prompt, with the `uuid` Octopod chose; `command_lifecycle` reports it by that uuid.
     case user(uuid: UUID, text: String, images: [ClaudeImage]), cancelAsyncMessage(UUID)
     /// The answer to the CLI's `can_use_tool` `requestId`. `sessionSuggestions` is filtered:
-    /// only entries whose destination is `session` are sent, as `updatedPermissions`.
+    /// only entries whose destination is `session`, and none that sets the mode to bypass, are
+    /// sent, as `updatedPermissions`.
     case allow(requestId: String, updatedInput: JSONValue?, sessionSuggestions: [JSONValue])
     case deny(requestId: String, message: String)
     case fileSuggestions(String), mcpStatus, mcpReconnect(String), mcpToggle(String, Bool), getContextUsage, getUsage
@@ -145,9 +146,16 @@ enum ClaudeOutbound: Sendable, Equatable {
     private static func allowBody(input: JSONValue?, suggestions: [JSONValue]) -> [String: JSONValue] {
         var body: [String: JSONValue] = ["behavior": .string("allow")]
         if let input { body["updatedInput"] = input }
-        let session = suggestions.filter { $0["destination"] == .string("session") }
+        let session = suggestions.filter(isEchoable)
         if !session.isEmpty { body["updatedPermissions"] = .array(session) }
         return body
+    }
+
+    /// A suggestion that stays in this session and does not switch it into bypass: bypass is a
+    /// mode the user picks (with a presence proof from a laptop), never an approval's side effect.
+    private static func isEchoable(_ suggestion: JSONValue) -> Bool {
+        suggestion["destination"] == .string("session")
+            && !(suggestion["type"] == .string("setMode") && suggestion["mode"] == .string("bypassPermissions"))
     }
 
     private static func answer(_ requestId: String, _ body: [String: JSONValue]) -> JSONValue {

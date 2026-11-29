@@ -89,11 +89,15 @@ uses them yet.
   agents, hooks, MCP servers and CLAUDE.md. The line never has `--bare`, `--settings`,
   `--setting-sources`, `--strict-mcp-config`, `--disable-slash-commands` or
   `--dangerously-skip-permissions`. Tests check this for every mode and conversation kind.
-- Checked values: conversation and message ids use `LaunchRecord.isSafeId` (a new id must also
-  be a UUID), model and effort use `isSafeOption`, and each folder must be an absolute path with
-  no control characters (at most 64). If any value fails, `arguments` returns `[]` and
-  `transportSpec` throws `launchFailed`. `transportSpec` also drops every `CLAUDE*` and
-  `ANTHROPIC*` variable.
+- Checked values:
+  - Conversation and message ids must be UUIDs.
+  - Model and effort must pass `LaunchRecord.isSafeOption`.
+  - Each folder, the executable and the working directory must be an absolute file path with
+    no control character (Unicode Cc). There may be at most 64 folders.
+- If any value fails, `arguments` returns `[]`. `transportSpec` throws `launchFailed`, naming
+  the field and quoting the value (cleaned, at most 80 characters).
+- `transportSpec` drops every `CLAUDE*` and `ANTHROPIC*` variable, including `CLAUDECODE` and
+  `CLAUDE_CODE_*`, but keeps `CLAUDE_CONFIG_DIR`, as the terminal does.
 - `terminalResume` gives the hand-off command: `claude --resume <id> --permission-mode <mode>`.
 - `minimumVersion` is 2.1.332.
 
@@ -102,16 +106,23 @@ line, and it never throws.
 - A line that is not a JSON object with a string `type` is `nil`.
 - A type Octopod does not read, or a known type that lacks the fields it needs, is
   `unknown(type:)`.
-- Ids are kept only as 1 to 128 bytes of `[A-Za-z0-9._:-]`. Lists stop at 512 items.
+- A line over 8 MiB is dropped, the same bound the transport applies.
+- Ids are kept only as 1 to 128 bytes of `[A-Za-z0-9._:-]`. Session ids must be UUIDs, and a
+  `system/init` without one is `unknown`. Lists stop at 512 items.
+- Every success payload of a `control_response` passes through `ClaudePrivacy.scrubbed`:
+  - `account` keeps only `subscriptionType` and `apiProvider`.
+  - Email, organisation and account-id members are removed at any depth.
 - Free text is kept as the agent wrote it, for the mapper to bound and sanitize.
-- `ClaudeInitializeReply` keeps the catalog, the subscription type and the API provider. It has
-  no field for the account's email or organisation, so neither survives decoding.
+- `ClaudeInitializeReply` keeps the catalog, the subscription type and the API provider.
+- A refused control request's CLI text is never logged. Only its code may be.
 
 **`ClaudeOutbound.swift`** lists every message Octopod can write, as one closed enum.
 - `line(requestId:)` returns one JSON line. `ClaudeJSONWriter` writes it with sorted keys and
   every control character escaped, so the line never holds a newline. It cannot fail.
 - Effort is set with `apply_flag_settings {settings:{effortLevel}}`.
-- An allow sends back only the permission suggestions whose destination is `session`.
+- An allow sends back only the permission suggestions whose destination is `session`. A
+  suggestion that sets the mode to `bypassPermissions` is never sent: bypass is a mode the user
+  picks.
 - `update_settings` and `mcp_set_servers` are not cases.
 
 Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,

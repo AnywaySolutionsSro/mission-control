@@ -266,6 +266,46 @@ struct ClaudeWireTests {
             == .rateLimit(ClaudeRateLimit(status: "rejected", kind: nil, utilization: nil, resetsAt: nil, isUsingOverage: false)))
     }
 
+    @Test(arguments: ["..", "--resume", "-p", "s1", "c74b48ff-ab1b-4236-a168-2da670c81cbX", "a b"])
+    func aSessionIdThatIsNotAUuidIsNotKept(_ id: String) {
+        #expect(Self.decode("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"\(id)\"}") == .unknown(type: "system"))
+        guard case .result(let result) = Self.decode("{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"\(id)\"}")
+        else { Issue.record("not result"); return }
+        #expect(result.sessionId == nil)
+    }
+
+    @Test func aLineOverTheBoundIsDropped() {
+        let padding = String(repeating: "a", count: ClaudeInbound.maxLineBytes)
+        #expect(Self.decode("{\"type\":\"user\",\"x\":\"\(padding)\"}") == nil)
+    }
+
+    @Test func theAccountNeverSurvivesAControlResponse() throws {
+        let payload = try ClaudeFixtures.data("claude/initialize-reply.json")
+        let line = Data("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init_1\",\"response\":".utf8)
+            + payload + Data("}}".utf8)
+        guard case .controlResponse(let id, .success(let reply)) = ClaudeInbound.decode(line) else {
+            Issue.record("not a response"); return
+        }
+        #expect(id == "init_1")
+        let text = String(describing: reply)
+        #expect(!text.contains("someone@example.com"))
+        #expect(!text.contains("@"))
+        #expect(!text.contains("Example Org"))
+        #expect(reply["account"] == .object(["subscriptionType": .string("Claude Ultra"), "apiProvider": .string("firstParty")]))
+        #expect(ClaudeInitializeReply(reply)?.subscription == "Claude Ultra")
+    }
+
+    @Test func personalFieldsAreRemovedAtAnyDepth() {
+        let line = """
+            {"type":"control_response","response":{"subtype":"success","request_id":"u1","response":\
+            {"account":"someone@example.com","session":{"email":"a@b.c","organization_name":"Org","n":1},\
+            "list":[{"emailAddress":"a@b.c","k":true}]}}}
+            """
+        #expect(Self.decode(line) == .controlResponse(id: "u1", .success(.object([
+            "account": .null, "session": .object(["n": .number(1)]), "list": .array([.object(["k": .bool(true)])]),
+        ]))))
+    }
+
     @Test func aResultWithoutModelUsageHasNone() {
         guard case .result(let result) = Self.decode("{\"type\":\"result\",\"subtype\":\"success\",\"modelUsage\":[]}")
         else { Issue.record("not result"); return }
@@ -275,7 +315,7 @@ struct ClaudeWireTests {
 
     @Test func anInitSkipsServersWithoutANameOrStatus() {
         let line = """
-            {"type":"system","subtype":"init","session_id":"s1","mcp_servers":[{"name":"a"},{"status":"x"},\
+            {"type":"system","subtype":"init","session_id":"c74b48ff-ab1b-4236-a168-2da670c81cb8","mcp_servers":[{"name":"a"},{"status":"x"},\
             {"name":"b","status":"connected"}]}
             """
         guard case .systemInit(let initial) = Self.decode(line) else { Issue.record("not init"); return }

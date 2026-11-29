@@ -20,9 +20,12 @@ enum ClaudeInbound: Sendable, Equatable {
     /// itself is not a short identifier.
     case unknown(type: String)
 
-    /// `nil`: not JSON, not an object, or no string `type`.
+    /// The transport drops longer lines; this is the same bound again, in case it did not.
+    static let maxLineBytes = 8 * 1_024 * 1_024
+
+    /// `nil`: longer than `maxLineBytes`, not JSON, not an object, or no string `type`.
     static func decode(_ line: Data) -> ClaudeInbound? {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: line),
+        guard line.count <= maxLineBytes, let value = try? JSONDecoder().decode(JSONValue.self, from: line),
               case .object = value, let type = value["type"]?.stringValue
         else { return nil }
         guard let name = ClaudeWireRead.identifier(.string(type), maxBytes: ClaudeWireRead.maxTypeBytes) else {
@@ -95,6 +98,7 @@ struct ClaudeMcpServerState: Sendable, Equatable {
 
 /// `system/init`: sent at the start of every turn (not once per process).
 struct ClaudeInit: Sendable, Equatable {
+    /// The conversation id: always a UUID (a line with any other id is not an init).
     let sessionId: String
     let model: String?
     let permissionMode: String?
@@ -106,7 +110,7 @@ struct ClaudeInit: Sendable, Equatable {
     let capabilities: [String]
 
     init?(_ value: JSONValue) {
-        guard let sessionId = ClaudeWireRead.identifier(value["session_id"]) else { return nil }
+        guard let sessionId = ClaudeWireRead.uuid(value["session_id"]) else { return nil }
         self.sessionId = sessionId
         model = ClaudeWireRead.short(value["model"])
         permissionMode = ClaudeWireRead.short(value["permissionMode"])
@@ -270,6 +274,7 @@ struct ClaudeResult: Sendable, Equatable {
     /// `success`, `error_during_execution`, `error_max_turns`, …
     let subtype: String
     let isError: Bool
+    /// A UUID, or `nil`.
     let sessionId: String?
     /// The final text; the agent's.
     let text: String?
@@ -284,7 +289,7 @@ struct ClaudeResult: Sendable, Equatable {
         guard let subtype = ClaudeWireRead.identifier(value["subtype"]) else { return nil }
         self.subtype = subtype
         isError = value["is_error"] == .bool(true)
-        sessionId = ClaudeWireRead.identifier(value["session_id"])
+        sessionId = ClaudeWireRead.uuid(value["session_id"])
         text = value["result"]?.stringValue
         totalCostUSD = ClaudeWireRead.number(value["total_cost_usd"])
         stopReason = ClaudeWireRead.short(value["stop_reason"])
