@@ -29,6 +29,11 @@ public enum FeelBudget {
     public static let strictVariable = "OCTOPOD_PERF_STRICT"
     static let gateHeadroom = 5
 
+    /// `budget` with the headroom wall-clock assertions allow.
+    public static func allowed(_ budget: Duration) -> Duration {
+        budget * headroom
+    }
+
     /// What wall-clock assertions multiply their budget by.
     public static var headroom: Int {
         headroom(environment: ProcessInfo.processInfo.environment)

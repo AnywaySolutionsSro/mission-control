@@ -186,6 +186,8 @@ extension AppModel {
         } else {
             editingFields.remove(input)
         }
+        // A field is a transient: focus returns where it was when the field is left.
+        reconcileFocus()
     }
 
     /// Return in the note field: the request is denied, with the note when one was typed
@@ -321,8 +323,16 @@ extension AppModel {
         let takesText = showsLiveTerminal || isEditingText || supervisorPanel.isFocused
         guard !(takesText && isPlain) || (isEditingText && intent == .cancel) else { return false }
         if handleQuestionKey(input) { return true }
-        guard let intent else { return typeIntoComposer(input) }
+        guard let intent else {
+            focusState.armedPlan = nil
+            return typeIntoComposer(input)
+        }
+        let armed = focusState.armedPlan
         let handled = perform(intent, isCommandChord: input.modifiers.contains(.command))
+        // Any key but the one that put the keyboard on a plan's Approve button takes it off.
+        if armed != nil, focusState.armedPlan == armed {
+            focusState.armedPlan = nil
+        }
         reconcileFocus()
         return handled
     }
@@ -358,7 +368,7 @@ extension AppModel {
             return true
         }
         if intent == .focusComposer {
-            return toggleComposerFocus()
+            return focusComposerByKey()
         }
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
@@ -368,8 +378,8 @@ extension AppModel {
             return handled
         }
         switch intent {
-        case .moveNext: return moveRewind(by: 1) || moved(by: 1)
-        case .movePrevious: return moveRewind(by: -1) || moved(by: -1)
+        case .moveNext: return scrollShortcuts(by: 1) || moveRewind(by: 1) || moved(by: 1)
+        case .movePrevious: return scrollShortcuts(by: -1) || moveRewind(by: -1) || moved(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)

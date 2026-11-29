@@ -62,6 +62,7 @@ public struct RootView: View {
         // The shortcut overlay (`?`, ⌘/), over everything.
         .overlay { ShortcutOverlayHost(model: model) }
         .reconcilesFocus(model)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification), perform: windowBecameKey)
         // While a live terminal or the composer has the keyboard, the root takes no focus: it would take it
         // back, and keys typed into the session would never arrive.
         .focusable(model.rootTakesKeyboard)
@@ -116,6 +117,11 @@ public struct RootView: View {
             SignInSheet(model: model, flow: flow)
                 .transition(.opacity)
         }
+    }
+
+    /// A window became key: a focused card's decision keys pause (`AppModel.windowBecameKey`).
+    func windowBecameKey(_ notification: Notification) {
+        model.windowBecameKey(notification)
     }
 
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {

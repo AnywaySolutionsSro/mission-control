@@ -14,8 +14,10 @@ final class Announcements {
         let polite: Bool
     }
 
-    func record(_ text: String, polite: Bool) {
-        all.append(Announcement(text: text, polite: polite))
+    /// What the model hands the system: the text and its speech priority.
+    func record(_ message: AttributedString) {
+        let polite = message.accessibilitySpeechAnnouncementPriority == .low
+        all.append(Announcement(text: String(message.characters), polite: polite))
     }
 }
 
@@ -34,7 +36,7 @@ struct ApprovalFocusTests {
     let clock = TestClock()
     let spoken = Announcements()
 
-    func makeModel(showing: String? = working, pending: [DecisionRecord] = []) -> AppModel {
+    func makeModel(showing: String? = working, pending: [DecisionRecord] = [], onCard: Bool = true) -> AppModel {
         let (sent, clock, spoken) = (sent, clock, spoken)
         let model = AppModel(now: clock.date, clock: { clock.date })
         model.onSend = { message in
@@ -43,12 +45,16 @@ struct ApprovalFocusTests {
             default: sent.record(message)
             }
         }
-        model.focusClock.announce = { spoken.record($0, polite: $1) }
+        model.focusClock.announcer = { spoken.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         if let showing {
             model.show(.sessions)
             model.select(session: showing)
+            // A session opens on its composer; ⌘↩ moves the keyboard to a waiting card.
+            if onCard, !model.sessionDecisions(for: showing).isEmpty {
+                model.jumpToApproval()
+            }
         }
         return model
     }
@@ -187,9 +193,18 @@ struct ApprovalFocusTests {
         #expect(!model.showsApprovalHint(for: Fixtures.id(41)))
     }
 
-    @Test func theDefaultAnnouncerPosts() {
-        FocusClock.post("Claude needs approval", polite: true)
-        FocusClock.post("Claude needs approval", polite: false)
+    /// The priority is what makes an announcement polite: low waits for speech to finish.
+    @Test func aPoliteAnnouncementHasLowPriority() {
+        let polite = FocusClock.message("Claude needs approval", polite: true)
+        let plain = FocusClock.message("Claude needs approval", polite: false)
+        #expect(polite.accessibilitySpeechAnnouncementPriority == .low)
+        #expect(plain.accessibilitySpeechAnnouncementPriority == .default)
+        #expect(String(polite.characters) == "Claude needs approval")
+        var clock = FocusClock()
+        var taken: [AttributedString] = []
+        clock.announcer = { taken.append($0) }
+        clock.announce("Codex needs approval", polite: true)
+        #expect(taken == [FocusClock.message("Codex needs approval", polite: true)])
     }
 
     // MARK: Deciding by key
@@ -208,15 +223,55 @@ struct ApprovalFocusTests {
         #expect(model.composerDraft == "still typing")
     }
 
-    @Test func aQueueIsAnsweredKeyByKey() {
+    /// A queue is answered key by key, but never by one key twice: after a decision moves
+    /// the keyboard to the next card, the decision keys wait out the settle.
+    @Test func aQueueIsAnsweredKeyByKeyAfterTheSettle() {
         let model = makeModel()
         arrive(approval(40, age: 9), in: model)
         arrive(approval(41), in: model)
         #expect(press(model, "y"))
         #expect(model.focus.current == .approval(Fixtures.id(41)))
+        #expect(model.isSettling)
+        for key in "yan" {
+            #expect(!press(model, key))
+        }
+        #expect(decisions.count == 1)
+        #expect(!model.isReplying)
+        clock.advance(AppModel.settleDuration + 0.1)
         #expect(press(model, "y"))
         #expect(decisions.count == 2)
         #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(!model.isSettling)
+    }
+
+    /// The click or key that brings the window forward decides nothing on a focused card.
+    @Test func theWindowBecomingKeySettlesAFocusedCard() {
+        let model = makeModel()
+        model.windowBecameKey()
+        #expect(!model.isSettling)
+        arrive(approval(40), in: model)
+        #expect(model.focus.current == .approval(Fixtures.id(40)))
+        model.windowBecameKey()
+        #expect(model.isSettling)
+        #expect(!press(model, "y"))
+        clock.advance(AppModel.settleDuration + 0.1)
+        #expect(press(model, "y"))
+        #expect(decisions.count == 1)
+    }
+
+    /// Opening a session never arms the keys: its composer has focus, the card hints.
+    @Test func openingASessionWithAnApprovalFocusesTheComposerAndHints() {
+        let model = makeModel(showing: Self.waiting, pending: Fixtures.decisions, onCard: false)
+        #expect(model.focus.current == .composer(sessionId: Self.waiting))
+        #expect(model.isComposerFocused)
+        #expect(model.showsApprovalHint(for: Fixtures.id(1)))
+        #expect(!press(model, "y"))
+        #expect(decisions.isEmpty)
+        #expect(spoken.all.isEmpty)
+        // From the inbox, `o` opens the card's session the same way.
+        let inbox = makeModel(showing: nil, pending: Fixtures.decisions)
+        #expect(press(inbox, "o"))
+        #expect(inbox.focus.current == .composer(sessionId: Self.waiting))
     }
 
     @Test func aCardDecidedElsewhereGivesFocusBackAndTheKeysSettle() {
@@ -253,11 +308,61 @@ struct ApprovalFocusTests {
         #expect(decisions == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
     }
 
+    /// `y` alone never approves a plan: it puts the keyboard on Approve, and Return confirms.
+    @Test func yThenReturnApprovesAPlanThatWasShown() {
+        let model = makeModel(showing: Self.waiting, pending: [ApprovalCardFixtures.plan(1)])
+        // Not shown in full yet: `y` only focuses the card, and Return opens nothing to send.
+        #expect(press(model, "y"))
+        #expect(!model.isPlanArmed(Fixtures.id(1)))
+        #expect(model.cardFocusRequest == Fixtures.id(1))
+        model.notePlanShown(id: Fixtures.id(1))
+        #expect(press(model, "y"))
+        #expect(model.isPlanArmed(Fixtures.id(1)))
+        // The Approve button took the card's focus request.
+        #expect(model.cardFocusRequest == nil)
+        #expect(model.keyContext.confirmsCard)
+        #expect(PlanApprovalCard.approveKey(armed: true) == "↩")
+        #expect(PlanApprovalCard.approveKey(armed: false) == nil)
+        #expect(decisions.isEmpty)
+        #expect(press(model, KeyInput.return.key))
+        #expect(decisions == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil)])
+        #expect(!model.isPlanArmed(Fixtures.id(1)))
+    }
+
+    @Test func anyOtherKeyTakesTheKeyboardOffApprove() {
+        let model = makeModel(showing: Self.waiting, pending: [ApprovalCardFixtures.plan(1)])
+        model.notePlanShown(id: Fixtures.id(1))
+        #expect(press(model, "y"))
+        #expect(press(model, "j"))
+        #expect(!model.isPlanArmed(Fixtures.id(1)))
+        // Return is then the list's key again: nothing is approved.
+        _ = press(model, KeyInput.return.key)
+        #expect(decisions.isEmpty)
+        #expect(press(model, "y"))
+        #expect(model.isPlanArmed(Fixtures.id(1)))
+        // A key that is no shortcut goes to the composer, and disarms too.
+        #expect(press(model, "x"))
+        #expect(!model.isPlanArmed(Fixtures.id(1)))
+        #expect(model.composerDraft == "x")
+        // Leaving the card disarms.
+        #expect(model.jumpToApproval())
+        #expect(press(model, "y"))
+        #expect(press(model, KeyInput.escape.key))
+        #expect(!model.isPlanArmed(Fixtures.id(1)))
+        // In the inbox `y` never arms a plan: it is not shown there.
+        let inbox = makeModel(showing: nil, pending: [ApprovalCardFixtures.plan(1)])
+        inbox.notePlanShown(id: Fixtures.id(1))
+        #expect(press(inbox, "y"))
+        #expect(!inbox.isPlanArmed(Fixtures.id(1)))
+        #expect(decisions.isEmpty)
+    }
+
     @Test func planAndFormCardsAreNeverAllowedByY() {
         let plan = makeModel(showing: Self.waiting, pending: [ApprovalCardFixtures.plan(1)])
         plan.notePlanShown(id: Fixtures.id(1))
         #expect(plan.canApprove(id: Fixtures.id(1)))
         #expect(press(plan, "y"))
+        #expect(decisions.isEmpty)
         #expect(plan.selection.decisionId == Fixtures.id(1))
         // `a` is not offered on a plan: the key is nothing, and the intent only focuses.
         #expect(!press(plan, "a"))
@@ -352,7 +457,7 @@ struct ApprovalFocusTests {
         #expect(model.focus.current == .approval(Fixtures.id(1)))
         #expect(interrupts.isEmpty)
         // From the composer, back to the composer.
-        model.moveFocus(to: .composer(sessionId: Self.waiting))
+        #expect(model.perform(.focusComposer))
         #expect(press(model, "k", .command))
         #expect(!model.isComposerFocused)
         model.closePalette()
@@ -453,7 +558,7 @@ struct ApprovalFocusTests {
     @Test func aPrintableKeyOnTheConversationGoesToTheComposer() {
         let model = makeModel()
         model.setComposerDraft("so", for: Self.working)
-        #expect(model.perform(.focusComposer))
+        #expect(model.perform(.focusConversation))
         #expect(model.focus.current == .conversation(sessionId: Self.working))
         #expect(!model.isComposerFocused)
         let carets = model.composerCaretRequest
@@ -470,16 +575,16 @@ struct ApprovalFocusTests {
 
     @Test func aCapitalAndAnEmojiAreKept() {
         let model = makeModel()
-        #expect(model.perform(.focusComposer))
+        #expect(model.perform(.focusConversation))
         #expect(press(model, "h", .shift))
-        #expect(model.perform(.focusComposer))
+        #expect(model.perform(.focusConversation))
         #expect(press(model, "🙂"))
         #expect(model.composerDraft == "H🙂")
     }
 
     @Test func listKeysAndChordsOnTheConversationAreNotTyped() {
         let model = makeModel()
-        #expect(model.perform(.focusComposer))
+        #expect(model.perform(.focusConversation))
         #expect(press(model, "j"))
         #expect(!press(model, KeyInput.tab.key))
         #expect(!press(model, "h", .control))
@@ -491,14 +596,111 @@ struct ApprovalFocusTests {
         #expect(model.composerDraft.isEmpty)
     }
 
-    @Test func commandLTogglesBetweenTheComposerAndTheConversation() {
+    /// ⌘L always focuses the composer; ⌘⇧L the conversation.
+    @Test func commandLFocusesTheComposerAndShiftCommandLTheConversation() {
         let model = makeModel()
         #expect(press(model, "l", .command))
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(press(model, "L", [.command, .shift]))
+        #expect(model.focus.current == .conversation(sessionId: Self.working))
+        #expect(!model.isComposerFocused)
+        #expect(press(model, "l", [.command, .shift]))
         #expect(model.focus.current == .conversation(sessionId: Self.working))
         #expect(press(model, "l", .command))
         #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
+        // From a card too.
+        arrive(approval(40), in: model)
+        #expect(model.jumpToApproval())
+        #expect(press(model, "l", .command))
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        model.handToTerminal()
+        #expect(!press(model, "l", .command))
+        #expect(!press(model, "l", [.command, .shift]))
         model.show(.decided)
         #expect(!press(model, "l", .command))
+        #expect(!press(model, "l", [.command, .shift]))
+    }
+
+    /// A key typed on a focused card that is no shortcut goes to the composer.
+    @Test func aLetterTypedOnAFocusedCardGoesToTheComposer() {
+        let model = makeModel(showing: Self.waiting, pending: Fixtures.decisions)
+        #expect(model.focus.current == .approval(Fixtures.id(1)))
+        #expect(press(model, "h"))
+        #expect(model.composerDraft == "h")
+        #expect(model.focus.current == .composer(sessionId: Self.waiting))
+        #expect(decisions.isEmpty)
+        // In the inbox there is no composer: the key is nothing.
+        let inbox = makeModel(showing: nil, pending: Fixtures.decisions)
+        #expect(!press(inbox, "h"))
+    }
+
+    // MARK: Fields give focus back
+
+    @Test func focusReturnsToTheComposerAfterSearch() {
+        let model = makeModel()
+        #expect(press(model, "f", .command))
+        model.setEditing(.search, true)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.field)))
+        #expect(!model.isComposerFocused)
+        model.query = "gallery"
+        #expect(press(model, KeyInput.escape.key))
+        #expect(model.query.isEmpty)
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
+        // Left by a click elsewhere: the same.
+        model.setEditing(.search, true)
+        model.setEditing(.search, false)
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
+    }
+
+    @Test func focusReturnsToTheComposerAfterARename() {
+        let model = makeModel()
+        #expect(press(model, "R", [.command, .shift]))
+        model.setEditing(.sessionName, true)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.field)))
+        #expect(press(model, KeyInput.escape.key))
+        #expect(model.renamingSessionId == nil)
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
+    }
+
+    @Test func focusReturnsToTheListAfterSearchOnAProjectPage() {
+        let model = makeModel(showing: nil, pending: Fixtures.decisions)
+        model.openProject(Fixtures.sessions[0].projectPath)
+        #expect(model.focus.current == .sidebar)
+        model.setEditing(.search, true)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.field)))
+        #expect(press(model, KeyInput.escape.key))
+        #expect(model.focus.current == .sidebar)
+        #expect(model.isShowingProject)
+        #expect(model.rootTakesKeyboard)
+    }
+
+    @Test func focusReturnsToTheCardAfterItsNoteIsCancelled() {
+        let model = makeModel(showing: Self.waiting, pending: Fixtures.decisions)
+        #expect(press(model, "n"))
+        model.setEditing(.reply, true)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.field)))
+        #expect(press(model, KeyInput.escape.key))
+        #expect(!model.isReplying)
+        #expect(model.focus.current == .approval(Fixtures.id(1)))
+        // Sent: the card is gone, and the composer it took focus from has the keyboard.
+        #expect(press(model, "n"))
+        model.setEditing(.reply, true)
+        model.submitReply()
+        model.setEditing(.reply, false)
+        #expect(decisions.count == 1)
+        #expect(model.focus.current == .composer(sessionId: Self.waiting))
+    }
+
+    @Test func jumpWhileAFieldHasTheKeyboardLeavesTheField() {
+        let model = makeModel(showing: Self.waiting, pending: Fixtures.decisions, onCard: false)
+        model.setEditing(.search, true)
+        #expect(press(model, KeyInput.return.key, .command))
+        #expect(!model.isEditingText)
+        #expect(model.focus.current == .approval(Fixtures.id(1)))
     }
 
     @Test func theCoordinatorFollowsAClickIntoAndOutOfTheComposer() {

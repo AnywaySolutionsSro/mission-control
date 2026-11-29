@@ -163,7 +163,7 @@ The supervisor panel shows the session and review cards only; the git action and
 **Start session** on an idea or proposal opens a picker in place:
 
 1. Optionally type a **Name** (it defaults to the idea's title).
-2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once.
+2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once. In a narrow column the four modes show on two rows.
 
 Escape closes the picker without starting anything.
 

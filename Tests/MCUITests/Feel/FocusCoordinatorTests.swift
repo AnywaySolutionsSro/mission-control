@@ -42,11 +42,31 @@ struct FocusCoordinatorTests {
         #expect(back.closing(.palette, exists: { _ in true }).current == .composer(sessionId: "a"))
     }
 
-    @Test func closingALowerTransientClosesWhatIsOverIt() {
-        let f = typing.opening(.palette).opening(.shortcuts)
-        let closed = f.closing(.palette, exists: { _ in true })
-        #expect(closed.current == .composer(sessionId: "a"))
-        #expect(closed.openTransients.isEmpty)
+    /// A field under the palette goes while the palette is open: the palette keeps focus,
+    /// and returns it where the field would have.
+    @Test func closingALowerTransientLeavesTheOneOverItFocused() {
+        let f = typing.opening(.sheet("field")).opening(.palette)
+        let closed = f.closing(.sheet("field"), exists: { _ in true })
+        #expect(closed.current == .transient(.palette))
+        #expect(closed.openTransients == [.palette])
+        #expect(closed.closing(.palette, exists: { _ in true }).current == .composer(sessionId: "a"))
+        #expect(closed.underlying == .composer(sessionId: "a"))
+    }
+
+    @Test func aCardThatResolvesUnderItsNoteFieldIsReplacedThere() {
+        let card = onList.moving(to: .approval(id)).opening(.sheet("field"))
+        // Decided through the field: the field returns focus where the card took it from.
+        let decided = card.approvalResolved(id, exists: { _ in true })
+        #expect(decided.current == .transient(.sheet("field")))
+        #expect(decided.closing(.sheet("field"), exists: { _ in true }).current == .conversation(sessionId: "a"))
+        // With another card waiting, to that card.
+        let queued = card.approvalResolved(id, next: other, exists: { _ in true })
+        #expect(queued.closing(.sheet("field"), exists: { _ in true }).current == .approval(other))
+        // The last one still returns to where the first took focus from.
+        let last = queued.closing(.sheet("field"), exists: { _ in true }).approvalResolved(other, exists: { _ in true })
+        #expect(last.current == .conversation(sessionId: "a"))
+        // A focused card with one waiting behind it hands focus on directly.
+        #expect(onCard.approvalResolved(id, next: other, exists: { _ in true }).current == .approval(other))
     }
 
     @Test func openingTwiceAndClosingWhatIsNotOpenChangeNothing() {

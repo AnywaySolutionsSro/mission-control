@@ -117,6 +117,64 @@ struct ComposerKeyTests {
         #expect(model.isComposerFocused)
     }
 
+    /// Typing closes the question, so its Return never lands on a draft; and Return confirms
+    /// only with an empty composer.
+    @Test func typingClosesTheRewindQuestion() {
+        let model = makeModel()
+        _ = model.composerKey(.cancel)
+        clock.advance(0.2)
+        _ = model.composerKey(.cancel)
+        #expect(model.focus.current == .transient(.rewind))
+        model.typed("w", in: Self.idle)
+        #expect(model.rewind == nil)
+        #expect(model.focus.current == .composer(sessionId: Self.idle))
+        // Return is the editor's again: it sends the draft, never a rewind.
+        #expect(!model.composerKey(.submit))
+        #expect(commands.isEmpty)
+        // A draft that got there without typing (a paste the model set) blocks the confirm too.
+        model.setComposerDraft("", for: Self.idle)
+        clock.advance(5)
+        _ = model.composerKey(.cancel)
+        clock.advance(0.2)
+        _ = model.composerKey(.cancel)
+        #expect(model.focus.current == .transient(.rewind))
+        model.setComposerDraft("pasted", for: Self.idle)
+        #expect(!model.composerKey(.submit))
+        #expect(commands.isEmpty)
+        // Typing in another session's composer (a late report) closes nothing here.
+        model.typed("x", in: Self.working)
+        #expect(model.rewind != nil)
+    }
+
+    /// A held Escape closes or interrupts once: its repeats never reach the router, so they
+    /// cannot count as Esc Esc.
+    @Test func aRepeatingEscapeIsIgnored() {
+        let model = makeModel()
+        var offered: [EditorCommand] = []
+        let coordinator = ComposerEditorCoordinator(parent: ComposerEditor(
+            text: .constant(""), isFocused: .constant(true), onSubmit: {},
+            onCommand: { command in
+                offered.append(command)
+                return model.composerKey(command)
+            }))
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        #expect(coordinator.perform(escape, shift: false))
+        coordinator.textView.keyIsRepeat = true
+        clock.advance(0.2)
+        #expect(coordinator.perform(escape, shift: false))
+        #expect(coordinator.perform(escape, shift: false))
+        coordinator.textView.keyIsRepeat = false
+        #expect(offered == [.cancel])
+        #expect(model.rewind == nil)
+        // The palette's field ignores a repeating Escape too.
+        var closed = 0
+        let actions = PaletteFieldActions(onChange: { _ in }, onSubmit: {}, onCancel: { closed += 1 }, onMove: { _ in }, onEnd: {})
+        #expect(PaletteKeys.perform(escape, actions: actions, isEmpty: true, isRepeat: true))
+        #expect(closed == 0)
+        #expect(PaletteKeys.perform(escape, actions: actions, isEmpty: true, isRepeat: false))
+        #expect(closed == 1)
+    }
+
     @Test func escapeCancelsTheRewindQuestion() {
         let model = makeModel()
         _ = model.composerKey(.cancel)
@@ -208,6 +266,60 @@ struct ComposerKeyTests {
         #expect(!model.perform(.cycleMode))
     }
 
+    /// Tab moves the keyboard to "Allow everything?"; there Return confirms.
+    @Test func tabThenReturnConfirmsAllowEverything() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(!model.isBypassBarFocused)
+        // Return in the composer still sends the draft: it never confirms from there.
+        #expect(!model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation != nil)
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        #expect(model.focus.current == .transient(.sheet(FocusSheet.bypass)))
+        #expect(BypassConfirmBar.key(.confirm, focused: true) == "↩")
+        #expect(BypassConfirmBar.key(.cancel, focused: true) == "esc")
+        #expect(BypassConfirmBar.key(.confirm, focused: false) == nil)
+        // Tab again goes back to the composer; the question stays.
+        #expect(model.composerKey(.next))
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(model.pendingBypassConfirmation != nil)
+        #expect(model.composerKey(.next))
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(sent.all.contains { if case .setSessionMode(_, .bypass, _) = $0 { true } else { false } })
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(!model.isBypassBarFocused)
+    }
+
+    @Test func escapeOrShiftTabOnTheFocusedBarKeepsOrMovesPastTheMode() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.composerKey(.cancel))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        #expect(sent.all.allSatisfy { if case .setSessionMode = $0 { false } else { true } })
+        // ⇧⇥ on the focused bar moves past the question, as from the composer.
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        #expect(model.composerKey(.previous))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(!model.isBypassBarFocused)
+        // Switching sessions drops it.
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        model.switchToSession(Self.idle)
+        #expect(!model.focusState.bypassFocused)
+        #expect(!model.perform(.confirm))
+    }
+
     @Test func escapeDismissesAllowEverythingBeforeAnythingElse() {
         let model = makeModel(showing: ModeCycleTests.id)
         model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
@@ -253,7 +365,7 @@ struct ComposerKeyTests {
         #expect(model.handle(KeyInput(key: "k", modifiers: .command)))
         #expect(!model.recallByKey(.previous, in: Self.idle))
         model.closePalette()
-        #expect(model.perform(.focusComposer))
+        #expect(model.perform(.focusConversation))
         #expect(!model.recallByKey(.previous, in: Self.idle))
         #expect(model.composerDraft.isEmpty)
         model.show(.decided)

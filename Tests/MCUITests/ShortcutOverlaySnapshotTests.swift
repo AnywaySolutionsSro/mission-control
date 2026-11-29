@@ -12,11 +12,15 @@ struct ShortcutOverlaySnapshotTests {
 
     func model(_ pending: [DecisionRecord]) -> AppModel {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
-        model.focusClock.announce = { _, _ in }
+        model.focusClock.announcer = { _ in }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
         model.show(.sessions)
         model.select(session: Self.session)
+        // A session opens on its composer; ⌘↩ moves the keyboard to its card.
+        if !pending.isEmpty {
+            model.jumpToApproval()
+        }
         return model
     }
 
@@ -32,7 +36,7 @@ struct ShortcutOverlaySnapshotTests {
         #expect(model.focus.current == .approval(Fixtures.id(1)))
         #expect(model.toggleShortcuts())
         let groups = ShortcutGroup.groups(of: model.activeShortcuts)
-        #expect(groups.map(\.title) == ["Anywhere", "Session", "Lists", "Approval card"])
+        #expect(groups.map(\.title) == ["Anywhere", "Approval card", "Session", "Lists"])
         assertAppearances(
             of: ShortcutOverlayHost(model: model).background(Palette.canvas), size: CGSize(width: 860, height: 640),
             named: "shortcut-overlay")
@@ -82,11 +86,57 @@ struct ShortcutOverlaySnapshotTests {
 
     /// Without the keyboard a card draws no key: its keys would do nothing.
     @Test func anUnfocusedCardDrawsNoKeys() {
-        let model = model([SessionApprovalFixtures.pending[3]])
+        let model = model([])
+        model.apply(.event(seq: 2, .snapshot(sessions: Fixtures.sessions, pending: [SessionApprovalFixtures.pending[3]])))
         let card = InlineApprovalCard(
             model: model, card: model.sessionDecisions(for: Self.session)[0], position: nil, isReplying: false)
         #expect(card.key(.approvalAllow) == nil)
         #expect(card.key(.reply) == nil)
+    }
+
+    /// `y` put the keyboard on a plan's Approve button: the ring, and Return's key.
+    @Test func planCardArmedByY() {
+        let model = model([ApprovalCardFixtures.plan(1)])
+        model.notePlanShown(id: Fixtures.id(1))
+        #expect(model.handle(.character("y")))
+        #expect(model.isPlanArmed(Fixtures.id(1)))
+        assertAppearances(of: stack(model), size: CGSize(width: 760, height: 380), named: "plan-card-armed")
+    }
+
+    /// "Allow everything?" before and after Tab moved the keyboard to it.
+    @Test func bypassBarFocus() {
+        let bars = Canvas {
+            VStack(spacing: 16) {
+                BypassConfirmBar(confirmation: BypassConfirmation(confirm: {}, cancel: {}))
+                BypassConfirmBar(confirmation: BypassConfirmation(confirm: {}, cancel: {}, isFocused: true))
+            }
+        }
+        assertAppearances(of: bars, size: CGSize(width: 760, height: 220), named: "bypass-bar-focus")
+    }
+
+    /// The overlay scrolled by the keys.
+    @Test func shortcutOverlayScrolled() {
+        let model = model([ApprovalCardFixtures.scoped(1)])
+        #expect(model.toggleShortcuts())
+        #expect(model.handle(.pageDown))
+        assertAppearances(
+            of: ShortcutOverlayHost(model: model).background(Palette.canvas), size: CGSize(width: 860, height: 640),
+            named: "shortcut-overlay-scrolled")
+    }
+
+    /// The start picker in a column too narrow for its four pills (the supervisor column of
+    /// a 1280 pt window), and in one with room.
+    @Test func startPickerNarrowAndWide() {
+        let model = Models.projectPage(state: ProjectFixtures.state(thread: ProjectFixtures.threadWithProposal))
+        let idea = StartTarget.idea(Fixtures.id(101))
+        let picker = StartSessionPicker(model: model, target: idea, approvedPrompt: "")
+        let both = Canvas(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 24) {
+                picker.frame(width: 320)
+                picker.frame(width: 640)
+            }
+        }
+        assertAppearances(of: both, size: CGSize(width: 720, height: 300), named: "start-picker-widths")
     }
 
     @Test func theFocusRingDrawsOnlyWhileFocused() {

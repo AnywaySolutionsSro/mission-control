@@ -27,26 +27,34 @@ struct ShortcutGroup: Equatable, Identifiable {
 
     static let sessionKeysTitle = "Session 1 to \(KeyIntent.sessionKeys)"
 
-    /// One row per shortcut; the nth-session keys (⌥⌘1…9) share one row.
+    /// One row per action: keys that do the same thing (`j` and ↓, ⌃⇥ and ⌘]) share the
+    /// first one's row, and the nth-session keys (⌥⌘1…9) share one row.
     static func rows(of shortcuts: [Shortcut]) -> [Row] {
         var rows: [Row] = []
+        var rowOfIntent: [KeyIntent: Int] = [:]
         var listedSessionKeys = false
         for shortcut in shortcuts {
-            guard case .session = shortcut.intent else {
+            if case .session = shortcut.intent {
+                guard !listedSessionKeys else { continue }
+                listedSessionKeys = true
+                rows.append(Row(id: shortcut.id, keys: shortcut.hint + "…\(KeyIntent.sessionKeys)", title: sessionKeysTitle))
+            } else if let index = rowOfIntent[shortcut.intent], rows[index].title == shortcut.title {
+                rows[index] = Row(id: rows[index].id, keys: rows[index].keys + " / " + shortcut.hint, title: shortcut.title)
+            } else {
+                rowOfIntent[shortcut.intent] = rows.count
                 rows.append(Row(id: shortcut.id, keys: shortcut.hint, title: shortcut.title))
-                continue
             }
-            guard !listedSessionKeys else { continue }
-            listedSessionKeys = true
-            rows.append(Row(id: shortcut.id, keys: shortcut.hint + "…\(KeyIntent.sessionKeys)", title: sessionKeysTitle))
         }
         return rows
     }
 
+    /// The order of the groups: what works anywhere, then what is nearest the keyboard.
+    static let order: [Shortcut.Scope] = [.anywhere, .approvalCard, .transient, .composer, .session, .list]
+
     /// `shortcuts` grouped by scope, in the catalog's order of scopes and rows. With the
     /// composer's keys come the things typing does (`ShortcutCatalog.typing`).
     static func groups(of shortcuts: [Shortcut]) -> [ShortcutGroup] {
-        Shortcut.Scope.allCases.compactMap { scope in
+        order.compactMap { scope in
             var rows = rows(of: shortcuts.filter { $0.scope == scope })
             guard !rows.isEmpty else { return nil }
             if scope == .composer {
@@ -58,10 +66,16 @@ struct ShortcutGroup: Equatable, Identifiable {
 }
 
 /// The shortcut overlay (`?` on a list, ⌘/ anywhere): every shortcut that works where focus
-/// was when it opened, grouped by where it works. Escape, ⌘/ or a click outside closes it.
+/// was when it opened, grouped by where it works. ↑ / ↓ and the Page keys scroll it; Escape,
+/// ⌘/ or a click outside closes it.
 struct ShortcutOverlay: View {
     let groups: [ShortcutGroup]
+    /// How many rows the list is scrolled down (↑ / ↓ and the Page keys).
+    var scrolledRows = 0
     let onClose: () -> Void
+
+    /// The height of one row with its spacing: what one ↓ scrolls.
+    static let rowStep: CGFloat = 28
 
     static let width: CGFloat = 720
 
@@ -91,7 +105,7 @@ struct ShortcutOverlay: View {
                     }
                 }
             }
-            .scrollIndicators(.never)
+            .scrollPosition(.constant(ScrollPosition(y: CGFloat(scrolledRows) * Self.rowStep)))
         }
         .padding(Metrics.xl)
         .frame(width: Self.width)
@@ -139,7 +153,9 @@ struct ShortcutOverlayHost: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: model.closeShortcuts)
                     .accessibilityHidden(true)
-                ShortcutOverlay(groups: ShortcutGroup.groups(of: model.activeShortcuts), onClose: model.closeShortcuts)
+                ShortcutOverlay(
+                    groups: ShortcutGroup.groups(of: model.activeShortcuts),
+                    scrolledRows: model.focusState.shortcutsScroll, onClose: model.closeShortcuts)
                     .transition(CommandMotion.transition(reduceMotion: reduceMotion))
             }
         }

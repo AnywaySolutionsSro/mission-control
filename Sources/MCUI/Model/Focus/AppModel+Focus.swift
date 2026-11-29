@@ -12,6 +12,12 @@ public struct KeyboardFocus: Equatable, Sendable {
     var knownApprovals: [UUID] = []
     /// The rewind question on screen was opened by Esc Esc: ↑/↓ pick, Return confirms.
     var rewindByKeys = false
+    /// Tab moved the keyboard to "Allow everything?": Return confirms, Escape keeps the mode.
+    public internal(set) var bypassFocused = false
+    /// The plan whose Approve button `y` put the keyboard on: Return approves it.
+    public internal(set) var armedPlan: UUID?
+    /// How far the shortcut overlay is scrolled, in rows.
+    public internal(set) var shortcutsScroll = 0
 
     public init() {}
 }
@@ -28,13 +34,24 @@ struct FocusClock {
     /// The edge the editor says the caret is on, while its ↑ or ↓ is routed (`recallByKey`).
     var caretEdge: PromptRecall?
     var isReconciling = false
-    /// Posts a VoiceOver announcement; `polite` waits for speech in progress to end.
-    var announce: @MainActor (String, Bool) -> Void = FocusClock.post
+    /// Hands a VoiceOver announcement to the system (tests take it instead).
+    var announcer: @MainActor (AttributedString) -> Void = FocusClock.post
 
+    /// Announces `text`; `polite` waits for speech in progress to end.
     @MainActor
-    static func post(_ text: String, polite: Bool) {
+    func announce(_ text: String, polite: Bool) {
+        announcer(Self.message(text, polite: polite))
+    }
+
+    /// The announcement with its priority: low when polite, the default otherwise.
+    static func message(_ text: String, polite: Bool) -> AttributedString {
         var message = AttributedString(text)
         message.accessibilitySpeechAnnouncementPriority = polite ? .low : .default
+        return message
+    }
+
+    @MainActor
+    static func post(_ message: AttributedString) {
         AccessibilityNotification.Announcement(message).post()
     }
 }
@@ -65,8 +82,11 @@ extension AppModel {
         defer { focusClock.isReconciling = false }
         var state = focusState
         let switched = settleSession(&state)
-        let closed = settleTransients(&state)
         let approvals = settleApprovals(&state)
+        let closed = settleTransients(&state)
+        if let armed = state.armedPlan, state.coordinator.current != .approval(armed) {
+            state.armedPlan = nil
+        }
         let decided = switched || closed || approvals
         if !decided {
             adoptObserved(&state)
@@ -87,13 +107,16 @@ extension AppModel {
         applyFocus()
     }
 
-    /// The session shown changed, or its conversation went to a terminal or came back.
+    /// The session shown changed, or its conversation went to a terminal or came back. A
+    /// session opens with its composer focused even while an approval waits in it: its card
+    /// shows the hint, and no key is armed by a switch.
     private func settleSession(_ state: inout KeyboardFocus) -> Bool {
         let shown = focusSessionId
         let drive: SessionDrive = showsLiveTerminal ? .terminal : .structured
         guard shown == state.coordinator.sessionId else {
-            state.knownApprovals = []
+            state.knownApprovals = shown.map { sessionDecisions(for: $0).map(\.id) } ?? []
             state.rewindByKeys = false
+            state.bypassFocused = false
             state.coordinator = shown.map { state.coordinator.switching(to: $0, drive: drive) }
                 ?? state.coordinator.leavingSession()
             return true
@@ -111,6 +134,9 @@ extension AppModel {
         if state.rewindByKeys, !isRewindQuestionShown {
             state.rewindByKeys = false
         }
+        if state.bypassFocused, pendingBypassConfirmation == nil || pendingBypassConfirmation != focusSessionId {
+            state.bypassFocused = false
+        }
         let observed = observedTransients(state)
         var closed = false
         for transient in state.coordinator.openTransients.reversed() where !observed.contains(transient) {
@@ -125,8 +151,9 @@ extension AppModel {
 
     /// Tells the coordinator which of the shown session's approvals went and which arrived,
     /// and announces an arrival: politely when the card did not take focus. When the focused
-    /// card went and another already waits behind it, that one takes focus: a queue is
-    /// answered key by key (the keys still pause while `isSettling`). True when focus moved.
+    /// card went and another already waits behind it, that one takes focus, and the decision
+    /// keys pause for `settleDuration`: a key meant for the card that went never lands on the
+    /// next one. True when focus moved.
     private func settleApprovals(_ state: inout KeyboardFocus) -> Bool {
         guard let shown = state.coordinator.sessionId, liveSession(shown) != nil else {
             state.knownApprovals = []
@@ -138,11 +165,12 @@ extension AppModel {
         let before = state.coordinator
         let (pending, known) = (Set(ids), Set(state.knownApprovals))
         for id in state.knownApprovals where !pending.contains(id) {
-            let wasFocused = state.coordinator.current == .approval(id)
-            state.coordinator = state.coordinator.approvalResolved(id) { focusExists($0, observed: []) }
-            if wasFocused, let next = ids.first, known.contains(next) {
-                state.coordinator = state.coordinator.moving(to: .approval(next))
+            let waiting = ids.first.flatMap { known.contains($0) ? $0 : nil }
+            let resolved = state.coordinator.approvalResolved(id, next: waiting) { focusExists($0, observed: []) }
+            if resolved != state.coordinator, waiting != nil {
+                settleUntil = clock().addingTimeInterval(Self.settleDuration)
             }
+            state.coordinator = resolved
         }
         state.knownApprovals = ids
         guard let front = ids.first, ids.contains(where: { !known.contains($0) }) else {
@@ -156,7 +184,7 @@ extension AppModel {
             state.coordinator = arrival.0
             polite = arrival.hint
         }
-        focusClock.announce(InlineApprovals.announcement(for: agent(of: shown)), polite)
+        focusClock.announce(InlineApprovals.announcement(for: agent(of: shown)), polite: polite)
         return state.coordinator != before
     }
 
@@ -223,6 +251,11 @@ extension AppModel {
         if isComposingSession { open.append(.sheet(FocusSheet.newSession)) }
         if agents.login?.origin == .session { open.append(.sheet(FocusSheet.signIn)) }
         if state.rewindByKeys { open.append(.rewind) }
+        if state.bypassFocused { open.append(.sheet(FocusSheet.bypass)) }
+        // A field has the keyboard (the palette's and the sheets' own fields are theirs).
+        if !editingFields.subtracting([.palette, .commandArgument]).isEmpty, !isComposingSession {
+            open.append(.sheet(FocusSheet.field))
+        }
         if palette != nil { open.append(.palette) }
         if commandArgument != nil { open.append(.sheet(FocusSheet.commandArgument)) }
         if mentionPicker != nil { open.append(.completion) }
@@ -264,18 +297,35 @@ extension AppModel {
         focusClock.lastTyped.flatMap { $0.sessionId == sessionId ? $0.at : nil }
     }
 
-    /// A printable key typed on the conversation list goes to the composer, which takes
-    /// focus and keeps the character (rule 5). False when the key is not text, or there is
+    /// A printable key typed on the conversation list, or on a focused card of the session
+    /// when it is not one of the card's keys, goes to the composer, which takes focus and
+    /// keeps the character (rule 5). False when the key is not text, or there is
     /// no composer to take it.
     func typeIntoComposer(_ input: KeyInput) -> Bool {
-        guard case .conversation(let sessionId) = focus.current, input.isPrintable, !isTextInputFocused,
+        guard let sessionId = typingSession, input.isPrintable, !isTextInputFocused,
               liveSession(sessionId) != nil, canWriteToSession else { return false }
+        // A card's own keys are never text, also while they do nothing (the keys settle, the
+        // scope is not offered, a question takes digits).
+        if case .approval = focus.current,
+           ShortcutCatalog.intent(for: input.canonical, in: [.approvalCard]) != nil || input.key.isNumber {
+            return false
+        }
         setComposerDraft(composerDraft(for: sessionId) + input.typedText, for: sessionId)
         composerCaretRequest &+= 1
         noteTyped(in: sessionId)
         focusClock.caret = nil
-        moveFocus(to: focus.typed(printable: true).current)
+        moveFocus(to: .composer(sessionId: sessionId))
         return true
+    }
+
+    /// The session whose composer takes a key typed outside it: the shown session, while its
+    /// conversation or one of its approval cards has the keyboard.
+    private var typingSession: String? {
+        switch focus.current {
+        case .conversation(let sessionId): sessionId
+        case .approval: focusSessionId
+        default: nil
+        }
     }
 
     // MARK: Approval focus
@@ -297,6 +347,11 @@ extension AppModel {
     public func jumpToApproval() -> Bool {
         let hasCard = isShowingSession && sessionFrontCard != nil && !showsLiveTerminal
         guard hasCard || openNextNeedingYou() else { return false }
+        // The keyboard leaves whatever field had it.
+        if isEditingText {
+            editingFields = []
+            blurToken += 1
+        }
         guard let front = sessionFrontCard, !showsLiveTerminal else { return true }
         if isReplying, selection.decisionId != front.id {
             cancelReply()
@@ -315,22 +370,45 @@ extension AppModel {
 
     // MARK: Composer and conversation
 
-    /// ⌘L: the composer takes the keyboard; pressed there, the conversation does (its
-    /// `j`/`k`, `o` and `?` work). False when there is no composer to go to.
-    func toggleComposerFocus() -> Bool {
-        guard let shown = focusSessionId, focus.current == .composer(sessionId: shown), isComposerFocused else {
-            return focusComposer()
-        }
+    /// ⌘L: the composer takes the keyboard, wherever it was. False when there is no
+    /// composer to go to.
+    func focusComposerByKey() -> Bool {
+        guard let shown = focusSessionId, liveSession(shown) != nil, canWriteToSession, !showsLiveTerminal
+        else { return false }
+        focusState.bypassFocused = false
+        moveFocus(to: .composer(sessionId: shown))
+        return true
+    }
+
+    /// ⌘⇧L: the conversation takes the keyboard (its `j`/`k`, `o` and `?` work). False with
+    /// no conversation on screen.
+    func focusConversationByKey() -> Bool {
+        guard let shown = focusSessionId, !showsLiveTerminal else { return false }
+        focusState.bypassFocused = false
         moveFocus(to: .conversation(sessionId: shown))
         return true
+    }
+
+    // MARK: Settling
+
+    /// The window became key: a card that has the keyboard pauses its decision keys for
+    /// `settleDuration`, so the click or key that brought the window forward decides nothing.
+    public func windowBecameKey(_ notification: Notification? = nil) {
+        guard case .approval = focus.current else { return }
+        settleUntil = clock().addingTimeInterval(Self.settleDuration)
     }
 }
 
 extension AppModel {
     /// The composer of `sessionId` now holds `text`, typed by the user.
+    /// Typing closes a rewind question Esc Esc opened: its Return must never land on a draft.
     public func typed(_ text: String, in sessionId: String) {
         noteTyped(in: sessionId)
         setComposerDraft(text, for: sessionId)
+        if focusState.rewindByKeys, rewind?.sessionId == sessionId {
+            cancelRewind()
+            reconcileFocus()
+        }
     }
 
     /// A click in the sidebar: what is open over the session closes.

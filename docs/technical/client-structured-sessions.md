@@ -325,6 +325,10 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - Changing the session, area or project closes both (`closeCommandTransients`). A
     session that goes takes its rows, answers and transients (`reconcileCommands`).
 - **Keys.** ⌘K is `KeyIntent.openPalette` (`ShortcutCatalog`), also a Session menu item (`AppScenes`).
+  - No row is highlighted until the user types or moves (`PaletteState.showsHighlight`), and
+    Return then chooses nothing. The field closes only its own opening
+    (`closePalette(opening:)`), so a late report from a palette that went never closes one
+    opened since.
   - `AppModel.cancel` (Escape at the window) closes the palette, then the sheet, before
     anything else. With no field taking text, it closes the shown answer card.
   - The field (`PaletteField`, `Views/Session/PaletteField.swift`) takes the keyboard as soon
@@ -371,19 +375,24 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
 - **`FocusTarget`** (`FocusTarget.swift`) names what has the keyboard: `.composer(sessionId:)`,
   `.conversation(sessionId:)`, `.approval(UUID)`, `.sidebar` (every list outside a session),
   `.terminal(sessionId:)`, or `.transient(...)`: `.completion` (the `@` picker), `.palette`,
-  `.sheet(String)` (names in `FocusSheet`), `.panel(SessionPanel)`, `.rewind`, `.shortcuts`.
+  `.sheet(String)` (names in `FocusSheet`: the sheets, `field` for any text field that is not
+  the composer, `bypass` for a focused "Allow everything?" bar), `.panel(SessionPanel)`,
+  `.rewind`, `.shortcuts`.
 - **`FocusCoordinator`** (`FocusCoordinator.swift`) is a value with the rules. Each returns the
   next coordinator.
   - `opening(_:)` remembers what a transient took focus from. `closing(_:exists:)` returns
     focus there, or to `fallback` (the shown session's composer, else `.sidebar`) when
-    `exists` says the target is gone. Closing a lower transient closes those over it. At most
-    `depthLimit` (8) are tracked.
+    `exists` says the target is gone. A transient that closes under another leaves that one
+    focused, and it returns focus where the closed one would have. At most `depthLimit` (8)
+    are tracked.
   - `switching(to:drive:)` focuses the new session's composer, or its terminal.
   - `approvalArrived(_:sessionId:lastTyped:draftIsEmpty:now:)` gives the card focus only in
     the shown session and only from the composer, the conversation or the lists. A composer
     that changed within `typingGrace` (1.5 s) or holds unsent text keeps focus, and `hint` is
     true. A transient, the terminal or another focused card always keeps focus.
-  - `approvalResolved(_:exists:)` returns focus from a focused card to where it took it from.
+  - `approvalResolved(_:next:exists:)` returns focus from a focused card to where it took it
+    from, or to `next`, the card waiting behind it. A card under an open transient (its note
+    field) is replaced the same way.
   - `typed(printable:)` moves focus from the conversation to the composer.
   - `moving(to:)` is an explicit move (a click, ⌘L, ⌘↩) and forgets open transients.
 - **`AppModel+Focus.swift`** keeps one coordinator in `AppModel.focusState`
@@ -394,22 +403,31 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
     (`AppModel.swift`, `AppModel+Intents.swift`). `RootView` also calls it when the open
     transients change (`FocusReconciler` in `Views/FocusBinding.swift`), which covers closing
     by a click.
-  - It settles, in order: the session shown (`settleSession`), the transients open
-    (`observedTransients`: a panel, Review, New session, the session sign-in sheet, Esc Esc's
-    rewind, the palette, the argument sheet, the `@` picker, the shortcut overlay) and the
-    shown session's approvals (`settleApprovals`).
+  - It settles, in order: the session shown (`settleSession`), the shown session's approvals
+    (`settleApprovals`) and the transients open (`observedTransients`: a panel, Review, New
+    session, the session sign-in sheet, Esc Esc's rewind, a focused bypass bar, a text field,
+    the palette, the argument sheet, the `@` picker, the shortcut overlay).
+  - A session always opens with its composer focused. Approvals already pending in it are
+    recorded as known, so none "arrives": its card shows the hint and no key is armed.
   - When one of those decided the focus, `applyFocus()` moves the keyboard: it sets
     `isComposerFocused`, or bumps `blurToken` so the window takes the keys. Otherwise
     `adoptObserved` follows the user: the composer when it reports focus, the conversation
     when it lost it, and outside a session the card the decision keys act on.
-  - When a focused card goes and another already waits, that one takes focus. The keys still
-    pause while `isSettling`.
-  - `setEditing(_:true)` clears `isComposerFocused`: a field has the keyboard, so the
-    composer does not.
+  - When a focused card goes and another already waits, that one takes focus and
+    `settleUntil` is set: `y`, `a` and `n` do nothing for `settleDuration` (0.6 s).
+    `windowBecameKey(_:)` (from `RootView`, on `NSWindow.didBecomeKeyNotification`) sets the
+    same pause for a focused card.
+  - `setEditing(_:_:)` clears `isComposerFocused` when a field takes the keyboard, and
+    reconciles: the field is the transient `.sheet(FocusSheet.field)`, so leaving search, a
+    rename, a note or a form field returns focus where it was.
   - An approval's arrival is announced through `focusClock.announce`: politely
     (`accessibilitySpeechAnnouncementPriority = .low`) when the card did not take focus.
-  - Rename, the composer's menus and "Allow everything?" are not transients. They are
-    entries of `AppModel.cancellable`, the ordered list of what Escape closes.
+  - The composer's menus and an unfocused "Allow everything?" bar are not transients. They
+    are entries of `AppModel.cancellable`, the ordered list of what Escape closes. Tab in the
+    composer while the bar asks sets `bypassFocused` (`.sheet(FocusSheet.bypass)`): Return is
+    `.confirm`, Tab `.focusComposer`, ⇧⇥ `.cycleMode`.
+  - `FocusClock.announce(_:polite:)` builds the announcement (`message(_:polite:)`) and hands
+    it to `announcer`; tests replace `announcer`.
 - **`ShortcutCatalog`** (`ShortcutCatalog.swift`) is the table: `Shortcut` rows with `id`,
   `keys` (`KeyInput`), `title`, `intent` (`KeyIntent`), `scope` and `taps` (2 for Esc Esc).
   Scopes: `anywhere`, `session`, `composer`, `list`, `approvalCard`, `transient`.
@@ -417,6 +435,9 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
     overlay draw. `active(for:session:)` is what the overlay lists. `collisions` must be empty.
   - `typing` lists what typing does in the composer (Return, ⇧Return, `/`, `@`); those are the
     editor's, not routed.
+  - `transientIntents(of:)` says which transient-scope rows a transient uses: Rewind picks and
+    confirms, the bypass bar confirms, the overlay scrolls (↑/↓, Page keys). The router and
+    `active(for:session:)` both read it.
 - **`KeyRouter.intent(for:focus:context:lastEscapeAt:now:)`** (`KeyRouter.swift`) is the only
   place a key becomes an intent. It reads the catalog's rows.
   - A chord (`anywhere`, `session`) means the same wherever focus is.
@@ -425,32 +446,52 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
     turn runs, else `.openRewind` when the last Escape that did nothing was at most
     `doubleEscape` (0.5 s) ago and the draft is empty, else nil.
   - `y`, `n`, `a` only with focus on `.approval(id)` and `KeyContext.pendingApproval == id`.
-    `a` without `offersSessionScope` is nil.
+    `a` without `offersSessionScope` is nil. Return is `.confirm` there only with
+    `KeyContext.confirmsCard` (a plan whose Approve button `y` armed).
   - Composer: ⇧⇥ `.cycleMode`; Tab, or → at the end, `.acceptCompletion` with a completion
     open; ↑/↓ `.historyPrevious`/`.historyNext` with the caret on the first/last line.
-    `AppModel` gives the two history intents no action yet: the arrow moves the caret.
+  - Prompt history: the editor (`ComposerEditor.recall`) checks the caret's line as laid out,
+    then `DraftKeeping.recall` calls `AppModel.recallByKey(_:in:)`. That routes ↑ or ↓ with the
+    edge set (`FocusClock.caretEdge`), and `.historyPrevious` / `.historyNext` call
+    `recallPrompt(_:in:)`. Nothing is recalled unless the composer has focus, so not while the
+    `@` picker or anything else is open.
+  - →: `EditorCommand.right`. `Composer.acceptByRightArrow` routes it for the `@` picker
+    (`composerKey`), and accepts from the `/` list itself when `caretAtEnd` says so
+    (`AppModel.isComposerCaretAtEnd(in:)`, from `noteComposerCaret`).
   - `KeyMap.intent(for:)` (`Model/KeyMap.swift`) is the router's answer for `.sidebar`.
 - **`AppModel.handle(_:)`** (`Model/AppModel+Intents.swift`) reconciles, routes, and performs.
   Plain keys still belong to a text field or the terminal. A key with no intent typed on the
-  conversation goes into the composer (`typeIntoComposer`). `approveByKey` never sends an
-  allow for a plan or a form: it calls `focusCard(id:)`.
+  conversation, or on a focused card of the session, goes into the composer
+  (`typeIntoComposer`); a card's own keys and digits never do. `approveByKey` never sends an
+  allow for a plan or a form: it calls `focusCard(id:)`. For a plan that may be approved, in
+  its session, it also sets `armedPlan`; `confirmByKey` (Return) then calls `approvePlan`, and
+  any other key clears it. `PlanApprovalCard` draws the ring and ↩ on Approve while armed.
+  A repeating Escape is dropped before it is routed (`EditorCommandHandling.perform`,
+  `PaletteKeys.perform`; the window only takes key-down presses).
 - **The composer's keys.** `Composer.onKey` (`Views/Session/Composer.swift`) offers Escape,
-  Tab, ⇧⇥, the arrows and Return to `AppModel.composerKey(_:)` after the `@` picker and the
-  `/` list had them. Escape, Tab and ⇧⇥ are always taken, so focus never leaves the composer.
+  Tab, ⇧⇥ and Return to `AppModel.composerKey(_:)` after the `@` picker and the `/` list had
+  them (and ↑/↓ while a transient is open over the composer). Escape, Tab and ⇧⇥ are always
+  taken, so focus never leaves the composer.
   `SessionView` reports the caret (`noteComposerCaret`) and typing (`typed(_:in:)`).
 - **Esc Esc.** `openRewindByKeys` asks `rewindConversation` for the last user message and
-  opens `.transient(.rewind)`; `moveRewind(by:)` and `.confirm` are ↑/↓ and Return.
+  opens `.transient(.rewind)`; `moveRewind(by:)` and `.confirm` are ↑/↓ and Return. Return
+  confirms only with an empty draft, and `typed(_:in:)` cancels the question.
 - **Session keys** (`Model/AppModel+SessionSwitch.swift`): `stepSession(by:)` walks
-  `sidebarSessionIds`; `openSession(at:)` is ⌥⌘1…9; `jumpToApproval()` is ⌘↩. The menu
-  (`App/AppScenes.swift`) carries ⌃⇥, ⌃⇧⇥, ⌘↩ and ⌘/.
+  `sidebarSessionIds`; `openSession(at:)` is ⌥⌘1…9; `jumpToApproval()` is ⌘↩ (it also ends any
+  field's editing). ⌘L is `focusComposerByKey`, ⌘⇧L `focusConversationByKey`. The menu
+  (`App/AppScenes.swift`) carries all of them, so they work while a text view has the
+  keyboard: ⌃⇥, ⌃⇧⇥, ⌘], ⌘[, ⌥⌘1…9, ⌘↩, ⌘L, ⌘⇧L and ⌘/. While the New session panel is up
+  the menu's ⌘↩ goes to the panel.
 - **Views.** `ShortcutOverlay` (`Views/ShortcutOverlay.swift`) draws
-  `ShortcutGroup.groups(of: model.activeShortcuts)`. `InlineApprovals` draws `ApprovalHint`
+  `ShortcutGroup.groups(of: model.activeShortcuts)`: one row per action (keys that do the same
+  share it), scrolled by `focusState.shortcutsScroll`. `DecisionCard` draws key caps only on
+  the selected card. `InlineApprovals` draws `ApprovalHint`
   ("⌘↩ to review", `Views/Session/ApprovalHint.swift`) above a front card that waits, and the
   focus ring (`focusRing`) on one that has the keyboard; `InlineApprovalCard` draws key hints
   only then. `SessionRegion` sets VoiceOver's order: header, banners, conversation, approval,
   composer.
 - **Tests:** `Tests/MCUITests/Feel/` (`FocusCoordinatorTests`, `KeyRouterTests`,
-  `ShortcutCatalogTests`, `ApprovalFocusTests`, `ComposerKeyTests`),
+  `ShortcutCatalogTests`, `ApprovalFocusTests`, `ComposerKeyTests`, `FocusFixTests`),
   `ShortcutOverlaySnapshotTests`, `KeyboardTests`.
 
 ## Mentions: the `@` picker

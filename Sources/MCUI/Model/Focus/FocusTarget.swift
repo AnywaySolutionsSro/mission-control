@@ -35,6 +35,11 @@ public enum FocusTarget: Hashable, Sendable {
         }
     }
 
+    public var isApprovalCard: Bool {
+        if case .approval = self { return true }
+        return false
+    }
+
     public var isTransient: Bool {
         if case .transient = self { return true }
         return false
@@ -47,6 +52,8 @@ public enum FocusSheet {
     public static let newSession = "new-session"
     public static let signIn = "sign-in"
     public static let review = "review"
-    public static let rename = "rename"
+    /// A text field that is not the composer: search, a session's name, a reply, a form field.
+    public static let field = "field"
+    /// "Allow everything?" in the composer, once Tab moved the keyboard to it.
     public static let bypass = "bypass"
 }

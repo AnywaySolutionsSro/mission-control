@@ -144,7 +144,10 @@ struct KeyboardTests {
         let model = makeModel()
         #expect(press(model, "o"))
         #expect(model.selection == InboxSelection(area: .sessions, decisionId: Fixtures.id(1), sessionId: "s-7f3a"))
-        // In the conversation pane the keys stay the app's.
+        // The session opens on its composer, where `o` is text; on the conversation it is the
+        // app's key.
+        #expect(!press(model, "o"))
+        #expect(model.perform(.focusConversation))
         #expect(press(model, "o"))
         // With the live terminal showing, plain keys belong to the session.
         model.handToTerminal()

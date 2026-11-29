@@ -53,6 +53,10 @@ struct SessionApprovalTests {
         model.show(.sessions)
         if let showing {
             model.select(session: showing)
+            // A session opens on its composer; ⌘↩ moves the keyboard to its waiting card.
+            if !model.sessionDecisions(for: showing).isEmpty {
+                model.jumpToApproval()
+            }
         }
         return model
     }
@@ -77,6 +81,9 @@ struct SessionApprovalTests {
     @Test func approveAndDenyActOnTheFrontCardOnly() {
         let model = makeModel()
         #expect(model.perform(.approvalAllow))
+        // The keyboard moved to the next card: its keys wait out the settle.
+        #expect(!model.perform(.approvalDeny))
+        clock.advance(AppModel.settleDuration + 0.1)
         // `n` opens the note field; Return denies.
         #expect(model.perform(.approvalDeny))
         #expect(model.isReplying)
@@ -168,10 +175,15 @@ struct SessionApprovalTests {
         #expect(!model.isSettling)
     }
 
-    @Test func aUserDecisionDoesNotSettle() {
+    /// A decision that moves the keyboard to the next card settles its keys: one key held
+    /// or pressed twice never decides two cards.
+    @Test func aUserDecisionSettlesTheNextCardsKeys() {
         let model = makeModel()
         #expect(model.perform(.approvalAllow))
-        #expect(!model.isSettling)
+        #expect(model.isSettling)
+        #expect(!model.perform(.approvalAllow))
+        #expect(sent.all.count == 1)
+        clock.advance(AppModel.settleDuration + 0.1)
         #expect(model.perform(.approvalAllow))
         #expect(sent.all.count == 2)
     }

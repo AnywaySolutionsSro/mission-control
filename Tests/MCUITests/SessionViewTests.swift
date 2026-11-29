@@ -214,7 +214,9 @@ struct SessionViewTests {
         model.selection.decisionId = Fixtures.id(1)
         #expect(model.isComposerFocused && model.turnCursorId != nil)
         model.select(session: "s-7f3a")
-        #expect(!model.isComposerFocused && model.turnCursorId == nil)
+        // The cursor goes; the new session opens on its own composer.
+        #expect(model.turnCursorId == nil)
+        #expect(model.focus.current == .composer(sessionId: "s-7f3a"))
         model.focusComposer()
         model.show(.inbox)
         #expect(!model.isComposerFocused)

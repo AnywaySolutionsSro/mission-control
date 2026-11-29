@@ -72,9 +72,12 @@ The keys act on the card that has the keyboard:
 
 ### When a card arrives in the session
 
-- **You are not typing** (the composer is empty and has not changed for 1.5 seconds): the card takes the keyboard. `y`, `n` and `a` work at once.
+- **You open a session that already waits**: the composer has the keyboard, as in every session you open. The card shows **⌘↩ to review**.
+- **You are not typing** (the composer is empty and has not changed for 1.5 seconds) when a card arrives: the card takes the keyboard. `y`, `n` and `a` work at once.
 - **You are typing, or the composer holds unsent text**: the keyboard stays in the composer and nothing you type reaches the card. The card shows **⌘↩ to review** above it. Press ⌘Return to move the keyboard to the card.
-- After you decide, the keyboard goes back where it was. If another approval waits behind, it takes the keyboard next.
+- After you decide, the keyboard goes back where it was. If another approval waits behind, it takes the keyboard next, and its keys wait a little over half a second, so a second press of the same key decides nothing.
+- When the window comes to the front, a focused card's keys wait the same way.
+- A letter typed on a focused card that is not one of its keys goes into the composer.
 - Escape on a focused card moves the keyboard back to the composer. It never interrupts the agent.
 - ⌘Return from any other area opens the next session that needs you, with the keyboard on its card.
 
@@ -193,9 +196,10 @@ buttons:
 
 ### Keys
 
-`y` and `a` never approve a plan or a form: they move you to the card instead, and a form's
-first field takes the keyboard. Approve a plan with its **Approve** button, and send a form
-with its own button. `n` opens the note field on a plan, as on any card. A card never takes
+`y` alone never approves a plan. On a plan you have seen in full, in its session, `y` puts the
+keyboard on **Approve** (the button shows the ring and ↩), and Return approves. Any other key
+takes the keyboard off the button. On a form, `y` and `a` move the keyboard to its first
+field; send it with its own button. `n` opens the note field on a plan, as on any card. A card never takes
 the keyboard while you type.
 
 ### Secret answers

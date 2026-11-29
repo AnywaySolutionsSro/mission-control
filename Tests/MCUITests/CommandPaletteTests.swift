@@ -202,7 +202,7 @@ struct CommandPaletteTests {
         for _ in 0..<7 {
             fastest = min(fastest, ContinuousClock().measure { _ = index.ranked(query: "thing 4", limit: 50) })
         }
-        #expect(fastest <= .milliseconds(8), "500 commands took \(fastest)")
+        #expect(fastest <= FeelBudget.allowed(FeelBudget.filterKeystroke), "500 commands took \(fastest)")
     }
 
     @Test func rankingCountsWhatTheLimitCut() {

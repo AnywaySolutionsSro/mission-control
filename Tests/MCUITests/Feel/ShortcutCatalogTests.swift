@@ -10,12 +10,14 @@ struct ShortcutCatalogTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let session = Fixtures.sessions[0]
 
-    func sampleFocus(_ scope: Shortcut.Scope) -> FocusTarget {
-        switch scope {
+    /// A focus in which `shortcut` works: for a transient's key, a transient that uses it.
+    func sampleFocus(_ shortcut: Shortcut) -> FocusTarget {
+        switch shortcut.scope {
         case .anywhere, .list: .sidebar
         case .session, .composer: .composer(sessionId: "a")
         case .approvalCard: .approval(id)
-        case .transient: .transient(.rewind)
+        case .transient:
+            shortcut.intent == .pagePrevious || shortcut.intent == .pageNext ? .transient(.shortcuts) : .transient(.rewind)
         }
     }
 
@@ -36,7 +38,7 @@ struct ShortcutCatalogTests {
             // The press before the last one of a double press did nothing, just now.
             let lastEscape = shortcut.taps > 1 ? now - 0.1 : nil
             let routed = KeyRouter.intent(
-                for: shortcut.keys, focus: sampleFocus(shortcut.scope), context: enabling(shortcut),
+                for: shortcut.keys, focus: sampleFocus(shortcut), context: enabling(shortcut),
                 lastEscapeAt: lastEscape, now: now)
             #expect(routed == shortcut.intent, "\(shortcut.id)")
         }
@@ -89,6 +91,11 @@ struct ShortcutCatalogTests {
         #expect(palette.filter { $0.scope == .transient }.map(\.intent) == [.cancel])
         let rewind = ShortcutCatalog.active(for: .transient(.rewind), session: session)
         #expect(rewind.filter { $0.scope == .transient }.map(\.intent) == [.cancel, .movePrevious, .moveNext, .confirm])
+        let overlay = ShortcutCatalog.active(for: .transient(.shortcuts), session: session)
+        #expect(overlay.filter { $0.scope == .transient }.map(\.intent)
+            == [.cancel, .movePrevious, .moveNext, .pagePrevious, .pageNext])
+        let bar = ShortcutCatalog.active(for: .transient(.sheet(FocusSheet.bypass)), session: session)
+        #expect(bar.filter { $0.scope == .transient }.map(\.intent) == [.cancel, .confirm])
         let completion = ShortcutCatalog.active(for: .transient(.completion), session: session)
         #expect(completion.contains { $0.intent == .acceptCompletion })
         #expect(ShortcutCatalog.active(for: .terminal(sessionId: "a"), session: session).allSatisfy {
@@ -100,7 +107,8 @@ struct ShortcutCatalogTests {
     @Test func whatIsListedAsActiveWorks() {
         let focuses: [FocusTarget] = [
             .composer(sessionId: "a"), .conversation(sessionId: "a"), .approval(id), .sidebar, .terminal(sessionId: "a"),
-            .transient(.palette), .transient(.rewind),
+            .transient(.palette), .transient(.rewind), .transient(.shortcuts), .transient(.sheet(FocusSheet.bypass)),
+            .transient(.sheet(FocusSheet.field)),
         ]
         for focus in focuses {
             for shortcut in ShortcutCatalog.active(for: focus, session: session) {
@@ -113,8 +121,8 @@ struct ShortcutCatalogTests {
     }
 
     @MainActor @Test func theInboxLegendNamesTheCatalogsKeys() {
-        #expect(KeyLegend.entries.map(\.keys) == ["j k", "y", "n", "r"])
-        #expect(KeyLegend.entries.map(\.label) == ["move", "approve", "deny", "reply"])
+        #expect(KeyLegend.entries.map(\.keys) == ["j k", "y", "a", "n", "r"])
+        #expect(KeyLegend.entries.map(\.label) == ["move", "approve", "for the session", "deny", "reply"])
     }
 
     // MARK: Overlay
@@ -122,18 +130,28 @@ struct ShortcutCatalogTests {
     @Test func theOverlayListsExactlyTheActiveShortcutsGroupedByScope() {
         let active = ShortcutCatalog.active(for: .approval(id), session: session)
         let groups = ShortcutGroup.groups(of: active)
-        #expect(groups.map(\.title) == ["Anywhere", "Session", "Lists", "Approval card"])
-        // One row per shortcut, in the table's order; ⌥⌘1…9 share the first one's row.
-        let listed = active.filter { shortcut in
-            if case .session(let index) = shortcut.intent { index == 0 } else { true }
+        // What is nearest the keyboard comes right after what works anywhere.
+        #expect(groups.map(\.title) == ["Anywhere", "Approval card", "Session", "Lists"])
+        // One row per action, in the table's order: every active shortcut's key is on the row
+        // of its action, and no row names a key that is not active.
+        for group in groups {
+            let scope = try! #require(Shortcut.Scope.allCases.first { ShortcutGroup.title(for: $0) == group.title })
+            let inScope = active.filter { $0.scope == scope }
+            for shortcut in inScope {
+                if case .session = shortcut.intent { continue }
+                let row = group.rows.first { $0.title == shortcut.title }
+                #expect(row?.keys.components(separatedBy: " / ").contains(shortcut.hint) == true, "\(shortcut.id)")
+            }
+            #expect(Set(group.rows.map(\.title)).count == group.rows.count)
         }
-        #expect(groups.flatMap(\.rows).map(\.id) == Shortcut.Scope.allCases.flatMap { scope in
-            listed.filter { $0.scope == scope }.map(\.id)
-        })
-        let sessions = groups[0].rows.first { $0.id == "session-1" }
+        // Keys that do the same thing share a row.
+        let anywhere = groups[0].rows
+        #expect(anywhere.first { $0.title == "Next session" }?.keys == "⌃⇥ / ⌘]")
+        #expect(groups[3].rows.first { $0.title == "Next" }?.keys == "J / ↓")
+        let sessions = anywhere.first { $0.id == "session-1" }
         #expect(sessions?.keys == "⌥⌘1…9")
         #expect(sessions?.title == "Session 1 to 9")
-        #expect(ShortcutOverlay.columns(groups).map { $0.map(\.title) } == [["Anywhere"], ["Session", "Lists", "Approval card"]])
+        #expect(ShortcutOverlay.columns(groups).map { $0.map(\.title) } == [["Anywhere"], ["Approval card", "Session", "Lists"]])
         #expect(ShortcutOverlay.columns([]).isEmpty)
     }
 

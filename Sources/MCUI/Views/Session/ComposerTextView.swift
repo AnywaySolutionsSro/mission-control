@@ -249,9 +249,10 @@ extension EditorCommandHandling {
 
     func perform(_ selector: Selector, shift: Bool, option: Bool = false) -> Bool {
         guard let command = EditorCommand(selector, shift: shift, option: option) else { return false }
-        // A held Return sends (or accepts) once, and a held Tab accepts once; the repeats do
-        // nothing (they would send again, or move focus out of the editor).
-        if command == .submit || command == .next, textView.keyIsRepeat {
+        // A held Return sends (or accepts) once, a held Tab accepts once and a held Escape
+        // closes or interrupts once; the repeats do nothing (they would send again, move focus
+        // out of the editor, or count as Esc Esc).
+        if command == .submit || command == .next || command == .cancel, textView.keyIsRepeat {
             return true
         }
         if command == .newline {

@@ -17,7 +17,8 @@ extension AppModel {
             turnRunning: session?.canInterrupt == true, draftIsEmpty: draft.allSatisfy(\.isWhitespace),
             caretOnFirstLine: edge == .previous, caretOnLastLine: edge == .next, caretAtEnd: atEnd,
             completionOpen: mentionPicker != nil, pendingApproval: card,
-            offersSessionScope: card.map(offersSessionScope) ?? false, canCancel: cancellable != nil)
+            offersSessionScope: card.map(offersSessionScope) ?? false, canCancel: cancellable != nil,
+            confirmsCard: card != nil && focusState.armedPlan == card)
     }
 
     /// A key of the session composer, after its own lists had it: Escape, Tab, ⇧⇥, → and
@@ -28,6 +29,9 @@ extension AppModel {
     func composerKey(_ command: EditorCommand) -> Bool {
         if command == .up || command == .down, !focus.current.isTransient {
             return false
+        }
+        if command == .next, focusBypassBar() {
+            return true
         }
         guard let input = KeyInput(command) else { return false }
         // The editor has the keyboard, whatever its report (it follows a moment later).
@@ -42,7 +46,10 @@ extension AppModel {
     func performFocusIntent(_ intent: KeyIntent) -> Bool? {
         switch intent {
         case .openRewind: openRewindByKeys()
-        case .confirm: confirmRewindByKeys()
+        case .confirm: confirmByKey()
+        case .focusConversation: focusConversationByKey()
+        case .pagePrevious: scrollShortcuts(by: -Self.shortcutsPage)
+        case .pageNext: scrollShortcuts(by: Self.shortcutsPage)
         case .cycleMode: cycleShownMode()
         case .historyPrevious: recallShownPrompt(.previous)
         case .historyNext: recallShownPrompt(.next)
@@ -91,14 +98,58 @@ extension AppModel {
     }
 
     /// `y`, `n` or `a`, never while a text input has the keyboard. A plan or a form is never
-    /// allowed by a key: `y` and `a` move the keyboard to its card, and nothing is sent.
+    /// allowed by one key: `y` and `a` move the keyboard to its card, and nothing is sent. On a
+    /// plan that may be approved, shown in its session, `y` puts the keyboard on its Approve
+    /// button (`armedPlan`, taking the card's focus request); Return then approves.
     private func approveByKey(_ intent: ApprovalIntent) -> Bool {
         guard !isTextInputFocused, let card = decidableCard, card.question == nil else { return false }
         if intent != .deny, requiresTheCard(card.id) {
             focusCard(id: card.id)
+            if intent == .allow, isShowingSession, planCard(for: card.id) != nil, canApprove(id: card.id),
+               takeCardFocus(id: card.id) {
+                focusState.armedPlan = card.id
+            }
             return true
         }
         return performApproval(intent)
+    }
+
+    /// `y` put the keyboard on this plan's Approve button.
+    public func isPlanArmed(_ id: UUID) -> Bool {
+        focusState.armedPlan == id
+    }
+
+    /// Return on what asks: the armed plan is approved (in the mode the session has),
+    /// "Allow everything?" is confirmed, Esc Esc's rewind is sent. Each is checked again by
+    /// the action it calls. False when nothing asks.
+    private func confirmByKey() -> Bool {
+        if let plan = focusState.armedPlan, decidableCard?.id == plan, focus.current == .approval(plan) {
+            focusState.armedPlan = nil
+            approvePlan(id: plan, acceptingEdits: false)
+            return true
+        }
+        if focusState.bypassFocused, pendingBypassConfirmation != nil {
+            confirmBypass()
+            return true
+        }
+        return confirmRewindByKeys()
+    }
+
+    // MARK: Allow everything?
+
+    /// Tab in the composer while "Allow everything?" asks: the keyboard goes to the bar
+    /// (Return confirms, Escape keeps the mode, Tab or ⌘L goes back). False when no bar is
+    /// shown for the session on screen, or it has the keyboard already.
+    private func focusBypassBar() -> Bool {
+        guard let shown = focusSessionId, pendingBypassConfirmation == shown, !focusState.bypassFocused,
+              focus.current == .composer(sessionId: shown) else { return false }
+        focusState.bypassFocused = true
+        reconcileFocus()
+        return true
+    }
+
+    public var isBypassBarFocused: Bool {
+        focusState.bypassFocused && focus.current == .transient(.sheet(FocusSheet.bypass))
     }
 
     // MARK: Shortcut overlay
@@ -112,6 +163,7 @@ extension AppModel {
             return true
         }
         focusState.showsShortcuts = true
+        focusState.shortcutsScroll = 0
         reconcileFocus()
         if isComposerFocused {
             isComposerFocused = false
@@ -124,6 +176,19 @@ extension AppModel {
         guard focusState.showsShortcuts else { return }
         focusState.showsShortcuts = false
         reconcileFocus()
+    }
+
+    /// How many rows Page Up and Page Down scroll the overlay.
+    static let shortcutsPage = 8
+
+    /// ↑ / ↓ and the Page keys scroll the overlay, row by row, within what it lists. False
+    /// while it is closed.
+    func scrollShortcuts(by rows: Int) -> Bool {
+        guard focusState.showsShortcuts else { return false }
+        let longest = ShortcutOverlay.columns(ShortcutGroup.groups(of: activeShortcuts))
+            .map { $0.reduce(0) { $0 + $1.rows.count + 1 } }.max() ?? 0
+        focusState.shortcutsScroll = min(max(focusState.shortcutsScroll + rows, 0), max(longest - 1, 0))
+        return true
     }
 
     /// What the overlay lists: every shortcut that works where focus was when it opened.
@@ -166,8 +231,10 @@ extension AppModel {
     }
 
     /// Return on Esc Esc's question: the rewind is sent (`confirmRewind` checks it again).
+    /// Only with an empty composer: a Return typed after text is that text's.
     private func confirmRewindByKeys() -> Bool {
-        guard focusState.rewindByKeys, isRewindQuestionShown else { return false }
+        guard focusState.rewindByKeys, isRewindQuestionShown, let request = rewind,
+              composerDraft(for: request.sessionId).allSatisfy(\.isWhitespace) else { return false }
         confirmRewind()
         return true
     }

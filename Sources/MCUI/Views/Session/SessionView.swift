@@ -23,6 +23,9 @@ struct SessionView: View {
     /// The session is gone (its conversation is kept while shown, read-only).
     private var isEnded: Bool { model.selectedSession == nil }
 
+    static let signInLabel = "Sign-in pages"
+    static let commandOutputLabel = "Command answer"
+
     /// The vertical rhythm between the header, the Now card, the conversation, the
     /// approvals and the composer.
     static let spacing: CGFloat = Metrics.lg
@@ -149,6 +152,9 @@ struct SessionView: View {
             if !isEnded, !model.signIn.cards(for: session.id).isEmpty {
                 SignInCards(model: model.signIn, sessionId: session.id)
                     .column()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: Self.signInLabel))
+                    .region(.approval)
             }
             if !isEnded, model.pendingTerminalOpen == session.id {
                 OpenInTerminalConfirmBar(onConfirm: model.confirmOpenInTerminal, onCancel: model.cancelOpenInTerminal)
@@ -169,6 +175,9 @@ struct SessionView: View {
                 CommandOutputView(
                     output: output, actions: OutputActions(model: model, sessionId: session.id))
                     .column()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: Self.commandOutputLabel))
+                    .region(.approval)
             }
             composer
                 .column()
@@ -244,7 +253,8 @@ struct SessionView: View {
     /// "Allow everything?" while this session's switch to it waits for a yes.
     var bypassConfirmation: BypassConfirmation? {
         guard model.pendingBypassConfirmation == session.id else { return nil }
-        return BypassConfirmation(confirm: model.confirmBypass, cancel: model.cancelBypass)
+        return BypassConfirmation(
+            confirm: model.confirmBypass, cancel: model.cancelBypass, isFocused: model.isBypassBarFocused)
     }
 
     /// This session's draft, bound to the session rather than to the selection: a late
