@@ -59,6 +59,15 @@ public actor SupervisorService {
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
+    /// Runs a suggested update on the user's click (`SupervisorService+Initiative`); nil when
+    /// the service runs no checks. `updateChecks` are the checks it runs again first.
+    let updates: UpdateRunner?
+    let updateChecks: [any InitiativeCheck]
+    /// The id of the update running now, and its task.
+    var updating: String?
+    var updateTask: Task<Void, Never>?
+    /// The whole feed last sent to the clients that opened it (`openSuggestions`).
+    var sentHome: ServerMessage?
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -109,6 +118,8 @@ public actor SupervisorService {
         config = budget
         initiative = Self.initiativeState(setup, store: store, now: clock(), log: log)
         initiativeLoop = InitiativeLoop(groups: setup?.groups ?? ProcessGroups())
+        updates = setup.map { UpdateRunner.standard(checks: $0.runner, tools: $0.tools) }
+        updateChecks = setup?.checks ?? []
         do {
             try ledger.abandonInFlight(at: clock())
         } catch {
@@ -177,6 +188,10 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
+             .runSuggestedUpdate, .openSoftwareUpdate:
+            // The suggestions feed (`SupervisorService+Initiative`).
+            return await handleSuggestions(message, client: client)
         default:
             return [.error("not a supervisor message")]
         }
@@ -286,7 +301,7 @@ public actor SupervisorService {
         }
     }
 
-    private func dismiss(_ id: UUID, reason: String?) -> [ServerMessage] {
+    func dismiss(_ id: UUID, reason: String?) -> [ServerMessage] {
         do {
             guard let idea = try ledger.idea(id: id) else { return [.error("unknown idea")] }
             let cleaned = reason.map { SupervisorText.line($0, maxBytes: Self.maxDismissReasonBytes) }

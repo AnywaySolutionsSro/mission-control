@@ -56,7 +56,8 @@ extension HostEngine {
             return [.projects(scanProjects())]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage, .addSupervisorNote,
-             .deleteSupervisorNote:
+             .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
+             .runSuggestedUpdate, .openSoftwareUpdate:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
