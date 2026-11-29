@@ -245,8 +245,9 @@ extension EditorCommandHandling {
 
     func perform(_ selector: Selector, shift: Bool, option: Bool = false) -> Bool {
         guard let command = EditorCommand(selector, shift: shift, option: option) else { return false }
-        // A held Return sends (or accepts) once; the repeats do nothing.
-        if command == .submit, textView.keyIsRepeat {
+        // A held Return sends (or accepts) once, and a held Tab accepts once; the repeats do
+        // nothing (they would send again, or move focus out of the editor).
+        if command == .submit || command == .next, textView.keyIsRepeat {
             return true
         }
         if command == .newline {
@@ -338,7 +339,7 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.isUpdating = true
         if coordinator.caretRequest != caretRequest {
             coordinator.caretRequest = caretRequest
-            coordinator.place(text, at: caret?.text == text ? caret?.offset : nil)
+            coordinator.place(text, caret: caret?.text == text ? caret : nil)
         } else {
             coordinator.show(text)
         }
@@ -415,7 +416,12 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
 
     func textDidChange(_ notification: Notification) {
         guard !isPlacing else { return }
+        // The caret first: an edit that leaves it where it was (a forward delete) still
+        // re-reads the `@word`, and the model checks the new text against the new caret.
+        reportCaret()
         parent.text = textView.string
+        // The selection after the text, so it is kept against the text it belongs to.
+        reportSelection()
     }
 
     /// Shows `text` with the caret at `offset` (UTF-16, clamped), or at its end when nil. An
@@ -438,10 +444,45 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     /// The caret or selection moved: the parent keeps it. When the user moved it or typed,
     /// the parent also hears the text and where the caret is.
     func textViewDidChangeSelection(_ notification: Notification) {
+        reportSelection()
+        reportCaret()
+    }
+
+    /// Every change of the caret or selection, the editor's own placements included.
+    private func reportSelection() {
         let selected = textView.selectedRange()
         parent.onSelection?(selected.location..<(selected.location + selected.length))
+    }
+
+    private func reportCaret() {
         guard !isPlacing, !isUpdating, let onCaret = parent.onCaret else { return }
+        let selected = textView.selectedRange()
         onCaret(textView.string, selected.length == 0 && !textView.hasMarkedText() ? selected.location : nil)
+    }
+
+    /// Shows the model's `caret.text`: through `caret.edit` when the view shows exactly the
+    /// text it was made from, as one undoable change (`shouldChangeText`,
+    /// `replaceCharacters`, `didChangeText`), so ⌘Z gives back what was typed; otherwise as
+    /// `place` does. The caret then goes to `caret.offset`.
+    func place(_ text: String, caret: ComposerCaret?) {
+        guard let caret, let edit = caret.edit else { return place(text, at: caret?.offset) }
+        isPlacing = true
+        defer { isPlacing = false }
+        if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
+        let range = NSRange(location: edit.location, length: edit.length)
+        if textView.string == edit.before, textView.shouldChangeText(in: range, replacementString: edit.replacement) {
+            textView.breakUndoCoalescing()
+            textView.replaceCharacters(in: range, with: edit.replacement)
+            textView.didChangeText()
+        }
+        if textView.string != text {
+            textView.string = text
+        }
+        let length = (text as NSString).length
+        textView.setSelectedRange(NSRange(location: min(max(caret.offset, 0), length), length: 0))
     }
 
     /// Tints `ranges` as chips (the layout manager's temporary attributes: the text and its

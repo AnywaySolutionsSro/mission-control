@@ -108,6 +108,7 @@ extension AppModel {
                 endedSessions[id] = allSessionRows.first { $0.id == id }
                 // Its composer left the window without resigning: the keys come back (R2 I-7).
                 if id == selection.sessionId { isComposerFocused = false }
+                if mentionPicker?.sessionId == id { closeMentionPicker() }
             }
         }
         reconcileDrafts(live: live)

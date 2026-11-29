@@ -36,10 +36,12 @@ public struct MentionPicker: Equatable, Sendable {
     private var files: [FileRow] = []
     /// The query `files` answer.
     private var filesQuery: String?
+    /// The request answered last, or given up on (`ending`).
+    private var answered: UUID?
 
-    /// A file search for the query is out: the files listed are an older answer's.
+    /// The latest file search is still out: neither answered nor given up on.
     public var isSearching: Bool {
-        requestId != nil && filesQuery != query
+        requestId != nil && answered != requestId
     }
 
     /// How many rows the picker lists.
@@ -85,7 +87,17 @@ public struct MentionPicker: Equatable, Sendable {
         }
         next.files = Self.fileRows(items)
         next.filesQuery = query
+        next.answered = requestId
         return next.keepingHighlight(of: self)
+    }
+
+    /// The search for `requestId` failed or took too long: the picker stops waiting for it
+    /// and keeps what it lists. Another request's end changes nothing.
+    public func ending(requestId: UUID) -> MentionPicker {
+        guard requestId == self.requestId, answered != requestId else { return self }
+        var next = self
+        next.answered = requestId
+        return next
     }
 
     /// The same picker over a new catalog's agents and skills.
@@ -148,13 +160,15 @@ public struct MentionPicker: Equatable, Sendable {
         return next == needle.count
     }
 
-    /// Ranked again. The highlight stays on the row the user moved to in `old` while that
-    /// row is listed; otherwise it goes back to the first.
+    /// Ranked again. The highlight stays on the row it was on while that row is listed, when
+    /// the user moved it or it was on a file; a highlight on an agent or skill the user did not
+    /// move gives way to the best file when the first files arrive. Otherwise it goes to the first row.
     private func keepingHighlight(of old: MentionPicker) -> MentionPicker {
         var next = self
         next.rows = ranked()
-        let moved = old.hasMoved && old.rows.indices.contains(old.selection) ? old.rows[old.selection] : nil
-        if let moved, let kept = next.rows.firstIndex(of: moved) {
+        let shown = old.rows.indices.contains(old.selection) ? old.rows[old.selection] : nil
+        let keeps = old.hasMoved || shown?.kind == .file
+        if keeps, let shown, let kept = next.rows.firstIndex(of: shown) {
             next.selection = kept
         } else {
             next.selection = 0
@@ -194,12 +208,13 @@ extension MentionPicker {
     }
 
     /// Whether `mention` may go into the composer: a file whose path is contained and has no
-    /// hidden characters, or an agent or skill with a safe name.
-    public static func isAcceptable(_ mention: Mention) -> Bool {
+    /// hidden characters, or an agent or skill with a safe name. `label`, when the caller
+    /// already has it (`label(for:)`), saves revealing the path again.
+    public static func isAcceptable(_ mention: Mention, label: RevealedText? = nil) -> Bool {
         switch mention.kind {
         case .file:
             guard let path = mention.path, isContainedPath(path) else { return false }
-            return !TextSanitizer.reveal(path, maxLength: maxPathBytes).hadHiddenCharacters
+            return !(label ?? TextSanitizer.reveal(path, maxLength: maxPathBytes)).hadHiddenCharacters
         case .agent, .skill:
             return mention.path == nil && CommandPalette.isSafeName(mention.name)
         case .image, .app, .unknown:

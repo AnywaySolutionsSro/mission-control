@@ -47,6 +47,7 @@ extension AppModel {
     public func setComposerDraft(_ text: String, for sessionId: String) {
         guard text.isEmpty || isLiveSession(sessionId) else { return }
         updateDrafts([sessionId]) { $0.settingText(text, for: sessionId) }
+        mentionDraftChanged(text, sessionId: sessionId)
     }
 
     /// The caret or selection the editor reports (UTF-16), kept without notifying anyone.

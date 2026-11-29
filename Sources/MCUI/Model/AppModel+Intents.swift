@@ -331,6 +331,10 @@ extension AppModel {
             toggleSupervisorPanel()
             return true
         }
+        if intent == .toggleSupervisorDoctor {
+            toggleSupervisorDoctor()
+            return true
+        }
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }

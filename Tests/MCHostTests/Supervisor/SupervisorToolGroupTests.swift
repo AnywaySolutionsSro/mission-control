@@ -22,12 +22,14 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func theGroupsAreTheV1OnesThenTheNewOnesInOrder() {
         #expect(SupervisorTools.groups.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "notes",
-            "sessions", "sessionControl", "decisionReview", "studio",
+            "sessions", "sessionControl", "decisionReview", "studio", "suggestions", "doctor", "doctorProposal",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
-        #expect(filled.map(\.name) == ["project", "app", "proposals", "housekeeping", "git", "projects", "review", "self"])
+        #expect(filled.map(\.name) == [
+            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "suggestions",
+        ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
@@ -43,6 +45,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.definitionBudget(.summary) == 4 << 10)
         #expect(SupervisorTools.definitionBudget(.ideas) == 8 << 10)
         #expect(SupervisorTools.definitionBudget(.chat) == 20 << 10)
+        #expect(SupervisorTools.definitionBudget(.doctor) == 12 << 10)
         for kind in SupervisorRunKind.allCases {
             let tools = SupervisorTools.registry.offered(in: fullContext(kind))
             #expect(!tools.isEmpty)
@@ -73,7 +76,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance)
-            + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance])
+            + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, SuggestionTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }
