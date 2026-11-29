@@ -132,6 +132,27 @@ import Testing
         }
     }
 
+    /// A doctor tool called through the service reads the home folder the service was
+    /// given: here a temporary one that holds a made-up hooks file and nothing else.
+    @Test func aDoctorToolReadsTheHomeTheServiceWasGiven() async throws {
+        try await withService { h in
+            try FileManager.default.createDirectory(at: h.home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+            try Data(#"{"hooks": {"Stop": [{"hooks": [{"command": "echo MARKER-HOOK"}]}]}}"#.utf8)
+                .write(to: h.home.appendingPathComponent(".codex/hooks.json"))
+            h.http.enqueue(.reply(Responses.toolUse("list_hooks", .object(["agent": .string("codex")]))))
+            h.http.enqueue(.reply(Responses.toolUse("agent_setup", .object([:]))))
+            h.http.enqueue(.reply(Responses.text("One hook.")))
+            #expect(await h.sendGlobal("list my codex hooks", SupervisorContext(area: .doctor, excerpt: "")) == [])
+            await h.service.waitForRuns()
+            #expect(h.http.requests.count == 3)
+            let sent = String(decoding: try JSONEncoder().encode(try #require(h.http.requests.last).json), as: UTF8.self)
+            #expect(sent.contains("echo MARKER-HOOK") && sent.contains("codex-hooks"))
+            // The check-up saw that home and no other: one Codex hook, no Claude settings at all.
+            #expect(sent.contains("hooks: claude 0 · codex 1") && sent.contains("claude-user-settings: missing"))
+            #expect(sent.contains("mcp servers: 0") && sent.contains("problems: none found"))
+        }
+    }
+
     @Test func aDoctorTurnWithAProjectReadsItsFiles() async throws {
         try await withService { h in
             h.http.enqueue(.reply(Responses.text("Its settings look fine.")))

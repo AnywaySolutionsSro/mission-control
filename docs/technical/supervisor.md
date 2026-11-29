@@ -177,7 +177,7 @@ Other limits are unchanged: `maxRequests` per run (see [Run kinds](#run-kinds)),
 - `git` (`SupervisorGitReading`): read-only git, never a raw process runner. See [The git the tools can reach](#the-git-the-tools-can-reach);
 - `project`: a listed project by name. `ProjectLookup.match` matches the name exactly, ignoring case, against the projects the host lists. Two matches are `.ambiguous`; no match, or a folder that cannot be opened, is `.unknown`. A path is never a name;
 - `reads` (`SupervisorSelfReads`): the supervisor's own ideas, latest summary and budget, read from the ledger;
-- `home`: the user's home folder, shown as `~` in paths a tool returns. The doctor tools read the agents' config below it.
+- `home`: the user's home folder, shown as `~` in paths a tool returns. The doctor tools read the agents' config below it. It is injected: `SupervisorService.init(home:)` takes it, `HostRuntime.makeEngine` passes the runtime's own, and nothing under `Sources/MCHost/Supervisor/` or `Sources/MCHost/Doctor/` looks a home folder up. Without one (the default, an empty string) the doctor tools refuse. Tests give the service a temporary folder.
 
 `SupervisorAppAccess.agents` gives the doctor's check-up the agents' CLIs as the engine's inventory last saw them (`HostEngine.supervisorAgents`); it is empty before the first check.
 
@@ -600,7 +600,7 @@ None has a cost: they start no process and reach no network. They open files for
 
 #### Reading the agents' setup
 
-**Roots.** Every tool reads through `AgentConfigRoots(home:project:)` (`Sources/MCHost/Doctor/AgentConfigRoots.swift`), built by `AgentConfigRoots.resolved` from `ToolContext.home` and the attached project's root, both with symlinks resolved. Without a home folder that resolves, every tool refuses. Tests give a temporary home; no test reads a real one.
+**Roots.** Every tool reads through `AgentConfigRoots(home:project:)` (`Sources/MCHost/Doctor/AgentConfigRoots.swift`), built by `AgentConfigRoots.resolved` from `ToolContext.home` and the attached project's root, both with symlinks resolved. Without a home folder that resolves, every tool refuses. The home is the one the service was given ([What a tool can reach](#what-a-tool-can-reach)); tests give a temporary one, also through the service, and no test reads a real one.
 
 **Targets.** A tool never takes a path to a config file, only a `ConfigTarget` (`ConfigTarget.swift`). A file over 1 MiB (`ConfigTarget.maxBytes`) is not read.
 
@@ -662,7 +662,7 @@ A hook in a project's config names only files inside that project: a repository'
 |---|---|
 | `hook-file-missing` | a hook command names a file that does not exist |
 | `hook-not-executable` | a hook command's own program is a file that is not executable |
-| `unknown-hook-event` | an event is not in `ConfigValidity.knownHookEvents` for its agent |
+| `unknown-hook-event` | an event is not in `ConfigValidity.knownHookEvents` for its agent. Not an error: the line says so (`ConfigValidity.unknownNote`), and the file still reads `valid` |
 | `invalid-json` | a JSON target does not parse |
 | `invalid-config` | a JSON target has another shape problem (`ConfigValidity`) |
 | `same-key-in-user-and-project` | a top-level key with a plain value is set in the user's Claude settings and in the project's |
@@ -670,6 +670,8 @@ A hook in a project's config names only files inside that project: a repository'
 Only files the doctor may read are looked at; no hook is run. The TOML file is not judged here: the scanner is not a parser.
 
 **Validity** (`ConfigValidity.swift`). `problems(in:target:)` checks: JSON that parses to an object; `hooks` as event → list of groups → `hooks` list of objects with a string `command` (when the type is `command` or absent) and a numeric `timeout`; event names against the agent's set; `mcpServers` entries with a string `command` or `url`; for TOML, the lines the scanner cannot read. Of a JSON error only its line and column are used: the decoder's message can quote the file.
+
+`ConfigValidity.knownHookEvents` was written from knowledge of the two CLIs. It was not read from them and is not checked against them by any test, so it can be incomplete or out of date. An event outside it is therefore listed as unknown, with the note "an unknown event is not an error: the host's list of events may be out of date" in `agent_setup` and `check_agent_config`. It never makes a file invalid.
 
 
 ## Cards

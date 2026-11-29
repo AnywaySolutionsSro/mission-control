@@ -195,7 +195,7 @@ The doctor reads the agents' setup on the Studio, with secrets taken out before 
 
 | It can read | What it gets |
 |---|---|
-| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, an unknown hook event, a file that is not valid JSON, the same setting in your settings and the project's |
+| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, a file that is not valid JSON, the same setting in your settings and the project's. It also lists hook events Octopod does not know. That is a hint, not an error: Octopod's list of events can be out of date |
 | Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, permission rules, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Every other value reads `‹redacted›` |
 | Hooks | Each hook's event, matcher, timeout, file and command |
 | Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or one a hook command names |

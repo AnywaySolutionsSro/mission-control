@@ -149,7 +149,11 @@ import Testing
             #expect(await home.text("mcp_config") == "(no MCP servers are configured)")
             #expect(await home.text("check_agent_config", ["target": .string("codex-hooks")]) == "codex-hooks · ~/.codex/hooks.json\nno problems found")
             try home.write(".codex/hooks.json", #"{"hooks":{"Stopp":[]}}"#)
-            #expect(await home.text("check_agent_config", ["target": .string("codex-hooks")]) == "codex-hooks · ~/.codex/hooks.json\n- unknown hook event \"Stopp\"")
+            #expect(await home.text("check_agent_config", ["target": .string("codex-hooks")]) == "codex-hooks · ~/.codex/hooks.json\n- unknown hook event \"Stopp\"\nnote: an unknown event is not an error: the host's list of events may be out of date")
+            // Another problem alone carries no such note.
+            try home.write(".codex/hooks.json", #"{"hooks": 3}"#)
+            #expect(await home.text("check_agent_config", ["target": .string("codex-hooks")]) == "codex-hooks · ~/.codex/hooks.json\n- hooks is not an object")
+            try home.write(".codex/hooks.json", #"{"hooks":{"Stopp":[]}}"#)
             #expect(await home.text("check_agent_config", ["target": .string("claude-project-local-settings")])
                 == "claude-project-local-settings · ~/code/demo/.claude/settings.local.json\n(the file does not exist)")
             #expect(await home.call("check_agent_config", ["target": .string("project-mcp")], project: false) == .refused(DoctorReadTools.needsProject.reason))

@@ -101,8 +101,10 @@ enum DoctorReadTools {
             SupervisorTool.schema(["target": target], required: ["target"])
         ) { input, roots, _ in
             withTarget(input, roots, maxBytes: maxCheckBytes) { target, data in
-                let problems = ConfigValidity.problems(in: data, target: target)
-                return problems.isEmpty ? "no problems found" : problems.map { "- " + $0 }.joined(separator: "\n")
+                let issues = ConfigValidity.issues(in: data, target: target)
+                let problems = ConfigValidity.problems(in: data, target: target).map { "- " + $0 }
+                let notes = issues.contains { $0.code == ConfigValidity.unknownHookEvent } ? ["note: " + ConfigValidity.unknownNote] : []
+                return problems.isEmpty ? "no problems found" : (problems + notes).joined(separator: "\n")
             }
         },
     ]

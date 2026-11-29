@@ -71,7 +71,7 @@ import Testing
             #expect(report.problems.map(\.text) == [
                 "codex hook 0 (Stop) names ~/.codex/hooks/gone.sh, which does not exist",
                 "codex hook 1 (Stop) runs ~/.codex/hooks/plain.sh, which is not executable",
-                "codex-hooks: unknown hook event \"Stopp\"",
+                "codex-hooks: unknown hook event \"Stopp\" (an unknown event is not an error: the host's list of events may be out of date)",
                 "project-mcp: invalid JSON (line 1, column 4)",
                 "\"model\" is set in claude-user-settings and claude-project-settings",
             ])

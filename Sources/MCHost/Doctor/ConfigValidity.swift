@@ -14,12 +14,17 @@ enum ConfigValidity {
     static let unknownHookEvent = "unknown-hook-event"
     static let invalidConfig = "invalid-config"
 
+    /// Said wherever an unknown event is listed.
+    static let unknownNote = "an unknown event is not an error: the host's list of events may be out of date"
+
     static let maxProblems = 50
     static let maxProblemBytes = 200
     static let maxNameBytes = 80
 
-    /// The hook events each agent's CLI documents. An event outside its agent's set is
-    /// reported: the agent ignores or rejects it.
+    /// The hook events the host knows for each agent. The lists were written from knowledge
+    /// of the two CLIs, not read from them, and a CLI can add events: an event outside its
+    /// agent's set is reported as unknown (`unknownNote`), never as an error, and never
+    /// makes a file invalid.
     static let knownHookEvents: [AgentKind: Set<String>] = [.claude: claudeEvents, .codex: codexEvents]
     static let claudeEvents: Set<String> = [
         "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification",

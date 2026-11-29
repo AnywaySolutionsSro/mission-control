@@ -39,7 +39,11 @@ enum AgentSetupCheck {
             guard let path = roots.path(of: target) else { continue }
             let file = file(target, at: path, roots: roots)
             lines.append(file.line)
-            found += file.issues.map { AgentSetupReport.Problem(code: $0.code, text: target.rawValue + ": " + $0.text) }
+            found += file.issues.map { issue in
+                // An event the host does not know is told as such, not as a fault of the file.
+                let note = issue.code == ConfigValidity.unknownHookEvent ? " (\(ConfigValidity.unknownNote))" : ""
+                return AgentSetupReport.Problem(code: issue.code, text: target.rawValue + ": " + issue.text + note)
+            }
             settings.append((target, file.members))
         }
         let hooks = [AgentKind.claude, .codex].map { HookCatalog.hooks($0, roots: roots) }
