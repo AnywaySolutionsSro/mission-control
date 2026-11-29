@@ -63,7 +63,7 @@ extension HostEngine {
         }
         return SessionCatalog(
             sessionId: sessionId, commands: Array(commands.prefix(maxCatalogRows)), agents: names(catalog.agents),
-            models: Array(catalog.models.prefix(maxCatalogModels)), modes: catalog.modes,
+            models: models(catalog.models), modes: catalog.modes,
             mcp: Array((mcp ?? catalog.mcp).prefix(maxMcpServers)), apps: names(catalog.apps))
     }
 
@@ -72,11 +72,28 @@ extension HostEngine {
         source == .octopod || source == .builtin
     }
 
-    /// Each name once, bounded, at most `maxCatalogNames`.
+    /// Each name once, bounded, with no control or format character, at most `maxCatalogNames`.
     private static func names(_ list: [String]) -> [String] {
         var seen: Set<String> = []
         return Array(
-            list.prefix(maxCatalogNames * 2).filter { !$0.isEmpty && $0.utf8.count <= maxCatalogNameBytes && seen.insert($0).inserted }
-                .prefix(maxCatalogNames))
+            list.prefix(maxCatalogNames * 2).filter {
+                !$0.isEmpty && $0.utf8.count <= maxCatalogNameBytes && !hasHidden($0) && seen.insert($0).inserted
+            }.prefix(maxCatalogNames))
+    }
+
+    /// The models a client may offer: ids and efforts that can be passed as they are, labels
+    /// cleaned, at most `maxCatalogModels`.
+    private static func models(_ list: [AgentModelOption]) -> [AgentModelOption] {
+        list.prefix(maxCatalogModels * 2).filter { LaunchRecord.isSafeOption($0.id) }.prefix(maxCatalogModels).map { model in
+            AgentModelOption(
+                id: model.id, label: TextSanitizer.plain(model.label, maxLength: maxCatalogNameBytes),
+                efforts: model.efforts.filter(LaunchRecord.isSafeOption),
+                defaultEffort: model.defaultEffort.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil })
+        }
+    }
+
+    /// True when `text` holds a control or format character (bidi controls among them).
+    private static func hasHidden(_ text: String) -> Bool {
+        text.unicodeScalars.contains { [.control, .format].contains($0.properties.generalCategory) }
     }
 }

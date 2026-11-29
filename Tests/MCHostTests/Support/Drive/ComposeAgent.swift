@@ -45,6 +45,8 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     var searchFailure: AgentFailure?
     /// Events emitted while `send` runs, before it returns.
     var duringSend: [AgentEvent] = []
+    /// Runs while `send` is under way.
+    var whileSending: (@Sendable () async -> Void)?
 
     init() {
         (events, continuation) = AsyncStream<AgentEvent>.makeStream()
@@ -66,6 +68,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         state.withLock { $0.inputs.append(input) }
         duringSend.forEach(emit)
+        await whileSending?()
         if let sendFailure { throw sendFailure }
         return receipt
     }

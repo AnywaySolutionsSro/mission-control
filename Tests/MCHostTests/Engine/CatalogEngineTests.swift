@@ -34,6 +34,23 @@ import Testing
         #expect(HostEngine.checked(catalog([]), sessionId: "s-1", mcp: servers).mcp == servers)
     }
 
+    @Test func appsAndModelsAreCleaned() {
+        let models = [
+            AgentModelOption(id: "opus", label: "Opus\u{202E}\u{1B}[31m", efforts: ["high", "a b"], defaultEffort: "a b"),
+            AgentModelOption(id: "-bad", label: "x", efforts: [], defaultEffort: nil),
+        ]
+        let catalog = SessionCatalog(
+            sessionId: "s", commands: [], agents: ["plan\u{0}ner"], models: models, modes: [], mcp: [],
+            apps: ["Linear", "Dri\u{202E}ve", "Gi\u{7}t"])
+        let checked = HostEngine.checked(catalog, sessionId: "s", mcp: nil)
+        #expect(checked.apps == ["Linear"])
+        #expect(checked.agents.isEmpty)
+        #expect(checked.models.map(\.id) == ["opus"])
+        #expect(checked.models.first?.efforts == ["high"])
+        #expect(checked.models.first?.defaultEffort == nil)
+        #expect(checked.models.first.map { !$0.label.contains("\u{202E}") && !$0.label.contains("\u{1B}") } == true)
+    }
+
     @Test func everyListIsCapped() {
         let rows = (0..<(HostEngine.maxCatalogRows + 10)).map { row("c\($0)", .custom) }
         let big = SessionCatalog(

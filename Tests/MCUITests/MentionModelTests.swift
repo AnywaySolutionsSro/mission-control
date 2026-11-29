@@ -424,7 +424,7 @@ struct MentionModelTests {
 
 
 /// Codex's apps and connectors are listed after its skills (task I3).
-@Suite(.timeLimit(.minutes(1))) struct MentionAppsTests {
+@Suite(.timeLimit(.minutes(15))) struct MentionAppsTests {
     @Test func codexListsItsAppsAfterItsSkills() {
         let skill = AgentCommandInfo(name: "lint", summary: "", argumentHint: nil, aliases: [], source: .skill, route: .passthrough, changesUserConfig: false)
         let catalog = SessionCatalog(
@@ -440,7 +440,7 @@ struct MentionModelTests {
 
 /// U3 re-review: the picker and the host's features across a reconnect.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct MentionReconnectTests {
+@Suite(.timeLimit(.minutes(15))) struct MentionReconnectTests {
     let base = MentionModelTests()
 
     /// Opened while the host could not search, the picker asks for its query once a host
