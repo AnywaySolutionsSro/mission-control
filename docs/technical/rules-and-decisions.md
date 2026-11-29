@@ -163,7 +163,7 @@ If clients cannot be told (`announce` throws), the record is expired with `host 
 - A request that re-attaches in time cancels the timer.
 - When the timer fires, the decision expires with `answered in terminal or session ended`, and `decisionResolved` is emitted.
 
-At host start, every decision left pending by an earlier run gets a grace period.
+At host start, every decision left pending by an earlier run expires (`HostEngine.recoverSessions`): no agent process is left to answer. See [resilience.md](resilience.md#pending-decisions-across-a-restart).
 
 ### Deciding
 

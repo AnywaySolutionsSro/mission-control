@@ -23,7 +23,7 @@ The left column holds:
 - **Sessions**: the project's sessions. **Open** watches one live. Each row also has **Review changes (N)**, the artifacts button and the ports chip.
 - **Summary**: the supervisor's summary of the project, with "As of COMMIT · 5m ago". **Refresh** asks for a new one.
 
-The right column holds the supervisor's **Ideas** and the **Thread**.
+The right column holds the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
 
 ## What the supervisor is
 
@@ -38,7 +38,7 @@ The supervisor is an assistant that reads your projects and suggests what to do 
 
 In **Settings › Supervisor**:
 
-1. Turn on **Run the supervisor**.
+1. Turn on **Run the supervisor**. **Suggest ideas on a schedule** (on by default) lets it propose ideas by itself; see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself).
 2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
 3. Under **Monthly limits**, set:
    - **Monthly cap**: the API credit for one billing period (at most $200);
@@ -52,7 +52,7 @@ In **Settings › Supervisor**:
 | State | Meaning |
 |---|---|
 | **Active** | Below the warning line. |
-| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor never runs on its own, so nothing else changes. |
+| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor stops proposing ideas by itself (see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself)). |
 | **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
 | **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
 
@@ -83,6 +83,17 @@ Its buttons:
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
 - **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
 
+### Ideas the supervisor has by itself
+
+The supervisor also proposes ideas without being asked, so you find a few fresh ones on the project page and in the suggestions.
+
+- **When.** At most once a day for each project, and only for a project that is active (a session or a commit in the last 7 days) and has new commits since the supervisor last had ideas for it by itself. It waits for a quiet moment (no session working, the Mac not busy or hot) and works on one project at a time. If you pressed **Ask for ideas** in the last day, it waits.
+- **What it costs.** It uses the cheaper Haiku model, at most $0.30 a run and at most 3 ideas. All of it together spends at most $1.50 a day (about $45 a month), counted in **This period** like everything else. It stops once spending passes **Warn at**.
+- **If a run fails**, it tries again the next day. If one could not finish cleanly, **This period** in Settings says "Scheduled ideas are paused: a scheduled run did not finish cleanly. Restarting Octopod clears it."
+- **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
+- **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). A run already working stops before its next step. Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
+- **Muting.** If you mute ideas in the suggestions ("Don't suggest this again" for the whole kind), the supervisor has no ideas by itself at all, and spends nothing on them.
+
 ## Thread
 
 The Thread is a chat with the supervisor about this project: "Ask the supervisor anything about this project, or Discuss an idea." Type in **Ask the supervisor about this project…** and press **Send** (Return). A message can be 16 KB at most.
@@ -99,10 +110,28 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed message** | **Send to session** sends the text to that session, as if you typed it there. It then reads **Sent**. |
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
+| **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
 
 ![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
+
+### A git action
+
+Ask the supervisor to push, to open a draft pull request, or to remove a kept worktree, and it proposes it as a **Proposed git action** card. The card shows:
+
+- the action: push, draft pull request or remove worktree, with the branch when Octopod knows it;
+- where: **Project:** and its name, **Session:** and its name, or "Kept worktree of an ended session" with its uncommitted changes and unmerged commits.
+
+It never shows a command. To go ahead:
+
+1. Press **Review and confirm…**. The Git sheet opens: the project's own for a kept worktree, else the project's or the session's.
+2. The confirmation sheet shows the folder on the Studio, the exact command and where it publishes to, as in [Push and create a draft pull request](git-and-review.md#push-and-create-a-draft-pull-request).
+3. Press **Run** to run it, or **Cancel**.
+
+**Review and confirm…** is disabled while the laptop is not connected, when the session has ended (for a push or a pull request), or when the worktree is no longer kept. While a Git sheet is open, pressing it again does nothing. The supervisor can only propose an action for this project, its sessions and its kept worktrees, and only when it can read the project's git state.
+
+![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
 ### Cards
 
@@ -111,21 +140,21 @@ Every proposal card shows the whole text it would send before its button does an
 - **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
 - **Altered text can't be sent.** When the supervisor's text holds characters that could not be shown faithfully (a character too long to wrap, a stack of too many letters), the card shows the text with "Some characters were removed from this text, so it can't be sent." and its button stays disabled.
 - **Each text is checked first.** For a moment after a card appears it says "Checking…" and its button is disabled, while Octopod checks that the whole text fits on the card.
-- **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled.
+- **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled. After 30 seconds, a text that was too slow is checked again the next time its card is drawn or its button is used, so it can become sendable once the Mac is less busy.
 - **An idea card shows the prompt Start uses.** For an idea without its own prompt, that is its title and rationale.
 - **A changed prompt is not started.** If a proposal changes while its picker is open, picking a mode starts nothing and says "This prompt changed after you read it. Read it again, then start."
+- **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
 Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
 
 | Card | What it shows |
 |---|---|
-| **Proposed git action** | The action (push, draft pull request, remove worktree) and its project or session. Never a command. |
 | **Proposed note** | The whole note for this project. |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
 | **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
 
-The supervisor panel shows the session and review cards only; the git and note cards appear in a project's Thread.
+The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
 
 ![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
 
@@ -148,6 +177,19 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
+### Doctor
+
+Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **View › Supervisor Doctor**) to ask why Claude Code or Codex misbehaves on the Studio: hooks that fail, MCP servers, settings, skills, sign-in. ⇧⌘J opens the panel if it is closed.
+
+- The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
+- Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
+- It cannot read files whose names hold `auth`, `credential`, `token` or `secret`, or anything in `.codex`, `.claude` or `.mcp.json`. Reading agent settings safely comes in a later version.
+- The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
+- Ready-made questions are hidden while Doctor is on.
+- Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
+
+![The supervisor panel in Doctor mode](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/inDoctorMode.panel-doctor-light.png)
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -158,8 +200,9 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Doctor** (in the panel) | Your projects and sessions, and the files of the project you are on, when there is one |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -221,7 +264,7 @@ In a project's Thread the supervisor sees and can look only at the sessions of t
 
 All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
 
-### Requests, ideas, summaries and its budget
+### Requests, ideas, summaries, its budget and suggestions
 
 In the Thread and the supervisor panel the supervisor can also look at its own records:
 
@@ -229,6 +272,23 @@ In the Thread and the supervisor panel the supervisor can also look at its own r
 - **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
 - **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
 - **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.
+
+### Suggestions it finds by itself
+
+The Studio checks a few things on its own, at quiet moments: when no session is working and the Mac is not busy or hot. It runs one check at a time, at most one every 5 minutes. These checks use no model, need no API key and cost nothing.
+
+| Check | How often | What it finds |
+|---|---|---|
+| Homebrew, npm, pnpm and pip (`--user`) | daily | Outdated packages |
+| macOS | daily | Updates in **Software Update**; a security update is urgent |
+| Disk | hourly, even while sessions work | Free space under the low-disk threshold (urgent under half of it) |
+| Clean-up | hourly | Leftovers housekeeping does not remove by itself, 100 MB or more |
+
+The project's new ideas are suggestions too. A check that waits more than 12 hours for a quiet moment runs anyway; the wait counts from when Octopod started at the earliest, so after a long time off no check is pushed through at once. A check that fails tries again after 6 hours at the earliest; it never shows a suggestion about itself.
+
+Checking never installs, upgrades or changes anything, and nothing runs with an administrator password. Homebrew is not asked to update itself first, so its list is as fresh as Homebrew's last update. A check runs in a private folder of the app with a fixed set of environment variables (only your proxy settings are passed on), so your shell's settings do not change what it finds. When you quit Octopod, any check still running is stopped. A check that runs anyway after 12 hours runs at low priority, and never while housekeeping is working.
+
+To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas, for now); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
 ## The project logo
 

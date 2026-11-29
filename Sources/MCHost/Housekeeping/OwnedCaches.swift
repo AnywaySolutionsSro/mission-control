@@ -1,8 +1,9 @@
 import Darwin
 import Foundation
 
-/// The folders under the app's data folder that housekeeping may delete for good
-/// (`CleanupClass.appCache`): only what the app made and makes again when it is needed.
+/// The folders under the app's data folder that housekeeping may delete for good: only
+/// what the app made and makes again when it is needed (`CleanupClass.appCache`), and what
+/// brokers that certainly ended left (`CleanupClass.brokerJournal`, `BrokerJournals.swift`).
 ///
 /// The table is empty today: nothing under the host's data folder is both the app's to
 /// remake and without a sweep of its own. A session's attachments are removed by
@@ -24,6 +25,7 @@ struct OwnedCaches: Sendable {
         let label: String
         /// The kind's own folder: the only place the entry is ever deleted inside.
         let root: String
+        var cleanupClass = CleanupClass.appCache
     }
 
     /// Each entry's comment names what makes the folder again.

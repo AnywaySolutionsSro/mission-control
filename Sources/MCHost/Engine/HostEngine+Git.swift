@@ -56,15 +56,15 @@ extension HostEngine {
             do {
                 live = try session(id)
             } catch {
-                return .failure(.refused("store failure"))
+                return .failure(.refused(HostErrorText.storeFailure))
             }
             if let record = git.registry.record(for: id) {
                 return .success(.init(directory: record.path, worktree: record, isLive: live != nil))
             }
-            guard let live else { return .failure(.refused("unknown session")) }
+            guard let live else { return .failure(.refused(HostErrorText.unknownSession)) }
             return .success(.init(directory: live.projectPath, worktree: nil, isLive: true))
         case .project(let path):
-            guard scanProjects().contains(where: { $0.path == path }) else { return .failure(.refused("unknown project")) }
+            guard scanProjects().contains(where: { $0.path == path }) else { return .failure(.refused(HostErrorText.unknownProject)) }
             return .success(.init(directory: path, worktree: nil, isLive: false))
         }
     }

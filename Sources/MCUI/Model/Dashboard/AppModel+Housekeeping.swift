@@ -45,15 +45,17 @@ extension AppModel {
 
     func applyHousekeeping(_ report: HousekeepingReport) {
         housekeeping.card = HousekeepingCardModel(report)
+        housekeeping.volumeTotalBytes = report.volumeTotalBytes
         housekeeping.isWorking = false
         if housekeeping.card?.safeRows.isEmpty == true {
             housekeeping.isConfirming = false
         }
     }
 
+    /// The quiet summary, as a toast (`HousekeepingSummary.toast`): an error only when
+    /// nothing was removed and something was left alone.
     func applyHousekeeping(_ result: HousekeepingResult) {
-        let summary = HousekeepingCardModel.describe(result)
-        showToast(result.cleaned.isEmpty && !result.failed.isEmpty ? .error : .info, summary + ".")
+        showToast(result.cleanedCount == 0 && result.failedCount > 0 ? .error : .info, HousekeepingSummary.toast(result))
     }
 
     /// The link dropped: whatever was asked for will not be answered.

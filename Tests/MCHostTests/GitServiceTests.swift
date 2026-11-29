@@ -260,6 +260,14 @@ struct GitServiceTests {
             let unrelated = GitService.Place(directory: f.repo, worktree: nil, isLive: false)
             #expect(await service.execute(pending, place: unrelated)
                 == .failure(.refused("The worktree is in use again or already gone.")))
+            // A record whose worktree is not the one the preview showed: refused.
+            let moved = WorktreeRecord(
+                sessionId: record.sessionId, repoPath: record.repoPath, path: record.path + "-other", branch: record.branch,
+                base: record.base, createdAt: record.createdAt, ended: true)
+            let elsewhere = try await service.preview(.removeWorktree, target: target, place: ended).get()
+            #expect(await service.execute(
+                try await service.redeem(elsewhere.token).get(), place: GitService.Place(directory: path, worktree: moved, isLive: false))
+                == .failure(.refused("The worktree is in use again or already gone.")))
             // Dirty: git refuses and says why.
             try f.write("draft.txt", "unsaved", in: path)
             let dirty = try await service.preview(.removeWorktree, target: target, place: ended).get()

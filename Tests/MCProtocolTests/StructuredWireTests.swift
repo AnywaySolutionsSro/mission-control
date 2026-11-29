@@ -204,8 +204,8 @@ struct StructuredWireTests {
     @Test func theProtocolIsVersionThreeAndAnnouncesStructuredSessions() {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
-        // Announced only once the engine drives sessions through the structured drivers.
-        #expect(HostFeature.current == [.ping, .linkAck])
+        // Announced now that the engine drives sessions through the structured drivers.
+        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .structuredSessions])
     }
 
     // MARK: Catalog
@@ -245,6 +245,9 @@ struct StructuredWireTests {
         #expect(try decode(AgentCommandInfo.Source.self, "\"skill\"") == .skill)
         #expect(try decode(AgentCommandInfo.Surface.self, "\"voice\"") == .unknown)
         #expect(try decode(AgentCommandInfo.Surface.self, "\"endSession\"") == .endSession)
+        for surface: AgentCommandInfo.Surface in [.review, .mention, .background] {
+            #expect(try decode(AgentCommandInfo.Surface.self, "\"\(surface.rawValue)\"") == surface)
+        }
         #expect(try decode(McpServerInfo.State.self, "\"sleeping\"") == .unknown)
         #expect(try decode(McpServerInfo.State.self, "\"failed\"") == .failed)
         #expect(try decode(InputState.self, "\"teleported\"") == .queued)

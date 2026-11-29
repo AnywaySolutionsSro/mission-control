@@ -129,7 +129,7 @@ extension HostEngine {
             return []
         } catch {
             log("host: deciding failed: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 

@@ -47,11 +47,22 @@ struct MarkdownBlockParser {
     let lines: [Substring]
     private var index = 0
     private var blocks: [MarkdownBlock] = []
-    private var weight = 0
+    private var weight: Int
+    /// The lines each block was read from, one range per block parsed (the truncation
+    /// notice has none). `StreamingMarkdown` reads them to tell which blocks are closed.
+    private(set) var spans: [Range<Int>] = []
+    /// Where parsing stopped: the line the truncation notice replaced, else `lines.count`.
+    private(set) var stoppedAt: Int
 
-    init(lines: [Substring]) {
+    /// `weight` is what the blocks before `lines` already count towards `Limits.blocks`.
+    init(lines: [Substring], weight: Int = 0) {
         self.lines = lines
+        self.weight = weight
+        stoppedAt = lines.count
     }
+
+    /// The block limit was reached: the last block is the truncation notice.
+    var isTruncated: Bool { stoppedAt < lines.count }
 
     mutating func parse() -> [MarkdownBlock] {
         while index < lines.count {
@@ -61,19 +72,27 @@ struct MarkdownBlockParser {
             }
             guard weight < MarkdownRenderer.Limits.blocks else {
                 blocks.append(.paragraph(MarkdownInline.muted(MarkdownRenderer.truncationNotice)))
+                stoppedAt = index
                 break
             }
+            let start = index
             parseBlock()
+            spans.append(start..<index)
         }
         return blocks
     }
 
+    /// What `block` counts towards `Limits.blocks`: each list item, else one.
+    static func weight(of block: MarkdownBlock) -> Int {
+        switch block {
+        case .bulletList(let items), .numberedList(_, let items): items.count
+        default: 1
+        }
+    }
+
     private mutating func append(_ block: MarkdownBlock) {
         blocks.append(block)
-        switch block {
-        case .bulletList(let items), .numberedList(_, let items): weight += items.count
-        default: weight += 1
-        }
+        weight += Self.weight(of: block)
     }
 
     private mutating func parseBlock() {

@@ -37,22 +37,22 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 |---|---|
 | Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work (and no file git was told not to watch), and its commits are on another branch |
 | Build folder | it is a known build folder (`.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv`), git ignores it, and no session works in that checkout |
-| Scratchpad | an agent's temporary folder, a week old, with no session in its project |
+| Scratchpad | an agent's temporary folder, a week old (**Scratchpads after**), with no session in its project |
 
 ### Clean up
 
 1. Press **Clean up safe items…**. It shows exactly what would be removed.
 2. Press **Remove N items (SIZE)**, or **Cancel**.
 
-Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
+Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. A short message then says what was removed, for example "Removed 1.2 GB: 2 build folders, 1 worktree (1 left alone; 0.8 GB in the Trash on the Studio)." The card keeps the last result, for example "Freed 1.2 GB (3 removed, 1 left alone)".
 
 The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It runs only when you confirm it.
 
 ### Automatic clean-up
 
-**Settings › Projects › Housekeeping › Clean up safe leftovers automatically** (on the Studio, off by default) lets the Studio remove the safest leftovers by itself. No model is involved and it costs nothing.
+**Settings › Projects › Housekeeping › Clean up automatically** (on the Studio, **on by default**) lets the Studio remove the safest leftovers by itself. No model is involved and it costs nothing. If you turn it off, it stays off; scheduled runs then only scan. The interval, the low-disk threshold, the ages and the **Never touch** folders are set on the same card (see [Settings › Housekeeping](settings.md#housekeeping)).
 
-**When it runs.** About 10 minutes after the host starts, then every 6 hours, and 5 minutes after a session ends. A run waits for a quiet moment: no session working, a low load and a cool Mac. After 12 hours without one it runs anyway, at the lowest priority. When the disk is nearly full (under 10 GB or 5% free, whichever is more) it runs at once, at most once an hour.
+**When it runs.** About 10 minutes after the host starts, then every 6 hours (**Scan every**), and 5 minutes after a session ends. A run waits for a quiet moment: no session working, a low load and a cool Mac. After 12 hours without one it runs anyway, at the lowest priority. When the disk is nearly full (**Low disk below**; automatically under 10 GB or 5% free, whichever is more) it runs at once, at most once an hour.
 
 **What is removed by itself:**
 
@@ -60,18 +60,39 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 |---|---|---|
 | A worktree Octopod made for a session | the session ended, no session uses it, it hasn't changed in a day, nothing in it is uncommitted or untracked (whatever your git config shows or hides, in a repository of any size), no file in it is marked for git to skip, and its commits are in another branch (and pushed, when the project has a remote) | through git; the branch is deleted only when merged. Files git ignores in the worktree go with it |
 | A build folder in such a worktree | git ignores it, the worktree hasn't changed in a day | **deleted for good** (a build makes it again) |
-| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week | to the Trash |
-| A scratchpad of a session Octopod ran | nothing in it changed for a week, no session runs in its project | to the Trash |
+| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week (**Build folders after**), and Octopod ran a session in that checkout in the last 90 days or you listed it under **Also clean build folders in** | to the Trash |
+| A scratchpad of a session Octopod ran | nothing in it changed for a week (**Scratchpads after**), no session runs in its project | to the Trash |
+| The saved conversation record of a session Octopod no longer has | the session is no longer in Octopod, its agent has certainly stopped, the record is newer than Octopod's session list, and nothing in it changed for a week | **deleted for good**, with the session's leftover connection file |
 
 **What goes to the Trash** can be put back from the Trash in Finder. It still takes disk space until you empty the Trash.
 
-**What is deleted for good** is only what Octopod made and can make again: build folders in its own session worktrees. A build folder inside a worktree that is itself removed goes with the worktree.
+**What is deleted for good** is only what Octopod made and can make again, or no longer needs: build folders in its own session worktrees, and the saved conversation records of sessions Octopod no longer has. A record is kept while its session is in Octopod, while its agent may still run, and whenever Octopod can't tell. A build folder inside a worktree that is itself removed goes with the worktree.
 
-**What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; Claude transcripts and Codex sessions.
+**What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; anything in or holding a **Never touch** folder; Claude transcripts and Codex sessions.
 
-**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout you used this week, and scratchpads of `claude` runs you started in a terminal.
+**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`; a project you already had joins on its next Octopod session, or when you list it), and scratchpads of `claude` runs you started in a terminal.
 
-Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
+Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed.
+
+**The summary.** A run that removed something says so once, in one quiet line: a message in the window and a silent notification, never a dialog. For example: "Freed 3.2 GB: 4 build folders, 2 scratchpads." When some of it went to the Trash it says "Removed" and how much is in the Trash, for example "Removed 3.2 GB: 4 build folders, 2 scratchpads (1.1 GB in the Trash on the Studio)." When the disk was nearly full, it ends instead with "1.1 GB is in the Trash until you empty it." A Studio running an older version says the total only, for example "Freed 3.2 GB: 6 items." A run that removed nothing says nothing.
+
+### Recent cleanups
+
+The **Housekeeping** card and **Settings › Projects › Recent cleanups** list the Studio's recent cleanups, newest first. The card shows the last 8, then "and N more in the last 30 days" (or "and at least N more" when the Studio could not send its whole count); Settings shows every one it received. Each line shows:
+
+- the folder, with your home folder on the Studio shown as `~` (a Studio running an older version shows the whole path);
+- what it was (**Build folder**, **Scratchpad**, **Worktree**, **Cache folder**, …) and whether it was **removed automatically** or **removed by you**, and how long ago;
+- its size;
+- where it went:
+  - **Moved to the Trash on the Studio**: restore it from the Trash in Finder (the line says so when it can come back);
+  - **Deleted (can be rebuilt)**: a build folder or cache Octopod made; Octopod makes it again;
+  - **Deleted for good**: for example an **Old session log**; it can't be brought back;
+  - **Worktree removed · its commits are in main**: git removed the worktree, and its commits are in the branch named;
+  - **Put back from the Trash**.
+
+**Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size and when the scan found them. It is one entry, updated by each scan. Remove them with **Clean up safe items…**, or ask the supervisor.
+
+In Settings, before the Studio's first scan the section says so. It says "Nothing was removed in the last 30 days." only when the Studio said its log is empty; otherwise, with no lines, "The Studio sent no recent cleanups."
 
 ## Keep the Studio available
 

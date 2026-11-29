@@ -261,6 +261,24 @@ struct EngineHarness {
         try await engine.start(after: cause)
     }
 
+    /// A session as the terminal engine started one: stored without a drive, announced, and
+    /// its launch watched for dialogs. For the tests of what is left of that engine; nothing
+    /// in the app makes such a session any more.
+    func startInTerminal(prompt: String? = nil, mode: PermissionMode = .rules, agent: AgentKind = .claude) async -> [ServerMessage] {
+        let id = UUID().uuidString.lowercased()
+        let session = SessionInfo(
+            id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath, status: .working,
+            lastActivity: clock.now, task: prompt, agent: agent, permissionMode: mode)
+        do {
+            try store.upsert(session)
+            try await engine.emit(.sessionUpdated(session))
+        } catch {
+            return [.error("could not store the session")]
+        }
+        await engine.watchLaunch(of: session)
+        return []
+    }
+
     func sessions() async -> [SessionInfo] {
         (try? store.sessions()) ?? []
     }

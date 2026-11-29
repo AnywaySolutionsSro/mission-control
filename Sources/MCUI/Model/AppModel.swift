@@ -140,6 +140,8 @@ public final class AppModel {
         didSet {
             // Typing in the composer withdraws a card's request for the keyboard.
             if isComposerFocused { cardFocusRequest = nil }
+            // The composer lost the keyboard: its `@` picker goes.
+            if !isComposerFocused { closeMentionPicker() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -148,8 +150,12 @@ public final class AppModel {
     /// Settings: tool strips show as one quiet line each, or every call (the shell keeps it
     /// in step with `AppSettings.toolSteps`).
     public var toolSteps: ToolStepsChoice = .collapsed
-    /// The composer's text per session; it survives switching sessions.
-    public var composerDrafts: [String: String] = [:]
+    /// Each session's draft: text, caret and selection, mentions (`AppModel+Drafts`). Not
+    /// observed as a whole: each session's draft is observed on its own, so typing invalidates
+    /// only the composer that shows it.
+    @ObservationIgnored var draftStore = DraftStore()
+    /// Each session's sent prompts for ↑ / ↓ (`AppModel+Drafts`).
+    @ObservationIgnored var promptHistories: [String: PromptHistory] = [:]
     /// Messages sent to a session that its conversation does not show yet (`AppModel+Compose`).
     public internal(set) var sentInputs = SentInputs()
     /// What each structured session offers: commands, models, modes (`AppModel+Modes`).
@@ -167,8 +173,22 @@ public final class AppModel {
     public internal(set) var commandArgument: CommandArgumentRequest?
     /// The latest command answer per session, until dismissed (`CommandOutputView`).
     public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
-    /// Raised when the model fills the composer: its caret goes to the end.
+    /// Raised when the model fills the composer: its caret goes to the end, or to
+    /// `composerCaret` when that names the text it fills in.
     public internal(set) var composerCaretRequest = 0
+    public internal(set) var composerCaret: ComposerCaret?
+    /// The `@` picker over the shown session's composer, while a mention is typed (`AppModel+Mentions`).
+    public internal(set) var mentionPicker: MentionPicker?
+    /// The caret the picker's `@word` was read at (UTF-16).
+    @ObservationIgnored var mentionCaret: Int?
+    /// Per session, the draft Escape closed the picker on: it stays closed until the draft changes.
+    @ObservationIgnored var mentionDismissedText: [String: String] = [:]
+    /// What the host announced in its latest snapshot (`apply(hostFeatures:)`).
+    public internal(set) var hostFeatures: Set<HostFeature> = []
+    /// The file search waiting out `mentionDebounce`.
+    @ObservationIgnored var mentionSearch: Task<Void, Never>?
+    /// How the debounce waits (tests wait on their own clock).
+    @ObservationIgnored var mentionSleep: SidebarLayout.Sleep = { try await Task.sleep(for: $0) }
     /// Each session's palette rows, built once per catalog (`AppModel+Commands`).
     public internal(set) var paletteIndexes: [String: PaletteIndex] = [:]
     /// The click-catcher behind the palette or the argument sheet.
@@ -181,6 +201,8 @@ public final class AppModel {
     @ObservationIgnored var watchedSessionId: String?
     /// `timelines` keys, least recently watched first.
     @ObservationIgnored var timelineOrder: [String] = []
+    /// The per-frame gate for timeline items and the idle sessions' clocks (`AppModel+Timeline`).
+    @ObservationIgnored let timelineFlow = TimelineFlow()
 
     // MARK: Drafts and modes
 
@@ -412,18 +434,11 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
-            agents.requestFailed()
-            commandsFailed()
-            revertModeChanges(namedIn: text)
-            supervisorPanel.noteError()
-            guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
-            // A logo that is gone is not worth a toast; its place in the batch is freed.
-            guard !logos.noteError(text) else { return }
-            guard !applyTimelineError(text), !isQuietError(text) else { return }
-            showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+            applyLegacyError(text)
+        case .failure(let error):
+            applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
-            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -474,13 +489,13 @@ public final class AppModel {
         case .sessionCatalog(let catalog):
             applyCatalog(catalog)
             rebuildPaletteIndex(for: catalog.sessionId)
+            refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
         case .commandOutput(let sessionId, let command, let output):
             applyCommandOutput(sessionId: sessionId, command: command, output: output)
-        case .fileMatches:
-            // The `@` picker reads these (a later task).
-            return
+        case .fileMatches(let sessionId, let requestId, let items):
+            applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }
     }
 
@@ -565,6 +580,8 @@ public final class AppModel {
                 resubscribeSupervisorPanel()
             }
         } else {
+            // A failed link disables the composer, and its picker with it.
+            if case .failed = state { closeMentionPicker() }
             linkLost()
             handoffLinkLost()
             housekeepingLinkLost()
@@ -699,6 +716,7 @@ public final class AppModel {
         expireCommands()
         pruneQueue()
         rebuildAttention()
+        trimTimelines()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

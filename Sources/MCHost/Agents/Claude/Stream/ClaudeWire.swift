@@ -284,6 +284,10 @@ struct ClaudeResult: Sendable, Equatable {
     let terminalReason: String?
     let modelUsage: [ClaudeModelUsage]
     let permissionDenials: Int
+    /// The tokens the turn's last request held (`usage.iterations`' last entry: input, cached
+    /// input and output), or else those its first request sent (`first_request_input_tokens`):
+    /// what fills the context window now. Nil when the line reports neither.
+    let contextTokens: Double?
 
     init?(_ value: JSONValue) {
         guard let subtype = ClaudeWireRead.identifier(value["subtype"]) else { return nil }
@@ -296,6 +300,22 @@ struct ClaudeResult: Sendable, Equatable {
         terminalReason = ClaudeWireRead.short(value["terminal_reason"])
         modelUsage = Self.usage(value["modelUsage"])
         permissionDenials = ClaudeWireRead.list(value["permission_denials"]) { $0 }.count
+        contextTokens = Self.lastRequest(value["usage"]?["iterations"]) ?? Self.tokens(value["first_request_input_tokens"])
+    }
+
+    static let requestTokenKeys = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"]
+
+    /// The sum of the last iteration's token counts. Nil when there is no iteration, or it
+    /// carries a count that is not a whole number of zero or more.
+    private static func lastRequest(_ iterations: JSONValue?) -> Double? {
+        guard case .array(let requests) = iterations, let last = requests.last else { return nil }
+        let counts = requestTokenKeys.map { tokens(last[$0] ?? .number(0)) }
+        return counts.contains(nil) ? nil : counts.compactMap { $0 }.reduce(0, +)
+    }
+
+    /// A whole number of tokens, zero or more, as a `Double`: a sum of them cannot overflow.
+    private static func tokens(_ value: JSONValue?) -> Double? {
+        ClaudeWireRead.integer(value).flatMap { $0 >= 0 ? Double($0) : nil }
     }
 
     private static func usage(_ value: JSONValue?) -> [ClaudeModelUsage] {

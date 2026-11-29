@@ -539,44 +539,6 @@ import Testing
 // MARK: - Sessions
 
 @Suite struct HostEngineSessionTests {
-    @Test func startSessionLaunchesClaudeInTmux() async throws {
-        try await withHarness { h in
-            let recorder = await h.subscribe()
-            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "fix the bug"))
-            #expect(replies.isEmpty)
-            let session = try #require(try h.store.sessions().first)
-            #expect(session.projectPath == h.projectPath)
-            #expect(session.status == .working)
-            #expect(session.task == "fix the bug")
-            #expect(session.agent == .claude)
-            #expect(session.name == SessionNaming.name(project: "demo", id: session.id))
-
-            let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json")
-            #expect(try Data(contentsOf: settings) == WorkerSettings.make(hookBinary: h.hookBinary))
-            let attributes = try FileManager.default.attributesOfItem(atPath: settings.path)
-            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
-
-            #expect(h.runner.calls == [[
-                "new-session", "-d", "-s", session.name, "-c", h.projectPath,
-                "-e", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1",
-                "-e", "MC_HOOK_SOCKET=\(h.paths.hookSocket.path)", "-e", "MC_SESSION_ID=\(session.id)",
-                "--", "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", "default",
-                "--session-id", session.id, "--", "fix the bug",
-            ]])
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.id == session.id } })
-        }
-    }
-
-    @Test func startSessionWithoutAPromptAddsNoArgument() async throws {
-        try await withHarness { h in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
-            let call = try #require(h.runner.calls.first)
-            let id = try #require(try h.store.sessions().first?.id)
-            #expect(Array(call.suffix(3)) == ["default", "--session-id", id])
-            #expect(try h.store.sessions().first?.task == nil)
-        }
-    }
-
     @Test(arguments: ["/etc", "/tmp/../etc", "", "relative/demo"])
     func startSessionRefusesPathsOutsideTheScannedProjects(_ path: String) async throws {
         try await withHarness { h in
@@ -623,7 +585,8 @@ import Testing
     func aBlankPromptIsNoPrompt(_ prompt: String) async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt)).isEmpty)
-            #expect(h.runner.calls.first?.suffix(2).first == "--session-id")
+            // The agent got its handshake and no message.
+            #expect(h.transport?.written.count == 1)
             let task = try h.store.sessions().first?.task
             #expect(task == nil)
         }
@@ -635,35 +598,6 @@ import Testing
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: atCap)).isEmpty)
             let over = atCap + "p"
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: over)) == [.error("prompt too long")])
-        }
-    }
-
-    /// M2: the session exists before tmux starts and is rolled back when tmux fails.
-    @Test func startSessionReportsATmuxFailureAndCleansUp() async throws {
-        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("boom".utf8)) }) { h in
-            let recorder = await h.subscribe()
-            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
-            #expect(replies == [.error("could not start session")])
-            let check526 = try h.store.sessions().isEmpty
-            #expect(check526)
-            let check527 = try FileManager.default.contentsOfDirectory(atPath: h.paths.settingsDir.path).isEmpty
-            #expect(check527)
-            #expect(await recorder.waitFor { events in events.contains { if case .sessionRemoved = $0 { true } else { false } } })
-            let changes = recorder.events.filter { !$0.isSnapshot }
-            #expect(changes.count == 2)
-            // N3: tmux may have created the session before failing, so it is killed too.
-            let name = try #require(changes.first?.updatedSession?.name)
-            #expect(h.runner.calls.last == ["kill-session", "-t", "=\(name)"])
-            #expect(changes.first?.updatedSession?.status == .working)
-        }
-    }
-
-    @Test func startSessionRefusesAnInsecureSettingsDirectory() async throws {
-        try await withHarness { h in
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.paths.settingsDir.path)
-            let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
-            #expect(replies == [.error("could not start session")])
-            #expect(h.runner.calls.isEmpty)
         }
     }
 
@@ -759,7 +693,7 @@ import Testing
     @Test func promptsMayContainNewlinesAndTabs() async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "fix\nthe\tbug")).isEmpty)
-            #expect(h.runner.calls.first?.last == "fix\nthe\tbug")
+            #expect(h.transport?.written.last?["message"]?["content"] == "fix\nthe\tbug")
         }
     }
 
@@ -796,19 +730,6 @@ import Testing
         }
     }
 
-    @Test func retireKillsAndRemovesTheSession() async throws {
-        try await withHarness { h in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
-            let session = try #require(try h.store.sessions().first)
-            let recorder = await h.subscribe()
-            #expect(await h.engine.handle(.retire(sessionId: session.id)).isEmpty)
-            #expect(h.runner.calls.last == ["kill-session", "-t", "=\(session.name)"])
-            #expect(try h.store.sessions().isEmpty)
-            #expect(await recorder.waitFor { $0.contains { $0 == .sessionRemoved(id: session.id) } })
-            #expect(try FileManager.default.contentsOfDirectory(atPath: h.paths.settingsDir.path).isEmpty)
-        }
-    }
-
     @Test func retireSucceedsWhenTmuxNoLongerHasTheSession() async throws {
         try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("can't find session".utf8)) }) { h in
             try h.addSession()
@@ -823,11 +744,6 @@ import Testing
         }
     }
 
-    @Test func startFailsWhenTmuxFails() async throws {
-        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data("weird".utf8)) }) { h in
-            await #expect(throws: TmuxError.self) { try await h.engine.start() }
-        }
-    }
 }
 
 /// A `git status` permission request from session s-1 with the given payload `cwd`.

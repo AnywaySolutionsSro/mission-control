@@ -41,6 +41,25 @@ enum ClaudeOutbound: Sendable, Equatable {
         Data(ClaudeJSONWriter.text(message(requestId: requestId)).utf8)
     }
 
+    /// What makes a write of this message the same write when it is repeated.
+    enum WriteKey: Equatable {
+        /// A message of the user's, by the id Octopod chose for it.
+        case message(UUID)
+        /// The answer to the CLI's request with this id.
+        case answer(to: String)
+        /// A control request of Octopod's, by its own request id.
+        case request(String)
+    }
+
+    /// `requestId` is the id of a control request Octopod sends, as for `line(requestId:)`.
+    func writeKey(requestId: String) -> WriteKey {
+        switch (self, parts) {
+        case (.user(let uuid, _, _), _): .message(uuid)
+        case (_, .answer(_, let id, _)), (_, .refusal(let id)): .answer(to: id)
+        default: .request(requestId)
+        }
+    }
+
     /// What logs name the message by: never its content.
     var name: String {
         switch parts {

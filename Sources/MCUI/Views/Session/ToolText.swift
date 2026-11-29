@@ -76,10 +76,14 @@ enum ToolText {
         return "\(head), \(call.linesAdded ?? 0) added, \(call.linesRemoved ?? 0) removed"
     }
 
-    /// The strip for VoiceOver: "Ran 3 tools: Read guard.sh, succeeded; …".
+    /// The strip for VoiceOver: "Ran 3 tools: Read guard.sh, succeeded; …". Calls made
+    /// under a call are counted, and named by their number: "…; 4 more under them".
     static func stripLabel(_ calls: [ToolCallRow]) -> String {
-        let noun = calls.count == 1 ? "tool" : "tools"
-        return "Ran \(calls.count) \(noun): " + calls.map(accessibilityPhrase).joined(separator: "; ")
+        let total = calls.reduce(0) { $0 + $1.stepCount }
+        let noun = total == 1 ? "tool" : "tools"
+        let nested = total - calls.count
+        let phrases = calls.map(accessibilityPhrase) + (nested > 0 ? ["\(nested) more under them"] : [])
+        return "Ran \(total) \(noun): " + phrases.joined(separator: "; ")
     }
 
     /// What Copy puts on the pasteboard: the detail with real line breaks (the visible

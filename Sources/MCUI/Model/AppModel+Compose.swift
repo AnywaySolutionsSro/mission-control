@@ -26,31 +26,42 @@ public struct PendingChip: Equatable, Identifiable, Sendable {
 }
 
 /// The composer always sends (spec §8): Return hands the message to the host at once,
-/// whether or not the agent works, and nothing waits for an answer. A message sent into a
-/// running turn shows as a pending chip under the conversation until the conversation
-/// shows it; the host's `inputState` says whether the agent took it into the current step
-/// or an interrupt dropped it (then "Send again"). There is no local queue: the only
-/// holding back is the offline queue while the link comes back (`AppModel+Offline`).
+/// whether or not the agent works, and nothing waits for an answer. The message is drawn at
+/// once as an echo row in the watched conversation (`OptimisticEcho`, spec §8a.1), with its
+/// pending chip, until the conversation shows the host's item for it: the host's item with
+/// the same id takes the row over in place. The host's `inputState` says whether the agent
+/// took it into the current step or an interrupt dropped it (then "Send again"). There is
+/// no local queue: the only holding back is the offline queue while the link comes back
+/// (`AppModel+Offline`).
 extension AppModel {
     /// A chip without an answer says "Sending…" after this long (spec §8a.1).
-    public static let sendingAfter: TimeInterval = 2
+    public static let sendingAfter = OptimisticEcho.unconfirmedAfter
     /// After this long without an answer it may never have arrived: "Send again".
     public static let unconfirmedAfter: TimeInterval = 30
 
-    /// Sends the selected session's draft and clears it; while the link is coming back it
-    /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
-    /// the session is gone, or the host is unreachable for good.
+    /// Sends the selected session's draft, records it in the session's prompt history and
+    /// clears the draft; while the link is coming back it is queued and sent on reconnect
+    /// (`sendText`). Refused (draft kept) when it is blank, the session is gone, or the host
+    /// is unreachable for good.
     public func sendComposer() {
         guard canWriteToSession, let id = selection.sessionId,
               sessions.contains(where: { $0.id == id }) else { return }
+        closeMentionPicker()
         guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
-        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = composerDraft(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // A command Octopod handles itself (`/context`, `/model opus`) is not sent as text.
-        guard !runTypedCommand(text, sessionId: id) else { return }
-        // Refused (a full offline queue): the draft stays.
-        guard sendText(sessionId: id, text: text) else { return }
-        composerDrafts[id] = nil
+        guard !runTypedCommand(text, sessionId: id) else {
+            // Recorded when it ran (the draft went), not when it only asked or explained.
+            if composerDraft(for: id).isEmpty {
+                recordSent(text, in: id)
+            }
+            return
+        }
+        // Refused (a full offline queue): the draft and its mentions stay.
+        guard sendText(sessionId: id, text: text, mentions: draftMentions(for: id)) else { return }
+        clearDraft(for: id)
+        recordSent(text, in: id)
         conversationJumpedToLatest()
     }
 
@@ -96,22 +107,24 @@ extension AppModel {
     /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
     /// when nothing went: a failed link, a blank text, a gone session, or a full offline queue.
     @discardableResult
-    func submit(_ text: String, to sessionId: String, clientId: UUID) -> Bool {
+    func submit(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) -> Bool {
         guard canWriteToSession, let session = sessions.first(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         // While the link is coming back, the message waits (`AppModel+Offline`).
         guard !isQueueing else {
-            return enqueueText(session, text: text, clientId: clientId)
+            return enqueueText(session, text: text, clientId: clientId, mentions: mentions)
         }
-        deliver(text, to: sessionId, clientId: clientId)
+        deliver(text, to: sessionId, clientId: clientId, mentions: mentions)
         return true
     }
 
-    /// Sends `text` to the session now and shows its chip: one message in the outbox,
-    /// nothing awaited.
-    func deliver(_ text: String, to sessionId: String, clientId: UUID) {
-        sentInputs = sentInputs.adding(SentInput(id: clientId, text: text, sentAt: clock()), to: sessionId)
-        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId))
+    /// Sends `text` and its mentions (none: `nil` on the wire) to the session now and shows
+    /// its echo and chip: one message in the outbox, nothing awaited.
+    func deliver(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) {
+        let input = SentInput(id: clientId, text: text, sentAt: clock(), mentions: mentions)
+        sentInputs = sentInputs.adding(input, to: sessionId)
+        showEcho(of: input, in: sessionId)
+        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions))
     }
 
     /// "Take back" on a message the agent holds for its next step: the host is asked to
@@ -131,9 +144,15 @@ extension AppModel {
         let phase = Self.phase(of: input, now: clock())
         guard canSendAgain(phase) else { return }
         let before = sentInputs
+        let newId = phase == .dropped ? UUID() : id
         sentInputs = sentInputs.removing(id, from: sessionId)
-        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id) {
+        guard submit(input.text, to: sessionId, clientId: newId, mentions: input.mentions) else {
             sentInputs = before
+            return
+        }
+        // Sent anew: the old echo gives way to the new one (or to the queued message's).
+        if newId != id {
+            removeEchoes([input.itemId], in: sessionId)
         }
     }
 
@@ -141,7 +160,7 @@ extension AppModel {
 
     /// What became of a sent message. A delivered one keeps its chip, marked, until the
     /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
-    /// that the host dropped comes back into the composer, after what is there.
+    /// that the host dropped comes back into the composer, after what is there, with its mentions.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
         // Only the live link's answers count: one arriving as the link drops is not trusted.
         guard connection == .connected else { return }
@@ -152,8 +171,13 @@ extension AppModel {
             return
         }
         sentInputs = sentInputs.removing(clientId, from: sessionId)
+        removeEchoes([input.itemId], in: sessionId)
         let draft = composerDraft(for: sessionId)
         setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
+        // Its mentions come back with it.
+        composerMentions[sessionId] = input.mentions.reduce(composerMentions[sessionId] ?? []) {
+            DraftMentions.adding($1, to: $0)
+        }
     }
 
     /// The link dropped or a snapshot replaced what the client knew: answers in flight may
@@ -169,11 +193,18 @@ extension AppModel {
     }
 
     /// Items received for `sessionId` take the chips of the messages they show (a reset
-    /// only by id: it resends what may have matched already).
+    /// only by id: it resends what may have matched already). A message shown under the
+    /// host's own id loses its echo too; after a reset, so does every echo without a chip.
     func noteShown(_ items: [TimelineItem], in sessionId: String, reset: Bool) {
+        let before = sentInputs.pending(for: sessionId)
         let next = sentInputs.shown(by: items, in: sessionId, matchingText: !reset)
         if next != sentInputs {
             sentInputs = next
+            let kept = Set(next.pending(for: sessionId).map(\.id))
+            removeEchoes(before.filter { !kept.contains($0.id) }.map(\.itemId), in: sessionId)
+        }
+        if reset {
+            removeEchoesWithoutChips(in: sessionId)
         }
     }
 
@@ -187,6 +218,10 @@ extension AppModel {
         }
         if next != sentInputs {
             sentInputs = next
+        }
+        // A settled message keeps its echo until the host's item comes; an ended session's go.
+        for id in timelines.keys where !live.contains(id) {
+            removeEchoesWithoutChips(in: id)
         }
     }
 }

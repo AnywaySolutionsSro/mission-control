@@ -25,14 +25,27 @@ enum ClaudeUsage {
         return AgentLimits(windows: windows, rejected: rejected, observedAt: now)
     }
 
-    /// The turn's numbers. The cost is a list-price estimate, bounded.
+    /// The turn's numbers, over what was known before it: a number this `result` does not
+    /// report keeps its last value. The cost is a list-price estimate, bounded.
     ///
-    /// The context share is not reported: `modelUsage` adds up every request of the session
-    /// (each tool round trip counts the whole context again), so it is not the context in
-    /// use, and `ClaudeResult` carries no per-request usage to read it from.
-    static func metrics(_ result: ClaudeResult, model: String?) -> SessionMetrics {
+    /// The context share is what the turn's last request held (`ClaudeResult.contextTokens`)
+    /// over the model's context window. `modelUsage`'s own token counts are not used: they add
+    /// up every request of the session, and each tool round trip counts the context again.
+    static func metrics(_ result: ClaudeResult, model: String?, previous: SessionMetrics?) -> SessionMetrics {
         let cost = result.totalCostUSD.flatMap { $0 >= 0 ? min($0, maxCostUSD) : nil }
-        return SessionMetrics(model: model, contextUsedPercent: nil, costUSD: cost)
+        var share: Double?
+        if let tokens = result.contextTokens, let size = contextWindow(result.modelUsage, model: model) {
+            share = min(100, tokens / Double(size) * 100)
+        }
+        return SessionMetrics(
+            model: model, contextUsedPercent: share ?? previous?.contextUsedPercent, costUSD: cost ?? previous?.costUSD)
+    }
+
+    /// The context window of the session's model: its own entry, or the only entry there is.
+    /// Nil when several models are listed and none is the session's: the share is then unknown.
+    static func contextWindow(_ usage: [ClaudeModelUsage], model: String?) -> Int? {
+        let entry = usage.first { $0.model == model } ?? (usage.count == 1 ? usage.first : nil)
+        return entry?.contextWindow.flatMap { $0 > 0 ? $0 : nil }
     }
 
     private static func window(_ event: ClaudeRateLimit, at now: Date) -> UsageWindow? {

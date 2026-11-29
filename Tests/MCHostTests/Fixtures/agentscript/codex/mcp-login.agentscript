@@ -1,0 +1,8 @@
+{"comment":"Signing in to an MCP server, after a start: the servers are listed, mcpServer/oauth/login answers with the URL to open, and when the sign-in completes the servers are listed again. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"mcpServerStatus/list"},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[{"name":"zoo","runtimeStatus":"authenticationRequired","tools":{},"authStatus":"notLoggedIn"}],"nextCursor":null}}}
+{"expect":{"method":"mcpServer/oauth/login","params":{"name":"zoo","threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"authorizationUrl":"https://auth.example/authorize?client_id=octopod&state=abc","loginId":"login-1"}}}
+{"send":{"method":"mcpServer/oauthLogin/completed","params":{"name":"zoo","threadId":"${SESSION}","loginId":"login-1","success":true}}}
+{"expect":{"method":"mcpServerStatus/list"},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[{"name":"zoo","runtimeStatus":"connected","pluginId":null,"httpOrigin":null,"serverInfo":null,"serverCapabilities":null,"toolListMeta":null,"tools":{"list_animals":{"name":"list_animals","inputSchema":{"type":"object"}},"feed_animal":{"name":"feed_animal","inputSchema":{"type":"object"}}},"toolsError":null,"resources":[],"resourceTemplates":[],"authStatus":"oAuth"}],"nextCursor":null}}}

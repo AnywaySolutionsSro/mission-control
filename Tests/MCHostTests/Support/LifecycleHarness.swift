@@ -119,6 +119,8 @@ struct LifecycleHarness {
     let codex: String
     let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
     let versionFile: SharedText
+    /// What the scripted agent runtime made: launch specs and transports.
+    let recorder: Recorder
 
     init(
         defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
@@ -164,11 +166,18 @@ struct LifecycleHarness {
             conversations: ConversationIndex(home: home), updateRunner: updateRunner ?? updater, home: home, timing: timing,
             sleep: { try await Task.sleep(for: $0) }, codexLaunch: codexLaunch)
         let clock = clock
+        // Agents complete their handshake and then take any input in silence; no process runs.
+        var drivers = DriveScripts.drivers
+        drivers[.codex] = { _, _ in StubAgent() }
+        let (runtime, recorder) = ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers)
+        self.recorder = recorder
+        let agentHome = base.appendingPathComponent("agent-home").path
         engine = HostEngine(
             store: store, rules: RuleEngine(),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle)
+            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: runtime,
+            agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin"] })
     }
 
     static let fastTiming = LifecycleTiming(

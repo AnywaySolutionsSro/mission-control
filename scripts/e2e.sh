@@ -12,6 +12,7 @@
 #
 # Needs build/Octopod.app (scripts/build-app.sh), tmux, jq, nc and python3.
 # Never touches ~/Library/Application Support/Octopod (or MissionControl) or your own tmux servers.
+# MC_INITIATIVE=off keeps the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) from running.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -99,7 +100,7 @@ cleanup() {
 
 start_host() {
     : > "$work/host.err"
-    MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$SERVER" "$APP_BIN" --host-only 2>>"$work/host.err" &
+    MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$SERVER" MC_INITIATIVE=off "$APP_BIN" --host-only 2>>"$work/host.err" &
     host_pid=$!
     for _ in $(seq 100); do
         [[ -S "$work/root/control.sock" ]] && return 0

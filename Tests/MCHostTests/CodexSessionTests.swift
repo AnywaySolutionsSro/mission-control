@@ -26,59 +26,15 @@ private func withCodexHarness(
 private let home = FileManager.default.homeDirectoryForCurrentUser.path
 private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-55-13-0199.jsonl"
 
-/// `startSession` picks the agent; Codex sessions run in tmux with `-c` hooks and the user
-/// is needed in the terminal until their first hook arrives.
+/// What is left of the terminal engine for Codex sessions: a session without a drive needs
+/// its terminal until its first hook arrives.
 @Suite struct CodexSessionTests {
-    @Test(arguments: [
-        (PermissionMode.rules, "on-request"),
-        (.acceptEdits, "on-request"),
-        (.bypass, "never"),
-    ])
-    func aCodexSessionStartsCodexInTmux(_ mode: PermissionMode, _ policy: String) async throws {
-        try await withCodexHarness { h, _ in
-            let recorder = await h.subscribe()
-            let replies = await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: "fix the bug", permissionMode: mode, agent: .codex))
-            #expect(replies.isEmpty)
-            let session = try #require(try h.store.sessions().first)
-            #expect(session.agent == .codex)
-            #expect(session.permissionMode == mode)
-            let call = try #require(h.runner.calls.first)
-            let expected = try CodexCommand.arguments(
-                codexPath: codex, hookBinary: h.hookBinary, projectPath: h.projectPath, mode: mode, prompt: "fix the bug",
-                extra: LaunchFlags.codexNoUpdateCheck)
-            #expect(Array(call.suffix(expected.count + 1)) == ["--"] + expected)
-            // The flags come before the prompt, which stays the last argument after `--`.
-            #expect(Array(expected.suffix(4)) == LaunchFlags.codexNoUpdateCheck + ["--", "fix the bug"])
-            #expect(expected.contains(policy))
-            #expect(call.contains("MC_SESSION_ID=\(session.id)"))
-            #expect(call.contains("MC_HOOK_SOCKET=\(h.paths.hookSocket.path)"))
-            // No settings file: Codex gets its hooks on the command line.
-            #expect(try FileManager.default.contentsOfDirectory(atPath: h.paths.settingsDir.path).isEmpty)
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.agent == .codex } })
-        }
-    }
-
-    @Test(arguments: [AgentKind?.none, .claude])
-    func noAgentOrClaudeStartsClaude(_ agent: AgentKind?) async throws {
-        try await withCodexHarness { h, _ in
-            #expect(await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: nil, permissionMode: nil, agent: agent)).isEmpty)
-            let session = try #require(try h.store.sessions().first)
-            #expect(session.agent == .claude)
-            #expect(h.runner.calls.first?.contains("/opt/claude/bin/claude") == true)
-            #expect(await h.engine.needsTerminal(sessionId: session.id) == false)
-        }
-    }
-
     @Test func anUnknownAgentOrAMissingCodexIsRefused() async throws {
         try await withCodexHarness { h, _ in
-            #expect(await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: nil, agent: .unknown)) == [.error("unknown agent")])
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .unknown)) == [.error("unknown agent")])
         }
         try await withCodexHarness(codexPath: nil) { h, _ in
-            #expect(await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: nil, agent: .codex)) == [.error("codex not found")])
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex)) == [.error("codex not found")])
             let stored = try h.store.sessions()
             #expect(stored.isEmpty)
             #expect(h.runner.calls.isEmpty)
@@ -100,7 +56,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
 
     @Test func aCodexSessionNeedsTheTerminalUntilItsFirstHook() async throws {
         try await withCodexHarness { h, _ in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             #expect(await h.engine.needsTerminal(sessionId: id))
             // Typing could answer a trust dialog: refused, and nothing reaches tmux.
@@ -122,7 +78,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
     /// last word (here there is none, so it is ignored and said so).
     @Test func sessionStartReportsAValidatedTranscript() async throws {
         try await withCodexHarness { h, log in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             _ = await h.engine.handleHook(h.event(.sessionStart, session: id, payload: ["transcript_path": .string(rollout)]))
             #expect(log.all.contains("host: ignored a transcript path for session \(id)"))
@@ -139,7 +95,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
 
     @Test func preToolUseMarksACodexSessionWorkingUnlessItWaitsOnTheUser() async throws {
         try await withCodexHarness { h, _ in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             _ = await h.engine.handleHook(h.event(.stop, session: id))
             #expect(try h.session(id)?.status == .idle)
@@ -153,18 +109,18 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         }
     }
 
-    /// The same two hook kinds from a Claude session take Claude's handling, never Codex's:
-    /// a Codex rollout is not a transcript a Claude session may report.
+    /// The same two hook kinds from a Claude session never take Codex's handling, and change
+    /// nothing: a Claude session's state follows its driver, and a Codex rollout is not a
+    /// transcript it may report.
     @Test func lifecycleHooksFromClaudeOrUnknownSessionsNeverTakeTheCodexPath() async throws {
         try await withCodexHarness { h, log in
             try h.addSession(id: "s-1", status: .idle)
             _ = await h.engine.handleHook(h.event(.preToolUse, session: "s-1"))
-            #expect(try h.session("s-1")?.status == .working)
+            #expect(try h.session("s-1")?.status == .idle)
             _ = await h.engine.handleHook(h.event(.sessionStart, session: "s-1", payload: ["transcript_path": .string(rollout)]))
-            #expect(log.all == ["host: session s-1 reported a transcript outside ~/.claude/projects; ignored"])
             _ = await h.engine.handleHook(h.event(.sessionStart, session: "ghost", payload: ["transcript_path": .string(rollout)]))
             _ = await h.engine.handleHook(h.event(.preToolUse, session: "ghost"))
-            #expect(log.all.count == 1)
+            #expect(log.all.isEmpty)
             #expect(await h.engine.codexHooksSeen.isEmpty)
         }
     }
@@ -174,7 +130,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
     @Test func clientsSeeACodexSessionNeedItsTerminalUntilItsFirstHook() async throws {
         try await withCodexHarness { h, _ in
             let recorder = await h.subscribe()
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.needsTerminal == true } })
             let fresh = await h.subscribe()
@@ -199,7 +155,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
 
     @Test func aFirstHookThatCannotBeAnnouncedStillCounts() async throws {
         try await withCodexHarness { h, log in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             try h.breakTable("events")
             _ = await h.engine.handleHook(h.event(.stop, session: id))
@@ -214,7 +170,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         let timing = DialogTiming(pollInterval: .milliseconds(1), launchPolls: 5, stallAfter: 10)
         let h = try EngineHarness(dialogTiming: timing, codexPath: codex)
         defer { h.cleanup() }
-        _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+        _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
         #expect(await eventually { h.runner.calls.filter { $0.first == "capture-pane" }.count == timing.launchPolls })
         h.clock.advance(by: 60)
         await h.engine.checkStalledSessions()
@@ -223,20 +179,10 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         #expect(await h.engine.needsTerminal.isEmpty)
     }
 
-    @Test func onlyClaudeGetsClaudesEnvironment() async throws {
-        #expect(HostEngine.agentEnvironment(.claude) == ClaudeCommand.environment)
-        #expect(HostEngine.agentEnvironment(.codex(path: codex)).isEmpty)
-        try await withCodexHarness { h, _ in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
-            let call = try #require(h.runner.calls.first)
-            #expect(!call.contains { $0.hasPrefix("CLAUDE_CODE_") })
-        }
-    }
-
     /// Codex approvals use the same decision flow as Claude's.
     @Test func aCodexPermissionRequestGoesThroughTheRules() async throws {
         try await withCodexHarness { h, _ in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
+            _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
             let recorder = await h.subscribe()
             let (task, record) = try await pendingRequest(h, recorder, envelope: h.permission(session: id))
@@ -261,25 +207,4 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         #expect(throws: StoreError.self) { try store.sessions() }
     }
 
-    /// A database from before the column keeps its sessions; they run Claude Code.
-    @Test func migratingGivesOlderSessionsClaude() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-agent-\(UUID().uuidString).sqlite"
-        defer {
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
-        }
-        do {
-            let raw = try Store(path: path).rawDatabase
-            try raw.execute("DROP TABLE sessions")
-            for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
-                try raw.execute(statement)
-            }
-            try raw.execute("ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'rules'")
-            try raw.execute(
-                "INSERT INTO sessions (id, name, project_path, status, last_activity) VALUES ('old', 'n', '/p', 'idle', 1)")
-            try raw.execute("PRAGMA user_version = 4")
-        }
-        let reopened = try Store(path: path)
-        #expect(try reopened.sessions().first?.agent == .claude)
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Int64(Migrations.all.count)])
-    }
 }

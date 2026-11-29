@@ -14,6 +14,8 @@ struct SupervisorSpendGate: Sendable {
 /// project the read tools are confined to (none: the run has no tools at all).
 struct SupervisorTask: Sendable {
     let kind: SupervisorRunKind
+    /// Why the run happens; a scheduled ideas run has its own model and cap.
+    var origin: SupervisorRunOrigin = .onDemand
     let system: String
     let user: String
     let files: ProjectFiles?
@@ -38,6 +40,10 @@ struct SupervisorTask: Sendable {
     var project: @Sendable (_ name: String) -> ProjectLookup = { _ in .unknown }
     var reads = SupervisorSelfReads()
     var home = ""
+
+    /// The run's model and cap, by its kind and origin.
+    var model: String { kind.model(origin) }
+    var runCapUSD: Double { kind.runCapUSD(origin) }
 
     var toolContext: ToolContext {
         ToolContext(
@@ -66,7 +72,7 @@ enum SupervisorAgentError: Error, Equatable, Sendable {
 
 /// The supervisor's model loop over the Messages API: a request, the tools it asks for
 /// (run through `SupervisorTools.registry`, results fenced as untrusted), and again, at most
-/// `maxRequests` times. A mutating tool only leaves a proposal on the reply. The last
+/// the run kind's `maxRequests` times. A mutating tool only leaves a proposal on the reply. The last
 /// request may call no tool; an ideas run must answer through `submit_ideas`. A request is
 /// the last one too when no further request would fit the run's cap (`isLast`), so a run
 /// answers with what it has instead of failing on its cap. Tool calls spend the run's
@@ -78,14 +84,14 @@ struct SupervisorAgent: Sendable {
 
     func run(_ task: SupervisorTask, gate: SupervisorSpendGate) async -> Result<SupervisorAnswer, SupervisorAgentError> {
         guard let key = await keys.apiKey(), APIKeyCheck.isUsable(key) else { return .failure(.missingAPIKey) }
-        let price = ModelPrice.of(task.kind.model)
+        let price = ModelPrice.of(task.model)
         var messages: [JSONValue] = [Self.message("user", .string(task.user))]
         var spent = 0.0
         var allowance = RunAllowance(kind: task.kind)
         var proposal: ThreadAction?
-        for request in 1...SupervisorRunKind.maxRequests {
+        for request in 1...task.kind.maxRequests {
             let (body, worst) = Self.next(task, messages: messages, request: request, spent: spent, price: price)
-            guard spent + worst <= task.kind.runCapUSD else { return .failure(.runCap) }
+            guard spent + worst <= task.runCapUSD else { return .failure(.runCap) }
             if let reason = await gate.reserve(worst) { return .failure(.refused(reason)) }
             let response: MessagesResponse
             switch await client.send(body, apiKey: key) {
@@ -125,12 +131,12 @@ struct SupervisorAgent: Sendable {
         return .failure(.noAnswer("the model kept calling tools"))
     }
 
-    /// Whether a request is sent as the run's last: the eighth, or one after which no request
-    /// as costly would still fit the cap. Usually it then is the last: the model can only
+    /// Whether a request is sent as the run's last: number `maxRequests` (the kind's own), or
+    /// one after which no request as costly would still fit the cap. Usually it then is the last: the model can only
     /// answer (or submit ideas), though a reply that still asks for tools gets another round
     /// while the cap allows.
-    static func isLast(request: Int, spent: Double, worst: Double, cap: Double) -> Bool {
-        request == SupervisorRunKind.maxRequests || spent + 2 * worst > cap
+    static func isLast(request: Int, maxRequests: Int, spent: Double, worst: Double, cap: Double) -> Bool {
+        request == maxRequests || spent + 2 * worst > cap
     }
 
     /// The next request's body and the most it could cost (margin included).
@@ -141,7 +147,9 @@ struct SupervisorAgent: Sendable {
             price.worstCase(requestBytes: body.count, maxTokens: task.kind.maxTokens) * BudgetPolicy.costMargin
         }
         let probe = body(task, messages: messages, last: false)
-        guard isLast(request: request, spent: spent, worst: worst(probe), cap: task.kind.runCapUSD) else {
+        guard isLast(
+            request: request, maxRequests: task.kind.maxRequests, spent: spent, worst: worst(probe), cap: task.runCapUSD)
+        else {
             return (probe, worst(probe))
         }
         let last = body(task, messages: messages, last: true)
@@ -242,7 +250,7 @@ struct SupervisorAgent: Sendable {
         case (true, _): .object(["type": .string("none")])
         }
         var fields: [String: JSONValue] = [
-            "model": .string(task.kind.model),
+            "model": .string(task.model),
             "max_tokens": .number(Double(task.kind.maxTokens)),
             "system": .string(task.system),
         ]

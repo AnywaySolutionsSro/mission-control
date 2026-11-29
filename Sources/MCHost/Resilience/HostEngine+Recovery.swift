@@ -59,14 +59,16 @@ extension HostEngine: SessionResumer {
     }
 
     /// At start no stored session has an agent: quitting stops them, and a crash leaves at
-    /// most orphans, which were just reaped. So every pending decision expires (nothing
-    /// waits on it; approvals are asked again), and a session that was mid-turn is
+    /// most orphans, which were just reaped. So every pending decision expires, whatever
+    /// session it was for (nothing waits on it; approvals are asked again), and a session that was mid-turn is
     /// interrupted, with a notice in its conversation. Every other session keeps its
     /// status and gets its agent back when it is next used (`ensureRunning`).
     func recoverSessions(after cause: RestartCause) async throws {
-        for session in try store.sessions() {
-            expireDecisions(of: session, reason: Self.interruptedReason)
-            guard Self.midTurn.contains(session.status) else { continue }
+        for decision in try store.pendingDecisions() {
+            try store.expire(id: decision.id, at: clock(), reason: Self.interruptedReason)
+            if let expired = try store.decision(id: decision.id) { try emit(.decisionResolved(expired)) }
+        }
+        for session in try store.sessions() where Self.midTurn.contains(session.status) {
             try transition(session, to: .interrupted)
             await closeTimeline(of: session.id, reason: Self.restartNotice(cause))
             log("host: session \(session.id) was interrupted (\(cause.rawValue)); it can be resumed")

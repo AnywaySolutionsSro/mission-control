@@ -111,7 +111,9 @@ import Testing
             store: harness.store, rules: RuleEngine(),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor)
+            clock: { harness.clock.now }, supervisor: supervisor,
+            runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
+            agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] })
         let ledger = SupervisorStore(store: harness.store)
         let message = UUID()
         try ledger.insert(Self.proposal(message, path: harness.projectPath, idea: nil), runId: nil)

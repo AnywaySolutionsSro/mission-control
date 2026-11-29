@@ -64,7 +64,12 @@ private extension WorktreeFacts {
 
     @Test func buildFoldersAreClassedByWhoseCheckoutAndHowQuiet() {
         #expect(CleanupClass.buildFolder(inAppWorktree: true, ignoredByGit: true, isLive: false, inScope: true, quiet: 86_400).0 == .appBuildFolder)
-        #expect(CleanupClass.buildFolder(inAppWorktree: false, ignoredByGit: true, isLive: false, inScope: true, quiet: 7 * 86_400).0 == .buildFolder)
+        #expect(CleanupClass.buildFolder(inAppWorktree: false, ignoredByGit: true, isLive: false, inScope: true, quiet: 7 * 86_400, isWorkedOn: true).0 == .buildFolder)
+        // A checkout Octopod did not work in lately (only run, say) waits for the click.
+        #expect(CleanupClass.buildFolder(inAppWorktree: false, ignoredByGit: true, isLive: false, inScope: true, quiet: 9e9)
+            == (.needsReview, CleanupClass.notWorkedOnNote))
+        // An app worktree's build folder needs no session record: the worktree is the app's.
+        #expect(CleanupClass.buildFolder(inAppWorktree: true, ignoredByGit: true, isLive: false, inScope: true, quiet: 9e9, isWorkedOn: false).0 == .appBuildFolder)
         #expect(CleanupClass.buildFolder(inAppWorktree: false, ignoredByGit: true, isLive: false, inScope: true, quiet: 86_400).0 == .needsReview)
         #expect(CleanupClass.buildFolder(inAppWorktree: true, ignoredByGit: false, isLive: false, inScope: true, quiet: 9e9).0 == .never)
         #expect(CleanupClass.buildFolder(inAppWorktree: true, ignoredByGit: true, isLive: true, inScope: true, quiet: 9e9).0 == .never)

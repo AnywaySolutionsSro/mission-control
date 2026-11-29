@@ -86,4 +86,16 @@ struct SupervisorContractTests {
         // A missing required field still fails the message itself.
         #expect(throws: DecodingError.self) { try decode(ThreadMessage.self, #"{"id":"00000000-0000-0000-0000-0000000000AB"}"#) }
     }
+
+    @Test func anOlderHostReadsTheDoctorAreaAsUnknown() throws {
+        #expect(try decode(SupervisorContext.Area.self, "\"doctor\"") == .doctor)
+        #expect(SupervisorContext.Area.doctor.label == "Doctor")
+        #expect(SupervisorContext(area: .doctor, excerpt: "").label == "Doctor")
+        let encoded = try JSONEncoder().encode(SupervisorContext(area: .doctor, excerpt: ""))
+        #expect(try JSONDecoder().decode(SupervisorContext.self, from: encoded) == SupervisorContext(area: .doctor, excerpt: ""))
+        // The decoder of a host from before the doctor: an area it does not know reads as unknown,
+        // and the host then attaches no context, so the message is answered as a normal chat.
+        #expect(try decode(SupervisorContext.Area.self, "\"doctorV2\"") == .unknown)
+        #expect(try decode(SupervisorContext.self, #"{"area":"surgery","excerpt":""}"#).area == .unknown)
+    }
 }

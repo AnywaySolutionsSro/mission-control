@@ -176,7 +176,7 @@ extension SuggestionFact {
         #expect(try fresh.mutes().isEmpty)
         #expect(try !fresh.dismiss("x"))
         #expect(try fresh.visible(now: Self.t0, projectPath: nil).items.isEmpty)
-        #expect(Migrations.all.last == SuggestionStore.schema)
+        #expect(Migrations.all[16] == SuggestionStore.schema)
     }
 
     @Test func aDismissalEndsSevenDaysAfterItsItemStopsBeingReported() throws {

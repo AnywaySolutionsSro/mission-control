@@ -11,16 +11,18 @@ import Testing
 /// 15 `supervisor_proposal_starts` (sessions started from supervisor proposals), 16
 /// `session_titles` (the names users give sessions), 17 `supervisor_suggestions` and
 /// `supervisor_suggestion_mutes` (the suggestions feed), 18 the reset of the session tables
-/// for structured sessions (`Store.driveMigration`).
+/// for structured sessions (`Store.driveMigration`), 19 `supervisor_ideas_heads` (the HEAD
+/// scheduled ideas last saw).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 18
+    static let last: Int64 = 19
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "clients", "decision_questions",
         "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
+        "supervisor_ideas_heads",
     ]
 
     @Test func theSequenceOnlyEverGrows() {
@@ -42,6 +44,7 @@ struct MigrationSequenceTests {
         #expect(Migrations.all[14] == SupervisorStore.startsMigration)
         #expect(Migrations.all[15] == Store.titlesMigration)
         #expect(Migrations.all[16] == SuggestionStore.schema)
+        #expect(Migrations.all[18] == SupervisorStore.ideasHeadsMigration)
         // Everything from 8 to 17 only creates what is missing, so it is safe on any of them.
         for migration in Migrations.all[7..<17] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
@@ -49,8 +52,8 @@ struct MigrationSequenceTests {
         #expect(Migrations.all[17] == Store.driveMigration)
     }
 
-    /// Undoes migration 18 on a fresh database, so a test can build a database of an
-    /// earlier version from it: the session tables and the decisions as they were at 17.
+    /// Undoes migration 18's session tables on a fresh database, so a test can build a
+    /// database of an earlier version from it and insert its sessions as they were at 17.
     func beforeDrive(_ raw: SQLiteDatabase) throws {
         try raw.execute("DROP TABLE sessions")
         try raw.execute(
@@ -63,9 +66,7 @@ struct MigrationSequenceTests {
             ) STRICT
             """)
         for statement in Migrations.sessionLaunch { try raw.execute(statement) }
-        for column in ["plan", "form", "offers_session_scope", "notes"] {
-            try raw.execute("ALTER TABLE decisions DROP COLUMN \(column)")
-        }
+        try raw.execute("DROP TABLE decision_cards")
     }
 
     /// A scratch database file, removed with its journal files afterwards.
@@ -416,17 +417,28 @@ struct MigrationSequenceTests {
         }
         let full = record("r1", notes: ["in background", "timeout 600 s"], form: form, plan: "# Plan", scope: true)
         let plain = record("r2")
+        let planned = record("r3", plan: "# Only a plan")
         try store.insert(full)
         try store.insert(plain)
+        try store.insert(planned)
+        #expect(try store.decision(id: planned.id) == planned)
         #expect(try store.decision(id: full.id) == full)
         #expect(try store.decision(id: plain.id) == plain)
         // Notes or a form that no longer decode: the card would show less than was asked,
         // so the record can only be denied, and offers nothing for the session.
-        try store.rawDatabase.execute("UPDATE decisions SET notes = 'not json' WHERE request_id = 'r1'")
+        try store.rawDatabase.execute("UPDATE decision_cards SET notes = 'not json' WHERE decision_id = '\(full.id.uuidString)'")
         let damaged = try #require(try store.decision(id: full.id))
         #expect(damaged.detailTruncated && !damaged.offersSessionScope && damaged.notes.isEmpty && damaged.form == form)
-        try store.rawDatabase.execute("UPDATE decisions SET notes = NULL, form = '{' WHERE request_id = 'r1'")
+        try store.rawDatabase.execute("UPDATE decision_cards SET notes = NULL, form = '{' WHERE decision_id = '\(full.id.uuidString)'")
         let formless = try #require(try store.decision(id: full.id))
         #expect(formless.detailTruncated && !formless.offersSessionScope && formless.form == nil)
+        // A plain decision has no card, and a pruned decision's card goes with it.
+        #expect(try store.rawDatabase.query("SELECT COUNT(*) FROM decision_cards") { $0.int(0) } == [2])
+        _ = try store.resolve(id: full.id, verdict: .deny, by: .user, reason: nil, at: Date(timeIntervalSince1970: 2))
+        #expect(try store.pruneDecisions(resolvedBefore: Date(timeIntervalSince1970: 3)) == 1)
+        #expect(try store.rawDatabase.query("SELECT decision_id FROM decision_cards") { try $0.text(0) } == [planned.id.uuidString])
+        // The migration can run again on its own result: what was pending expires, as the first time.
+        for statement in Store.driveMigration { try store.rawDatabase.execute(statement) }
+        #expect(try store.decision(id: plain.id)?.status == .expired)
     }
 }

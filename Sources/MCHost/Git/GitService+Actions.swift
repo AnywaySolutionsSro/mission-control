@@ -154,8 +154,11 @@ extension GitService {
         }
     }
 
+    /// Removes the kept worktree, only when it is still the one the preview showed: same
+    /// project, and the same command (so the same worktree path).
     private func removeKept(_ pending: PendingGitAction, place: Place) async -> Result<GitActionResult, GitServiceError> {
-        guard let record = place.worktree, !place.isLive, record.repoPath == pending.directory else {
+        guard let record = place.worktree, !place.isLive, record.repoPath == pending.directory,
+              ["git"] + GitCommands.worktreeRemove(path: record.path) == pending.command else {
             return .failure(.refused("The worktree is in use again or already gone."))
         }
         switch await removeIfClean(record) {

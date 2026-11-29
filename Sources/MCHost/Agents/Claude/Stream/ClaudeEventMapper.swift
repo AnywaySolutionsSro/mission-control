@@ -11,7 +11,7 @@ import MCProtocol
 ///   `LiveTimeline` sanitizes once joined (an escape sequence may span two deltas).
 /// - Item ids are built from ids C1 already checked, and each kind has its own shape: a
 ///   UUID for a message of ours, `<message>:t<n>` for assistant text, `plan`,
-///   `notice:claude:<n>`, and a tool id that is none of those.
+///   `notice:claude:<uuid or digest>`, and a tool id that is none of those.
 /// - Every list and table is bounded; past a bound the oldest entry or the newcomer goes.
 ///
 /// A turn runs from a `system/init` to the next `result`. A running tool is not closed here
@@ -37,6 +37,7 @@ struct ClaudeEventMapper: Sendable {
     static let planItemId = "plan"
     static let noticeIdPrefix = "notice:claude:"
     static let compactedText = "Conversation compacted"
+    static let newConversationText = "New conversation"
     /// `AgentNotice.warning` codes, not text for a reader.
     static let apiKeyWarning = "api-key"
     static let hookWarning = "hook-failed"
@@ -52,6 +53,8 @@ struct ClaudeEventMapper: Sendable {
     private(set) var turnIsRunning = false
     /// The folder of the last `system/init`, when it is a plain absolute path.
     private(set) var lastCwd: String?
+    /// The conversation the last `system/init` named.
+    private(set) var conversation: String?
     private var hasEnded = false
     private var isReady = false
     private var startedByAgent = false
@@ -66,7 +69,6 @@ struct ClaudeEventMapper: Sendable {
     private var background: [BackgroundTaskInfo] = []
     private var queued: [UUID] = []
     private var replayed = RecentMap<Bool>(limit: maxTrackedMessages)
-    private var notices = 0
     var openApprovals: [String] = []
     var calls = RecentMap<PendingCall>(limit: maxPendingCalls)
     var texts = RecentMap<TextBlocks>(limit: maxTrackedMessages)
@@ -81,18 +83,35 @@ struct ClaudeEventMapper: Sendable {
         self.ourMessageIds = ourMessageIds
     }
 
-    /// The session already announced `ready` (from the `initialize` reply) with this model:
-    /// the first `system/init` is then no `ready`, and a different model goes out as `metrics`.
-    mutating func readyAnnounced(model announced: String?) {
+    /// The session already announced `ready` (from the `initialize` reply) for `conversation`
+    /// with this model: the first `system/init` is then no `ready` unless it names another
+    /// conversation, and a different model goes out as `metrics`.
+    mutating func readyAnnounced(model announced: String?, conversation launched: String) {
         isReady = true
+        conversation = launched
         model = announced.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
+    }
+
+    /// Lines are missing before the next one (a gap in a journal, on restore). A delta that
+    /// names no message then belongs to none until the next `message_start`.
+    mutating func skipped() {
+        streamingMessage = nil
+    }
+
+    /// True while the CLI holds a message of ours that it has not started on.
+    var hasQueuedInputs: Bool { !queued.isEmpty }
+
+    /// The CLI gave a queued message back (it was cancelled): it is no longer queued, so the
+    /// end of an interrupted turn does not report it dropped a second time.
+    mutating func dequeued(_ id: UUID) {
+        queued.removeAll { $0 == id }
     }
 
     /// The events one line means, in order. Nothing follows `processEnded`.
     mutating func map(_ inbound: ClaudeInbound, at now: Date) -> [AgentEvent] {
         guard !hasEnded else { return [] }
         switch inbound {
-        case .systemInit(let initial): return turnStarted(initial)
+        case .systemInit(let initial): return turnStarted(initial, at: now)
         case .assistant(let message): return assistant(message, at: now)
         case .user(let message): return user(message, at: now)
         case .streamEvent(let event): return streamed(event)
@@ -132,9 +151,10 @@ struct ClaudeEventMapper: Sendable {
 
     // MARK: Turns
 
-    /// `system/init` opens a turn. The first one is also `ready`; a later one reports the
-    /// model and the MCP servers only when they changed.
-    private mutating func turnStarted(_ initial: ClaudeInit) -> [AgentEvent] {
+    /// `system/init` opens a turn. The first one is also `ready`, and so is one that names
+    /// another conversation than the one before it; a later one reports the model and the
+    /// MCP servers only when they changed.
+    private mutating func turnStarted(_ initial: ClaudeInit, at now: Date) -> [AgentEvent] {
         var events: [AgentEvent] = []
         if initial.apiKeySource != Self.subscriptionKeySource {
             events.append(.notice(.warning(Self.apiKeyWarning)))
@@ -149,10 +169,23 @@ struct ClaudeEventMapper: Sendable {
             events.append(.turnStarted(id: nil))
         }
         let named = initial.model.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
+        let moved = conversation.map { $0.lowercased() != initial.sessionId.lowercased() } ?? false
+        conversation = initial.sessionId
         if !isReady {
             isReady = true
             model = named
             events.append(.ready(ready(initial)))
+        } else if moved {
+            // `/clear`: the process goes on with a new conversation, which `ready` names.
+            model = named ?? model
+            // The new conversation's context is empty until a turn says otherwise.
+            let emptied = SessionMetrics(model: model, contextUsedPercent: 0, costUSD: metrics?.costUSD)
+            metrics = emptied
+            // The row's id is the new conversation's, so the same init read again (from a
+            // journal) is the same row.
+            let id = "\(Self.noticeIdPrefix)conversation:\(initial.sessionId.lowercased())"
+            let row = TimelineItem(id: id, at: now, kind: .notice(text: Self.newConversationText))
+            events += [.ready(ready(initial)), .item(row), .metrics(emptied)]
         } else if let named, named != model {
             model = named
             let updated = SessionMetrics(model: named, contextUsedPercent: metrics?.contextUsedPercent, costUSD: metrics?.costUSD)
@@ -182,7 +215,7 @@ struct ClaudeEventMapper: Sendable {
 
     /// `result` closes the turn. An interrupted turn drops what was still queued.
     private mutating func turnEnded(_ result: ClaudeResult) -> [AgentEvent] {
-        let updated = ClaudeUsage.metrics(result, model: model)
+        let updated = ClaudeUsage.metrics(result, model: model, previous: metrics)
         metrics = updated
         streamingMessage = nil
         guard turnIsRunning else { return [.metrics(updated)] }
@@ -196,6 +229,14 @@ struct ClaudeEventMapper: Sendable {
             queued = []
         }
         return events + [.metrics(updated), .turnEnded(TurnEnd(outcome: outcome, startedByAgent: startedByAgent))]
+    }
+
+    /// The CLI measured the context (`get_context_usage`): the share replaces the last one
+    /// and goes out with the model and cost already known.
+    mutating func contextMeasured(_ percent: Double) -> [AgentEvent] {
+        let updated = SessionMetrics(model: model, contextUsedPercent: percent, costUSD: metrics?.costUSD)
+        metrics = updated
+        return [.metrics(updated)]
     }
 
     private func outcome(of result: ClaudeResult) -> TurnEnd.Outcome {
@@ -256,7 +297,7 @@ struct ClaudeEventMapper: Sendable {
     private mutating func system(_ subtype: String, _ body: JSONValue, at now: Date) -> [AgentEvent] {
         switch subtype {
         case "status": return body["status"] == .string("compacting") ? [.notice(.compacting)] : []
-        case "compact_boundary": return compacted(body["compact_metadata"], at: now)
+        case "compact_boundary": return compacted(body, at: now)
         case "background_tasks_changed":
             background = Self.taskList(body["tasks"])
             return [.background(background)]
@@ -266,16 +307,30 @@ struct ClaudeEventMapper: Sendable {
         }
     }
 
-    private mutating func compacted(_ metadata: JSONValue?, at now: Date) -> [AgentEvent] {
+    private func compacted(_ body: JSONValue, at now: Date) -> [AgentEvent] {
+        let metadata = body["compact_metadata"]
         var summary: String?
         if let before = ClaudeWireRead.integer(metadata?["pre_tokens"]), let after = ClaudeWireRead.integer(metadata?["post_tokens"]),
            before >= 0, after >= 0 {
             summary = "\(before) → \(after) tokens"
         }
-        notices += 1
         let text = summary.map { "\(Self.compactedText) (\($0))" } ?? Self.compactedText
-        let row = TimelineItem(id: "\(Self.noticeIdPrefix)\(notices)", at: now, kind: .notice(text: text))
+        let row = TimelineItem(id: Self.noticeId(of: body), at: now, kind: .notice(text: text))
         return [.notice(.compacted(summary)), .item(row)]
+    }
+
+    /// A notice row's id comes from its line alone, so a host that reads the same line again
+    /// (from a journal, with or without the lines before it) gives the row the same id. It is
+    /// the line's `uuid`, or without one a digest (FNV-1a) of the whole line. Two lines
+    /// without a `uuid` that are alike in every member therefore share one row.
+    static func noticeId(of body: JSONValue) -> String {
+        if let uuid = ClaudeWireRead.uuid(body["uuid"]) { return noticeIdPrefix + uuid.lowercased() }
+        var digest: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in ClaudeJSONWriter.text(body).utf8 {
+            digest = (digest ^ UInt64(byte)) &* 0x100_0000_01b3
+        }
+        let hex = String(digest, radix: 16)
+        return noticeIdPrefix + String(repeating: "0", count: 16 - hex.count) + hex
     }
 
     /// A task ended. One that ran in the background, or any while no turn runs, wakes the
@@ -319,15 +374,24 @@ struct ClaudeEventMapper: Sendable {
         return states.prefix(maxServers).compactMap { server in
             let name = TextSanitizer.plain(server.name, maxLength: maxNameLength)
             guard !name.isEmpty, seen.insert(name).inserted else { return nil }
-            let state: McpServerInfo.State = switch server.status {
-            case "connected": .connected
-            case "pending": .pending
-            case "failed": .failed
-            case "needs-auth": .needsAuth
-            case "disabled": .disabled
-            default: .unknown
-            }
-            return McpServerInfo(name: name, state: state, toolCount: nil)
+            return McpServerInfo(name: name, state: serverState(server.status), toolCount: nil)
+        }
+    }
+
+    /// The names of the servers the last `system/init` listed.
+    var serverNames: [String] {
+        (servers ?? []).map(\.name)
+    }
+
+    /// A server's state from the CLI's word for it. A word Octopod does not know is `unknown`.
+    static func serverState(_ status: String) -> McpServerInfo.State {
+        switch status {
+        case "connected": .connected
+        case "pending": .pending
+        case "failed": .failed
+        case "needs-auth": .needsAuth
+        case "disabled": .disabled
+        default: .unknown
         }
     }
 

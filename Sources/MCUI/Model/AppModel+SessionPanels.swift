@@ -12,7 +12,8 @@ extension AppModel {
     static let filesRewoundMessage = "Files rewound to that message."
     static let conversationRewoundMessage = "Conversation rewound to that message."
 
-    /// What an error says while errors name no request: which one failed is not known.
+    /// What a panel, sign-in page or dry run says when the host's error ended it; the
+    /// host's own text is in the toast.
     static let hostErrorMessage = "The host reported an error."
 
     // MARK: Panels
@@ -130,7 +131,7 @@ extension AppModel {
         }
     }
 
-    /// The host's error: errors name no command, so whatever waits for an answer stops
+    /// An older host's error, which names no command: whatever waits for an answer stops
     /// waiting and says so. An open or return on its way may be pressed again. A dry run
     /// still owed stays owed: the error may be another request's.
     func commandsFailed() {
@@ -138,6 +139,26 @@ extension AppModel {
             terminalFlights = [:]
         }
         failCommands(askedBefore: nil, Self.hostErrorMessage)
+    }
+
+    /// The host's structured error for a session command (`runCommand`, `openInTerminal`,
+    /// `returnFromTerminal`): only what waits on that session's request stops waiting. A
+    /// `runCommand` error ends the refresh, sign-in or dry run of the command it names.
+    func commandsFailed(_ subject: HostErrorSubject) {
+        guard let sessionId = subject.sessionId else { return }
+        if subject.answers(RequestName.openInTerminal, RequestName.returnFromTerminal),
+           terminalFlights[sessionId] != nil {
+            terminalFlights[sessionId] = nil
+        }
+        guard subject.answers(RequestName.runCommand) else { return }
+        let command = subject.itemId.flatMap(SessionCommand.Name.init(rawValue:))
+        let next = panels.failing(sessionId: sessionId, command: command, Self.hostErrorMessage)
+        if next != panels {
+            panels = next
+        }
+        if command == nil || command == .rewindFiles || command == .rewindConversation {
+            failRewind(of: sessionId, Self.hostErrorMessage)
+        }
     }
 
     /// Every panel refresh, sign-in page and dry run asked before `cutoff` (all, when nil)

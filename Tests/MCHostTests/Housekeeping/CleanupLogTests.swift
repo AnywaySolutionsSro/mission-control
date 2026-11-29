@@ -94,6 +94,45 @@ import Testing
         #expect(f.log.all(now: f.now).count == CleanupLog.maxRecords && f.log.stored() != .damaged)
     }
 
+    @Test func aCutPathKeepsItsLeafAndIsNeverRestorable() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        func made(_ path: String, trash: String? = "/t/kept", restorable: Bool? = true, branch: String? = nil) -> CleanupRecord {
+            CleanupRecord(
+                at: f.now, path: path, bytes: 1, cleanupClass: "buildFolder", outcome: .trashed, trashPath: trash, note: "n", automatic: true,
+                restorable: restorable, mergedInto: branch)
+        }
+        let long = "/Users/someone/" + String(repeating: "é", count: 1_000) + "/node_modules"
+        try f.log.append([
+            made(long), made("/whole"), made("/no-trash", trash: "/" + String(repeating: "x", count: 2_000)), made("/older", restorable: nil),
+            made("/branch", branch: "main"), made("/long-branch", branch: String(repeating: "b", count: CleanupLog.maxBranchBytes + 1)),
+        ], now: f.now)
+        let all = f.log.all(now: f.now)
+        let cut = try #require(all.first { $0.path.hasPrefix("/Users/someone/") })
+        // The real cut: its start, "…", then the leaf, within the limit.
+        #expect(cut.path.utf8.count <= CleanupLog.maxPathBytes && cut.path.hasSuffix("…/node_modules") && cut.restorable == false)
+        #expect(all.first { $0.path == "/whole" }?.restorable == true)
+        #expect(all.first { $0.path == "/no-trash" }?.restorable == false)
+        #expect(all.first { $0.path == "/older" }?.restorable == nil)
+        #expect(all.first { $0.path == "/branch" }?.mergedInto == "main")
+        #expect(all.first { $0.path == "/long-branch" }?.mergedInto == nil)
+        // A display path is never stored.
+        try f.log.append([made("/Users/someone/a").shown(home: "/Users/someone")], now: f.now)
+        #expect(f.log.all(now: f.now).allSatisfy { $0.displayPath == nil })
+        // A short limit still keeps a leaf, itself cut to half the budget.
+        #expect(HousekeepingWire.cutKeepingLeaf("/a/b", maxBytes: 10) == "/a/b")
+        let tiny = HousekeepingWire.cutKeepingLeaf("/" + String(repeating: "a", count: 40) + "/" + String(repeating: "z", count: 40), maxBytes: 30)
+        #expect(tiny.utf8.count <= 30 && tiny.hasPrefix("/aaa") && tiny.contains("…/zzz") && tiny.hasSuffix("…"))
+    }
+
+    @Test func aStoredBranchOverTheLimitIsNotTheLogsOwn() {
+        let record = CleanupRecord(
+            at: Date(), path: "/w", bytes: 1, cleanupClass: "appWorktree", outcome: .removedByGit, note: "n", automatic: true,
+            mergedInto: String(repeating: "b", count: CleanupLog.maxBranchBytes + 1))
+        #expect(!CleanupLog.isValid(record))
+        #expect(CleanupLog.isValid(CleanupLog.fitted(record)))
+    }
+
     @Test func storedRecordsThatAreNotTheLogsOwnAreDropped() throws {
         let f = try Fixture()
         defer { f.cleanup() }
