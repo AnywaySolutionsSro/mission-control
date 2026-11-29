@@ -116,5 +116,17 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | `codex/approval-accept.agentscript`, `approval-decline`, `user-input`, `elicitation`, `untrusted` | not recorded | Server requests and the client's answers: commands (with and without the session offered), `request_user_input` with a secret, a form and an MCP tool approval, a patch in a read-only turn. |
 | `codex/api-key.agentscript`, `wrong-version` | not recorded | Starts that must fail: an API-key account, and Codex 0.180.0. |
 
+| `codex/journal-idle.journal` | made from `handshake`, `handshake-reads`, `turn` | A session's journal in a folder Codex does not trust: the start, one whole turn. Idle at the end. |
+| `codex/journal-mid-turn.journal` | made from `handshake-trusted`, `handshake-reads`, `turn` | A trusted folder (with the `config/read` reply). Ends after two streamed pieces of the answer. |
+| `codex/journal-open-approval.journal`, `journal-answered-approval.journal` | made from `handshake-trusted`, `handshake-reads`, `approval-accept` | Ends at the command approval (JSON-RPC id 0), unanswered; and the same with the host's `accept` and the rest of the turn. |
+| `codex/journal-exited.journal` | made from `handshake-trusted`, `handshake-reads`, `crash` | Ends with an exit entry (signal 9) while a command runs and an approval is open. |
+
+The `codex/journal-*.journal` files are a session broker's journal as it is on disk
+(`docs/technical/session-broker.md`): one entry per line, numbered from 1, each agent line in
+Base64. `CodexRestoreEdgeTests.theJournalFixturesAreWhatALiveSessionJournals` makes each one
+again from the scripts named above and compares the lines, and
+`theJournalFixturesNameNoPersonalData` applies the scan below to the decoded lines. The fake
+agent does not replay them.
+
 The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
 first line says so. A test joins them: a start, then `handshake-reads`, then one turn.

@@ -643,10 +643,15 @@ the engine does not start one yet.
 - **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
+- **Restore:** over a transport that attached to a running process (`ReplayingTransport`),
+  `start()` folds the journal instead of shaking hands and writes nothing. The handshake,
+  the folder's trust, the running turn and the open requests come from the journal. A
+  dropped line or lost lines emit `notice(.warning("history-incomplete"))`.
 - **Not yet:** commands, file search, history, queued messages and a fork at launch throw
   `unsupported`.
 
-The details are in [codex-app-server.md](codex-app-server.md#session-driver).
+The details are in [codex-app-server.md](codex-app-server.md#session-driver), and for a
+restore in [codex-app-server.md](codex-app-server.md#restore).
 
 ## Approval broker
 

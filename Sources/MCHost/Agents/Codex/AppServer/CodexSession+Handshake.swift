@@ -23,6 +23,10 @@ extension CodexSession {
     static let untrustedFolderWarning = "codex-folder-untrusted"
     static let unknownVersion = "unknown"
     static let readOnlySandbox = "readOnly"
+    /// The sandboxes a thread load of Octopod's can have asked for, as a thread's reply names them.
+    static let restorableSandboxes: [JSONValue?] = [
+        CodexSandboxPolicy.readOnly(network: false).json["type"], CodexSandboxPolicy.workspaceWrite(network: false).json["type"],
+    ]
     static let maxSkillFolders = 16
     static let maxEfforts = 16
 
@@ -37,14 +41,20 @@ extension CodexSession {
         let reads = await readOptional([.accountRateLimitsRead, .modelList, .collaborationModeList, .skillsList(cwd: cwd)])
         try requireStarting()
         phase = .running
-        let limits = reads[0].map { mapper.limitsReported($0["rateLimits"], at: clock()) } ?? []
-        let catalog = Self.catalog(sessionId: spec.sessionId, models: reads[1], modes: reads[2], skills: reads[3], trusted: trusted)
-        publish([.catalog(catalog)] + limits + warnings())
+        announce(limits: reads[0], models: reads[1], modes: reads[2], skills: reads[3], at: clock())
         note("ready: \(trusted ? "trusted" : "untrusted") folder")
     }
 
+    /// The last events of a start: `catalog`, the limits read at the start, and the
+    /// warnings. Each argument is the result of its read, or `nil` for one that has none.
+    func announce(limits: JSONValue?, models: JSONValue?, modes: JSONValue?, skills: JSONValue?, at now: Date) {
+        let read = limits.map { mapper.limitsReported($0["rateLimits"], at: now) } ?? []
+        let catalog = Self.catalog(sessionId: spec.sessionId, models: models, modes: modes, skills: skills, trusted: trusted)
+        publish([.catalog(catalog)] + read + warnings())
+    }
+
     /// What the session does differently from what its spec asked, as warning codes.
-    private func warnings() -> [AgentEvent] {
+    func warnings() -> [AgentEvent] {
         var codes: [String] = []
         if spec.folderTrusted, !trusted { codes.append(Self.untrustedFolderWarning) }
         if !spec.extraDirectories.isEmpty { codes.append(Self.extraDirectoriesWarning) }
@@ -72,20 +82,28 @@ extension CodexSession {
     /// `initialize` and `initialized`. The `userAgent` names the Codex that answers: it is
     /// checked for every process, since the binary can change under a running app.
     private func greet() async throws(AgentFailure) {
-        let hello = try await request(.initialize)
+        try Self.requireSupported(try await request(.initialize))
+        try await write(.initialized, name: "initialized")
+    }
+
+    /// The reply to `initialize` must name the supported Codex minor.
+    static func requireSupported(_ hello: JSONValue) throws(AgentFailure) {
         let agent = WireField.string(hello, "userAgent") ?? ""
         guard CodexVersionGate.check(userAgent: agent) else {
             let found = CodexVersionGate.version(userAgent: agent)?.description ?? Self.unknownVersion
             throw .versionUnsupported(found: found, supported: CodexVersionGate.supported)
         }
-        try await write(.initialized, name: "initialized")
     }
 
     /// The account must be the ChatGPT subscription. No account at all asks for a sign-in;
     /// any other kind (an API key, a cloud provider) would bill per token: `apiKeyInUse`.
     /// Nothing of the account but its kind is kept.
     private func requireSubscription() async throws(AgentFailure) {
-        let reply = try await request(.accountRead)
+        try requireSubscription(try await request(.accountRead))
+    }
+
+    /// The reply to `account/read` must name the ChatGPT subscription.
+    func requireSubscription(_ reply: JSONValue) throws(AgentFailure) {
         guard let account = WireField.value(reply, "account") else {
             publish([.notice(.authRequired)])
             throw .handshakeFailed("not signed in")
@@ -122,6 +140,10 @@ extension CodexSession {
     /// asked for, and Codex must report the sandbox that was asked for (read-only in a
     /// folder that is not trusted, and never a wider one than the mode's), or the session
     /// stops and nothing is announced.
+    ///
+    /// A journal's thread was loaded by an earlier host, with the mode of that time. So
+    /// while a journal is folded, a trusted folder also accepts the other sandbox a load can
+    /// ask for (`restorableSandboxes`). A folder that is not trusted accepts read-only alone.
     func threadLoaded(_ opened: JSONValue) {
         let ready = mapper.threadOpened(opened, mode: mode, subscription: Self.subscriptionAccount)
         guard let loaded = mapper.threadId else { return threadFailure = .handshakeFailed("unreadable thread") }
@@ -129,7 +151,9 @@ extension CodexSession {
             return threadFailure = .handshakeFailed("thread mismatch")
         }
         let asked = CodexLaunch.policy(mode: mode, folderTrusted: trusted).sandbox.json["type"]
-        guard opened["sandbox"]?["type"] == asked else { return threadFailure = .handshakeFailed("unexpected sandbox") }
+        let reported = opened["sandbox"]?["type"]
+        let restorable = restoring.folding && trusted && Self.restorableSandboxes.contains(reported)
+        guard reported == asked || restorable else { return threadFailure = .handshakeFailed("unexpected sandbox") }
         thread = loaded
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")

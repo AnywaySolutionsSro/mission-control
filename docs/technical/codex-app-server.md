@@ -28,6 +28,8 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexSession+Handshake.swift` | the handshake, the folder-trust check and the catalog |
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
+| `CodexSession+Restore.swift` | restoring a session from its broker's journal (`fold`, `restore(from:)`) |
+| `CodexLaunch+Broker.swift` | the ephemeral prefixes, the checkpoint rule and the end of the handshake, for the broker |
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
 
@@ -509,6 +511,118 @@ request open.
 - The log gets counts and Octopod's own words: never a line's text, an error's message, an
   answer or an account detail.
 
+### Restore
+
+A session whose app-server outlived the app is restored from its broker's journal
+([session-broker.md](session-broker.md#replay-contract)) instead of shaking hands. The code is
+in `CodexSession+Restore.swift`.
+
+`start()` checks the launch spec, starts the transport and then asks it for a replay, when it
+is a `ReplayingTransport`. It waits at most `requestTimeout` of real time for the answer
+(`timedOut("replay")`); a `stop()` that comes meanwhile fails the start with
+`handshakeFailed("process ended")`.
+
+- **No replay** (a fresh launch): the handshake above runs.
+- **A replay:** `fold` restores the session from it. Nothing is written. The line pump
+  starts after the last record, unless the replay holds an exit.
+
+`restore(from:)` folds a replay into a session that was never started, without the transport:
+for a journal read from disk. A session that was started or restored before refuses both with
+`refused("already started")` and changes nothing.
+
+`fold` runs without a suspension. Records, gaps and drops are sorted by number, and a number
+that was already folded is skipped, so a replay delivered twice or out of order restores the
+same session. All its events are queued at once: nothing reads them before `start()` returns.
+
+| In the replay | What the fold does |
+|---|---|
+| an `in` record | the line goes the way a live line goes (`received`), with the record's time |
+| an `out` request | its id is taken; its answer is expected (`journaled`). A `turn/start` marks the next turn as the user's |
+| an `out` result or error | the request of app-server's with that id is closed, whatever the answer said. An id that is not open closes nothing |
+| any other `out` line | nothing. A line that is not one of Octopod's is counted in the log (`replay-unread`) |
+| a gap | nothing is shown. See [Turns across a gap](#turns-across-a-gap) |
+| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long |
+| an exit | the session ends: open requests are withdrawn, the turn is closed, `exited` is the last event |
+
+**The handshake** is read from the journal with the checks of a live start, each answer once
+and in order:
+
+- `initialize`: the supported Codex minor, or `versionUnsupported`.
+- `account/read`, after it: the ChatGPT subscription, or `apiKeyInUse`. No account emits
+  `notice(.authRequired)` and fails with `handshakeFailed("not signed in")`.
+- `config/read`, the first one answered before the thread's reply: whether Codex records the
+  folder as trusted (`CodexTrust.recordsTrust`, so only the user's own layer counts). A later
+  `config/read` changes nothing.
+- `thread/start` or `thread/resume`, after the first two: `threadLoaded` judges it. The folder
+  is trusted only when the launch spec says so **and** the journaled `config/read` recorded
+  it. So a journal without a `config/read` reply restores read-only, and a spec that says
+  "untrusted" never restores a writable thread: that journal is refused with
+  `handshakeFailed("unexpected sandbox")`. Bypass in an untrusted folder is refused, and
+  `acceptEdits` there runs as `rules`, as at a live start.
+- The thread's sandbox: a live start accepts only the one it asked for. The journal's thread
+  was loaded with the mode of that time, so a restore in a trusted folder accepts `readOnly`
+  and `workspaceWrite`. A folder that is not trusted accepts `readOnly` alone. Anything else
+  is refused. Every turn still carries its own sandbox.
+- A spec that resumes a thread must name the journal's thread (`thread mismatch`).
+- The four reads after the thread: the first result of each is kept. `catalog`, the limits
+  and the warnings are emitted when `skills/list` is answered, with that record's time. When
+  that answer is missing, they are emitted before the first request that is not part of a
+  start, or at the end of the fold, from the reads that were answered.
+
+A replay without an accepted `initialize` reply, `account/read` reply and thread reply fails
+with `handshakeFailed("journal has no handshake")`. On every failure the session is stopped
+(the transport too) before `start()` throws.
+
+**Requests of app-server's.** A request with no journaled answer is open after the restore:
+it is emitted as the same `approval` the first host showed, once, and waits for `answer`. So a
+stored decision still matches it (`ApprovalBroker.answer` compares the record with the
+request). A restore never answers one. A request the mapper refuses to show (an unsupported
+method, say) is owed a refusal. The refusal is written after the fold, unless the journal
+holds an `out` answer for that id. More than 256 owed refusals end the session as
+unresponsive.
+
+**Requests of Octopod's.** `RPCCorrelator.reserve(through:)` moves the id counter above the
+journal's highest number and above every id an `out` request names. Each request took a
+number of the journal, so an id that a gap may hide is not used again. A request whose answer
+is not in the journal stays in `journaled` (at most 256; past that the lowest id is
+forgotten). When its answer arrives live it is read, not counted as unexpected: a
+`turn/start` answer names the turn a message then steers.
+
+**Incomplete history.** A drop in the replay, or an exit whose `lost` is above 0, emits
+`notice(.warning("history-incomplete"))` once, after the last record and before the exit's
+events. A gap alone does not: a checkpoint and the ring of streamed pieces drop only what the
+complete lines repeat or what history holds.
+
+#### Turns across a gap
+
+A journal is cut at whole segments, so what is kept after a gap can begin inside a turn, and
+a turn that ran before the gap may have ended inside it. After a gap, the first line of this
+session's thread about an item (`item/…`) or a turn's end settles which turn runs
+(`reconcileTurn`):
+
+- It names another turn than the one the mapper holds: that turn ended in the gap. It is
+  closed as interrupted, which fails its running tool calls and withdraws its open requests
+  (`approvalCancelled`).
+- No turn runs and the line is about an item: that turn runs. `turnStarted` is emitted for
+  it. Nobody knows who started it, so its end says `startedByAgent: true`.
+- `turn/started` needs none of this: the mapper ends the turn before it by itself.
+
+A gap also forgets a `turn/start` whose turn had not begun: the turn that begins after the
+gap is not counted as the user's.
+
+### The broker's side
+
+`CodexLaunch+Broker.swift` holds what the engine tells a session's broker.
+
+- `CodexLaunch.ephemeralPrefixes`: `{"method":"item/agentMessage/delta"`,
+  `{"method":"item/commandExecution/outputDelta"`, `{"method":"item/plan/delta"` and
+  `{"method":"item/reasoning/`. A line that starts with one is a streamed piece: the
+  `item/completed` that follows repeats it, and the mapper reads no reasoning notification.
+- `CodexLaunch.isCheckpoint(_:openApprovals:)`: true for `turnEnded` when no request is open.
+- `CodexLaunch.endsHandshake(_:)`: true for `catalog`. The handshake to pin ends there, not
+  at `ready`: the four reads are answered after `ready`, and a restore builds the catalog
+  from them. A journal pinned at `ready` restores with an empty catalog once it is cut.
+
 ## Tests
 
 `Tests/MCHostTests/Codex/`: `JSONRPCTests`, `CodexWireTests`, `CodexServerRequestTests`,
@@ -530,3 +644,12 @@ followed by `handshake-reads`; `turn`, `steer`, `steer-idle`, `approval-accept`,
 continue from there, and `api-key` and `wrong-version` are starts that fail. Only
 `handshake` is a recording; the others are written by hand from the 0.172 schema. No test
 runs `codex` or reads `~/.codex`.
+
+Restore is tested by `CodexRestoreTests` and `CodexRestoreEdgeTests`, with
+`CodexRestoreHarness.swift`. The journals are `journal-idle` (a folder Codex does not trust),
+`journal-mid-turn`, `journal-open-approval`, `journal-answered-approval` and `journal-exited`
+(a trusted folder), in the same fixtures folder, in the journal's on-disk format.
+`theJournalFixturesAreWhatALiveSessionJournals` makes each one again from the scripts above
+through a transport that journals (`CodexJournalingTransport`) and compares the lines.
+`theRestoredStateIsTheLiveOne` feeds each journal to a live session, line by line, and
+requires the same events as the restore gives.

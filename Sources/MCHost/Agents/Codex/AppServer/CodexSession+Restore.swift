@@ -1,0 +1,380 @@
+import Foundation
+import MCProtocol
+
+/// Restoring a session whose app-server outlived the app (spec §6a.2, R22).
+///
+/// The session's broker journals every line of the process (`in`) and every line written to
+/// it (`out`). A host that attaches later gets them as a `TransportReplay`, and the session
+/// folds them in order instead of shaking hands:
+/// - an `in` record goes the way a live line goes, with the record's own time;
+/// - an `out` record is "this was already written": the id of a request of Octopod's is
+///   never used again, the answer to it is read for what it says, and the answer to a
+///   request of app-server's closes that request.
+///
+/// The handshake is read from the journal with the checks of a live one: the supported
+/// version, the ChatGPT subscription, the thread and its sandbox. The folder is trusted
+/// only when the launch spec says so and the journaled `config/read` reply records it in
+/// the user's own layer (`CodexTrust.recordsTrust`), as at a live start.
+///
+/// A restore writes nothing while it folds. The one thing it may write afterwards is the
+/// "no" to a request that nobody was shown and that the journal holds no answer to:
+/// app-server still waits on it. It never writes an allow, and an `out` record never opens
+/// anything. A request that is open at the end is shown as it was, and waits for `answer`.
+///
+/// Every record is untrusted, the `out` ones too: the journal is a file. All of a replay's
+/// events are queued at once, without waiting for the consumer: nothing reads them before
+/// `start()` returns. What that holds is bounded by what the broker keeps of a journal.
+extension CodexSession {
+    /// `handshakeFailed`'s text for a replay that holds no accepted handshake up to the
+    /// thread's reply.
+    static let noHandshake = "journal has no handshake"
+    /// `timedOut`'s text for a replay the transport did not hand over in time.
+    static let replayStep = "replay"
+    /// An `AgentNotice.warning` code: lines of the process are gone for good, so what is
+    /// shown is not all it wrote.
+    static let incompleteHistoryWarning = "history-incomplete"
+    /// Requests of an earlier host that may wait for their answer. Past it the oldest is forgotten.
+    static let maxJournaledRequests = 256
+    static let rateLimitsRead = "account/rateLimits/read"
+    static let modelList = "model/list"
+    static let modeList = "collaborationMode/list"
+    /// The last read of a start: its answer ends the handshake.
+    static let skillsList = "skills/list"
+    static let optionalReads: Set = [rateLimitsRead, modelList, modeList, skillsList]
+    /// The requests of a start. Any other request was sent by a session that had started.
+    static let handshakeMethods: Set = optionalReads.union(threadLoadMethods).union(["initialize", "account/read", "config/read"])
+    static let turnStartedMethod = "turn/started"
+    static let turnCompletedMethod = "turn/completed"
+    /// Notifications and requests about an item: they come only while their turn runs.
+    static let itemPrefix = "item/"
+
+    /// What a journal that is being folded has said so far.
+    struct Restoring: Sendable {
+        /// A journal is being folded: nothing is written, and its records are the past.
+        var folding = false
+        /// When the record in hand was journaled.
+        var time = Date(timeIntervalSince1970: 0)
+        /// The `initialize` reply named the supported version.
+        var greeted = false
+        /// The `account/read` reply named the subscription.
+        var subscribed = false
+        /// A `config/read` reply was read before the thread's. Only the first one counts.
+        var configWasRead = false
+        /// That reply records the folder as trusted in the user's own layer.
+        var trustRecorded = false
+        /// The results of the reads that follow the thread's load, by method.
+        var reads: [String: JSONValue] = [:]
+        var catalogSaid = false
+        /// Why the journaled handshake is not accepted.
+        var refusal: AgentFailure?
+        /// Lines are missing since the last one that named a turn: the turn that runs may
+        /// not be the one the mapper knows.
+        var turnUnknown = false
+        /// Refusals nobody has written: they go out after the fold.
+        var owed: [JSONRPCMessage] = []
+        /// The highest id of a request of Octopod's in the journal.
+        var highestId: Int64 = 0
+    }
+
+    /// One thing a replay says, at its place in the journal.
+    private enum Step {
+        case record(JournalRecord), gap(ClosedRange<Int64>), drop(JournalDrop)
+
+        /// Where it begins, and the last number it covers.
+        var bounds: (first: Int64, last: Int64) {
+            switch self {
+            case .record(let record): (record.seq, record.seq)
+            case .gap(let range): (range.lowerBound, range.upperBound)
+            case .drop(let drop): (drop.seq, drop.seq)
+            }
+        }
+    }
+
+    /// Restores a session that was never started from `replay` alone: for a journal read
+    /// from disk, whose process nobody is attached to. `start()` does the same with its
+    /// transport's replay and then reads the live stream. Throws `refused("already started")`
+    /// for a session that was started or restored before, and changes nothing then. A launch
+    /// spec no session can start from is refused as `start()` refuses it. On any other
+    /// failure the session is stopped before this throws.
+    func restore(from replay: TransportReplay) async throws(AgentFailure) {
+        guard phase == .idle else { throw .refused("already started") }
+        phase = .starting
+        try checkLaunch()
+        do {
+            try fold(replay)
+        } catch {
+            throw await refuseStart(error)
+        }
+    }
+
+    /// The transport's replay, when it attached to a process that was already running; nil
+    /// for a fresh launch. Waits at most `requestTimeout` of real time for it, then throws
+    /// `timedOut("replay")`. A `stop()` that came meanwhile stands: `notRunning`.
+    func journaledReplay() async throws(AgentFailure) -> TransportReplay? {
+        guard let replaying = transport as? any ReplayingTransport else { return nil }
+        let outcome = await BoundedWork.run(within: requestTimeout) { await replaying.replay() }
+        guard !isStopping else { throw .notRunning }
+        switch outcome {
+        case .finished(let replay): return replay
+        case .late: throw .timedOut(Self.replayStep)
+        }
+    }
+
+    // MARK: The fold
+
+    /// Folds `replay` into a session that is starting, without a suspension: no call and no
+    /// live line comes between two records.
+    ///
+    /// - Records are folded in sequence order, each number once: a repeat is skipped.
+    /// - A gap is what a checkpoint or the ring of streamed pieces dropped (`skipped`).
+    /// - A dropped line is shown where it was, as a live one is (`oversizedLine`). Any
+    ///   dropped line, and an exit that lost lines, also raise `history-incomplete`, once.
+    /// - An exit in the replay ends the session: `exited` is its last event.
+    ///
+    /// Throws what stopped the session while folding (an API key), why the journaled
+    /// handshake is not accepted, or `handshakeFailed("journal has no handshake")`.
+    func fold(_ replay: TransportReplay) throws(AgentFailure) {
+        restoring = Restoring(folding: true)
+        var folded: Int64 = 0
+        var highest: Int64 = 0
+        for step in Self.steps(of: replay) {
+            highest = max(highest, step.bounds.last)
+            switch step {
+            case .record(let record) where record.seq > folded:
+                folded = record.seq
+                fold(record)
+            case .record: count("replay-repeated")
+            case .gap: skipped()
+            case .drop(let drop):
+                count("oversized")
+                publish([.notice(.oversizedLine(max(0, drop.bytes)))])
+            }
+        }
+        announceCatalog()
+        let state = restoring
+        restoring = Restoring()
+        // A request an earlier host sent may be among what is gone. Each took a number of
+        // the journal, so the ids go on above its highest number and above every id it names.
+        correlator.reserve(through: max(highest, state.highestId))
+        let lost = replay.exit?.lost ?? 0
+        if !replay.drops.isEmpty || lost > 0 { publish([.notice(.warning(Self.incompleteHistoryWarning))]) }
+        note("restored: records=\(replay.records.count) gaps=\(replay.gaps.count) drops=\(replay.drops.count) lost=\(lost)")
+        let loaded = !thread.isEmpty && failure == nil && state.refusal == nil
+        if loaded { phase = .running }
+        if let exit = replay.exit { ended(exit) }
+        if let failure { throw failure }
+        if let refusal = state.refusal { throw refusal }
+        guard loaded else { throw .handshakeFailed(Self.noHandshake) }
+        // What the journal holds no answer to is refused now. After an exit nobody waits.
+        if phase == .running { refuse(state.owed) }
+        if let failure { throw failure }
+    }
+
+    /// Lines are missing here. Nothing is shown for them: what a checkpoint cut was a
+    /// session at rest, and what the ring dropped the complete lines repeat. Which turn runs
+    /// after them is settled by the next line that says (`reconcileTurn`). A `turn/start`
+    /// whose turn had not begun is forgotten: the turn that begins after the gap may be
+    /// another one, so it is not counted as the user's and no message is steered into it.
+    private func skipped() {
+        count("replay-gap")
+        restoring.turnUnknown = true
+        awaitingOwnTurn = false
+        startingTurnId = nil
+    }
+
+    /// Records, gaps and drops by where they begin. The transport hands each list over in
+    /// order; sorting again costs little and makes the fold independent of that.
+    private static func steps(of replay: TransportReplay) -> [Step] {
+        let steps = replay.records.map(Step.record) + replay.gaps.map(Step.gap) + replay.drops.map(Step.drop)
+        return steps.enumerated()
+            .sorted { ($0.element.bounds.first, $0.offset) < ($1.element.bounds.first, $1.offset) }
+            .map(\.element)
+    }
+
+    private func fold(_ record: JournalRecord) {
+        restoring.time = record.at
+        switch record.direction {
+        case .agentToHost:
+            reconcileTurn(record.line, at: record.at)
+            received(record.line, at: record.at)
+        case .hostToAgent: wrote(record.line)
+        }
+    }
+
+    /// A line an earlier host wrote to the process. It is read with the decoder of the
+    /// process's own lines, so its ids are bounded and checked the same way.
+    /// - A request: its id is taken, and its answer is expected. A `turn/start` means the
+    ///   turn that begins next is the user's. Any request but the handshake's own was sent
+    ///   by a session that had started: the catalog is said before it at the latest.
+    /// - An answer to a request of app-server's: that request is closed, whatever the
+    ///   answer said, and owes no refusal.
+    /// - Anything else (`initialized`, a line that is not JSON-RPC) changes nothing. A line
+    ///   that is none of Octopod's is counted for the log.
+    private func wrote(_ line: Data) {
+        switch JSONRPCMessage.decode(line) {
+        case .request(.number(let id), let method, _)?:
+            restoring.highestId = max(restoring.highestId, id)
+            remember(id, method)
+            if method == Self.turnStartMethod { awaitingOwnTurn = true }
+            if !Self.handshakeMethods.contains(method) { announceCatalog() }
+        case .result(let id, _)?, .error(let id?, _, _)?:
+            closed(id)
+        case .notification?:
+            // `initialized`: nothing is kept of it.
+            break
+        default:
+            count("replay-unread")
+        }
+    }
+
+    /// Keeps the id of a request an earlier host wrote until its answer is read, in the
+    /// journal or live. The method is kept only when the session reads its answer. At most
+    /// `maxJournaledRequests` wait: past that the one with the lowest id is forgotten, and
+    /// its answer is then counted as unexpected.
+    private func remember(_ id: Int64, _ method: String) {
+        if journaled[id] == nil, journaled.count >= Self.maxJournaledRequests, let oldest = journaled.keys.min() {
+            journaled[oldest] = nil
+        }
+        journaled[id] = Self.handshakeMethods.contains(method) || method == Self.turnStartMethod ? method : ""
+    }
+
+    /// An earlier host answered request `id` of app-server's: it is no longer open, and no
+    /// refusal is owed for it. An id that is not open closes nothing: an `out` record can
+    /// close a request and never opens or answers one.
+    private func closed(_ id: JSONRPCID) {
+        guard let key = CodexEventMapper.requestKey(id) else { return count("replay-unread") }
+        restoring.owed.removeAll { $0.answeredId == id }
+        _ = mapper.takeRequest(AgentRequestID(raw: key))
+        shown[key] = nil
+    }
+
+    /// Refusals the fold may not write. One more than `maxUnsentReplies` are kept: the
+    /// session then ends as unresponsive when they are handed to `refuse` after the fold.
+    func owe(_ replies: [JSONRPCMessage]) {
+        let room = Self.maxUnsentReplies + 1 - restoring.owed.count
+        restoring.owed.append(contentsOf: replies.prefix(max(0, room)))
+    }
+
+    // MARK: The journaled handshake
+
+    /// The answer to a request an earlier host wrote. While a journal is folded, the
+    /// answers of the handshake are read as a live start reads them, each once and in the
+    /// order of a start. Outside a fold, and for every other method, nothing is done here.
+    func journaledReply(_ method: String, _ reply: RPCCorrelator.Reply) {
+        let state = restoring
+        guard state.folding, state.refusal == nil else { return }
+        guard case .result(let value) = reply else { return read(method, nil) }
+        switch method {
+        case "initialize" where !state.greeted:
+            do {
+                try Self.requireSupported(value)
+                restoring.greeted = true
+            } catch {
+                restoring.refusal = error
+            }
+        case "account/read" where state.greeted && !state.subscribed:
+            do {
+                try requireSubscription(value)
+                restoring.subscribed = true
+            } catch {
+                restoring.refusal = error
+            }
+        case "config/read" where thread.isEmpty && !state.configWasRead:
+            restoring.configWasRead = true
+            restoring.trustRecorded = CodexTrust.recordsTrust(cwd: cwd, configRead: value)
+        case _ where Self.threadLoadMethods.contains(method) && thread.isEmpty && state.greeted && state.subscribed:
+            restoring.refusal = loadJournaledThread(value, trustRecorded: state.trustRecorded)
+        default:
+            read(method, value)
+        }
+    }
+
+    /// One of the reads that follow the thread's load, answered with `value` or refused.
+    /// The first result of each is kept. The answer to the last one ends the handshake.
+    private func read(_ method: String, _ value: JSONValue?) {
+        guard Self.optionalReads.contains(method), !thread.isEmpty, !restoring.catalogSaid else { return }
+        if restoring.reads[method] == nil { restoring.reads[method] = value }
+        if method == Self.skillsList { announceCatalog() }
+    }
+
+    /// The journaled reply to the thread's load, judged as a live one is: with the trust
+    /// the spec and the journaled `config/read` both vouch for, and the mode of the spec.
+    /// Returns why it is not accepted.
+    private func loadJournaledThread(_ opened: JSONValue, trustRecorded: Bool) -> AgentFailure? {
+        trusted = spec.folderTrusted && trustRecorded
+        guard trusted || mode != .bypass else { return .refused(Self.untrustedFolder) }
+        if !trusted, mode == .acceptEdits { mode = .rules }
+        threadLoaded(opened)
+        return threadFailure
+    }
+
+    /// `catalog`, the limits and the warnings, once, from the reads the journal answered,
+    /// at the time of the record in hand. Nothing before the thread is loaded.
+    private func announceCatalog() {
+        let state = restoring
+        guard !state.catalogSaid, !thread.isEmpty else { return }
+        restoring.catalogSaid = true
+        announce(
+            limits: state.reads[Self.rateLimitsRead], models: state.reads[Self.modelList], modes: state.reads[Self.modeList],
+            skills: state.reads[Self.skillsList], at: state.time)
+        note("ready: \(trusted ? "trusted" : "untrusted") folder")
+    }
+
+    // MARK: Turns across a gap
+
+    /// After a gap the turn the mapper knows may have ended among the missing lines, and
+    /// another may have begun there. The first line after the gap that names a turn of this
+    /// session's thread settles it. Only a line about an item or a turn's end is taken:
+    /// those come while their turn runs.
+    /// - It names another turn than the one that runs: that one ended in the gap. It is
+    ///   closed as interrupted, which fails its running tool calls and withdraws its requests.
+    /// - No turn runs and the line is about an item: its turn runs. It is begun here. Nobody
+    ///   knows who started it, so it counts as the agent's.
+    ///
+    /// A `turn/started` needs none of this: the mapper ends the turn before it by itself.
+    private func reconcileTurn(_ line: Data, at time: Date) {
+        guard restoring.turnUnknown, let named = Self.turnNamed(by: line, thread: mapper.threadId) else { return }
+        restoring.turnUnknown = false
+        if let running = mapper.activeTurnId, running != named.turn, !named.begins {
+            count("replay-turn-closed")
+            publish(mapper.map(Self.turnNote(Self.turnCompletedMethod, running, status: "interrupted"), at: time))
+        }
+        if mapper.activeTurnId == nil, named.aboutItem {
+            count("replay-turn-adopted")
+            publish(mapper.map(Self.turnNote(Self.turnStartedMethod, named.turn, status: "inProgress"), at: time))
+        }
+    }
+
+    /// The turn a line of app-server names, when the line is about an item or about a turn
+    /// beginning or ending, and names `thread`.
+    private static func turnNamed(by line: Data, thread: String?) -> (turn: String, begins: Bool, aboutItem: Bool)? {
+        let method: String
+        let params: JSONValue
+        switch JSONRPCMessage.decode(line) {
+        case .notification(let name, let sent)?, .request(_, let name, let sent)?: (method, params) = (name, sent)
+        default: return nil
+        }
+        let aboutItem = method.hasPrefix(itemPrefix)
+        let aboutTurn = method == turnStartedMethod || method == turnCompletedMethod
+        guard aboutItem || aboutTurn, let thread, WireField.id(params, "threadId") == thread,
+              let turn = aboutItem ? WireField.id(params, "turnId") : WireField.id(params["turn"], "id"), CodexEventMapper.isItemId(turn)
+        else { return nil }
+        return (turn, method == turnStartedMethod, aboutItem)
+    }
+
+    /// A turn's beginning or end, as app-server says it: for the mapper only, never written.
+    private static func turnNote(_ method: String, _ turn: String, status: String) -> JSONRPCMessage {
+        .notification(method: method, params: .object(["turn": .object(["id": .string(turn), "status": .string(status)])]))
+    }
+}
+
+extension JSONRPCMessage {
+    /// The id of the request this message answers, when it is an answer.
+    var answeredId: JSONRPCID? {
+        switch self {
+        case .result(let id, _): id
+        case .error(let id, _, _): id
+        case .request, .notification: nil
+        }
+    }
+}

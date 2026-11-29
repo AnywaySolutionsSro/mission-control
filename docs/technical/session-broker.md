@@ -49,6 +49,11 @@ milliseconds since 1970, and `JournalRecord.init` rounds to the millisecond, so 
 back equals the one that was journaled. `id` is the write's id. `line` is the agent's bytes,
 Base64 in JSON, so any byte sequence survives.
 
+`CodexSession` restores itself from a replay; see
+[codex-app-server.md](codex-app-server.md#restore). What the engine passes a Codex session's
+broker (the ephemeral prefixes, when to checkpoint, and where the handshake to pin ends) is in
+`Sources/MCHost/Agents/Codex/AppServer/CodexLaunch+Broker.swift`.
+
 ## Journal
 
 One `Journal` belongs to one session. It is `~Copyable`: two copies would give the same number
