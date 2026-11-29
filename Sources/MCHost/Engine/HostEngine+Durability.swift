@@ -50,12 +50,14 @@ extension HostEngine {
     // MARK: Ends
 
     /// After `stopAgent`: the stop is proven only when the transport says nothing is
-    /// wrong. Otherwise the agent may run on: its folder is kept by housekeeping, and the
-    /// brokers are looked at again.
-    func confirmStopped(_ sessionId: String, transport: (any AgentTransport)?) async {
-        guard let durable = transport as? any DurableTransport, let failure = await durable.failure() else { return }
-        drive.brokerOnly.insert(sessionId)
+    /// wrong. Otherwise the agent may run on: the session is unreachable, its folder is kept
+    /// by housekeeping, and false returns.
+    @discardableResult
+    func confirmStopped(_ sessionId: String, transport: (any AgentTransport)?) async -> Bool {
+        guard let durable = transport as? any DurableTransport, let failure = await durable.failure() else { return true }
+        markUnreachable(sessionId)
         log("host: the stop of session \(sessionId) is not proven (\(failure)); its broker is kept and looked at again")
+        return false
     }
 
     /// The events of a session's driver ended. After `exited` its agent is gone. Without it:
@@ -90,7 +92,8 @@ extension HostEngine {
     /// which is deleted once no process holds it (or the wait runs out, and housekeeping
     /// finds it later). A new broker for the session waits for the deletion.
     func removeFolderWhenFree(of sessionId: String) {
-        guard let broker = runtime.broker else { return }
+        // A stop that is still being proven, or was not, keeps the folder (`stopAgent`).
+        guard let broker = runtime.broker, !drive.proving.contains(sessionId), !drive.unreachable.contains(sessionId) else { return }
         let waiting = drive.folderRemovals[sessionId]
         drive.folderRemovals[sessionId] = Task {
             await waiting?.value
@@ -157,72 +160,14 @@ extension HostEngine {
         _ = await durable.checkpoint()
     }
 
-    // MARK: Brokers that must go
-
-    /// An incompatible broker (`unsupported`, spec §6a.2 step 3): `SIGTERM` by its verified
-    /// identity, and once no process holds its folder any more it is read as a dead one.
-    /// A broker that is no longer the process its `meta.json` names, or that does not end
-    /// within `drainLimit`, is not touched again: the session shows it unreachable.
-    func drain(_ scan: BrokerScan) async {
-        guard case .incompatible(let sessionId, let meta) = scan, let broker = runtime.broker else { return }
-        guard broker.terminate(meta.broker) else {
-            log("host: the broker of session \(sessionId) is not the process it says; left alone")
-            return await leaveUnreachable(sessionId, notice: Self.unreachableNotice)
-        }
-        var waited = Duration.zero
-        while broker.isHeld(sessionId), waited < broker.drainLimit {
-            await broker.sleep(broker.drainPoll)
-            waited += broker.drainPoll
-        }
-        guard !broker.isHeld(sessionId) else {
-            log("host: the drained broker of session \(sessionId) did not end in time")
-            return await leaveUnreachable(sessionId, notice: Self.unreachableNotice)
-        }
-        log("host: drained the incompatible broker of session \(sessionId)")
-        let after = await broker.scan().entries.first { $0.sessionId == sessionId }
-        guard case .dead(_, _, _, let alive)? = after else { return await leaveUnreachable(sessionId, notice: Self.unreachableNotice) }
-        if let alive { reapAgent(of: sessionId, alive) }
-        if let session = try? session(sessionId) { await collect(session) }
-    }
-
-    /// A broker whose session is not stored (step 5): attached for a moment and stopped. Its
-    /// folder is deleted only once the stop is proven (`exited`, and no failure). One that
-    /// cannot be stopped stays, known to housekeeping, and is shown in the log.
-    func stopStray(_ sessionId: String) async {
-        guard let broker = runtime.broker else { return }
-        drive.brokerOnly.insert(sessionId)
-        let transport = broker.transport(sessionId, .unknown, .attach, Self.noSpec)
-        guard let events = try? transport.start() else { return log("host: the stray broker of \(sessionId) could not be attached") }
-        let reader = Task { () -> Bool in
-            for await event in events { if case .exited = event { return true } }
-            return false
-        }
-        _ = await transport.stop(grace: Self.strayGrace)
-        let exited = await reader.value
-        let failure = await (transport as? any DurableTransport)?.failure()
-        guard exited, failure == nil else { return log("host: the stray broker of \(sessionId) was not proven stopped; kept") }
-        drive.brokerOnly.remove(sessionId)
-        if broker.removeFolder(sessionId) { log("host: stopped the broker of \(sessionId), which has no session") }
-    }
-
-    static let strayGrace: Duration = .seconds(5)
-    /// What an attach is given to run: nothing, it runs nothing.
-    static let noSpec = TransportSpec(
-        executable: URL(fileURLWithPath: "/usr/bin/false"), arguments: [], environment: [:], workingDirectory: URL(fileURLWithPath: "/"))
-
-    /// Kills the agent a dead broker left running, by the identity its `meta.json` names,
-    /// checked again against the live process (`OrphanReaper.reapAgents`).
-    func reapAgent(of sessionId: String, _ identity: ProcessIdentity) {
-        OrphanReaper.reapAgents([(sessionId, identity)], probe: orphanProbe, log: log)
-    }
-
     /// Looks at one session's broker again (after a loss, or before a start that a loss
     /// held back), and clears `DriveState.unreachable` when it can.
     func recheckBroker(of sessionId: String) async -> Recheck {
         // Without brokers nothing can be looked at: an agent that was not seen to exit may
         // still run as the host's own, and the next start's reaper is what finds it.
         guard let broker = runtime.broker else { return .unreachable }
-        let entry = await broker.scan().entries.first { $0.sessionId == sessionId }
+        // This session's folder only: no other broker is probed.
+        let entry = await broker.scanSession(sessionId)
         switch entry {
         case nil, .invalid?:
             return clearUnreachable(sessionId)
@@ -230,7 +175,10 @@ extension HostEngine {
             drive.unreachable.remove(sessionId)
             return .attach
         case .dead(_, _, _, let alive)?:
-            if let alive { reapAgent(of: sessionId, alive) }
+            if let alive, await !reapAgent(of: sessionId, alive) {
+                markUnreachable(sessionId)
+                return .unreachable
+            }
             drive.unreachable.remove(sessionId)
             return .collect
         case .incompatible?, .unreachable?:
@@ -274,7 +222,9 @@ extension HostEngine {
         for session: SessionInfo, use: BrokerRuntime.Use, box: TransportBox
     ) -> @Sendable (TransportSpec) -> any AgentTransport {
         let (id, agent) = (session.id, session.agent)
-        guard let broker = runtime.broker else {
+        // Without brokers, or without this build's broker program, a launch runs the agent
+        // as the host's own process. An attach always goes to the broker.
+        guard let broker = runtime.broker, use == .attach || broker.launches else {
             let makeTransport = runtime.makeTransport
             return { box.keep(makeTransport($0)) }
         }

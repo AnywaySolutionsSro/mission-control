@@ -8,6 +8,25 @@ import Testing
 /// the reaping of an agent a dead broker left.
 @Suite struct DurableSupportTests {
     private let decision = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
+    static let agent = ProcessIdentity(pid: 4_600_000, pgid: 4_600_000, startedAt: Date(timeIntervalSince1970: 1_800_000_000.123))
+
+    @Test func aLinkMatchesOnlyItsOwnProcessAndRequest() {
+        let request = Asked.tool()
+        let link = DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: "digest-of-r1", agent: Self.agent)
+        #expect(link.matches(request, of: Self.agent))
+        #expect(!link.matches(request, of: nil))
+        #expect(!link.matches(request, of: ProcessIdentity(pid: 4_600_001, pgid: 4_600_000, startedAt: Self.agent.startedAt)))
+        #expect(!link.matches(request, of: ProcessIdentity(pid: 4_600_000, pgid: 4_600_001, startedAt: Self.agent.startedAt)))
+        #expect(!link.matches(request, of: ProcessIdentity(pid: 4_600_000, pgid: 4_600_000, startedAt: Date(timeIntervalSince1970: 1))))
+        #expect(!link.matches(Asked.tool(id: "r2"), of: Self.agent))
+        let other = ApprovalRequest(
+            id: AgentRequestID(raw: "r1"), kind: .tool(name: "Bash", input: [:]), toolUseId: nil, cwd: nil, offersSessionScope: false,
+            alwaysEscalate: false, readable: true, digest: "another")
+        #expect(!link.matches(other, of: Self.agent))
+        let unknown = DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil, agent: nil)
+        #expect(!unknown.matches(request, of: Self.agent))
+        #expect(DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil, agent: Self.agent).matches(other, of: Self.agent))
+    }
 
     private func record(_ id: UUID, session: String, at seconds: Double) -> DecisionRecord {
         DecisionRecord(
@@ -22,13 +41,13 @@ import Testing
         let later = UUID()
         try store.insert(record(decision, session: "s", at: 1))
         try store.insert(record(later, session: "s", at: 2))
-        try store.saveRequestLink(DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil), sessionId: "s")
-        try store.saveRequestLink(DecisionRequestLink(decisionId: later, agentRequestId: "r1", digest: "d"), sessionId: "s")
+        try store.saveRequestLink(DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil, agent: nil), sessionId: "s")
+        try store.saveRequestLink(DecisionRequestLink(decisionId: later, agentRequestId: "r1", digest: "d", agent: Self.agent), sessionId: "s")
         // A link saved again replaces the one before.
-        try store.saveRequestLink(DecisionRequestLink(decisionId: later, agentRequestId: "r2", digest: "d2"), sessionId: "s")
+        try store.saveRequestLink(DecisionRequestLink(decisionId: later, agentRequestId: "r2", digest: "d2", agent: Self.agent), sessionId: "s")
         #expect(try store.requestLinks(sessionId: "s") == [
-            DecisionRequestLink(decisionId: later, agentRequestId: "r2", digest: "d2"),
-            DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil),
+            DecisionRequestLink(decisionId: later, agentRequestId: "r2", digest: "d2", agent: Self.agent),
+            DecisionRequestLink(decisionId: decision, agentRequestId: "r1", digest: nil, agent: nil),
         ])
         #expect(try store.requestLinks(sessionId: "other").isEmpty)
         // A link whose decision is gone is forgotten by a prune; one that is not a UUID is not read.
@@ -38,6 +57,12 @@ import Testing
         try store.rawDatabase.execute("DELETE FROM decisions WHERE id = ?", [.text(decision.uuidString)])
         try store.pruneRequestLinks()
         #expect(try store.requestLinks(sessionId: "s").map(\.decisionId) == [later])
+        // A removed session takes its links and its policy with it.
+        try store.setPolicy("p", sessionId: "s")
+        try store.removeSession(id: "s")
+        #expect(try store.requestLinks(sessionId: "s").isEmpty)
+        #expect(try store.policy(sessionId: "s") == nil)
+        try store.saveRequestLink(DecisionRequestLink(decisionId: later, agentRequestId: "r2", digest: "d2", agent: Self.agent), sessionId: "s")
         try store.rawDatabase.execute("UPDATE decision_requests SET decision_id = 'not-a-uuid'")
         try store.rawDatabase.execute("UPDATE decisions SET id = 'not-a-uuid'")
         #expect(try store.requestLinks(sessionId: "s").isEmpty)
@@ -75,9 +100,14 @@ import Testing
         defer { root.cleanUp() }
         let paths = BrokerPaths(dataRoot: root.url)
         let id = FakeBroker.sessionId
-        let runtime = BrokerRuntime.live(dataRoot: root.url, build: "1.0", keepAwake: false)
+        let signals = KillLog()
+        let runtime = BrokerRuntime.live(
+            dataRoot: root.url, build: "1.0", keepAwake: false, isRunning: { $0.pid == 4_400_001 },
+            signal: { signals.add($0, $1); return 0 })
         #expect(!runtime.removeFolder("../escape"))
         #expect(!runtime.removeFolder(id))
+        // No private `agents` folder yet: nothing is looked at.
+        #expect(await runtime.scanSession(id) == nil)
         try FileManager.default.createDirectory(at: paths.agents, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let folder = try paths.folder(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
@@ -94,21 +124,28 @@ import Testing
         chmod(folder.path, 0o500)
         defer { chmod(folder.path, 0o700) }
         #expect(!BrokerRuntime.removeFolder(of: id, in: paths))
-        #expect(!runtime.terminate(ProcessIdentity(pid: 4_400_001, pgid: 4_400_001, startedAt: Date(timeIntervalSince1970: 1))))
+        #expect(runtime.terminate(ProcessIdentity(pid: 4_400_001, pgid: 4_400_001, startedAt: Date(timeIntervalSince1970: 1))))
+        #expect(!runtime.terminate(ProcessIdentity(pid: 4_400_002, pgid: 4_400_002, startedAt: Date(timeIntervalSince1970: 1))))
+        #expect(signals.all == ["4400001:\(SIGTERM)"])
         #expect(await runtime.scan().entries.count == 1)
+        #expect(await runtime.scanSession(id) != nil)
+        #expect(await runtime.scanSession("../escape") == nil)
+        #expect(await runtime.scanSession(FakeBroker.sessionId.replacingOccurrences(of: "6f", with: "7f")) == nil)
         await runtime.sleep(.zero)
     }
 
     @Test func theLiveRuntimeMakesLaunchesAndAttachesOverBrokerTransports() {
         let root = URL(fileURLWithPath: "/nonexistent-octopod-root")
-        let runtime = BrokerRuntime.live(dataRoot: root, build: "1.0", keepAwake: true)
+        let runtime = BrokerRuntime.live(
+            dataRoot: root, build: "1.0", keepAwake: true, isRunning: { _ in false }, signal: { _, _ in -1 })
         let spec = TransportSpec(executable: URL(fileURLWithPath: "/bin/false"), arguments: [], environment: [:], workingDirectory: root)
         #expect(runtime.transport(FakeBroker.sessionId, .claude, .launch, spec) is BrokerTransport)
         #expect(runtime.transport(FakeBroker.sessionId, .codex, .attach, spec) is BrokerTransport)
         #expect(BrokerRuntime.ephemeralPrefixes(of: .claude) == ClaudeLaunch.ephemeralPrefixes)
         #expect(BrokerRuntime.ephemeralPrefixes(of: .codex) == CodexLaunch.ephemeralPrefixes)
         #expect(BrokerRuntime.ephemeralPrefixes(of: .unknown).isEmpty)
-        #expect(AgentRuntime.brokered(dataRoot: root, build: "1.0", keepAwake: false, log: { _ in }).broker != nil)
+        let direct = AgentRuntime(makeTransport: { _ in NoTransport() }, makeSession: { _, _ in nil }, clock: { Date() })
+        #expect(direct.brokered(by: runtime).broker?.launches == true)
     }
 
     // MARK: Reaping

@@ -21,10 +21,12 @@ import Testing
         #expect(gate.suppressesSideEffects("a"))
         let r5 = gate.handled("a")
         #expect(r5)
-        #expect(!gate.suppressesSideEffects("a"))
-        // Live events after it are not counted.
+        // Shut while the restore is settled; events meanwhile are not counted.
+        #expect(gate.suppressesSideEffects("a"))
         let r6 = gate.handled("a")
         #expect(!r6)
+        gate.end("a")
+        #expect(!gate.suppressesSideEffects("a"))
         #expect(gate.isEmpty)
     }
 
@@ -33,11 +35,13 @@ import Testing
         gate.begin("a")
         let r7 = gate.expect("a", events: 0)
         #expect(r7)
-        #expect(!gate.suppressesSideEffects("a"))
+        #expect(gate.suppressesSideEffects("a"))
+        gate.end("a")
         // A negative count is no count of events either.
         gate.begin("b")
         let r8 = gate.expect("b", events: -4)
         #expect(r8)
+        gate.end("b")
         #expect(gate.isEmpty)
     }
 
@@ -57,6 +61,7 @@ import Testing
         #expect(!gate.suppressesSideEffects("b"))
         let r12 = gate.handled("a")
         #expect(r12)
+        gate.end("a")
         #expect(gate.isEmpty)
     }
 }

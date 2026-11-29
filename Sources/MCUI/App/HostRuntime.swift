@@ -311,15 +311,17 @@ public final class HostRuntime {
     }
 
     /// The runtime the engine gets. One with brokers needs the broker program
-    /// (`octopod-agentd`, beside `mc-hook`) installed into `<root>/bin` first; when it is
-    /// missing or cannot be installed, agents run as the app's own processes instead, and
-    /// the log says so. A runtime without brokers is used as it is.
+    /// (`octopod-agentd`, beside `mc-hook`) installed into `<root>/bin` before it launches
+    /// one; when it is missing or cannot be installed, new agents run as the app's own
+    /// processes, and the log says so. The brokers that run are still scanned, attached,
+    /// drained and reaped by identity: nothing that runs under a broker is killed for it.
+    /// A runtime without brokers is used as it is.
     static func prepared(
         _ runtime: AgentRuntime, dataRoot: URL, nextTo hook: URL?, build: String, log: @Sendable (String) -> Void
     ) -> AgentRuntime {
         guard runtime.broker != nil else { return runtime }
         var direct = runtime
-        direct.broker = nil
+        direct.broker?.launches = false
         guard let bundled = hook?.deletingLastPathComponent().appendingPathComponent(BrokerArguments.program) else {
             log("host: no broker program; agents run as the app's own processes")
             return direct

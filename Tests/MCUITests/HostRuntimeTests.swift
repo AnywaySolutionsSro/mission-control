@@ -516,14 +516,18 @@ struct HeadlessHostTests {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let lines = Mutex<[String]>([])
         let log: @Sendable (String) -> Void = { line in lines.withLock { $0.append(line) } }
-        let direct = AgentRuntime.live(log: log)
+        let direct = AgentRuntime(makeTransport: { _ in fatalError("never made") }, makeSession: { _, _ in nil }, clock: { Date() })
         #expect(HostRuntime.prepared(direct, dataRoot: root, nextTo: nil, build: "1.0", log: log).broker == nil)
-        let brokered = AgentRuntime.brokered(dataRoot: root, build: "1.0", keepAwake: false, log: log)
-        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: nil, build: "1.0", log: log).broker == nil)
+        let brokers = BrokerRuntime(
+            transport: { _, _, _, _ in fatalError("never made") }, scan: { BrokerScanReport(entries: [], skipped: 0) },
+            scanSession: { _ in nil }, terminate: { _ in false }, isHeld: { _ in false }, removeFolder: { _ in false })
+        let brokered = direct.brokered(by: brokers)
+        // Without the program the brokers that run are still reached; only launches stop.
+        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: nil, build: "1.0", log: log).broker?.launches == false)
         let hook = bin.appendingPathComponent("mc-hook")
-        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: hook, build: "1.0", log: log).broker == nil)
+        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: hook, build: "1.0", log: log).broker?.launches == false)
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: bin.appendingPathComponent(BrokerArguments.program))
-        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: hook, build: "1.0", log: log).broker != nil)
+        #expect(HostRuntime.prepared(brokered, dataRoot: root, nextTo: hook, build: "1.0", log: log).broker?.launches == true)
         #expect(FileManager.default.fileExists(atPath: BrokerPaths(dataRoot: root).installedBinary(build: "1.0").path))
         let said = lines.withLock { $0 }
         #expect(said.contains { $0.contains("no broker program") })

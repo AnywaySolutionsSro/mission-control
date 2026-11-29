@@ -11,11 +11,25 @@ public struct DecisionRequestLink: Sendable, Equatable {
     public let agentRequestId: String
     /// `ApprovalRequest.digest`, when the request had one.
     public let digest: String?
+    /// The agent process that asked. Request ids and digests start again in every process,
+    /// so a link only ever matches a request of this same process. Nil: not known, and
+    /// then it matches nothing.
+    public let agent: ProcessIdentity?
 
-    public init(decisionId: UUID, agentRequestId: String, digest: String?) {
+    public init(decisionId: UUID, agentRequestId: String, digest: String?, agent: ProcessIdentity?) {
         self.decisionId = decisionId
         self.agentRequestId = agentRequestId
         self.digest = digest
+        self.agent = agent
+    }
+
+    /// Whether this link names `request` of the process `agent`: the same process (pid,
+    /// group and start time), the same request id, and the same digest when the link has one.
+    public func matches(_ request: ApprovalRequest, of agent: ProcessIdentity?) -> Bool {
+        guard let mine = self.agent, let agent, mine.pid == agent.pid, mine.pgid == agent.pgid,
+              JournalRecord.milliseconds(mine.startedAt) == JournalRecord.milliseconds(agent.startedAt)
+        else { return false }
+        return agentRequestId == request.id.raw && (digest == nil || digest == request.digest)
     }
 }
 
@@ -36,7 +50,10 @@ extension Store {
             decision_id TEXT PRIMARY KEY NOT NULL,
             session_id TEXT NOT NULL,
             agent_request_id TEXT NOT NULL,
-            digest TEXT
+            digest TEXT,
+            agent_pid INTEGER,
+            agent_pgid INTEGER,
+            agent_started_ms INTEGER
         ) STRICT
         """,
         "CREATE INDEX IF NOT EXISTS decision_requests_session ON decision_requests (session_id)",
@@ -56,10 +73,17 @@ extension Store {
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO decision_requests (decision_id, session_id, agent_request_id, digest) VALUES (?, ?, ?, ?)
-                ON CONFLICT(decision_id) DO UPDATE SET agent_request_id = excluded.agent_request_id, digest = excluded.digest
+                INSERT INTO decision_requests
+                    (decision_id, session_id, agent_request_id, digest, agent_pid, agent_pgid, agent_started_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(decision_id) DO UPDATE SET agent_request_id = excluded.agent_request_id, digest = excluded.digest,
+                    agent_pid = excluded.agent_pid, agent_pgid = excluded.agent_pgid, agent_started_ms = excluded.agent_started_ms
                 """,
-                [.text(link.decisionId.uuidString), .text(sessionId), .text(link.agentRequestId), link.digest.map { .text($0) } ?? .null])
+                [
+                    .text(link.decisionId.uuidString), .text(sessionId), .text(link.agentRequestId), link.digest.map { .text($0) } ?? .null,
+                    link.agent.map { .int(Int64($0.pid)) } ?? .null, link.agent.map { .int(Int64($0.pgid)) } ?? .null,
+                    link.agent.map { .int(JournalRecord.milliseconds($0.startedAt)) } ?? .null,
+                ])
         }
     }
 
@@ -69,16 +93,27 @@ extension Store {
         try queue.sync {
             try database.query(
                 """
-                SELECT r.decision_id, r.agent_request_id, r.digest FROM decision_requests r
+                SELECT r.decision_id, r.agent_request_id, r.digest, r.agent_pid, r.agent_pgid, r.agent_started_ms
+                FROM decision_requests r
                 JOIN decisions d ON d.id = r.decision_id
                 WHERE r.session_id = ? ORDER BY d.created_at DESC LIMIT ?
                 """,
                 [.text(sessionId), .int(Int64(Self.maxRequestLinks))]
             ) { row -> DecisionRequestLink? in
                 guard let id = UUID(uuidString: try row.text(0)) else { return nil }
-                return DecisionRequestLink(decisionId: id, agentRequestId: try row.text(1), digest: try row.optionalText(2))
+                return DecisionRequestLink(
+                    decisionId: id, agentRequestId: try row.text(1), digest: try row.optionalText(2), agent: Self.identity(row))
             }.compactMap { $0 }
         }
+    }
+
+    /// The agent identity of a link row (columns 3–5); nil unless all three are there and
+    /// the ids fit a pid.
+    private static func identity(_ row: Row) -> ProcessIdentity? {
+        guard let pid = row.optionalInt(3).flatMap({ Int32(exactly: $0) }), let pgid = row.optionalInt(4).flatMap({ Int32(exactly: $0) }),
+              let started = row.optionalInt(5)
+        else { return nil }
+        return ProcessIdentity(pid: pid, pgid: pgid, startedAt: Date(timeIntervalSince1970: Double(started) / 1_000))
     }
 
     /// Forgets the links of decisions that are gone (pruned).

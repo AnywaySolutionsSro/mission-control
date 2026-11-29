@@ -16,6 +16,13 @@ public struct BrokerRuntime: Sendable {
     public var transport: @Sendable (_ sessionId: String, _ agent: AgentKind, _ use: Use, _ spec: TransportSpec) -> any AgentTransport
     /// What `<data>/agents` holds (`BrokerScanner`). Never run on the engine's actor.
     public var scan: @Sendable () async -> BrokerScanReport
+    /// One session's entry, nil when it has no folder (`BrokerScanner.scan(sessionId:)`):
+    /// no other session's broker is probed, so none that is launching is told `busy`.
+    public var scanSession: @Sendable (_ sessionId: String) async -> BrokerScan?
+    /// False when this build's broker program could not be installed: nothing is launched
+    /// under a broker (a launch runs the agent as the host's own process), while running
+    /// brokers are still scanned, attached, drained and their agents reaped.
+    public var launches = true
     /// Sends `SIGTERM` to the broker `identity` names, when that process still is it (same
     /// pid, group and start time). False when it is not, and then nothing was sent.
     public var terminate: @Sendable (_ broker: ProcessIdentity) -> Bool
@@ -33,6 +40,7 @@ public struct BrokerRuntime: Sendable {
     public init(
         transport: @escaping @Sendable (_ sessionId: String, _ agent: AgentKind, _ use: Use, _ spec: TransportSpec) -> any AgentTransport,
         scan: @escaping @Sendable () async -> BrokerScanReport,
+        scanSession: @escaping @Sendable (_ sessionId: String) async -> BrokerScan?,
         terminate: @escaping @Sendable (_ broker: ProcessIdentity) -> Bool,
         isHeld: @escaping @Sendable (_ sessionId: String) -> Bool,
         removeFolder: @escaping @Sendable (_ sessionId: String) -> Bool,
@@ -41,6 +49,7 @@ public struct BrokerRuntime: Sendable {
     ) {
         self.transport = transport
         self.scan = scan
+        self.scanSession = scanSession
         self.terminate = terminate
         self.isHeld = isHeld
         self.removeFolder = removeFolder
@@ -53,10 +62,16 @@ public struct BrokerRuntime: Sendable {
 extension BrokerRuntime {
     /// The real brokers of the data folder `dataRoot`, of this app's `build` (whose copy
     /// `BrokerLauncher.install` put in place). `keepAwake` is the user's setting: a broker
-    /// with no host attached keeps the Studio awake while its agent works.
-    public static func live(dataRoot: URL, build: String, keepAwake: Bool) -> BrokerRuntime {
+    /// with no host attached keeps the Studio awake while its agent works. What reads and
+    /// signals the system is named by the caller (`BrokerScanner.isRunning`, `kill`): the
+    /// composition root names the real ones, a test fakes.
+    public static func live(
+        dataRoot: URL, build: String, keepAwake: Bool, isRunning: @escaping @Sendable (ProcessIdentity) -> Bool,
+        signal: @escaping @Sendable (Int32, Int32) -> Int32
+    ) -> BrokerRuntime {
         let paths = BrokerPaths(dataRoot: dataRoot)
         let launcher = BrokerLauncher(paths: paths)
+        let scanner = BrokerScanner(paths: paths, build: build, isRunning: isRunning)
         return BrokerRuntime(
             transport: { sessionId, agent, use, spec in
                 let mode: BrokerTransport.Mode = switch use {
@@ -68,8 +83,9 @@ extension BrokerRuntime {
                 }
                 return BrokerTransport(mode: mode, paths: paths, launcher: launcher, build: build)
             },
-            scan: { await BrokerScanner(paths: paths, build: build).report() },
-            terminate: { terminate($0, signal: { kill($0, $1) }) },
+            scan: { await scanner.report() },
+            scanSession: { await scanner.scan(sessionId: $0) },
+            terminate: { terminate($0, isRunning: isRunning, signal: signal) },
             isHeld: { sessionId in
                 guard let folder = try? paths.folder(sessionId) else { return false }
                 return BrokerScanner.isLocked(folder)
@@ -86,19 +102,21 @@ extension BrokerRuntime {
         }
     }
 
-    /// `SIGTERM` to the broker, only while `identity` still names it (`BrokerScanner.isRunning`).
+    /// `SIGTERM` to the broker, only while `identity` still names it.
     static func terminate(
-        _ identity: ProcessIdentity, isRunning: (ProcessIdentity) -> Bool = BrokerScanner.isRunning,
-        signal: (Int32, Int32) -> Int32
+        _ identity: ProcessIdentity, isRunning: (ProcessIdentity) -> Bool, signal: (Int32, Int32) -> Int32
     ) -> Bool {
         guard identity.pid > 1, isRunning(identity) else { return false }
         return signal(identity.pid, SIGTERM) == 0
     }
 
-    /// Deletes `<agents>/<sessionId>`: only a private folder of this user, never through a
-    /// link, and only for a session id (a UUID, so the name cannot leave `agents`).
+    /// Deletes `<agents>/<sessionId>`: only a private folder of this user inside a private
+    /// `agents` folder, neither of them a link, and only for a session id (a UUID, so the
+    /// name cannot leave `agents`).
     static func removeFolder(of sessionId: String, in paths: BrokerPaths) -> Bool {
-        guard let folder = try? paths.folder(sessionId), SystemJournalFiles.isPrivateDirectory(folder.path) else { return false }
+        guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let folder = try? paths.folder(sessionId),
+              SystemJournalFiles.isPrivateDirectory(folder.path)
+        else { return false }
         do {
             try FileManager.default.removeItem(at: folder)
             return true
@@ -109,11 +127,10 @@ extension BrokerRuntime {
 }
 
 extension AgentRuntime {
-    /// The app's runtime when agents outlive it: the drivers of `live(log:)`, each over a
-    /// broker of the data folder `dataRoot` (`BrokerRuntime.live`).
-    public static func brokered(dataRoot: URL, build: String, keepAwake: Bool, log: @escaping @Sendable (String) -> Void) -> AgentRuntime {
-        var runtime = live(log: log)
-        runtime.broker = .live(dataRoot: dataRoot, build: build, keepAwake: keepAwake)
+    /// This runtime with its agents under brokers (`broker`).
+    public func brokered(by broker: BrokerRuntime) -> AgentRuntime {
+        var runtime = self
+        runtime.broker = broker
         return runtime
     }
 }

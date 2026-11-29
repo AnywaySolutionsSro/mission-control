@@ -228,6 +228,47 @@ struct ReattachApprovalTests {
             try rig.store.rawDatabase.execute("ALTER TABLE decision_requests RENAME TO gone")
         }
         #expect(rig.lines.contains("reading the decisions of restored session \(id) failed"))
-        #expect(try rig.store.decision(id: pending.id)?.status == .expired)
+        let after = try rig.store.decision(id: pending.id)
+        #expect(after?.status == .expired, "\(String(describing: after)) \(rig.lines.all)")
+    }
+
+    @Test func aRequestOfAnotherProcessNeverMeetsAnEarlierProcesssDecision() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let posted = rig.poster.posted.count
+        // The first process asked id r1 / digest-of-r1 and was allowed; then the agent was
+        // resumed as a new process while the host was down, and asks r1 / digest-of-r1 again.
+        let (_, pending, id) = try await restart(rig) { first, pending in
+            _ = await first.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil))
+            rig.brokers.process = ProcessIdentity(pid: 4_300_009, pgid: 4_300_009, startedAt: Date(timeIntervalSince1970: 1_800_000_100))
+        }
+        #expect(try rig.store.decision(id: pending.id)?.status == .allowed)
+        let two = try #require(rig.agents.last(of: id))
+        #expect(two.answers.isEmpty)
+        let fresh = try #require(rig.pendingDecisions().first)
+        #expect(fresh.id != pending.id)
+        #expect(rig.status(id) == .waitingOnMe)
+        // The first host pushed its card; the restore pushes nothing.
+        #expect(rig.poster.posted.count <= posted + 1)
+    }
+
+    @Test func aRequestThatComesWhileTheRestoreSettlesIsAskedAsALiveOne() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let late = Asked.tool(id: "r7")
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready), .turnStarted(id: "t")]
+            stub.setRequests(open: [late.id])
+            stub.onOpenRequests = { stub.emit(.approval(late)) }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let posted = rig.poster.posted.count
+        _ = try await rig.host()
+        #expect(await eventually { rig.pendingDecisions().count == 1 })
+        #expect(rig.status(id) == .waitingOnMe)
+        // A live request: its card is pushed.
+        #expect(await eventually { rig.poster.posted.count == posted + 1 })
     }
 }

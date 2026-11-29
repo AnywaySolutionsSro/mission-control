@@ -325,7 +325,8 @@ struct DurabilityEngineTests {
         }
         let reply = await first.engine.handle(.startSession(projectPath: rig.project, prompt: nil, permissionMode: .rules, agent: .claude))
         #expect(reply != [])
-        #expect(rig.brokers.scans == 1)
+        // The start-up's scan, and the roll-back's look at this one session: no broker runs.
+        #expect(rig.brokers.scans == 2)
         #expect(rig.brokers.transports.map(\.use) == [.launch])
     }
 
@@ -344,7 +345,8 @@ struct DurabilityEngineTests {
         }
         let reply = await first.engine.handle(.startSession(projectPath: rig.project, prompt: nil, permissionMode: .rules, agent: .claude))
         #expect(reply != [])
-        #expect(rig.brokers.removed == [id])
+        // Collected once; the roll-back looks again before it removes the session, and finds it dead.
+        #expect(Set(rig.brokers.removed) == [id])
     }
 
     @Test func aLostBrokerHoldsTheSessionUntilAScanSaysOtherwise() async throws {
@@ -448,6 +450,85 @@ struct DurabilityEngineTests {
         #expect(await host.engine.lastReport() != nil)
     }
 
+    @Test func endingASessionWhoseStopIsNotProvenKeepsIt() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        try #require(rig.agents.last(of: id)?.transport).failureValue = .stopTimedOut
+        let reply = await first.engine.handle(.retire(sessionId: id))
+        #expect(reply == [.error(AgentFailure.refused(HostEngine.notStoppedCode).message)])
+        #expect(rig.status(id) == .interrupted)
+        #expect(rig.brokers.removed.isEmpty)
+        #expect(await first.engine.isUnreachable(id))
+    }
+
+    @Test func endingAColdSessionStopsTheBrokerAnEarlierRunLeft() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        // A later host that did not attach it (it was cold then) finds its broker at the end.
+        let second = try await rig.host()
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        #expect(await second.engine.handle(.retire(sessionId: id)) == [])
+        #expect(rig.brokers.transport(of: id)?.stops == 1)
+        #expect(rig.brokers.removed == [id])
+        #expect(rig.status(id) == nil)
+    }
+
+    @Test func aColdSessionWhoseBrokerCannotBeStoppedIsKept() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let other = try await rig.startSession(on: first)
+        let third = try await rig.startSession(on: first)
+        let second = try await rig.host()
+        rig.brokers.straysHang = true
+        rig.brokers.entries = [
+            .live(sessionId: id, meta: FakeBrokers.meta(id)), .unreachable(sessionId: other, meta: nil),
+            .dead(sessionId: third, meta: nil, replay: nil, agentAlive: DurableRig.agent),
+        ]
+        #expect(await second.engine.handle(.retire(sessionId: id)) != [])
+        #expect(await second.engine.handle(.retire(sessionId: other)) != [])
+        #expect(rig.status(id) == .interrupted)
+        #expect(rig.status(other) == .interrupted)
+        // A dead broker's agent that outlives its kill keeps its session too.
+        rig.survivesKill.set()
+        #expect(await second.engine.handle(.retire(sessionId: third)) != [])
+        #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
+        #expect(rig.brokers.removed.isEmpty)
+    }
+
+    @Test func aDeadBrokersAgentThatOutlivesItsKillKeepsItsSessionAndFolder() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        rig.survivesKill.set()
+        rig.brokers.entries = [.dead(sessionId: id, meta: FakeBrokers.meta(id), replay: nil, agentAlive: DurableRig.agent)]
+        let second = try await rig.host()
+        #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
+        #expect(rig.brokers.removed.isEmpty)
+        #expect(rig.status(id) == .interrupted)
+        #expect(await second.engine.isUnreachable(id))
+        #expect(rig.lines.contains("still runs"))
+    }
+
+    @Test func aDeadBrokerWithoutASessionHasItsAgentReaped() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let gone = DriveScripts.sessionId(80)
+        rig.brokers.entries = [.dead(sessionId: gone, meta: nil, replay: nil, agentAlive: DurableRig.agent)]
+        let host = try await rig.host()
+        #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
+        #expect(await host.engine.currentScanner().liveSessionIds?.contains(gone) == false)
+        // One whose agent outlives the kill is kept from housekeeping.
+        rig.survivesKill.set()
+        let again = try await rig.host()
+        #expect(await again.engine.currentScanner().liveSessionIds?.contains(gone) == true)
+    }
 }
 
 /// I6 with I4: the hand-off counts an agent that runs under a broker no driver holds.

@@ -59,6 +59,8 @@ struct DriveState {
     var brokerOnly: Set<String> = []
     /// The start-up scan and collection run: housekeeping waits for it.
     var reattaching = false
+    /// Sessions whose stop is being proven (`stopAgent`): their folder stays until it is.
+    var proving: Set<String> = []
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
 }
@@ -440,15 +442,25 @@ extension HostEngine {
     /// last event was handled. Until then the pump is parked in `drive.draining`, so a
     /// launch that arrives meanwhile waits for it. What `stop()` reports is not used: only
     /// `exited` says how the process ended. Never called from the session's own pump.
-    func stopAgent(of sessionId: String) async {
+    ///
+    /// Returns whether the stop is proven: a durable transport reports no failure after it,
+    /// or, with no driver, nothing runs for the session (`stopColdAgent`: a broker an
+    /// earlier run left is attached and stopped). False leaves the session unreachable.
+    @discardableResult
+    func stopAgent(of sessionId: String) async -> Bool {
         if let underway = drive.starting[sessionId] { _ = await underway.value }
         let transport = registry.transport(sessionId)
-        guard let (driver, pump) = registry.remove(sessionId) else { return }
+        guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId) }
         drive.draining[sessionId] = pump
+        drive.proving.insert(sessionId)
         _ = await driver.stop()
         await pump.value
         if drive.draining[sessionId] == pump { drive.draining[sessionId] = nil }
-        await confirmStopped(sessionId, transport: transport)
+        drive.proving.remove(sessionId)
+        guard await confirmStopped(sessionId, transport: transport) else { return false }
+        // Its broker's folder goes once it is free, now that the stop is proven.
+        if transport is any DurableTransport { removeFolderWhenFree(of: sessionId) }
+        return true
     }
 
     /// Lets go of the session's agent from inside its own pump: it is no longer the

@@ -14,6 +14,8 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     private var failed: BrokerFailure?
     private var continuation: AsyncStream<TransportEvent>.Continuation?
     var exitsOnStop = true
+    /// The agent's process as the broker names it.
+    var agent: ProcessIdentity? = DurableRig.process
     private(set) var stops = 0
     let gaps: AsyncStream<ClosedRange<Int64>> = AsyncStream { $0.finish() }
     let degradation: AsyncStream<BrokerDegradation?> = AsyncStream { $0.finish() }
@@ -48,7 +50,7 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
         return StubAgent.stopped
     }
 
-    func identity() async -> ProcessIdentity? { nil }
+    func identity() async -> ProcessIdentity? { lock.withLock { agent } }
     func replay() async -> TransportReplay? { nil }
     func position() async -> Int64 { 0 }
     func failure() async -> BrokerFailure? { failureValue }
@@ -73,6 +75,8 @@ final class FakeBrokers: @unchecked Sendable {
     var afterDrain: [String: BrokerScan] = [:]
     /// A stray broker's transport does not exit on stop.
     var straysHang = false
+    /// The agent process the next transports name.
+    var process: ProcessIdentity? = DurableRig.process
 
     var entries: [BrokerScan] {
         get { lock.withLock { found } }
@@ -96,6 +100,7 @@ final class FakeBrokers: @unchecked Sendable {
             transport: { [self] id, _, use, _ in
                 let transport = FakeDurable(sessionId: id, use: use)
                 transport.exitsOnStop = !straysHang
+                transport.agent = process
                 lock.withLock { made.append(transport) }
                 return transport
             },
@@ -103,6 +108,12 @@ final class FakeBrokers: @unchecked Sendable {
                 lock.withLock {
                     scanCount += 1
                     return BrokerScanReport(entries: found, skipped: 0)
+                }
+            },
+            scanSession: { [self] id in
+                lock.withLock {
+                    scanCount += 1
+                    return found.first { $0.sessionId == id }
                 }
             },
             terminate: { [self] identity in
@@ -169,6 +180,8 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     var holdsAnswers = false
     /// `answer` fails with this.
     var answerRefusal: AgentFailure?
+    /// Runs when the engine asks for the open requests (once): a test emits events then.
+    var onOpenRequests: (@Sendable () -> Void)?
 
     init(spec: AgentLaunchSpec, makeTransport: @escaping @Sendable (TransportSpec) -> any AgentTransport) {
         self.spec = spec
@@ -256,7 +269,18 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     }
 
     func brokerFailure() async -> BrokerFailure? { transport?.failureValue }
-    var openRequests: [AgentRequestID] { lock.withLock { open } }
+    var openRequests: [AgentRequestID] {
+        get async {
+            let hook = lock.withLock { () -> (@Sendable () -> Void)? in
+                defer { onOpenRequests = nil }
+                return onOpenRequests
+            }
+            hook?()
+            // Lets the pump take what the hook emitted while the engine waits here.
+            try? await Task.sleep(for: .milliseconds(50))
+            return lock.withLock { open }
+        }
+    }
     var answeredRequests: [AgentRequestID] { lock.withLock { closed } }
 }
 
@@ -287,6 +311,8 @@ final class DurableRig: @unchecked Sendable {
     static let ready = AgentReady(conversationId: conversation, model: nil, mode: .rules, cliVersion: nil, subscription: nil)
     static let broker = ProcessIdentity(pid: 4_300_000, pgid: 4_300_000, startedAt: Date(timeIntervalSince1970: 1_800_000_000))
     static let agent = ProcessIdentity(pid: 4_300_001, pgid: 4_300_001, startedAt: Date(timeIntervalSince1970: 1_800_000_000.5))
+    /// The process the fake brokers name for their agents: no probe finds it running.
+    static let process = ProcessIdentity(pid: 4_300_002, pgid: 4_300_002, startedAt: Date(timeIntervalSince1970: 1_800_000_001))
 
     struct Host {
         let engine: HostEngine
@@ -322,13 +348,19 @@ final class DurableRig: @unchecked Sendable {
         ).addingProjects([demo.path])
     }
 
-    /// The agent `DurableRig.agent` names still runs; every other process is gone.
+    /// The agent `DurableRig.agent` names runs until it is killed (unless `survivesKill`);
+    /// every other process is gone.
     var probe: OrphanReaper.Probe {
-        let killed = killed
+        let (killed, survives) = (killed, survivesKill)
         return OrphanReaper.Probe(
-            startTime: { $0 == DurableRig.agent.pid ? DurableRig.agent.startedAt : nil }, executable: { _ in "/usr/bin/node" },
-            pgid: { $0 }, killGroup: { group, signal in killed.add(group, signal) })
+            startTime: { pid in
+                guard pid == DurableRig.agent.pid, survives.value || killed.all.isEmpty else { return nil }
+                return DurableRig.agent.startedAt
+            },
+            executable: { _ in "/usr/bin/node" }, pgid: { $0 }, killGroup: { group, signal in killed.add(group, signal) })
     }
+    /// The agent outlives its kill.
+    let survivesKill = RigFlag()
 
     /// A host on the shared store, started after `cause` (a crash unless said otherwise).
     func host(after cause: RestartCause = .hostCrash, brokered: Bool = true) async throws -> Host {
@@ -380,6 +412,13 @@ final class DurableRig: @unchecked Sendable {
             return items.map(\.id)
         }
     }
+}
+
+/// A switch a test turns on.
+final class RigFlag: Sendable {
+    private let state = Mutex(false)
+    var value: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
 }
 
 /// Session ids as the harness makes them, counted across the rig's hosts.

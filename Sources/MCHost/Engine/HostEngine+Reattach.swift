@@ -37,6 +37,8 @@ extension HostEngine {
         var claimed: Set<String> = []
         /// Sessions known only from the scan, whose brokers may run: housekeeping keeps them.
         var foreign: Set<String> = []
+        /// Dead brokers whose session is not stored, with the agent each may have left.
+        var foreignDead: [DeadBroker] = []
     }
 
     /// Start-up (replacing the old recover step). Without brokers, what the old step did:
@@ -56,8 +58,16 @@ extension HostEngine {
         for id in plan.strays { await stopStray(id) }
         for entry in plan.drain { await drain(entry) }
         for dead in plan.dead {
-            if let alive = dead.alive { reapAgent(of: dead.id, alive) }
+            if let alive = dead.alive, await !reapAgent(of: dead.id, alive) {
+                await leaveUnreachable(dead.id, notice: Self.unreachableNotice)
+                continue
+            }
             if let session = stored.first(where: { $0.id == dead.id }) { await collect(session) }
+        }
+        // A dead broker's agent is reaped whether or not its session is stored: housekeeping
+        // may later delete the folder that names it.
+        for dead in plan.foreignDead {
+            if let alive = dead.alive, await !reapAgent(of: dead.id, alive) { drive.brokerOnly.insert(dead.id) }
         }
         for session in stored where plan.attach.contains(session.id) { await reattach(session) }
     }
@@ -71,7 +81,9 @@ extension HostEngine {
                 // A broker without a session is stopped. A dead one's journal is housekeeping's.
                 switch entry {
                 case .live: plan.strays.append(id)
-                case .dead: continue
+                case .dead(_, _, _, let alive):
+                    plan.foreignDead.append(DeadBroker(id: id, alive: alive))
+                    continue
                 default: break
                 }
                 plan.foreign.insert(id)

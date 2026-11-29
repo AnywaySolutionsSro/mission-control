@@ -23,6 +23,9 @@ import Testing
     static let allowed: [String: Set<String>] = [
         "TerminalCommand.tmuxServer": [compositionRoot],
         "AgentRuntime.live": [compositionRoot],
+        "BrokerRuntime.live": [compositionRoot],
+        // The live runtime's own name, unprefixed: only where it is defined.
+        "live(log:": [compositionRoot, "Sources/MCHost/Drive/AgentRuntime+Live.swift"],
         "Probe.live": [compositionRoot],
         "LoginShellPath.live()": [compositionRoot],
         "KeychainSecretStore()": [compositionRoot],

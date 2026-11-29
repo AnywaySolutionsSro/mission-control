@@ -7,12 +7,13 @@ import Foundation
 /// re-bind its approvals to their stored decisions, and cause nothing else: no push, no
 /// notification, no new decision and no answer. A restore queues all of its events before
 /// `start()` returns; the engine then knows how many the driver had emitted
-/// (`EventCounting`) and lets the gate end with the last of them. Events the driver emitted
-/// live in that moment are counted with the replay: the gate errs towards quiet, never
-/// towards a second push or a second answer.
+/// (`EventCounting`); the last of them says the replay is over, and the gate stays shut
+/// while the engine settles the restore, until `end`. Events the driver emitted live in
+/// that moment are counted with the replay: the gate errs towards quiet, never towards a
+/// second push or a second answer.
 struct ReplayGate {
     /// Gated sessions, by how many of their events are still a replay. Nil: no count yet,
-    /// every event is a replay.
+    /// every event is a replay. 0: the replay is over and the restore is being settled.
     private var remaining: [String: Int?] = [:]
 
     /// The session's events are a replay from now on, until `expect` or `end` says otherwise.
@@ -21,27 +22,19 @@ struct ReplayGate {
     }
 
     /// The next `events` events of a gated session are its replay. True when there are
-    /// none: the gate ended here, and the caller settles the restore now.
+    /// none: the replay is over, and the caller settles the restore now, then calls `end`.
     mutating func expect(_ sessionId: String, events: Int) -> Bool {
         guard remaining[sessionId] != nil else { return false }
-        guard events > 0 else {
-            remaining[sessionId] = nil
-            return true
-        }
-        remaining[sessionId] = .some(events)
-        return false
+        remaining[sessionId] = .some(max(events, 0))
+        return events <= 0
     }
 
     /// One event of the session was handled. True when it was the last of its replay: the
-    /// gate ended with it, and the caller settles the restore now.
+    /// caller settles the restore now, then calls `end`. The gate stays shut until then.
     mutating func handled(_ sessionId: String) -> Bool {
-        guard case .some(.some(let left)) = remaining[sessionId] else { return false }
-        guard left > 1 else {
-            remaining[sessionId] = nil
-            return true
-        }
+        guard case .some(.some(let left)) = remaining[sessionId], left > 0 else { return false }
         remaining[sessionId] = .some(left - 1)
-        return false
+        return left == 1
     }
 
     /// The session's events are live again (or it is gone).

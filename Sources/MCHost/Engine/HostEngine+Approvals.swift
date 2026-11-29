@@ -84,7 +84,9 @@ extension HostEngine {
         case .answer(let answer, let rule):
             await answerAtOnce(request, with: answer, rule: rule, session: session, driver: driver)
         case .ask(let draft):
-            await ask(request, draft, session: session, driver: driver, quiet: quiet)
+            // The process that asks: a restore matches its decisions only to that process.
+            let agent = await registry.transport(session.id)?.identity()
+            await ask(request, draft, session: session, driver: driver, agent: agent, quiet: quiet)
         }
     }
 
@@ -149,7 +151,8 @@ extension HostEngine {
     /// A request that cannot be stored or announced is forgotten and denied: nobody may
     /// decide what clients never saw, and the agent is not left waiting in silence.
     private func ask(
-        _ request: ApprovalRequest, _ draft: DecisionDraft, session: SessionInfo, driver: any AgentSession, quiet: Bool
+        _ request: ApprovalRequest, _ draft: DecisionDraft, session: SessionInfo, driver: any AgentSession,
+        agent: ProcessIdentity?, quiet: Bool
     ) async {
         let id = UUID()
         switch pending.add(request, decision: id, sessionId: session.id) {
@@ -178,7 +181,8 @@ extension HostEngine {
         do {
             // The agent's request id: a host that restores the session finds the record by it.
             try store.saveRequestLink(
-                DecisionRequestLink(decisionId: id, agentRequestId: request.id.raw, digest: request.digest), sessionId: session.id)
+                DecisionRequestLink(decisionId: id, agentRequestId: request.id.raw, digest: request.digest, agent: agent),
+                sessionId: session.id)
         } catch {
             _ = pending.take(decision: id)
             expireDecision(id, reason: Self.unannouncedReason)
@@ -279,6 +283,7 @@ extension HostEngine {
         let before = ((try? store.pendingDecisions()) ?? []).filter { $0.sessionId == sessionId }.map(\.id)
         let open = Set(await durable.openRequests)
         let answered = Set(await durable.answeredRequests)
+        let agent = await registry.transport(sessionId)?.identity()
         let links: [DecisionRequestLink]
         do {
             links = try store.requestLinks(sessionId: sessionId)
@@ -288,22 +293,31 @@ extension HostEngine {
         }
         var held: Set<UUID> = []
         for request in requests where open.contains(request.id) && !answered.contains(request.id) {
-            if let kept = await rebind(request, of: sessionId, links: links, driver: driver) { held.insert(kept) }
+            if let kept = await rebind(request, of: sessionId, links: links.filter { $0.matches(request, of: agent) }, driver: driver) {
+                held.insert(kept)
+            }
         }
         for id in before where !held.contains(id) { expireDecision(id, reason: Self.closedOnRestoreReason) }
         if !held.isEmpty, let session = try? session(sessionId) { try? transition(session, to: .waitingOnMe) }
         try? settle(sessionId: sessionId)
+        // Requests that came while this ran are live ones: asked as usual, once the gate is open.
+        let late = drive.replayed.removeValue(forKey: sessionId) ?? []
+        endGate(of: sessionId)
+        for request in late {
+            guard let session = try? session(sessionId) else { break }
+            await approvalArrived(request, session: session)
+        }
     }
 
-    /// One open request of a restored session and its stored decision, if it has one.
-    /// Returns the decision it is held under again; nil when it was answered or asked anew.
+    /// One open request of a restored session and its stored decision, if it has one
+    /// (`links` are the ones of this request of this same process, newest first). Returns
+    /// the decision it is held under again; nil when it was answered, asked anew, or could
+    /// not be held, and then it is denied: no request is left waiting without a card.
     private func rebind(
         _ request: ApprovalRequest, of sessionId: String, links: [DecisionRequestLink], driver: any AgentSession
     ) async -> UUID? {
         guard let session = try? session(sessionId) else { return nil }
-        // The newest decision under the request's id; with a digest, only one for that request.
-        let link = links.first { $0.agentRequestId == request.id.raw && ($0.digest == nil || $0.digest == request.digest) }
-        guard let record = link.flatMap({ try? store.decision(id: $0.decisionId) }) else {
+        guard let record = links.first.flatMap({ try? store.decision(id: $0.decisionId) }) else {
             await approvalArrived(request, session: session, quiet: true)
             return nil
         }
@@ -317,6 +331,8 @@ extension HostEngine {
             expireDecision(displaced, reason: Self.replacedReason)
             return record.id
         case .alreadyHeld, .full, .invalid:
+            log("host: a restored request of session \(sessionId) could not be held, so it is denied")
+            await deny(request, of: sessionId, driver: driver, saying: nil, message: Self.notHeldDenial)
             return nil
         }
     }
