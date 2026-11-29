@@ -18,7 +18,6 @@ extension AppModel {
     }
 
     func removeEchoes(_ itemIds: [String], in sessionId: String) {
-        guard !itemIds.isEmpty else { return }
         timelines[sessionId]?.removeEchoes(Set(itemIds))
     }
 

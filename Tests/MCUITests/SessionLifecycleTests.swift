@@ -334,6 +334,7 @@ struct SessionLifecycleTests {
         #expect(model.agents.login == nil)
         // A sheet in Settings leaves the main window's keys alone.
         model.beginLogin(.claude, from: .settings)
+        model.isComposerFocused = false
         #expect(model.handle(KeyInput(key: "j", modifiers: [])))
     }
 

@@ -112,6 +112,31 @@ import Testing
         }
     }
 
+    /// What is left of the terminal relaunch: a model change restarts the agent on the
+    /// conversation the session holds now, not the one it was launched on.
+    @Test func aModelChangeResumesTheCurrentConversation() async throws {
+        try await withLifecycle { h in
+            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
+            let next = "1a2b3c4d-0000-4000-8000-00000000beef"
+            await h.engine.noteConversation(of: session.id, conversationId: next)
+            #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "opus", effort: nil)).isEmpty)
+            let respawn = try #require(h.tmux.calls.first { $0.first == "respawn-pane" })
+            #expect(respawn.contains(next))
+            #expect(!respawn.contains(Fake.claudeId))
+            #expect(try h.store.sessions().first?.status == .idle)
+        }
+    }
+
+    @Test func aLaunchThatCannotBeStoredIsOnlyLogged() async throws {
+        let lines = LogRecorder()
+        let h = try EngineHarness(log: lines.record)
+        defer { h.cleanup() }
+        try h.addSession()
+        try h.breakUpdates("sessions")
+        await h.engine.noteConversation(of: "s-1", conversationId: "1a2b3c4d-0000-4000-8000-00000000beef")
+        #expect(lines.all.contains { $0.contains("storing how session s-1 was launched failed") })
+    }
+
     // MARK: V1 M2 — the mode footers of Claude Code 2.1.332
 
     @Test(arguments: [

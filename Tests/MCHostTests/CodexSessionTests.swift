@@ -44,9 +44,9 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
     @Test func aBadHookPathFailsTheStartWithoutASession() async throws {
         try await withCodexHarness { h, _ in
             let engine = HostEngine(
-                store: h.store, rules: .init(), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t")),
+                store: h.store, rules: .init(home: HostEngine.noHome), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"),
                 notifier: nil, paths: h.paths, config: h.config, hookBinary: URL(fileURLWithPath: "/a\nb"),
-                clock: { Date() })
+                clock: { Date() }, git: .none(hostRoot: h.paths.root), review: .none)
             #expect(await engine.handle(
                 .startSession(projectPath: h.projectPath, prompt: nil, agent: .codex)) == [.error("could not start session")])
             let stored = try h.store.sessions()
@@ -162,6 +162,18 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             #expect(log.all.contains { $0.hasPrefix("host: recording the first hook of session \(id) failed") })
             #expect(await h.engine.needsTerminal(sessionId: id) == false)
         }
+    }
+
+    /// `~/` in a reported rollout path is the home the host was given, never the process's own.
+    @Test func aRolloutPathUnderTheHomeIsReadAgainstTheHostsHome() async throws {
+        let log = LogLines()
+        let h = try EngineHarness(log: { if !isFlowLog($0) { log.append($0) } }, codexPath: codex, home: "/h")
+        defer { h.cleanup() }
+        _ = await h.startInTerminal(agent: .codex)
+        let id = try #require(try h.store.sessions().first?.id)
+        _ = await h.engine.handleHook(h.event(.sessionStart, session: id, payload: ["transcript_path": "~/.codex/sessions/x.jsonl"]))
+        // No timeline here: the expanded path goes no further, and is never logged.
+        #expect(log.all == ["host: ignored a transcript path for session \(id)"])
     }
 
     /// Codex's dialogs are the user's: the host reads a Codex pane, at launch and later, to

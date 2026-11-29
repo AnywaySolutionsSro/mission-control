@@ -72,7 +72,7 @@ struct LeftoverFixture {
     }
 }
 
-@Suite struct LeftoverScannerTests {
+@Suite(.realProcesses) struct LeftoverScannerTests {
     func item(_ found: [Leftover], _ path: String) -> HousekeepingItem? {
         found.first { $0.item.path == path }?.item
     }

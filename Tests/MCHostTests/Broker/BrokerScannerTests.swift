@@ -121,7 +121,7 @@ extension BrokerScan {
     }
 }
 
-@Suite struct BrokerScannerTests {
+@Suite(.realProcesses) struct BrokerScannerTests {
     private typealias F = ScanFixture
 
     @Test func theScannerSortsWhatItFinds() async throws {

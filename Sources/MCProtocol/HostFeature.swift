@@ -23,9 +23,10 @@ public enum HostFeature: String, Sendable, CaseIterable {
     case signInTerminal
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
-    /// only once the host serves it. `structuredSessions`: `HostEngine` drives sessions through
-    /// the structured drivers, and every session it reports has a `drive`.
-    public static let current: Set<HostFeature> = [.ping, .linkAck, .structuredErrors, .structuredSessions, .signInTerminal]
+    /// only once the host serves it. `structuredSessions` is not announced yet: the host drives
+    /// sessions through the structured drivers, but does not serve their messages (composing,
+    /// commands, modes). The task that wires those adds it here.
+    public static let current: Set<HostFeature> = [.ping, .linkAck, .structuredErrors, .signInTerminal]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.

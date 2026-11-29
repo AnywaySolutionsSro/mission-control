@@ -147,7 +147,8 @@ struct LifecycleHarness {
         codexInstalled: Bool = true,
         claudeInstalled: Bool = true,
         runtime given: AgentRuntime? = nil,
-        environment extra: [String: String] = [:]
+        environment extra: [String: String] = [:],
+        drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil
     ) throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
         let projects = base.appendingPathComponent("projects")
@@ -184,16 +185,19 @@ struct LifecycleHarness {
         let clock = clock
         // Agents complete their handshake and then take any input in silence; no process runs.
         var drivers = DriveScripts.drivers
-        drivers[.codex] = { _, _ in StubAgent() }
+        drivers[.codex] = StubDrivers((0..<8).map { _ in StubAgent() }).drivers[.codex]
+        if let givenDrivers { drivers = givenDrivers }
         let (scripted, recorder) = ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers)
         self.recorder = recorder
         let agentHome = base.appendingPathComponent("agent-home").path
         engine = HostEngine(
-            store: store, rules: RuleEngine(),
+            store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: given ?? scripted,
-            agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } })
+            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: .none,
+            runtime: given ?? scripted,
+            agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } },
+            orphanProbe: DriveScripts.probe)
     }
 
     static let fastTiming = LifecycleTiming(
@@ -257,11 +261,12 @@ func withLifecycle(
     codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
     updateRunner: (any ProcessRunning)? = nil,
     codexInstalled: Bool = true,
+    drivers: [AgentKind: ScriptedRuntime.Driver]? = nil,
     _ body: (LifecycleHarness) async throws -> Void
 ) async throws {
     let harness = try LifecycleHarness(
         defaults: defaults, timing: timing, codexLaunch: codexLaunch, updateRunner: updateRunner,
-        codexInstalled: codexInstalled)
+        codexInstalled: codexInstalled, drivers: drivers)
     defer { harness.cleanup() }
     try await body(harness)
 }

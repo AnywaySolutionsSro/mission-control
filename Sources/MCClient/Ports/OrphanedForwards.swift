@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// Port forwards a crashed app left behind.
@@ -14,7 +13,7 @@ import Foundation
 /// ssh, and the forwards of an app that is still running, are left alone.
 public enum OrphanedForwards {
     public static let ps = URL(fileURLWithPath: "/bin/ps")
-    static let psArguments = ["-x", "-o", "pid=,ppid=,command="]
+    public static let psArguments = ["-x", "-o", "pid=,ppid=,command="]
     /// launchd, the parent of every orphan.
     static let orphanParent: pid_t = 1
 
@@ -50,36 +49,12 @@ public enum OrphanedForwards {
             && loopbackTargets.contains(String(target))
     }
 
-    /// This user's processes, or nil when `ps` cannot be run.
-    public static func listing(ps executable: URL = ps) -> String? {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = executable
-        process.arguments = psArguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// Asks a process to exit, as the app does for a forward it stops.
-    public static func terminate(_ pid: pid_t) {
-        _ = kill(pid, SIGTERM)
-    }
-
-    /// Asks every orphaned forward among this user's processes to exit. Returns how many
-    /// there were.
+    /// Asks every orphaned forward in a `ps` listing to exit, through `terminate`. Returns
+    /// how many there were. A nil listing could not be read: nothing is touched. The app
+    /// passes the real listing and the real signal (`Sources/Octopod/OctopodApp.swift`);
+    /// nothing here runs `ps` or signals a process.
     @discardableResult
-    public static func sweep() -> Int {
-        sweep(listing: listing())
-    }
-
-    /// The same for a given `ps` listing (nil: it could not be read, nothing is touched).
-    @discardableResult
-    static func sweep(listing: String?) -> Int {
+    public static func sweep(listing: String?, terminate: (pid_t) -> Void) -> Int {
         let found = listing.map(orphans(in:)) ?? []
         for pid in found {
             terminate(pid)

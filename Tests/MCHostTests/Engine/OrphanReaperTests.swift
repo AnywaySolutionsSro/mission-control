@@ -64,6 +64,11 @@ private func probe(
         #expect(!OrphanReaper.matches(id(pid: 1, pgid: 31, started: t0), executable: "/bin/claude", probe: everything))
         #expect(!OrphanReaper.matches(id(pid: 31, pgid: 1, started: t0), executable: "/bin/claude", probe: everything))
         #expect(!OrphanReaper.matches(id(pid: 31, pgid: 0, started: t0), executable: "/bin/claude", probe: everything))
+        // An agent leads its own group. A process that only belongs to a group is not one of ours,
+        // even when the kernel agrees with every recorded field.
+        let member = OrphanReaper.Probe(
+            startTime: { _ in t0 }, executable: { _ in "/bin/claude" }, pgid: { _ in 32 }, killGroup: { _, _ in })
+        #expect(!OrphanReaper.matches(id(pid: 31, pgid: 32, started: t0), executable: "/bin/claude", probe: member))
         #expect(!OrphanReaper.matches(id(pid: 31, pgid: 31, started: t0), executable: "", probe: everything))
         #expect(OrphanReaper.matches(id(pid: 31, pgid: 31, started: t0), executable: "/bin/claude", probe: everything))
     }
@@ -78,7 +83,7 @@ private func probe(
     }
 
     /// The system probe against a child of this test: a `/bin/sleep` in its own process group.
-    @Test func theSystemProbeReadsAndKillsARealChildByItsGroup() async throws {
+    @Test(.realProcesses) func theSystemProbeReadsAndKillsARealChildByItsGroup() async throws {
         let directory = URL(fileURLWithPath: realTemporaryDirectory())
         let transport = SubprocessTransport(TransportSpec(
             executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["300"], environment: [:], workingDirectory: directory))

@@ -4,8 +4,6 @@ import MCHost
 import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
-    /// No longer thrown: sessions are driven without `mc-hook`. Kept until the hook relay goes.
-    case hookMissing
     /// Another Octopod already hosts from this folder; nothing was touched.
     case alreadyRunning
     /// Starting failed; the message is safe to show.
@@ -13,7 +11,6 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .hookMissing: "mc-hook is missing next to the app."
         case .alreadyRunning: "Octopod is already hosting on this Mac."
         case .failed(let message): message
         }
@@ -31,6 +28,8 @@ public final class HostRuntime {
     private let home: String
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
+    /// Runs the port scanner's `ps` and `lsof` (`PortScanner.timeout`, `outputLimit`).
+    private let portRunner: any ProcessRunning
     private let http: any HTTPPosting
     private let replies: any NtfyStreaming
     private let secrets: any PhoneSecretStoring
@@ -40,6 +39,8 @@ public final class HostRuntime {
     private let keys: any APIKeyProvider
     private let powerAssertions: any PowerAssertions
     private let bootTime: @Sendable () -> Date?
+    private let agentRuntime: AgentRuntime
+    private let orphanProbe: OrphanReaper.Probe
     let runsInitiative: Bool
     private var servers: (control: ControlServer, lock: HostLock, engine: HostEngine)?
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
@@ -62,24 +63,34 @@ public final class HostRuntime {
     /// host (`standard`) ever reads the Keychain. `runsInitiative` lets the supervisor run its
     /// initiative checks (brew, npm, pnpm, pip, softwareupdate) in `<root>/initiative`; off
     /// unless asked, so no test or e2e run starts them.
+    ///
+    /// Nothing here has a default that reaches the real system: the tmux server, the home,
+    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the agent runtime and the process probe are all named by the caller. The app's own
+    /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
-        tmuxServer: String = TerminalCommand.tmuxServer,
-        home: String = NSHomeDirectory(),
-        runner: any ProcessRunning = SystemProcessRunner(),
-        updateRunner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(600)),
-        http: any HTTPPosting = URLSessionPoster(),
-        replies: any NtfyStreaming = URLSessionNtfyStream(),
-        secrets: any PhoneSecretStoring = KeychainSecretStore(),
-        loginItem: LoginItem? = nil,
-        loginPath: LoginShellPath? = LoginShellPath.live(),
-        keys: any APIKeyProvider = NoAPIKey(),
-        powerAssertions: any PowerAssertions = IOKitPowerAssertions(),
-        bootTime: @escaping @Sendable () -> Date? = { RunMarker.kernelBootTime() },
+        tmuxServer: String,
+        home: String,
+        runner: any ProcessRunning,
+        updateRunner: any ProcessRunning,
+        portRunner: any ProcessRunning,
+        http: any HTTPPosting,
+        replies: any NtfyStreaming,
+        secrets: any PhoneSecretStoring,
+        loginItem: LoginItem?,
+        loginPath: LoginShellPath?,
+        keys: any APIKeyProvider,
+        powerAssertions: any PowerAssertions,
+        bootTime: @escaping @Sendable () -> Date?,
+        agentRuntime: AgentRuntime,
+        orphanProbe: OrphanReaper.Probe,
         runsInitiative: Bool = false,
         log: (@Sendable (String) -> Void)? = nil
     ) {
+        self.agentRuntime = agentRuntime
+        self.orphanProbe = orphanProbe
         self.runsInitiative = runsInitiative
         self.keys = keys
         self.powerAssertions = powerAssertions
@@ -91,6 +102,7 @@ public final class HostRuntime {
         self.home = home
         self.runner = runner
         self.updateRunner = updateRunner
+        self.portRunner = portRunner
         self.http = http
         self.replies = replies
         self.secrets = secrets
@@ -125,6 +137,10 @@ public final class HostRuntime {
     /// Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
+        // A stop that is still ending the last run's agents finishes first: two hosts never
+        // drive one session.
+        await sessionShutdown?.value
+        sessionShutdown = nil
         let resilience: ResilienceConfig
         do {
             try paths.prepare()
@@ -139,7 +155,7 @@ public final class HostRuntime {
             let health = HealthMonitor.forHost(engine: engine, runner: runner, home: home)
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
-                ports: engine.makePortWatcher(runner: PortScanner.liveRunner()),
+                ports: engine.makePortWatcher(runner: portRunner),
                 relay: .executable(at: paths.installedRelay))
             try control.start()
             servers = (control, lock, engine)
@@ -256,12 +272,14 @@ public final class HostRuntime {
             app: .reading { link.engine },
             runner: runner,
             log: log,
-            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil
+            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
+            // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
+            home: home
         )
         self.supervisor = supervisor
         let engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: home),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
@@ -279,8 +297,9 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
-            runtime: .live(log: log),
-            orphanProbe: .live
+            home: home,
+            runtime: agentRuntime,
+            orphanProbe: orphanProbe
         )
         link.engine = engine
         return (engine, config)
@@ -321,6 +340,18 @@ public final class HostRuntime {
         await sessionShutdown?.value
     }
 
+    /// Stops every session's agent and waits for it (at most the engine's limit). The app
+    /// calls it before it quits, while it can still wait; `stop()` then finds it done.
+    public func stopSessions() async {
+        beginSessionShutdown()
+        await sessionShutdown?.value
+    }
+
+    private func beginSessionShutdown() {
+        guard sessionShutdown == nil, let engine = servers?.engine else { return }
+        sessionShutdown = Task { await engine.shutdownSessions() }
+    }
+
     /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
     /// the run as cleanly ended, and begins stopping every session's agent
     /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
@@ -341,9 +372,9 @@ public final class HostRuntime {
         let keepAwake = keepAwake
         Task { await keepAwake?.setBusy(false) }
         servers?.control.stop()
+        beginSessionShutdown()
         if let engine = servers?.engine {
             Task { await engine.setPhone(nil) }
-            sessionShutdown = Task { await engine.shutdownSessions() }
         }
         servers = nil
     }

@@ -22,6 +22,8 @@ struct SessionRegistry {
         let pump: Task<Void, Never>
         /// The driver's transport, when the engine saw it made (`DurableTransport`'s failure).
         let transport: (any AgentTransport)?
+        /// Which launch of the session this is: an exit only ever removes its own driver.
+        let generation: Int
         /// The conversation the agent reported, lowercased.
         var conversation: String?
     }
@@ -31,13 +33,23 @@ struct SessionRegistry {
     var liveIds: Set<String> { Set(entries.keys) }
     var count: Int { entries.count }
 
-    /// Registers the live agent of `sessionId`. A session that has one keeps it.
+    /// Registers the live agent of `sessionId`, bound to the conversation it reported. A
+    /// session that has an agent keeps it, and a conversation another live session holds is
+    /// not taken.
     mutating func insert(
         _ session: any AgentSession, pump: Task<Void, Never>, transport: (any AgentTransport)? = nil,
-        for sessionId: String
+        generation: Int = 0, conversation: String? = nil, for sessionId: String
     ) throws(RegistryError) {
         guard entries[sessionId] == nil else { throw .alreadyRunning }
-        entries[sessionId] = Entry(session: session, pump: pump, transport: transport, conversation: nil)
+        if let conversation, holder(of: conversation) != nil { throw .conversationInUse }
+        entries[sessionId] = Entry(
+            session: session, pump: pump, transport: transport, generation: generation,
+            conversation: conversation?.lowercased())
+    }
+
+    /// The launch the session's live agent came from; `nil` when it has none.
+    func generation(of sessionId: String) -> Int? {
+        entries[sessionId]?.generation
     }
 
     func session(_ id: String) -> (any AgentSession)? {

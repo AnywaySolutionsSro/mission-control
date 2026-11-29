@@ -33,7 +33,7 @@ import Testing
         #expect(rows[1].toolCall?.status == .succeeded)
         #expect(lists(harness).count == 2)
         #expect(lists(harness).first?["params"] == ["threadId": .string(H.thread), "sortDirection": "asc", "itemsView": "full"])
-        #expect(harness.written.last?["params"]?["cursor"] == "page-2")
+        #expect(harness.lastAsked?["params"]?["cursor"] == "page-2")
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
@@ -43,7 +43,7 @@ import Testing
         let harness = try await H.started(["codex/history"], then: [S.expect("thread/revert"), S.reply([:])])
         _ = try await harness.session.history()
         _ = try await harness.session.perform(.rewindConversation(itemId: "msg-2"))
-        #expect(harness.written.last?["params"]?["beforeTurnId"] == "turn-2")
+        #expect(harness.lastAsked?["params"]?["beforeTurnId"] == "turn-2")
     }
 
     /// The running turn's rows are streamed. Read as history they would be closed, and what
@@ -110,7 +110,7 @@ import Testing
         #expect(rows.first?.kind == .assistantText(text: "kept clean"))
         // A turn whose id is not an id is not learned: the row's own id is all Codex is told.
         _ = try await harness.session.perform(.rewindConversation(itemId: "msg-1"))
-        #expect(harness.written.last?["params"]?["beforeTurnId"] == "msg-1")
+        #expect(harness.lastAsked?["params"]?["beforeTurnId"] == "msg-1")
         // A page without a list of turns is not an empty conversation.
         for _ in 0..<2 {
             await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.history() }

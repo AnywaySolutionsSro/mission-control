@@ -61,6 +61,9 @@ enum SupervisorPrompts {
         // Not used: a doctor run has its own system prompt (`doctorSystem`).
         case .doctor:
             "Reply to the user's latest question about their agents' setup, in concise Markdown."
+        case .briefing:
+            "Write a short Markdown briefing of the work you are shown: what finished, what waits on the user, " +
+                "what is stuck and what is next. At most 300 words."
         }
     }
 

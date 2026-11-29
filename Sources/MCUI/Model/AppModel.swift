@@ -78,8 +78,13 @@ public final class AppModel {
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()
+            reconcileFocus()
         }
     }
+    /// Where the keyboard is, and the shortcut overlay (`AppModel+Focus`).
+    public internal(set) var focusState = KeyboardFocus()
+    /// Focus bookkeeping no view draws.
+    @ObservationIgnored var focusClock = FocusClock()
     /// The open project page's supervisor state (see `AppModel+ProjectPage`).
     public internal(set) var projectPage: ProjectPageStore?
     /// The supervisor's latest budget (its spend this billing period), once the host
@@ -142,6 +147,7 @@ public final class AppModel {
             if isComposerFocused { cardFocusRequest = nil }
             // The composer lost the keyboard: its `@` picker goes.
             if !isComposerFocused { closeMentionPicker() }
+            if isComposerFocused != oldValue { reconcileFocus() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -358,7 +364,17 @@ public final class AppModel {
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
-    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.sendScoped($0) }
+    /// Where downloaded artifacts go. The shell sets it from its environment before
+    /// `artifacts` is first used; until then it is a folder in the temporary directory.
+    @ObservationIgnored public private(set) var downloadRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("Octopod-downloads", isDirectory: true)
+    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel(downloadRoot: downloadRoot) { [weak self] in
+        self?.sendScoped($0)
+    }
+
+    public func useDownloadRoot(_ root: URL) {
+        downloadRoot = root
+    }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
     @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports, opener: ports.opener)
     /// The composer's attachments and their uploads (`AppModel+Attachments`).
@@ -561,6 +577,7 @@ public final class AppModel {
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
+        reconcileFocus()
     }
 
     public func apply(_ state: ConnectionState) {
@@ -592,6 +609,7 @@ public final class AppModel {
         inFlight[record.id] = InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
+        reconcileFocus()
     }
 
     private func resolve(_ record: DecisionRecord) {

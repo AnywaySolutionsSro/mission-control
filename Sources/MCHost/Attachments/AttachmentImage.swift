@@ -47,6 +47,11 @@ enum AttachmentImage {
         var maxFrames = AttachmentImage.maxFrames
         /// A re-encoded image larger than this is refused (noise can grow when re-encoded).
         var maxOutputBytes = Int(AttachmentLimits.maxImageBytes)
+        /// Decodes the first image, scaled down by the options. The only step that reads
+        /// pixels, so a test counts its calls to prove a refused header decodes nothing.
+        var decode: @Sendable (CGImageSource, CFDictionary) -> CGImage? = {
+            CGImageSourceCreateThumbnailAtIndex($0, 0, $1)
+        }
     }
 
     /// Decides what `data`, uploaded as `name`, is and re-encodes it when it is an image.
@@ -73,7 +78,7 @@ enum AttachmentImage {
         let isPhoto = photos.contains(type)
         let output = isPhoto ? formats.photo : formats.other
         let properties: [CFString: Any] = isPhoto ? [kCGImageDestinationLossyCompressionQuality: jpegQuality] : [:]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+        guard let image = formats.decode(source, options as CFDictionary),
               let encoded = encode(image, as: output, properties: properties)
         else { return .refused(.notDecodable, "This image could not be read.") }
         guard encoded.count <= formats.maxOutputBytes else {

@@ -3,32 +3,38 @@ import SwiftUI
 
 /// The shown session's pending approvals, drawn after its conversation: the oldest in front
 /// with every action, the rest queued behind it, oldest first. Only the front card can be
-/// decided (by button or by `a`/`d`/`r`), so a key always acts on the card the user reads.
-/// A plan, a form and a question each get a card of their own.
+/// decided (by button, or by `y`/`n`/`a` while it has the keyboard), so a key always acts on
+/// the card the user reads. A front card that has the keyboard draws the focus ring; one that
+/// waits while the keyboard is elsewhere shows `ApprovalHint` above it. A plan, a form and a
+/// question each get a card of their own.
 struct InlineApprovals: View {
     @Bindable var model: AppModel
     let sessionId: String
 
     private var cards: [DecisionCardModel] { model.sessionDecisions(for: sessionId) }
 
-    private var agent: AgentKind {
-        model.sessionRows.first { $0.id == sessionId }?.agent ?? .unknown
-    }
-
     var body: some View {
         let cards = cards
         VStack(alignment: .leading, spacing: Metrics.sm) {
             if let front = cards.first {
+                if model.showsApprovalHint(for: front.id) {
+                    ApprovalHint()
+                }
+                // Each card is its own view: the next one arrives as the answered one resolves.
                 frontCard(front, position: cards.count > 1 ? (1, cards.count) : nil)
+                    .id(front.id)
+                    .arrivesAsCard()
+                    .focusRing(
+                        model.isApprovalFocused(front.id),
+                        shape: RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous))
                 ForEach(cards.dropFirst()) { card in
                     QueuedApprovalRow(model: model, card: card)
+                        .arrivesAsCard()
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityRotor("Approvals", entries: cards, entryLabel: \.headline)
-        .onAppear(perform: announceOnAppear)
-        .onChange(of: cards.map(\.id), announceIfNew)
     }
 
     /// The front card, drawn for what it asks: a question, a plan, a form, or a tool call.
@@ -44,31 +50,16 @@ struct InlineApprovals: View {
             FormCard(model: model, card: front, form: form, position: position)
                 .id(front.id)
         } else {
-            InlineApprovalCard(model: model, card: front, position: position, isReplying: isReplying)
+            InlineApprovalCard(
+                model: model, card: front, position: position, isReplying: isReplying,
+                showsKeys: model.isApprovalFocused(front.id))
         }
     }
 
-    func announceOnAppear() {
-        guard !cards.isEmpty else { return }
-        announce()
-    }
-
-    /// Announces only an approval that just arrived, never one that left.
-    func announceIfNew(old: [UUID], new: [UUID]) {
-        guard Self.hasNew(old: old, new: new) else { return }
-        announce()
-    }
-
-    static func hasNew(old: [UUID], new: [UUID]) -> Bool {
-        !Set(new).subtracting(old).isEmpty
-    }
-
+    /// What VoiceOver hears when an approval arrives (the model announces it: politely
+    /// while the user types, `AppModel+Focus`).
     static func announcement(for agent: AgentKind) -> String {
         AgentBadge.style(for: agent).label + " needs approval"
-    }
-
-    private func announce() {
-        AccessibilityNotification.Announcement(Self.announcement(for: agent)).post()
     }
 }
 
@@ -85,9 +76,17 @@ struct InlineApprovalCard: View {
     /// "1 of 3" when more approvals wait behind this one.
     let position: (index: Int, count: Int)?
     let isReplying: Bool
+    /// The card has the keyboard: its buttons show the keys that act on it. Without it the
+    /// keys do nothing, so no key is drawn.
+    var showsKeys = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous)
+    }
+
+    /// The catalog's key for `intent`, while the card has the keyboard.
+    func key(_ intent: KeyIntent) -> String? {
+        showsKeys ? ShortcutCatalog.hint(for: intent) : nil
     }
 
     var body: some View {
@@ -148,10 +147,10 @@ struct InlineApprovalCard: View {
     private var actions: some View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
-                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: key(.approvalDeny)) }
                     .buttonStyle(PillStyle(kind: .deny))
                 approveOrOpen
-                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: key(.reply)) }
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!model.canDecide)
@@ -166,9 +165,9 @@ struct InlineApprovalCard: View {
     /// the agent offered it, Approve becomes the scope control.
     @ViewBuilder private var approveOrOpen: some View {
         if model.canApprove(card), model.offersSessionScope(card.id) {
-            ScopeControl(approveOnce: approve, approveForSession: approveForSession)
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession, showsKeys: showsKeys)
         } else if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: key(.approvalAllow)) }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
@@ -278,6 +277,8 @@ struct ApprovalOfflineChip: View {
 struct ScopeControl: View {
     let approveOnce: () -> Void
     let approveForSession: () -> Void
+    /// Draws the keys (`y` this time, `a` for the session): only where they work.
+    var showsKeys = true
 
     static let onceTitle = "Approve this time"
     static let sessionTitle = "Approve for this session"
@@ -286,12 +287,20 @@ struct ScopeControl: View {
     static let onceIntent = ApprovalIntent.allow
     static let sessionIntent = ApprovalIntent.allowForSession
 
+    static func key(_ intent: KeyIntent, shown: Bool) -> String? {
+        shown ? ShortcutCatalog.hint(for: intent) : nil
+    }
+
     var body: some View {
         HStack(spacing: Metrics.xs) {
-            Button(action: approveOnce) { PillLabel(title: Self.onceTitle, symbol: "checkmark", key: "A") }
-                .buttonStyle(PillStyle(kind: .approve))
+            Button(action: approveOnce) {
+                PillLabel(title: Self.onceTitle, symbol: "checkmark", key: Self.key(.approvalAllow, shown: showsKeys))
+            }
+            .buttonStyle(PillStyle(kind: .approve))
             Button(action: approveForSession) {
-                PillLabel(title: Self.sessionTitle, symbol: "checkmark.circle", key: nil)
+                PillLabel(
+                    title: Self.sessionTitle, symbol: "checkmark.circle",
+                    key: Self.key(.approvalAllowForSession, shown: showsKeys))
             }
             .buttonStyle(PillStyle(kind: .outline))
         }

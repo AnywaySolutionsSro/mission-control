@@ -54,7 +54,7 @@ extension SupervisorRunKind {
     var toolBytes: Int {
         switch self {
         case .summary: 64 << 10
-        case .ideas, .chat: 128 << 10
+        case .ideas, .chat, .briefing: 128 << 10
         case .doctor: 192 << 10
         }
     }

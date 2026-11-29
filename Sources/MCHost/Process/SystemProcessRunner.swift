@@ -5,6 +5,8 @@ public enum ProcessRunnerError: Error, Equatable, Sendable {
     case outputTooLarge
     /// The executable path or an argument contains NUL; nothing was launched.
     case invalidArgument
+    /// A test ran a real process without opting in (`RealProcesses`); nothing was launched.
+    case refusedInTests
 }
 
 /// `ProcessRunning` backed by `Foundation.Process`. Arguments are passed as an array.
@@ -35,6 +37,7 @@ public struct SystemProcessRunner: ProcessRunning {
         guard !executable.path(percentEncoded: false).utf8.contains(0), args.allSatisfy({ !$0.utf8.contains(0) }) else {
             throw ProcessRunnerError.invalidArgument
         }
+        guard !RealProcesses.refused else { throw ProcessRunnerError.refusedInTests }
         let supervisor = Supervisor(killGrace: killGrace)
         let timeout = timeout
         let outputLimit = outputLimit

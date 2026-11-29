@@ -282,7 +282,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
     }
 
     @Test func theRespawnRefusesBadInput() async throws {
-        let tmux = TmuxController(runner: FakeTmux(), tmux: URL(fileURLWithPath: "/t"))
+        let tmux = TmuxController(runner: FakeTmux(), tmux: URL(fileURLWithPath: "/t"), server: "mc-fake")
         await #expect(throws: TmuxError.emptyCommand) {
             try await tmux.respawn(name: "n", cwd: URL(fileURLWithPath: "/"), env: [:], command: [])
         }
@@ -389,13 +389,15 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             #expect(await h.engine.handle(request(h, id: Fake.claudeId.uppercased(), model: "haiku")).isEmpty)
             let session = try #require(try h.store.sessions().first)
             #expect(session.id == Fake.claudeId && session.permissionMode == .bypass && session.status == .idle)
-            let start = try #require(h.tmux.calls.first)
-            let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json").path
-            #expect(Array(start.drop { $0 != "--" }.dropFirst()) == [
-                Fake.claude, "--resume", Fake.claudeId, "--settings", settings, "--permission-mode", "bypassPermissions",
-                "--model", "haiku",
-            ])
+            #expect(session.drive == .structured)
+            // The agent is started by its driver on that conversation: no tmux session, no settings file.
+            let spec = try #require(h.recorder.specs.first)
+            #expect(spec.conversation == .resume(id: Fake.claudeId))
+            #expect(spec.model == "haiku" && spec.mode == .bypass && spec.workingDirectory.path == h.projectPath)
+            #expect(h.tmux.calls.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: h.paths.settingsDir.appendingPathComponent(session.id + ".json").path))
             #expect(try h.launch()?.conversationId == Fake.claudeId)
+            #expect(await h.engine.handle(request(h, id: Fake.claudeId)) == [.error("conversation already open")])
         }
     }
 
@@ -405,30 +407,28 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             _ = await h.engine.handle(.listAgents)
             #expect(await h.engine.handle(request(h, agent: .codex, id: Fake.codexThread)).isEmpty)
             let session = try #require(try h.store.sessions().first)
-            #expect(session.agent == .codex && session.id != Fake.codexThread)
-            let start = try #require(h.tmux.calls.first)
-            #expect(Array(start.drop { $0 != "--" }.dropFirst().prefix(3)) == [h.codex, "resume", Fake.codexThread])
+            #expect(session.agent == .codex && session.id != Fake.codexThread && session.drive == .structured)
+            #expect(h.recorder.specs.map(\.conversation) == [.resume(id: Fake.codexThread)])
+            #expect(h.tmux.calls.isEmpty)
             #expect(try h.store.session(conversationId: Fake.codexThread) == session.id)
             #expect(await h.engine.handle(request(h, agent: .codex, id: Fake.codexThread)) == [.error("conversation already open")])
         }
     }
 
     @Test func aFailedResumeLeavesNothingBehind() async throws {
-        try await withLifecycle { h in
+        // No driver for the agent: the launch fails after the session was stored.
+        try await withLifecycle(drivers: [:]) { h in
             try saveClaudeTranscript(h)
-            h.tmux.failing("new-session")
+            let recorder = await h.subscribe()
             #expect(await h.engine.handle(request(h)) == [.error("could not resume the conversation")])
             #expect(try h.store.sessions().isEmpty)
-            #expect(!FileManager.default.fileExists(atPath: h.paths.settingsDir.appendingPathComponent(Fake.claudeId + ".json").path))
+            #expect(await recorder.waitFor { $0.contains(.sessionRemoved(id: Fake.claudeId)) })
+            #expect(h.tmux.calls.isEmpty)
+            // And so does a session that cannot even be stored.
+            try h.store.rawDatabase.execute(
+                "CREATE TRIGGER fail_sessions BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'broken'); END")
+            #expect(await h.engine.handle(request(h)) == [.error("could not resume the conversation")])
         }
     }
 
-    @Test func aCodexResumeWithoutLauncherIsRefused() async throws {
-        try await withLifecycle(codexLaunch: { _ in throw LifecycleFailure("hooks unavailable") }) { h in
-            try saveCodexRollout(h)
-            _ = await h.engine.handle(.listAgents)
-            #expect(await h.engine.handle(request(h, agent: .codex, id: Fake.codexThread)) == [.error("hooks unavailable")])
-            #expect(try h.store.sessions().isEmpty)
-        }
-    }
 }

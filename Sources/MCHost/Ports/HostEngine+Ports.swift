@@ -5,7 +5,7 @@ import MCSocket
 
 extension HostEngine {
     /// The port watcher for this engine's sessions: their processes (`rootPIDs(of:)`), `ps`
-    /// and `lsof` through `runner` (the app passes `PortScanner.liveRunner()`), never this
+    /// and `lsof` through `runner` (the composition root, `OctopodApp`, passes a `SystemProcessRunner` with `PortScanner.timeout` and `outputLimit`), never this
     /// process's own sockets. Sign-in links come from each session's recent output.
     public nonisolated func makePortWatcher(runner: any ProcessRunning) -> PortWatcher {
         // The engine does not hold its watcher, so these are no cycle.

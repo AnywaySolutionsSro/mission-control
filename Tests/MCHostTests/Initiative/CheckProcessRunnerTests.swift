@@ -5,7 +5,7 @@ import Testing
 
 /// The runner the initiative checks use. These tests start only `/usr/bin/env`, `/bin/sh`,
 /// `/bin/pwd`, `sleep` and `ps`, never a package manager, in a temporary folder.
-@Suite(.serialized) struct CheckProcessRunnerTests {
+@Suite(.realProcesses, .serialized) struct CheckProcessRunnerTests {
     let folder: URL
     let groups = ProcessGroups()
     static let environment = CheckEnvironment.fixed(home: "/tmp/g5-home", user: "someone", temporary: "/tmp/g5-tmp/")
@@ -175,6 +175,51 @@ import Testing
         closed.killAll()
         #expect(!closed.insert(12345))
         #expect(closed.count == 0)
+    }
+
+    /// A group that ignores SIGTERM gets SIGKILL once the grace has passed.
+    @Test func aCheckIgnoringTermIsKilledAfterTheGrace() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await #expect(throws: ProcessRunnerError.timedOut) {
+            _ = try await sh("trap '' TERM; echo $$ > leader; sleep 30", runner(timeout: .seconds(1)))
+        }
+        #expect(await Self.gone(try pid("leader")))
+        #expect(groups.count == 0)
+    }
+
+    /// Output longer than one read, but within the limit, is kept whole.
+    @Test func outputOverSeveralReadsIsKeptWhole() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let result = try await sh("head -c 200000 /dev/zero")
+        #expect(result.status == 0)
+        #expect(result.stdout == Data(count: 200_000))
+    }
+
+    /// Quitting while a check starts: its group is killed at once and collected.
+    @Test func aCheckStartedWhileQuittingIsKilledAtOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var quitting = runner()
+        let groups = groups
+        quitting.spawn = { spec throws(TransportFailure) in
+            let child = try Spawn.process(spec)
+            groups.killAll()
+            return child
+        }
+        let result = try await quitting.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "sleep 30"], stdin: nil)
+        #expect(result.status == 128 + SIGKILL)
+        #expect(groups.count == 0)
+    }
+
+    /// A leader that cannot be collected reads as failed, never as a success.
+    @Test func aLeaderThatCannotBeCollectedReadsAsFailed() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var lost = runner()
+        lost.reap = { pid in
+            _ = Spawn.reap(pid)
+            return nil
+        }
+        let result = try await lost.run(URL(fileURLWithPath: "/usr/bin/true"), [], stdin: nil)
+        #expect(result.status == 255)
     }
 
     @Test func aGroupLeavesTheSetBeforeItsLeaderIsCollected() async throws {

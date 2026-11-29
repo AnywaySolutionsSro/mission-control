@@ -5,14 +5,12 @@ import AppKit
 /// is not observable state: a shortcut bound in the view would go stale. A ⌘Z it does not
 /// take passes on untouched, so a field or the Edit menu undoes typing.
 @MainActor
-enum UndoKeyMonitor {
-    typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
+public enum UndoKeyMonitor {
+    public typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
 
-    /// Watches key presses for `model`; the returned token goes to `remove`.
-    static func install(
-        for model: AppModel,
-        add: AddMonitor = { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
-    ) -> Any? {
+    /// Watches key presses for `model` through `add` (the app passes AppKit's local event
+    /// monitor); the returned token goes to `remove`.
+    public static func install(for model: AppModel, add: AddMonitor) -> Any? {
         add(.keyDown) { [weak model] event in
             handle(event, model: model)
         }

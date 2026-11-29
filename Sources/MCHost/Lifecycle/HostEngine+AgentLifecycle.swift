@@ -64,17 +64,6 @@ extension HostEngine {
         await lifecycle?.inventory.catalog(for: agent) ?? .curated(for: agent)
     }
 
-    /// Stores how a session was launched (best effort: a restart then uses the defaults).
-    func recordLaunch(of session: SessionInfo, conversationId: String?, choice: LaunchChoice) async {
-        let version = await lifecycle?.inventory.probe(session.agent)?.version
-        // A Codex session's thread id comes from its first hook, which may already be here.
-        saveLaunch(SessionLaunch(
-            sessionId: session.id, conversationId: conversationId ?? storedLaunch(session.id).conversationId,
-            model: choice.model, effort: choice.effort,
-            launchedVersion: version?.description))
-        await announceLifecycle(of: session)
-    }
-
     func saveLaunch(_ launch: SessionLaunch) {
         do {
             try store.saveLaunch(launch)

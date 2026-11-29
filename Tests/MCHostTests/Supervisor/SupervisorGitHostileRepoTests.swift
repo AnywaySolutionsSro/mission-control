@@ -7,7 +7,7 @@ import Testing
 /// every way git can start one while reading. Each plant is shown live by an unguarded read,
 /// and no request the facade accepts starts it, reads the work tree or the index, or reads
 /// a file outside the repository.
-@Suite struct SupervisorGitHostileRepoTests {
+@Suite(.realProcesses) struct SupervisorGitHostileRepoTests {
     typealias Request = SupervisorGitRequest
 
     /// A temporary folder with the marker-writing program.

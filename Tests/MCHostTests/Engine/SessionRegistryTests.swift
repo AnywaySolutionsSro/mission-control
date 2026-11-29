@@ -46,6 +46,15 @@ import Testing
         #expect(throws: RegistryError.conversationInUse) { try registry.bind(conversation: conversation.uppercased(), to: "b") }
         try registry.bind(conversation: conversation, to: "a")
         #expect(registry.conversation(of: "b") == nil)
+        // Nor may a new agent be registered on a conversation that is held.
+        #expect(throws: RegistryError.conversationInUse) {
+            try registry.insert(StubAgent(), pump: pump(), generation: 7, conversation: conversation.uppercased(), for: "c")
+        }
+        #expect(registry.session("c") == nil)
+        try registry.insert(StubAgent(), pump: pump(), generation: 7, conversation: "free", for: "c")
+        #expect(registry.generation(of: "c") == 7 && registry.generation(of: "a") == 0 && registry.generation(of: "zz") == nil)
+        #expect(HostEngine.code(of: .conversationInUse) == HostEngine.conversationInUseCode)
+        #expect(HostEngine.code(of: .alreadyRunning) == HostEngine.alreadyRunningCode)
         // A session that is not live binds nothing, and a removed one frees its conversation.
         try registry.bind(conversation: "other", to: "gone")
         #expect(registry.holder(of: "other") == nil)

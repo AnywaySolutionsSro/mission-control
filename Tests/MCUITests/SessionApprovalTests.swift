@@ -53,6 +53,10 @@ struct SessionApprovalTests {
         model.show(.sessions)
         if let showing {
             model.select(session: showing)
+            // A session opens on its composer; ⌘↩ moves the keyboard to its waiting card.
+            if !model.sessionDecisions(for: showing).isEmpty {
+                model.jumpToApproval()
+            }
         }
         return model
     }
@@ -76,8 +80,14 @@ struct SessionApprovalTests {
 
     @Test func approveAndDenyActOnTheFrontCardOnly() {
         let model = makeModel()
-        #expect(model.perform(.approve))
-        #expect(model.perform(.deny))
+        #expect(model.perform(.approvalAllow))
+        // The keyboard moved to the next card: its keys wait out the settle.
+        #expect(!model.perform(.approvalDeny))
+        clock.advance(AppModel.settleDuration + 0.1)
+        // `n` opens the note field; Return denies.
+        #expect(model.perform(.approvalDeny))
+        #expect(model.isReplying)
+        model.submitReply()
         #expect(sent.all == [
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .decide(id: Fixtures.id(21), verdict: .deny, message: nil),
@@ -90,10 +100,10 @@ struct SessionApprovalTests {
 
     @Test func noKeysWithoutAShownSessionOrItsApprovals() {
         let none = makeModel(showing: nil)
-        #expect(!none.perform(.approve))
+        #expect(!none.perform(.approvalAllow))
         let calm = makeModel(showing: "s-9b10")
-        #expect(!calm.perform(.approve))
-        #expect(!calm.perform(.deny))
+        #expect(!calm.perform(.approvalAllow))
+        #expect(!calm.perform(.approvalDeny))
         // With nothing to decide, `r` focuses the composer instead (W7).
         #expect(calm.perform(.reply))
         #expect(calm.isComposerFocused)
@@ -104,8 +114,8 @@ struct SessionApprovalTests {
     @Test func keysAreRefusedOffline() {
         let model = makeModel()
         model.apply(.failed("ssh: connect timed out"))
-        #expect(!model.perform(.approve))
-        #expect(!model.perform(.deny))
+        #expect(!model.perform(.approvalAllow))
+        #expect(!model.perform(.approvalDeny))
         #expect(sent.all.isEmpty)
     }
 
@@ -114,10 +124,10 @@ struct SessionApprovalTests {
         let card = model.sessionDecisions(for: "s-7f3a")[0]
         #expect(card.needsFullView)
         #expect(!model.canApprove(card))
-        #expect(model.perform(.approve))
+        #expect(!model.perform(.approvalAllow))
         #expect(sent.all.isEmpty)
         model.openFullDetail(id: card.id)
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
         #expect(sent.all == [.decide(id: card.id, verdict: .allow, message: nil)])
     }
 
@@ -126,9 +136,10 @@ struct SessionApprovalTests {
         let card = model.sessionDecisions(for: "s-7f3a")[0]
         model.openFullDetail(id: card.id)
         #expect(!model.canApprove(card))
-        #expect(model.perform(.approve))
+        #expect(!model.perform(.approvalAllow))
         #expect(sent.all.isEmpty)
-        #expect(model.perform(.deny))
+        #expect(model.perform(.approvalDeny))
+        model.submitReply()
         #expect(sent.all == [.decide(id: card.id, verdict: .deny, message: nil)])
     }
 
@@ -136,11 +147,11 @@ struct SessionApprovalTests {
         let model = makeModel()
         model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(SessionApprovalFixtures.pending[0], .allowed))))
         #expect(model.isSettling)
-        #expect(!model.perform(.approve))
-        #expect(!model.perform(.deny))
+        #expect(!model.perform(.approvalAllow))
+        #expect(!model.perform(.approvalDeny))
         #expect(sent.all.isEmpty)
         clock.advance(0.7)
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
         #expect(sent.all == [.decide(id: Fixtures.id(21), verdict: .allow, message: nil)])
     }
 
@@ -149,7 +160,7 @@ struct SessionApprovalTests {
         model.apply(.event(seq: 2, .decisionCreated(SessionApprovalFixtures.long(40, age: 5_000))))
         #expect(model.sessionDecisions(for: "s-7f3a").first?.id == Fixtures.id(40))
         #expect(model.isSettling)
-        #expect(!model.perform(.deny))
+        #expect(!model.perform(.approvalDeny))
     }
 
     @Test func otherSessionsChangesDoNotSettle() {
@@ -164,11 +175,16 @@ struct SessionApprovalTests {
         #expect(!model.isSettling)
     }
 
-    @Test func aUserDecisionDoesNotSettle() {
+    /// A decision that moves the keyboard to the next card settles its keys: one key held
+    /// or pressed twice never decides two cards.
+    @Test func aUserDecisionSettlesTheNextCardsKeys() {
         let model = makeModel()
-        #expect(model.perform(.approve))
-        #expect(!model.isSettling)
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
+        #expect(model.isSettling)
+        #expect(!model.perform(.approvalAllow))
+        #expect(sent.all.count == 1)
+        clock.advance(AppModel.settleDuration + 0.1)
+        #expect(model.perform(.approvalAllow))
         #expect(sent.all.count == 2)
     }
 
@@ -179,7 +195,7 @@ struct SessionApprovalTests {
         #expect(model.perform(.reply))
         #expect(model.isReplying)
         #expect(model.selection.decisionId == Fixtures.id(1))
-        #expect(!model.perform(.approve))
+        #expect(!model.perform(.approvalAllow))
         model.replyDraft = "  Push a branch instead  "
         model.submitReply()
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: "Push a branch instead")])
@@ -208,7 +224,7 @@ struct SessionApprovalTests {
         let model = makeModel()
         model.show(.inbox)
         model.select(decision: Fixtures.id(3))
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
         #expect(sent.all == [.decide(id: Fixtures.id(3), verdict: .allow, message: nil)])
     }
 
@@ -244,18 +260,6 @@ struct SessionApprovalTests {
         #expect(InlineApprovalCard.positionText((1, 3)) == "1 of 3")
         #expect(InlineApprovals.announcement(for: .claude) == "Claude needs approval")
         #expect(InlineApprovals.announcement(for: .codex) == "Codex needs approval")
-        let a = Fixtures.id(1)
-        let b = Fixtures.id(2)
-        #expect(InlineApprovals.hasNew(old: [a], new: [a, b]))
-        #expect(!InlineApprovals.hasNew(old: [a, b], new: [b]))
-        let stack = InlineApprovals(model: model, sessionId: "s-7f3a")
-        stack.announceOnAppear()
-        stack.announceIfNew(old: [a], new: [a, b])
-        stack.announceIfNew(old: [a, b], new: [a])
-        InlineApprovals(model: model, sessionId: "s-9b10").announceOnAppear()
-        // A decision whose session the host no longer lists still announces, as "Agent".
-        let ghost = makeModel(pending: [Fixtures.decision(50, session: "ghost", headline: "h", detail: "ls", age: 1)])
-        InlineApprovals(model: ghost, sessionId: "ghost").announceOnAppear()
         #expect(InlineApprovals.announcement(for: .unknown) == "Agent needs approval")
     }
 }

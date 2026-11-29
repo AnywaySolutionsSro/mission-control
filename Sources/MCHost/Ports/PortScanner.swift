@@ -23,12 +23,6 @@ public struct PortScanner: PortScanning {
     public static let outputLimit = 1 << 20
     public static let timeout: Duration = .seconds(5)
 
-    /// The runner the app scans with: real `ps` and `lsof`, a 5 s deadline, 1 MiB of output.
-    /// Only the composition root (`HostRuntime`) uses it.
-    public static func liveRunner() -> any ProcessRunning {
-        SystemProcessRunner(timeout: timeout, outputLimit: outputLimit)
-    }
-
     private let runner: any ProcessRunning
     /// A session id's root processes.
     private let rootPIDs: @Sendable (String) async throws -> [Int32]

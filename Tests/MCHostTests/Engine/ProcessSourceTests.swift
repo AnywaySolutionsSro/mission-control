@@ -142,10 +142,6 @@ extension ProcessSourceTests {
         #expect(await h.engine.rootPIDs(of: id) == [])
         #expect(ContinuousClock.now - began < .seconds(30))
     }
-
-    @Test func theAppsScannerRunsTheRealCommands() {
-        #expect(PortScanner.liveRunner() is SystemProcessRunner)
-    }
 }
 
 enum IdentityAnswer: Sendable, CustomTestStringConvertible {

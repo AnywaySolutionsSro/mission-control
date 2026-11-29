@@ -62,6 +62,8 @@ public struct AppEnvironment {
     public var removeUndoKey: @MainActor (Any) -> Void
     /// The app's SSH key setup; nil leaves it out (tests that do not exercise it).
     public var access: AccessEnvironment?
+    /// Where downloaded artifacts go: `Downloads/Octopod` in the user's home for the app.
+    public var downloadRoot: URL
 
     public init(
         store: RoleStore,
@@ -74,8 +76,9 @@ public struct AppEnvironment {
         activateApp: @escaping @MainActor () -> Void,
         makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime,
         apiKeys: any APIKeyStoring,
+        downloadRoot: URL,
         appEvents: NotificationCenter = .default,
-        log: @escaping @MainActor (String) -> Void = AppLog.notice,
+        log: @escaping @MainActor (String) -> Void,
         makeUpdater: @escaping @MainActor (@escaping @MainActor () -> String?) -> (any Updater)? = { _ in nil },
         versionLabel: String = AppVersion.label(info: nil),
         sidebarPreferences: SidebarPreferences = SidebarPreferences(defaults: .standard),
@@ -96,6 +99,7 @@ public struct AppEnvironment {
         access: AccessEnvironment? = nil
     ) {
         self.installUndoKey = installUndoKey
+        self.downloadRoot = downloadRoot
         self.removeUndoKey = removeUndoKey
         self.relaunchAgent = relaunchAgent
         self.sshControlDirectory = sshControlDirectory
@@ -127,47 +131,8 @@ public struct AppEnvironment {
         self.sessionDefaults = sessionDefaults
     }
 
-    /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
-    /// only inside an app bundle (the notification center aborts an unbundled executable,
-    /// so `notifications` is called only then).
-    public static func live(
-        notifications: @escaping @MainActor () -> any UserNotificationCentering,
-        options: Result<LaunchOptions, LaunchOptionsError> = Result { () throws(LaunchOptionsError) in
-            try LaunchOptions.current()
-        }
-    ) -> AppEnvironment {
-        AppEnvironment(
-            store: RoleStore(defaults: .standard),
-            options: options,
-            executable: Bundle.main.executableURL,
-            launcher: SSHChannel.defaultLauncher,
-            notificationCenter: notificationCenter(
-                isBundled: Bundle.main.bundleURL.pathExtension == "app",
-                make: notifications
-            ),
-            loginService: SMAppService.mainApp,
-            isAppActive: { NSApplication.shared.isActive },
-            activateApp: { NSApplication.shared.activate() },
-            makeRuntime: HostRuntime.standard,
-            apiKeys: KeychainAPIKeyStore(backend: SystemKeychain()),
-            makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
-            versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
-            applyAppearance: { NSApplication.shared.appearance = $0.appearance },
-            relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
-            sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
-            sweepOrphanedForwards: { AppLog.notice(forwardsNotice(ended: OrphanedForwards.sweep())) },
-            reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
-            offlineCache: .standard(),
-            workspaceEvents: NSWorkspace.shared.notificationCenter,
-            observeActivity: { ActivityMonitor.install($0) },
-            installUndoKey: { UndoKeyMonitor.install(for: $0) },
-            removeUndoKey: { NSEvent.removeMonitor($0) },
-            access: .live()
-        )
-    }
-
     /// The log line for the launch sweep of forwards a crashed run left behind.
-    static func forwardsNotice(ended: Int) -> String {
+    public static func forwardsNotice(ended: Int) -> String {
         ended == 0
             ? "ports: no forwarded ports were left over from an earlier run"
             : "ports: ended \(ended) forwarded port(s) left over from an earlier run"
@@ -175,7 +140,7 @@ public struct AppEnvironment {
 
     /// The shared-connection directory, or nil (each ssh then connects on its own) when no
     /// candidate is safe. Either way it is logged.
-    static func controlDirectory(candidates: [String], log: @MainActor (String) -> Void) -> SSHControlDirectory? {
+    public static func controlDirectory(candidates: [String], log: @MainActor (String) -> Void) -> SSHControlDirectory? {
         do {
             let directory = try SSHControlDirectory.prepare(candidates: candidates)
             log("ssh: sharing connections through \(directory.path)")
@@ -186,21 +151,11 @@ public struct AppEnvironment {
         }
     }
 
-    static func notificationCenter(
+    public static func notificationCenter(
         isBundled: Bool,
         make: @MainActor () -> any UserNotificationCentering
     ) -> (any UserNotificationCentering)? {
         isBundled ? make() : nil
-    }
-}
-
-extension HostRuntime {
-    /// A runtime with the real process runner and ntfy client, whose supervisor reads its
-    /// API key from the Keychain (where Settings stores it) and runs its initiative checks.
-    public static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
-        HostRuntime(
-            paths: paths, hookBinary: hookBinary, loginItem: loginItem,
-            keys: KeychainAPIKeyStore(backend: SystemKeychain()), runsInitiative: true)
     }
 }
 
@@ -315,6 +270,7 @@ public final class AppShell {
         self.environment = environment
         self.model = model
         model.useSessionDefaults(environment.sessionDefaults)
+        model.useDownloadRoot(environment.downloadRoot)
         let store = environment.store
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)
@@ -429,6 +385,8 @@ public final class AppShell {
     public func prepareToQuit(within limit: Duration = AppShell.quitFlushLimit) async {
         model.flushHeldAction()
         _ = await coordinator?.settle(within: limit)
+        // Then the host's agents (`HostEngine.shutdownSessions`, with its own limit).
+        await coordinator?.stopHostSessions()
     }
 
     public static let quitFlushLimit: Duration = .seconds(2)

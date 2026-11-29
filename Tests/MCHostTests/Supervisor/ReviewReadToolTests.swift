@@ -115,6 +115,9 @@ import Testing
             == "1 file changed since the branch left its upstream (base 1a2b3c4)\nR a.swift → b.swift +0 −0")
         #expect(ReviewReadTools.describe(list([file("big.json", .modified, 9, nil, tooLarge: true)], total: 1, commit: nil))
             == "1 file changed since the session started\nM big.json +9 −0 (too large)")
+        // Only removals counted: the additions read as none.
+        #expect(ReviewReadTools.describe(list([file("gone.txt", .deleted, nil, 4)], total: 1, commit: nil))
+            == "1 file changed since the session started\nD gone.txt +0 −4")
         #expect(ReviewReadTools.describe(list([], total: 0, commit: "empty"))
             == "no files changed since the session started (base empty)")
     }

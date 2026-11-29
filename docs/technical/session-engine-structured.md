@@ -27,9 +27,9 @@ two protocols.
 | `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
 | `DurableTransport.swift` | `DurableTransport` (protocol): idempotent writes, `position`, `failure`, pin, checkpoint, `gaps` and `degradation` of a transport behind a broker. See [session-broker.md](session-broker.md#brokertransport) |
 | `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
-| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
+| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice`. `AgentEvent.policy(CodexPolicy?)` is Codex's: what app-server was last told to run with, emitted on every change for the host to store |
 | `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |
-| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure` |
+| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure`. `lastAppliedPolicy` is the Codex policy the host stored, used by a restore whose journal was cut; see [codex-app-server.md](codex-app-server.md#restore) |
 | `AgentCommand.swift` | `AgentCommand`, a type alias for the wire's `SessionCommand` |
 | `AgentRuntime.swift` | `AgentRuntime`: the closures that make transports and sessions, and the clock |
 
@@ -1194,6 +1194,18 @@ the engine does not start one yet.
 - **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
+- **Restore:** over a transport that attached to a running process (`ReplayingTransport`),
+  `start()` folds the journal instead of shaking hands. The handshake, the folder's
+  trust, the policy that runs, the running turn, the queue and the open requests come from
+  the journal. After the fold it may send refusals that are owed, reads of lists, and what
+  holds the process to the spec's policy; never a message or an allow. A
+  dropped line or lost lines emit `notice(.warning("history-incomplete"))`. A restore
+  that fails lets go of the process; only an API key or a sandbox Octopod never asks for
+  stops it.
+- **Under a broker** (`DurableTransport`): every write carries a stable id, `detach()` ends
+  the session and leaves the process running, a stream that ends without `exited` is not an
+  exit (`broker-lost` when the broker was lost), the session pins its handshake and
+  `checkpoint()` cuts the journal at a rest point.
 - **Commands:** `perform` runs the native commands of spec §9.2 through `CodexMethod`
   (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`, and
   an answer that cannot be read throws `refused("unreadable answer")`.
@@ -1209,7 +1221,8 @@ the engine does not start one yet.
   thread, and stops it when the sign-in ends or times out.
 - **Not yet:** a fork at launch throws `unsupported`.
 
-The details are in [codex-app-server.md](codex-app-server.md#session-driver).
+The details are in [codex-app-server.md](codex-app-server.md#session-driver), and for a
+restore in [codex-app-server.md](codex-app-server.md#restore).
 
 ## Approval broker
 
@@ -1551,24 +1564,44 @@ push API.
 `ensureRunning(_:)` returns the session's live driver. A session without one gets one (spec R6):
 
 1. A launch that is already under way for the session is awaited (`DriveState.starting`). There is one spawn, however many callers.
-2. The launch is refused while the host quits, for a session whose `drive` is `terminal`, while a hand-off of the session is under way or the stored drive, read at that moment, is `terminal` (`refuseWhileInTerminal`), and for a session whose broker was lost. Starting an agent never asks tmux.
-3. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it.
-4. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig`, the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, and the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`.
-5. The runtime makes the driver, and `start()` runs its handshake.
-6. The process identity is stored (`recordProcess`).
-7. For a resumed conversation that this run has not driven, `history()` seeds the timeline (`TimelineService.seed`).
-8. If the session was removed or the host began quitting meanwhile, the driver is stopped and the launch fails.
-9. The pump task is created and the driver is registered, in one step.
+2. `admit` refuses the launch: while the host quits; for a session that is being ended (`DriveState.ending`); for one whose `drive` is `terminal`; while a hand-off of the session is under way or the stored drive, read at that moment, is `terminal` (`refuseWhileInTerminal`); for one whose broker was lost; and for one in a crash loop. Starting an agent never asks tmux.
+3. **One writer.** If an earlier agent of the session was stopped and its pump has not handled its last event yet (`DriveState.draining`), the launch waits for that pump.
+4. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it.
+5. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig` (for Codex also the one the agent inventory found), the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`, and `gitRoot`.
+6. The runtime makes the driver, and `start()` runs its handshake.
+7. `greeting` reads the driver's events up to its `ready`, which both drivers emit before `start()` returns. The conversation it reports must be a UUID that no other session holds, stored or live. This runs before the pump exists, so a refused agent never changes the session. A driver that ends without `ready` is refused.
+8. `recordProcess` stores the process identity. A process that cannot be recorded (its program cannot be read, or the store fails) fails the launch: after a host crash nothing could find it again. A failed launch forgets the record, except when it was refused because another agent already runs for the session: then that agent's process is recorded again.
+9. For a resumed conversation that is not in the timeline yet, `history()` seeds it (`TimelineService.seed`).
+10. `admit` runs again, and the session must still exist.
+11. `register` creates the pump and registers the driver with its launch number and its conversation, in one step. The pump handles the greeting first. A registry that refuses fails the launch, and the pump handles nothing.
+
+Any failure after step 6 stops the driver before `ensureRunning` throws.
 
 `launchSpec` always passes `folderTrusted: true`. That only lets the Codex driver ask Codex: it loads a folder writable only when Codex's own user config records the folder as trusted. Octopod's project list is never a statement of trust.
 
-The session's git root is not passed to the driver: `AgentLaunchSpec` has no field for it.
+`AgentLaunchSpec.gitRoot` is the session's project when it has a `.git` entry (also for a session that runs in a worktree of it), else `nil`. No driver reads it yet.
 
 ### Conversations
 
-- The driver reports its conversation in `ready`. `bindConversation` binds it to the live session in the registry. It refuses an id that is not a UUID, a conversation another stored session holds, and one another live session holds. The check ignores case.
-- A refused conversation stops the agent (`dropAgent`). The session becomes `errored`, with a notice.
-- The conversation is stored at the session's first `turnStarted` (`keepConversation`). Before a first turn the agent may have nothing on disk, so a later launch starts a new conversation instead of resuming one that does not exist.
+- A conversation is bound to its live session when the driver is registered. `conversationIsFree` is the one check: no other stored session and no other live session holds it, compared without case. A store that cannot answer says "held".
+- A live agent that later reports another conversation (`ready` again) goes through `bindConversation`. A refused one is stopped (`dropAgent`); the session becomes `errored`, with a notice.
+- The conversation is stored once the agent has taken a message for it: when the first prompt's `send` is accepted, and at `turnStarted` (`keepConversation`). Before that the agent may have nothing on disk, so a later launch starts a new conversation instead of resuming one that does not exist.
+- The Resume list (`resumeConversation`, `Sources/MCHost/Lifecycle/HostEngine+Relaunch.swift`) stores a new session bound to the chosen conversation and calls `ensureRunning`, which resumes it. No tmux session and no settings file are made. A failure rolls the session back.
+
+### The session's mode
+
+`SessionInfo.permissionMode` is the user's choice and is not overwritten by `ready`. The mode the live agent reports is kept in `DriveState.agentModes` (an agent may run a narrower one: Codex in a folder it does not trust).
+
+### A cold session's conversation
+
+A session without an agent shows what its agent left on disk. `seedColdHistory` reads it once per run, off the engine's actor, and seeds the timeline:
+
+- when a client first watches the session (`watchTimeline`);
+- at start, for a session that was mid-turn, before its restart notice is added.
+
+`ColdHistory` (`Sources/MCHost/Engine/ColdHistory.swift`) reads a Claude transcript through `ClaudeHistory`, and a Codex rollout through the rollout parser. The rollout is found under `<home>/.codex/sessions/<yyyy>/<mm>/<dd>` by the thread id in its file name; the id must be a UUID, at most 512 day folders are looked into, and the path must pass `CodexRolloutPath.validate`. The home is the one the engine was given (`HostEngine.agentHome`); an engine without one reads nothing.
+
+When the session's agent starts later, the driver's own `history()` is not read again: what is shown stays, and live items follow it.
 
 ### The pump: `handle(_:from:)`
 
@@ -1577,7 +1610,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 | Event | What the engine does |
 |---|---|
 | `item`, `textDelta` | Applies it to the session's `LiveTimeline` and stores what comes back (`TimelineService.ingest`). A delta that is held back schedules a flush 50 ms later |
-| `ready` | Binds the conversation, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the mode and model, and makes an `errored` or `interrupted` session `idle` |
+| `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |
 | `approval` | Declined (`approvalArrived`): approvals are not wired yet. Never allowed, never left to a rule |
@@ -1602,20 +1635,25 @@ How a turn ends:
 
 `exited` is a driver's last event. `agentExited` removes the driver from the registry, expires the session's pending decisions and forgets the recorded process.
 
+Each registered driver has a launch number (`SessionRegistry.generation(of:)`), and its pump passes it with every event. An exit removes the driver and forgets the process only when the registered driver is its own, or none is registered. A driver from a later launch is never removed by an earlier one's exit.
+
 | `AgentExit.reason` | Session | Conversation |
 |---|---|---|
-| `crashed` | `errored`; the phone gets `errored` | Running items closed; notice "The agent stopped unexpectedly." followed by the last line of its stderr, cleaned and cut to 120 characters |
+| `crashed` | `errored`; the phone gets `errored` | Running items closed; notice "The agent stopped unexpectedly." followed by the last line of its stderr, cleaned and cut to 120 characters. The third crash within a minute gets the crash-loop notice instead |
 | `endOfStream`, mid-turn | `interrupted` | Running items closed; notice |
 | `endOfStream`, while `idle` | `interrupted`, never `idle`: the session reads as needing a resume | Notice |
 | `requested` | Unchanged. Whoever stopped the agent sets the status | Text still waiting is stored |
 
-**A lost broker is not a crash.** When the driver's transport is a `DurableTransport` whose `failure()` is set, `lostContact` handles the exit instead: the stream's end then says nothing about the agent, which may still run. The session becomes `interrupted` with a notice, and it is kept in `DriveState.unreachable`, so `ensureRunning` starts nothing for it. Nothing clears that yet; the broker scan will. No runtime hands out a durable transport today.
+**Crash loops (spec §6.6).** `noteCrash` counts crashes per session. Three within 60 s (`HostEngine.crashLimit`, `crashWindow`) make `ensureRunning` refuse the session, so nothing starts its agent by itself. `resumeInterrupted`, the user's own Resume, clears the count and tries again.
+
+**A lost broker is not a crash.** When the driver's transport is a `DurableTransport` whose `failure()` is set, `lostContact` handles the exit instead: the stream's end then says nothing about the agent, which may still run. The check runs before the session's row is read, so nothing read before its suspension is stored after it. The session becomes `interrupted` with a notice, and it is kept in `DriveState.unreachable`, so `ensureRunning` starts nothing for it. Nothing clears that yet; the broker scan will. No runtime hands out a durable transport today.
 
 What `stop()` returns is never used. Only `exited` says how a process ended.
 
 ### Stopping
 
-- `stopAgent(of:)` waits for a launch under way, removes the driver from the registry, stops it and waits until its pump has handled the last event. `retire` and a rolled-back start use it.
+- `stopAgent(of:)` waits for a launch under way, removes the driver from the registry, parks its pump in `DriveState.draining`, stops it and waits until the pump has handled the last event. `retire` and a rolled-back start use it.
+- `retire` marks the session as ending first, so no launch can begin for it while it is being stopped and removed.
 - `shutdownSessions(within:)` stops every agent when the host quits. See [resilience.md](resilience.md#what-the-engine-does-when-the-host-stops).
 
 ### Terminal hand-off
@@ -1676,10 +1714,12 @@ Not done here: a Codex fork that is still loaded read-only in the process that m
 
 - `Tests/MCHostTests/Engine/TerminalHandoffTests.swift`: the commands, the window, closing and the processes, over a fake tmux (`HandoffTmux`) and a process table (`FakeProcesses`).
 - `Tests/MCHostTests/Engine/HandoffEngineTests.swift`: open, proof of exit, return, the tick and the launch guard, with `HandoffAgent` drivers. No tmux, agent or terminal app runs.
-- `Tests/MCHostTests/Engine/DriveEngineTests.swift`: starting, the pump, exits, ending and quitting.
+- `Tests/MCHostTests/Engine/DriveStartTests.swift`, `DriveEventTests.swift`, `DriveExitTests.swift`: starting, the pump, exits, ending and quitting.
+- `Tests/MCHostTests/Engine/ColdHistoryTests.swift`: a cold session's conversation, after a restart too.
 - `Tests/MCHostTests/Engine/DriveRecoveryTests.swift`: the start after a restart, resume, the reaper's wiring.
 - `Tests/MCHostTests/Engine/SessionRegistryTests.swift`, `OrphanReaperTests.swift`.
 - `EngineHarness` builds the engine over `ScriptedRuntime`. `DriveScripts` (`Tests/MCHostTests/Support/Drive/DriveScripts.swift`) has the scripts, the real drivers with short deadlines, and `StubAgent`: a driver whose every move a test decides.
+- What tests read or plant in the engine is in the test target (`Tests/MCHostTests/Support/Drive/EngineSeams.swift`), not in `Sources/`.
 
 ## Updating this page
 

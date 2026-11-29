@@ -37,7 +37,7 @@ private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef]? = [
         thermalState: { 2 }, diskSpace: { (free: 50, total: 200) }, codexLimits: { codex })
 }
 
-struct HealthSamplerTests {
+@Suite(.realProcesses) struct HealthSamplerTests {
     @Test func aSampleCombinesEveryProbe() async throws {
         let runner = ProbeRunner(["sysctl": HealthFixtures.sysctl, "vm_stat": HealthFixtures.vmStat, "ps": HealthFixtures.ps])
         let codex = CodexLimits(primary: UsageWindow(usedPercent: 3, resetsAt: nil, windowMinutes: nil, observedAt: at), secondary: nil, planType: nil)
