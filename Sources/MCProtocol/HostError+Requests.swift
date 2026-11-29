@@ -7,10 +7,15 @@ extension ClientMessage {
         Mirror(reflecting: self).children.first?.label ?? String(describing: self)
     }
 
-    /// The subject of an error answering this request: its name, and the session, path and
-    /// item it names.
+    /// The subject of an error answering this request: its name, the session, path and item
+    /// it names, and the id it carried for its answer.
     public var errorSubject: HostErrorSubject {
-        HostErrorSubject(request: requestName, sessionId: namedSession, path: namedPath, itemId: namedItem)
+        HostErrorSubject(request: requestName, sessionId: namedSession, path: namedPath, itemId: namedItem, requestId: answerId)
+    }
+
+    /// The id a `runCommand` carries for its answer (`commandOutput.requestId`).
+    private var answerId: UUID? {
+        if case .runCommand(_, _, _, let requestId) = self { requestId } else { nil }
     }
 
     private var namedSession: String? {
@@ -58,7 +63,7 @@ extension ClientMessage {
             id
         case .runCommand(_, let command, _, _):
             command.name.rawValue
-        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _),
              .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue

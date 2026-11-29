@@ -11,11 +11,49 @@ public struct AgentTaskRecord: Equatable, Sendable {
     public let firstSeen: Date
     /// When the session stopped listing it; nil while it runs.
     public let endedAt: Date?
+    /// When it started: the host's time (`BackgroundTaskInfo.startedAt`), or `firstSeen` from
+    /// a host that does not say.
+    public let startedAt: Date
+    /// The call that launched it, as the host last named it.
+    public let toolUseId: String?
+    /// Its tokens, as the host last reported.
+    public let tokens: Int?
+
+    init(
+        id: String, kind: BackgroundTaskInfo.Kind, summary: String, firstSeen: Date, endedAt: Date?,
+        startedAt: Date? = nil, toolUseId: String? = nil, tokens: Int? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.summary = summary
+        self.firstSeen = firstSeen
+        self.endedAt = endedAt
+        self.startedAt = startedAt ?? firstSeen
+        self.toolUseId = toolUseId
+        self.tokens = tokens
+    }
+
+    /// The record of `task` as first seen at `now`.
+    init(listed task: BackgroundTaskInfo, at now: Date) {
+        self.init(
+            id: task.id, kind: task.kind, summary: CardText.plain(task.summary, maxLength: AgentRow.titleLimit), firstSeen: now,
+            endedAt: nil, startedAt: task.startedAt, toolUseId: task.toolUseId, tokens: task.tokens)
+    }
 
     public var isLive: Bool { endedAt == nil }
 
     func ended(at date: Date?) -> AgentTaskRecord {
-        AgentTaskRecord(id: id, kind: kind, summary: summary, firstSeen: firstSeen, endedAt: date)
+        AgentTaskRecord(
+            id: id, kind: kind, summary: summary, firstSeen: firstSeen, endedAt: date, startedAt: startedAt,
+            toolUseId: toolUseId, tokens: tokens)
+    }
+
+    /// Listed again as `task`: running, with what the host says now (what it no longer says
+    /// is kept).
+    func listed(as task: BackgroundTaskInfo) -> AgentTaskRecord {
+        AgentTaskRecord(
+            id: id, kind: kind, summary: summary, firstSeen: firstSeen, endedAt: nil, startedAt: task.startedAt ?? startedAt,
+            toolUseId: task.toolUseId ?? toolUseId, tokens: task.tokens ?? tokens)
     }
 }
 
@@ -107,14 +145,12 @@ public struct AgentsViewState: Equatable, Sendable {
     private mutating func note(_ listed: [BackgroundTaskInfo], in sessionId: String, now: Date) {
         let live = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
         var records = (tasks[sessionId] ?? []).map { record in
-            let isListed = live[record.id] != nil
-            guard isListed != record.isLive else { return record }
-            return record.ended(at: isListed ? nil : now)
+            if let task = live[record.id] { return record.listed(as: task) }
+            return record.isLive ? record.ended(at: now) : record
         }
         let known = Set(records.map(\.id))
         for task in listed where !known.contains(task.id) {
-            let summary = CardText.plain(task.summary, maxLength: AgentRow.titleLimit)
-            records.append(AgentTaskRecord(id: task.id, kind: task.kind, summary: summary, firstSeen: now, endedAt: nil))
+            records.append(AgentTaskRecord(listed: task, at: now))
         }
         // Past the cap the oldest finished ones go; running ones always stay.
         while records.count > BackgroundTaskInfo.maxTasks, let index = records.firstIndex(where: { !$0.isLive }) {
@@ -144,10 +180,10 @@ public struct AgentsViewState: Equatable, Sendable {
         pending[sessionId]?.contains { $0.taskId == taskId } == true
     }
 
-    /// The host answered a stop of `sessionId`: done (`refusal` nil) or refused. An answer that
-    /// names its request settles that one; an unknown id settles nothing. One that names none
-    /// (an error, or an older host) settles the oldest awaited: the host answers a session's
-    /// commands in order.
+    /// The host answered a stop of `sessionId`: done (`refusal` nil) or refused. An answer or
+    /// error that names its request (`commandOutput.requestId`, `HostErrorSubject.requestId`)
+    /// settles that one; an unknown id settles nothing. One that names none (from an older
+    /// host) settles the oldest awaited: the host answers a session's commands in order.
     func stopAnswered(in sessionId: String, requestId: UUID?, refusal: String?) -> AgentsViewState {
         guard var queue = pending[sessionId], !queue.isEmpty else { return self }
         let index = requestId.map { id in queue.firstIndex { $0.requestId == id } } ?? 0

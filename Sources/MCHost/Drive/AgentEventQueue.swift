@@ -164,14 +164,22 @@ enum BoundedWork {
         }
     }
 
-    /// `work`'s value, or `late` once `limit` of real time has passed. The caller is never
-    /// held longer than `limit`, even by work that ignores cancellation.
-    static func run<Value: Sendable>(within limit: Duration, _ work: @escaping @Sendable () async -> Value) async -> Outcome<Value> {
+    /// Waits on a `SuspendingClock`: the time the Mac sleeps does not count, so work that is
+    /// under way when the Studio sleeps is not `late` the moment it wakes.
+    static let suspendingSleep: @Sendable (Duration) async throws -> Void = { try await SuspendingClock().sleep(for: $0) }
+
+    /// `work`'s value, or `late` once `limit` of awake time has passed (`sleep`, by default
+    /// `suspendingSleep`). The caller is never held longer than that, even by work that
+    /// ignores cancellation.
+    static func run<Value: Sendable>(
+        within limit: Duration, sleep: @escaping @Sendable (Duration) async throws -> Void = suspendingSleep,
+        _ work: @escaping @Sendable () async -> Value
+    ) async -> Outcome<Value> {
         await withCheckedContinuation { continuation in
             let gate = Gate(continuation)
             let timer = Task {
                 // Cancelled when the work finished first: then there is nothing to say.
-                guard (try? await Task.sleep(for: limit)) != nil else { return }
+                guard (try? await sleep(limit)) != nil else { return }
                 gate.open(.late)
             }
             Task {

@@ -68,7 +68,7 @@ extension HostEngine {
         } else {
             event = raw
         }
-        lastSeq = try store.append(event)
+        lastSeq = try appendEvent(event)
         broadcast(.event(seq: lastSeq, event))
     }
 

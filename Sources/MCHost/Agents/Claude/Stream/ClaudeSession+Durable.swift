@@ -154,6 +154,7 @@ extension ClaudeSession {
         if journalWatch == nil {
             journalWatch = Task { [weak self] in
                 for await state in durable.degradation {
+                    await self?.tellPause(state)
                     await self?.degraded(state == .journalFull)
                 }
             }
@@ -214,6 +215,13 @@ extension ClaudeSession {
         cutThrough = rest.seq
         await durable.checkpoint(through: rest.seq)
         return true
+    }
+
+    /// What the broker says of its journal, told to the host as it is (`AgentNotice.paused`):
+    /// a full disk pauses the session for the user. Nothing is told once it does not run.
+    func tellPause(_ state: BrokerDegradation?) {
+        guard phase == .running else { return }
+        emit([.notice(.paused(SessionPause(state)))])
     }
 
     /// What the broker says of its journal. "Full" is a state, not an event: it holds until

@@ -60,4 +60,58 @@ import Testing
         #expect(decoded.backgroundTasks?.count == BackgroundTaskInfo.maxTasks)
         #expect(decoded.backgroundTasks?.first?.id == "t0")
     }
+
+    // MARK: U12: start time, launching call and tokens
+
+    static let started = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func theNewFieldsRoundTripAndAreOmittedWhenUnknown() throws {
+        let full = BackgroundTaskInfo(
+            id: "a1", kind: .agent, summary: "Review", startedAt: Self.started, toolUseId: "toolu_01", tokens: 12_345)
+        try roundTrip(full)
+        let json = String(decoding: try LineCodec.encode(full), as: UTF8.self)
+        #expect(json.contains(#""toolUseId":"toolu_01""#))
+        #expect(json.contains(#""tokens":12345"#))
+        #expect(json.contains(#""startedAt":""#))
+        let bare = String(decoding: try LineCodec.encode(Self.watch), as: UTF8.self)
+        #expect(!bare.contains("startedAt") && !bare.contains("toolUseId") && !bare.contains("tokens"))
+    }
+
+    @Test func anOlderHostsTaskHasNoneOfTheNewFields() throws {
+        let task = try LineCodec.decode(BackgroundTaskInfo.self, from: Data(#"{"id":"t1","kind":"shell","summary":"x"}"#.utf8))
+        #expect(task.startedAt == nil && task.toolUseId == nil && task.tokens == nil)
+    }
+
+    @Test func outOfBoundsNewFieldsReadAsUnknownNotAsAFailure() throws {
+        let long = String(repeating: "u", count: BackgroundTaskInfo.maxToolUseIdBytes + 1)
+        let cases = [
+            #""startedAt":"yesterday","toolUseId":"","tokens":-1"#,
+            #""startedAt":7,"toolUseId":"\#(long)","tokens":1e300"#,
+            #""toolUseId":5,"tokens":"many""#,
+            #""tokens":\#(TokenCount.max + 1)"#,
+        ]
+        for fields in cases {
+            let task = try LineCodec.decode(BackgroundTaskInfo.self, from: Data(#"{"id":"t1","kind":"agent","# .utf8) + Data(fields.utf8) + Data("}".utf8))
+            #expect(task.id == "t1" && task.kind == .agent)
+            #expect(task.startedAt == nil && task.toolUseId == nil && task.tokens == nil)
+        }
+    }
+
+    @Test func theInitializerDropsOutOfBoundsValues() {
+        let task = BackgroundTaskInfo(id: "t", kind: .agent, summary: "", toolUseId: "", tokens: -5)
+        #expect(task.toolUseId == nil && task.tokens == nil)
+        #expect(BackgroundTaskInfo(id: "t", kind: .agent, summary: "", tokens: TokenCount.max).tokens == TokenCount.max)
+        #expect(TokenCount.valid(0) == 0)
+        #expect(TokenCount.valid(nil) == nil)
+        #expect(TokenCount.valid(number: 1e3) == 1_000)
+        #expect(TokenCount.valid(number: .nan) == nil && TokenCount.valid(number: .infinity) == nil && TokenCount.valid(number: -1) == nil)
+        #expect(TokenCount.valid(number: 12.5) == nil && TokenCount.valid(number: 1e300) == nil)
+    }
+
+    @Test func aTaskGainsItsTokens() {
+        let task = BackgroundTaskInfo(id: "t", kind: .agent, summary: "s", startedAt: Self.started, toolUseId: "u")
+        let counted = task.with(tokens: 40)
+        #expect(counted.tokens == 40 && counted.startedAt == Self.started && counted.toolUseId == "u" && counted.summary == "s")
+        #expect(task.with(startedAt: nil).startedAt == nil)
+    }
 }

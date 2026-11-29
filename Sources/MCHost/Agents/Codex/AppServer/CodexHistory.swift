@@ -33,19 +33,20 @@ extension CodexSession {
     /// are streamed, and reading them as history would close them. The session also learns
     /// which turn each row belongs to, for a fork or a rewind at that row.
     ///
-    /// The whole read has one deadline, `requestTimeout` on the injected clock and in real
-    /// time: past it the call throws `timedOut("history")`. A page without a list of turns
+    /// The whole read has one deadline, `requestTimeout` of awake time, on the session's
+    /// `awake` clock and on a `SuspendingClock`: time the Mac sleeps does not count. Past it
+    /// the call throws `timedOut("history")`. A page without a list of turns
     /// is refused. When the page limit cuts the read, the rows so far are returned and the
     /// session says so with `notice(.warning("codex-history-cut"))`.
     public func history() async throws(AgentFailure) -> [TimelineItem] {
         try requireRunning()
-        let deadline = clock().addingTimeInterval(Self.seconds(requestTimeout))
-        let realDeadline = ContinuousClock.now + requestTimeout
+        let deadline = awake.now().addingTimeInterval(Self.seconds(requestTimeout))
+        let realDeadline = SuspendingClock.now + requestTimeout
         var rows: [TimelineItem] = []
         var used: Set<String> = []
         var cursor: String?
         for _ in 0..<CodexHistory.maxPages {
-            let left = min(deadline.timeIntervalSince(clock()), Self.seconds(realDeadline - ContinuousClock.now))
+            let left = min(deadline.timeIntervalSince(awake.now()), Self.seconds(realDeadline - SuspendingClock.now))
             guard left > 0 else { throw .timedOut(CodexHistory.step) }
             let page = try await page(after: cursor, within: .seconds(left))
             for turn in try readable(WireField.array(page, "data")) {

@@ -11,8 +11,10 @@ extension HostEngine {
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
-    /// on the Studio (spec §17.4), and ending agents that run without Octopod. A doctor's hook test is checked in its handler
-    /// (`hookTestRefusal`): its statement is the stored test's content.
+    /// on the Studio (spec §17.4), ending agents that run without Octopod, and applying or
+    /// undoing a doctor's config change. A doctor's
+    /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
+    /// test's content.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
@@ -56,9 +58,21 @@ extension HostEngine {
         case .purgeCleanup(let id, let proof):
             // Deleting from the Trash for good cannot be undone; a restore needs no proof.
             return (.purgeCleanup(id: id), proof)
+        case .applyConfigChange(let messageId, let proof):
+            return (configChangeStatement(messageId, undo: false), proof)
+        case .undoConfigChange(let messageId, let proof):
+            return (configChangeStatement(messageId, undo: true), proof)
         default:
             return nil
         }
+    }
+
+    /// Bound to the change the host stored with the message (its files' new hashes); a
+    /// message the store cannot read, or that holds no change, signs as one with no files and
+    /// is then refused by the handler.
+    private func configChangeStatement(_ messageId: UUID, undo: Bool) -> PresenceStatement {
+        let files = ((try? supervisor?.configChange(messageId: messageId)) ?? nil)?.files ?? []
+        return .configChange(messageId: messageId, undo: undo, newHashes: files.map(\.newSHA256))
     }
 
     private static func startStatement(

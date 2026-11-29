@@ -257,7 +257,7 @@ import Testing
         try await DoctorHome.with { home in
             var context = home.context()
             let engine = h.engine
-            context.app = SupervisorAppAccess.reading { engine }
+            context.app = SupervisorAppAccess.reading({ engine }, studio: .none)
             context.sessions = try h.store.sessions()
             let setup = await Self.text("agent_setup", in: context)
             #expect(setup.contains("mcp github: needs sign-in (session "))

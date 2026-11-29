@@ -219,7 +219,7 @@ struct CodexItemMappingTests {
         #expect(call(["type": "collabAgentToolCall", "id": "c1", "tool": "spawnAgent", "status": "completed", "senderThreadId": "t0", "prompt": "Review the diff\nthen report"])
             == ToolCall(toolUseId: "c1", name: "Agent", summary: "spawnAgent: Review the diff", detail: "Review the diff\nthen report", status: .succeeded))
         #expect(call(["type": "collabAgentToolCall", "id": "c2", "tool": "", "status": "failed", "senderThreadId": "t0"])
-            == ToolCall(toolUseId: "c2", name: "Agent", summary: "Agent", status: .failed))
+            == ToolCall(toolUseId: "c2", name: "Agents", summary: "Agents", status: .failed))
         #expect(call(["type": "imageView", "id": "i1", "path": "/ws/shot.png"])
             == ToolCall(toolUseId: "i1", name: "ViewImage", summary: "/ws/shot.png", status: .succeeded, filePath: "/ws/shot.png"))
         #expect(call(["type": "imageView", "id": "i2", "path": ""])

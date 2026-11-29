@@ -6,7 +6,8 @@ extension AgentRuntime {
     static let wallClock: @Sendable () -> Date = { Date() }
 
     /// The app's runtime: each agent runs as a real process (`SubprocessTransport`), driven
-    /// by its own driver. Request deadlines run on the wall clock, which moves.
+    /// by its own driver. Events are dated by the wall clock; request deadlines run on the
+    /// awake clock (`SleepSafeClock.system`), so the Studio's sleep times out no request.
     ///
     /// A launch spec with an unsafe value makes no session (`nil`): the reason goes to the
     /// log, as a code and never as the value.
@@ -17,13 +18,15 @@ extension AgentRuntime {
                 switch spec.agent {
                 case .claude:
                     do throws(AgentFailure) {
-                        return try ClaudeSession.make(spec: spec, makeTransport: makeTransport, clock: wallClock, log: log)
+                        return try ClaudeSession.make(
+                            spec: spec, makeTransport: makeTransport, clock: wallClock, awake: .system, log: log)
                     } catch {
                         log("host: session \(spec.sessionId) has an unsafe launch value (\(error.logWord))")
                         return nil
                     }
                 case .codex:
-                    return CodexSession.make(spec: spec, makeTransport: makeTransport, clock: wallClock, log: log)
+                    return CodexSession.make(
+                        spec: spec, makeTransport: makeTransport, clock: wallClock, awake: .system, log: log)
                 case .unknown:
                     return nil
                 }

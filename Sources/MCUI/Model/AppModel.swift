@@ -526,6 +526,8 @@ public final class AppModel {
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         case .lingeringSessions(let list):
             applyLingering(list)
+        case .configChangeState(let messageId, let state):
+            supervisorPanel.configChanges[messageId] = state
         }
     }
 

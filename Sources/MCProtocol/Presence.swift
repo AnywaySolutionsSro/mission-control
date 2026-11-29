@@ -69,6 +69,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Ending the agents with these `LingeringSession.id`s, in this order
     /// (`ClientMessage.endLingeringSessions`): running processes on the Studio.
     case endLingering(ids: [String])
+    /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`,
+    /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
+    /// a proof for one message, one content, or for an apply, never fits another.
+    case configChange(messageId: UUID, undo: Bool, filesHash: String)
 
     static let version = "mc-presence-1"
 
@@ -140,8 +144,16 @@ public enum PresenceStatement: Equatable, Sendable {
         case .openSoftwareUpdate: ["software-update"]
         // Each id hashed on its own, so no list of ids signs like another.
         case .endLingering(let ids): ["lingering-end", Self.hash(ids.map(Self.hash).joined(separator: ","))]
+        case .configChange(let messageId, let undo, let filesHash):
+            ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
+    }
+
+    /// The statement for a config change whose files will have `newHashes` (each file's
+    /// `ConfigFileChange.newSHA256`, in order), hashed one per line.
+    public static func configChange(messageId: UUID, undo: Bool, newHashes: [String]) -> PresenceStatement {
+        .configChange(messageId: messageId, undo: undo, filesHash: hash(newHashes.joined(separator: "\n")))
     }
 
     /// The command as JSON with sorted keys: the same bytes on both sides for the same command.

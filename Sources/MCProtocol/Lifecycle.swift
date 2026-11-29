@@ -100,9 +100,16 @@ public struct SessionLifecycleState: Codable, Sendable, Hashable {
     public let restartAvailable: Bool
     /// A restart, resume or model change of this session is in progress.
     public let busy: Bool
+    /// Why the session is paused: its broker cannot keep its record, so it reads the agent
+    /// no more until it can. Nil while it runs; absent from an older host.
+    public let paused: SessionPause?
+    /// The session's agent crashed, and no agent has run for it since. False from an older
+    /// host, which does not say.
+    public let crashed: Bool
 
     public init(
-        sessionId: String, needsLogin: Bool, model: String?, effort: String?, restartAvailable: Bool, busy: Bool
+        sessionId: String, needsLogin: Bool, model: String?, effort: String?, restartAvailable: Bool, busy: Bool,
+        paused: SessionPause? = nil, crashed: Bool = false
     ) {
         self.sessionId = sessionId
         self.needsLogin = needsLogin
@@ -110,6 +117,37 @@ public struct SessionLifecycleState: Codable, Sendable, Hashable {
         self.effort = effort
         self.restartAvailable = restartAvailable
         self.busy = busy
+        self.paused = paused
+        self.crashed = crashed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, needsLogin, model, effort, restartAvailable, busy, paused, crashed
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            sessionId: try values.decode(String.self, forKey: .sessionId),
+            needsLogin: try values.decode(Bool.self, forKey: .needsLogin),
+            model: try values.decodeIfPresent(String.self, forKey: .model),
+            effort: try values.decodeIfPresent(String.self, forKey: .effort),
+            restartAvailable: try values.decode(Bool.self, forKey: .restartAvailable),
+            busy: try values.decode(Bool.self, forKey: .busy),
+            paused: try values.decodeIfPresent(SessionPause.self, forKey: .paused),
+            crashed: try values.decodeIfPresent(Bool.self, forKey: .crashed) ?? false)
+    }
+}
+
+/// Why a session is paused (`SessionLifecycleState.paused`).
+public enum SessionPause: String, Codable, Sendable, Hashable {
+    /// The Studio's disk is full.
+    case diskFull
+    /// The broker named a reason this version does not know, or a newer host sent one.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
     }
 }
 

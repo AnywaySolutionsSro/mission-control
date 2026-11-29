@@ -488,14 +488,15 @@ import Testing
     @Test func stoppingAndCleaningReadTheTerminalsAgain() async throws {
         let harness = try await H.started(["codex/background"])
         #expect(try await harness.session.perform(.stopTask(id: "proc-1")) == .done)
-        let left = AgentEvent.background([BackgroundTaskInfo(id: "proc-2", kind: .shell, summary: "npm run dev")])
+        let left = AgentEvent.background([BackgroundTaskInfo(id: "proc-2", kind: .shell, summary: "npm run dev", startedAt: CodexMapping.t0)])
         #expect(await harness.events.wait { $0.contains(left) })
         #expect(try await harness.session.perform(.cleanBackground) == .done)
         #expect(await harness.events.wait { $0.last == .background([]) })
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
-    /// The terminals are a level: a list that did not change is not told again.
+    /// The terminals are a level: a list that did not change is not told again, however
+    /// much later it is read (each terminal keeps the date the host first saw it).
     @Test func anUnchangedListOfTerminalsIsNotToldAgain() async throws {
         let one: JSONValue = ["data": [["processId": "proc-1", "command": "sleep 60"]]]
         let harness = try await H.started([], then: [
@@ -503,11 +504,30 @@ import Testing
             S.expect("thread/backgroundTerminals/clean"), S.reply([:]), S.expect("thread/backgroundTerminals/list"), S.reply(one),
         ])
         _ = try await harness.session.perform(.cleanBackground)
+        harness.clock.advance(by: 30)
         _ = try await harness.session.perform(.cleanBackground)
         #expect(harness.methods.filter { $0 == "thread/backgroundTerminals/list" }.count == 2)
         _ = await harness.session.stop()
         await harness.events.waitForEnd()
         #expect(harness.events.all.filter { if case .background = $0 { true } else { false } }.count == 1)
+    }
+
+    /// U12: a terminal is dated when the host first saw it; one seen later is dated later.
+    @Test(.timeLimit(.minutes(1))) func eachTerminalKeepsTheTimeTheHostFirstSawIt() async throws {
+        let one: JSONValue = ["data": [["processId": "proc-1", "command": "sleep 60"]]]
+        let two: JSONValue = ["data": [["processId": "proc-1", "command": "sleep 60"], ["processId": "proc-2", "command": "npm run dev"]]]
+        let harness = try await H.started([], then: [
+            S.expect("thread/backgroundTerminals/clean"), S.reply([:]), S.expect("thread/backgroundTerminals/list"), S.reply(one),
+            S.expect("thread/backgroundTerminals/clean"), S.reply([:]), S.expect("thread/backgroundTerminals/list"), S.reply(two),
+        ])
+        _ = try await harness.session.perform(.cleanBackground)
+        harness.clock.advance(by: 30)
+        _ = try await harness.session.perform(.cleanBackground)
+        let later = AgentEvent.background([
+            BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60", startedAt: CodexMapping.t0),
+            BackgroundTaskInfo(id: "proc-2", kind: .shell, summary: "npm run dev", startedAt: CodexMapping.t0 + 30),
+        ])
+        #expect(await harness.events.wait { $0.last == later })
     }
 
     @Test func aTerminalThatWasNotRunningIsNotReportedAsStopped() async throws {
@@ -530,7 +550,7 @@ import Testing
         _ = try await harness.session.perform(.cleanBackground)
         // The clean itself was done: the command succeeds, and the stale list is counted.
         #expect(try await harness.session.perform(.cleanBackground) == .done)
-        let listed = AgentEvent.background([BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60")])
+        let listed = AgentEvent.background([BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60", startedAt: CodexMapping.t0)])
         // A new conversation stops them and says none is left.
         _ = try await harness.session.perform(.newConversation)
         _ = await harness.session.stop()
@@ -550,7 +570,7 @@ import Testing
         ] + S.turnStarts("turn-2") + [S.turnEnds("turn-2"), S.expect("thread/backgroundTerminals/list"), S.reply(["data": []])]
             + S.turnStarts("turn-3") + [S.turnEnds("turn-3")])
         _ = try await harness.session.send(codexInput("go"))
-        let listed = AgentEvent.background([BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60")])
+        let listed = AgentEvent.background([BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60", startedAt: CodexMapping.t0)])
         #expect(await harness.events.wait { $0.contains(listed) })
         _ = try await harness.session.send(codexInput("again"))
         #expect(await harness.events.wait { $0.contains(.background([])) })

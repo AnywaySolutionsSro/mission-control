@@ -85,16 +85,22 @@ public struct HostErrorSubject: Codable, Sendable, Hashable {
     /// The item the request named: a decision, idea, proposal, upload, download, artifact or
     /// file search id, a git confirmation token, the command's name or the agent.
     public let itemId: String?
+    /// The id the request carried for its answer (`runCommand`'s `requestId`), so an error
+    /// settles that request and no other. Nil when it had none, and from an older host.
+    public let requestId: UUID?
 
-    public init(request: String? = nil, sessionId: String? = nil, path: String? = nil, itemId: String? = nil) {
+    public init(
+        request: String? = nil, sessionId: String? = nil, path: String? = nil, itemId: String? = nil, requestId: UUID? = nil
+    ) {
         self.request = request.flatMap(Self.validRequest)
         self.sessionId = sessionId.flatMap { Self.bounded($0, Self.maxIdBytes) }
         self.path = path.flatMap { Self.bounded($0, Self.maxPathBytes) }
         self.itemId = itemId.flatMap { Self.bounded($0, Self.maxIdBytes) }
+        self.requestId = requestId
     }
 
     private enum CodingKeys: String, CodingKey {
-        case request, sessionId, path, itemId
+        case request, sessionId, path, itemId, requestId
     }
 
     /// Tolerant per field: one field of the wrong type or size is dropped, not the error.
@@ -103,7 +109,9 @@ public struct HostErrorSubject: Codable, Sendable, Hashable {
         func field(_ key: CodingKeys) -> String? {
             (try? container.decodeIfPresent(String.self, forKey: key)) ?? nil
         }
-        self.init(request: field(.request), sessionId: field(.sessionId), path: field(.path), itemId: field(.itemId))
+        self.init(
+            request: field(.request), sessionId: field(.sessionId), path: field(.path), itemId: field(.itemId),
+            requestId: field(.requestId).flatMap(UUID.init(uuidString:)))
     }
 
     /// True when the error answers a request of one of `names`.

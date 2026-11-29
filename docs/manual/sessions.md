@@ -69,10 +69,12 @@ Above the conversation, banners say what you should know before you type. A bann
 
 | Banner | When | Button |
 |---|---|---|
-| **NAME needs you to sign in** | The agent's sign-in ended. | **Sign in** |
+| **The Studio's disk is full** | The Studio paused the session because it can't save the session's record. Nothing is lost. Free some space on the Studio and the session continues by itself. | none |
+| **NAME needs you to sign in** | The agent's sign-in ended. Every session of that agent shows it. Once you sign in, they carry on without a restart. | **Sign in** |
 | **NAME VERSION isn't supported** | The installed agent is a version Octopod can't drive. | **Open in terminal** |
 | **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
-| **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself. | none |
+| **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself; your next message after the reset works. | none |
+| **NAME stopped unexpectedly** | The agent crashed, and has not run since. The conversation is kept. A turn that only failed shows no such banner, and while the agent needs you to sign in, that banner comes instead. | **Resume** |
 | **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
 | **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
@@ -124,13 +126,15 @@ When an idle session still runs something in the background, the Now card says s
 
 The **Agents** view lists everything a session runs: the main agent, each subagent it started, and each background task (a shell or an agent). Open it with ⇧⌘A, with **Agents** in the command palette (⌘K), or from **Session › Agents…**. While a subagent or background task runs, a strip above the composer says so ("2 agents running · ⇧⌘A"); click it to open the view.
 
-Each row shows the title (the subagent's task, or the command), what it is (**Main agent**, **Subagent**, **Background shell**, **Background agent**), when it started, how long it ran, a subagent's steps, and its state: **Running**, **Waiting on 2 shells**, **Waiting for you**, **Idle**, **Done**, **Failed** or **Stopped**. A background task's start is when Octopod first saw it. The view lists the last 64 subagents and 64 background tasks of the session.
+Each row shows the title (the subagent's task, or the command), what it is (**Main agent**, **Subagent**, **Background shell**, **Background agent**), when it started, how long it ran, a subagent's steps, the tokens it used when the agent reports them ("6.0k tokens"), and its state: **Running**, **Waiting on 2 shells**, **Waiting for you**, **Idle**, **Done**, **Failed** or **Stopped**. Times are the Studio's: a background task started when the Studio first heard of it. A Claude subagent run in the background is one row, a **Background agent** with the subagent's steps. Codex calls that only wait for or message a subagent are not listed as subagents. The view lists the last 64 subagents and 64 background tasks of the session.
+
+With an older Octopod on the Studio, rows show no tokens, a background task's start is when this Mac first saw it, and a Claude subagent run in the background can appear twice: as the subagent that launched it (**Done** once launched) and as the background agent.
 
 - ↑ ↓ or `j` `k` move. Return opens the highlighted row:
   - a subagent: the view closes, its steps open in the conversation and the conversation takes the keyboard;
   - a Claude background task: its output appears in a card above the composer. Codex does not report a task's output;
   - the main agent: the conversation goes to its newest message.
-- `x` stops the highlighted row. A background task is stopped on its own: the row says "Stopping…" until the agent answers. A subagent can't be stopped on its own, so `x` interrupts the turn, which stops the subagents with it; its row says **Interrupt turn** before you press it.
+- `x` stops the highlighted row. A background task, a Claude subagent run in the background among them, is stopped on its own: the row says **Stop** before you press it, and "Stopping…" until the agent answers. Any other subagent can't be stopped on its own, so `x` interrupts the turn, which stops the subagents with it; its row says **Interrupt turn** before you press it.
 - ⌃X then ⌃K asks what it will do, for example "Stop 2 background tasks and interrupt the turn?" or "Interrupt the turn?". Return (or **Stop all**) does it: each background task is stopped, and the turn is interrupted once when a subagent or the main agent runs. Escape (or **Keep running**) takes the question back. For a moment after an interrupt or **Stop all**, `x` and Return do nothing, so a key pressed twice acts once.
 - Escape, ⇧⌘A again or a click outside closes the view. The keyboard goes back where it was.
 
@@ -182,12 +186,20 @@ After the Studio itself restarts, agents are gone:
 
 ## When an agent stops by itself
 
-- **The agent crashed:** the session shows an error. The conversation ends with "The agent stopped unexpectedly." and, when the agent said why, the last line it wrote. Press **Resume** to start the agent again on the same conversation.
+- **The agent crashed:** the session shows an error and the banner **NAME stopped unexpectedly**. The conversation is kept and ends with "The agent stopped unexpectedly." When the agent wrote why, its last line follows in quotes after "It last wrote:"; those are the agent's words, not Octopod's. Your phone gets "PROJECT's agent crashed". Press **Resume** to start the agent again on the same conversation.
 - **The agent ended:** the session shows **Interrupted**, with a note in the conversation. Press **Resume** to carry on.
 
 In both cases approvals that were waiting are closed.
 
 If the agent crashes three times within a minute, the conversation says so and Octopod stops starting it by itself. **Resume** tries again.
+
+## When the Studio's disk is full
+
+Octopod pauses a session rather than lose any of it. The conversation says "The Studio's disk is full. Sessions are paused.", the banner **The Studio's disk is full** shows, and your phone gets one push for the whole Studio. A message you send meanwhile is refused with the same words. Free some space on the Studio: the session continues by itself, and the conversation says so.
+
+## When the Studio sleeps
+
+While a turn runs, Octopod keeps the Studio awake (Settings › Studio, **Keep the Studio awake while sessions run**). If it sleeps anyway, sessions continue when it wakes: the time asleep counts against no request. The laptop reconnects by itself.
 
 ## When the laptop is offline
 
