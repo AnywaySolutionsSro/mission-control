@@ -6,6 +6,9 @@ import Foundation
 public enum HostFeature: String, Sendable, CaseIterable {
     /// Answers `ClientMessage.ping` with `ServerMessage.pong`.
     case ping
+    /// Drives sessions through the agents' structured protocols: answers the session
+    /// commands, modes, catalog and input states of protocol version 3.
+    case structuredSessions
 
     /// What a host built from this code announces.
     public static let current: Set<HostFeature> = Set(allCases)

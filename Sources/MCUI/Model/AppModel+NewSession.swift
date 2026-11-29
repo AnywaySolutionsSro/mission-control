@@ -154,7 +154,7 @@ extension AppModel {
     }
 
     public func movePermissionMode(by offset: Int) {
-        if let mode = Self.step(PermissionMode.allCases, from: newSessionPermissionMode, by: offset) {
+        if let mode = Self.step(PermissionModeStyle.startModes, from: newSessionPermissionMode, by: offset) {
             newSessionPermissionMode = mode
         }
     }

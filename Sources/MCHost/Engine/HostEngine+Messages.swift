@@ -19,7 +19,9 @@ extension HostEngine {
         case .relayHello:
             // Honoured only as a connection's first line (`ControlServer`), never here.
             return [.error("unexpected relay hello")]
-        case .decide(let id, let verdict, let text, _):
+        case .decide(let id, let verdict, let text, _, _, _, _):
+            // Scope, form and mode switch belong to structured sessions: this engine decides
+            // the one request, which is never more than the client asked for.
             return decideChecked(id: id, verdict: verdict, message: text)
         case .answerQuestion(let id, let answers):
             return answerQuestion(id: id, answers: answers)
@@ -33,7 +35,7 @@ extension HostEngine {
                     model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin, title: title))
         case .renameSession(let sessionId, let title):
             return renameSession(sessionId, title: title)
-        case .sendText(let sessionId, let raw):
+        case .sendText(let sessionId, let raw, _, _, _):
             return await send(raw, to: sessionId, now: false)
         case .sendNow(let sessionId, let raw):
             return await send(raw, to: sessionId, now: true)
@@ -88,8 +90,14 @@ extension HostEngine {
             return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
         case .beginAttachment, .attachmentChunk, .endAttachment, .cancelAttachment:
             return await attachmentReplies(message, client: client?.id ?? ArtifactService.sharedClient)
+        case .runCommand, .setSessionMode, .searchFiles, .openInTerminal, .returnFromTerminal, .cancelInput:
+            // Structured sessions: answered once the engine drives sessions through them.
+            return [.error(Self.structuredUnavailable)]
         }
     }
+
+    /// The answer to a structured-session message this engine cannot serve yet.
+    static let structuredUnavailable = "not available"
 
     /// The first decision wins. Deciding again, or deciding a decision that expired, returns
     /// the current record to this client only and creates no event.

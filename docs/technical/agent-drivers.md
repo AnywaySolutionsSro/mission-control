@@ -1,0 +1,54 @@
+# Agent drivers: contracts
+
+> This area is being rebuilt. The tmux engine is replaced by structured drivers; see
+> `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`. Today the code holds the
+> contracts only. No transport or driver implements them yet, and `HostEngine` does not use them.
+
+The contracts are in `Sources/MCHost/Drive/`. They are immutable, `Sendable` value types and
+two protocols.
+
+| File | Types |
+|---|---|
+| `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
+| `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
+| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
+| `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |
+| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure` |
+| `AgentCommand.swift` | `AgentCommand`, a type alias for the wire's `SessionCommand` |
+| `AgentRuntime.swift` | `AgentRuntime`: the closures that make transports and sessions, and the clock |
+
+## Transport
+
+`AgentTransport` is one agent process with line-delimited stdin and stdout.
+
+- `start()` spawns the process and returns the stream of `TransportEvent`s: `line(Data)`,
+  `oversizedLine(bytes:)` and `exited(AgentExit)`. `exited` is the last event.
+- `write(_:)` writes one line. `closeInput()` closes stdin. `stop(grace:)` ends the process
+  and returns its `AgentExit`.
+- `identity()` returns the `ProcessIdentity` (pid, process group and start time).
+- `TransportSpec` names an executable, an argument array, the whole environment and the
+  working directory.
+
+## Session
+
+`AgentSession` is one session's agent. Its `events` stream carries `AgentEvent`s in order and
+ends with `exited`. Its methods throw `AgentFailure`: `start`, `send`, `cancelInput`,
+`interrupt`, `answer`, `apply`, `perform`, `searchFiles` and `history`. `stop()` returns the
+`AgentExit`.
+
+`ApprovalRequest` is what an agent asks before it goes on: a tool call, a question, a plan or
+an elicitation. `ApprovalAnswer` is the reply. Their strings and JSON values come from the
+agent and are untrusted.
+
+## Failure text
+
+`AgentFailure.message` is the text a user reads. It is fixed for every case and never includes
+the case's associated text, which may quote the agent. `versionUnsupported` adds the supported
+version, passed through `TextSanitizer.plain` and cut to 64 characters.
+
+## Tests
+
+- `Tests/MCHostTests/Drive/DriveContractTests.swift` implements a stub of each protocol and
+  checks the value types and the failure messages.
+- `Tests/MCProtocolTests/StructuredWireTests.swift` covers the wire types (see
+  `wire-protocol.md`).

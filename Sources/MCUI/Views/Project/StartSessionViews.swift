@@ -12,7 +12,7 @@ struct StartSessionPicker: View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             StartNameField(model: model)
             HStack(spacing: Metrics.sm) {
-                ForEach(PermissionMode.allCases, id: \.self) { mode in
+                ForEach(PermissionModeStyle.startModes, id: \.self) { mode in
                     StartModePill(model: model, target: target, mode: mode)
                 }
                 Spacer(minLength: 0)
@@ -121,7 +121,7 @@ struct StartModePill: View {
     }
 
     static func key(_ mode: PermissionMode) -> String {
-        String(PermissionMode.allCases.firstIndex(of: mode)! + 1)
+        String(PermissionModeStyle.startModes.firstIndex(of: mode)! + 1)
     }
 
     func start() {
