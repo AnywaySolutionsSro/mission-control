@@ -347,6 +347,51 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         #expect(keys(h) == ["Escape"])
     }
 
+    /// R1 H4-2: retiring forgets that a session's agent ran. A look under way when its
+    /// session is retired must not take that for a session still starting.
+    @Test func aLookUnderWayWhenTheSessionIsRetiredAnswersNothing() async throws {
+        let pane = Pane(DialogScreens.chrome, onKey: ["Escape": DialogScreens.prompt])
+        let gate = ScreenGate()
+        let h = try EngineHarness(respond: { args in
+            let result = pane.respond(args)
+            gate.pass(args)
+            return result
+        })
+        defer { h.cleanup() }
+        let session = try h.addSession()
+        _ = await h.engine.handleHook(h.event(.preToolUse, session: session.id))
+        gate.arm()
+        let look = Task { await h.engine.lookAtLaunch(of: session) }
+        #expect(await eventually { gate.holding })
+        #expect(await h.engine.handle(.retire(sessionId: session.id)).isEmpty)
+        gate.release()
+        await look.value
+        #expect(keys(h).isEmpty)
+    }
+
+    /// A dialog the host answered is logged even when a hook came during the look.
+    @Test func anAnswerDuringAHookIsStillLogged() async throws {
+        let log = LogLines()
+        let pane = Pane(DialogScreens.chrome, onKey: ["Escape": DialogScreens.prompt])
+        let gate = ScreenGate()
+        let h = try EngineHarness(respond: { args in
+            let result = pane.respond(args)
+            gate.pass(args)
+            return result
+        }, log: log.append)
+        defer { h.cleanup() }
+        let session = try h.addSession()
+        gate.arm()
+        let look = Task { await h.engine.lookAtLaunch(of: session) }
+        #expect(await eventually { gate.holding })
+        // Its start is not a turn: the dialog may still be answered.
+        _ = await h.engine.handleHook(h.event(.sessionStart, session: session.id))
+        gate.release()
+        await look.value
+        #expect(keys(h) == ["Escape"])
+        #expect(log.all.contains("host: answered the chrome-extension dialog of session \(session.id)"))
+    }
+
     @Test func beforeTheAgentRunsALaunchDialogIsStillAnswered() async throws {
         let pane = Pane(DialogScreens.chrome, onKey: ["Escape": DialogScreens.prompt])
         let h = try EngineHarness(respond: pane.respond, dialogTiming: Self.watching)

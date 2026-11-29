@@ -76,9 +76,12 @@ extension HostEngine {
         await look(at: session, stalled: false) { [self] in await launchPermit(for: session) }
     }
 
-    /// What the host may answer in a starting session now: nothing once its agent has run.
+    /// What the host may answer in a starting session now: nothing once its agent has run,
+    /// or once it is gone (retiring forgets that it ran).
     func launchPermit(for session: SessionInfo) -> DialogWatcher.Permit {
-        DialogWatcher.Permit(launching: !dialogState.ran.contains(session.id), bypass: session.permissionMode == .bypass)
+        DialogWatcher.Permit(
+            launching: isKnown(session.id) && !dialogState.ran.contains(session.id),
+            bypass: session.permissionMode == .bypass)
     }
 
     /// Reads the pane and applies what it shows, unless a hook or input came while it was
@@ -89,7 +92,13 @@ extension HostEngine {
     ) async {
         let signs = dialogState.signs[session.id]
         let outcome = await dialogs.check(name: session.name, permit: permit)
-        if case .answered = outcome {} else if dialogState.signs[session.id] != signs { return }
+        switch outcome {
+        case .answered:
+            // Keys went out: that is logged whatever came meanwhile.
+            break
+        default:
+            guard dialogState.signs[session.id] == signs else { return }
+        }
         apply(outcome, to: session.id, stalled: stalled)
     }
 
