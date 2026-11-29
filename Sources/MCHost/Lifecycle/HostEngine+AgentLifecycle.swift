@@ -46,10 +46,12 @@ extension HostEngine {
     // MARK: Model and effort
 
     /// The client's model and effort, or (when it sent neither) the host's defaults for
-    /// `agent`. Defaults that no longer validate are dropped, never passed on.
+    /// `agent`. Defaults that no longer validate are dropped, never passed on. An agent the
+    /// inventory found unusable (a Codex Octopod does not support) is refused with its reason.
     func launchChoice(
         for agent: AgentKind, model: String?, effort: String?
     ) async -> Result<LaunchChoice, LifecycleFailure> {
+        if let reason = await lifecycle?.inventory.probe(agent)?.unusableReason { return .failure(LifecycleFailure(reason)) }
         let catalog = await catalog(for: agent)
         guard model == nil, effort == nil else { return catalog.validate(model: model, effort: effort) }
         let defaults = config.defaults(for: agent)
@@ -79,7 +81,7 @@ extension HostEngine {
     /// The conversation a session runs, as its agent's SessionStart hook reports it: Claude's
     /// session id (it changes on `/clear` and fork) or the Codex thread.
     func noteConversation(of sessionId: String, conversationId raw: String) {
-        guard let id = LaunchFlags.conversationId(raw) else { return }
+        guard let id = ConversationIndex.conversationId(raw) else { return }
         var launch = storedLaunch(sessionId)
         guard launch.conversationId != id else { return }
         launch.conversationId = id
@@ -139,14 +141,15 @@ extension HostEngine {
         await announceLifecycle(of: session)
     }
 
-    /// What a new subscriber needs after its snapshot: the inventory and the lifecycle
-    /// state of every session that still exists.
+    /// What a new subscriber needs after its snapshot: the inventory, and the lifecycle
+    /// state and catalog of every session that still exists.
     func lifecycleGreeting() -> [ServerMessage] {
         let live = Set(storedSessions().map(\.id))
         let states = lifecycleRuntime.sessions.values.filter { live.contains($0.sessionId) }
             .sorted { $0.sessionId < $1.sessionId }
         let inventory = lifecycleRuntime.inventory
         return (inventory.isEmpty ? [] : [.agentInventory(inventory)]) + states.map { .sessionLifecycle($0) }
+            + catalogGreeting(live: live)
     }
 
     // MARK: Inventory
@@ -159,7 +162,7 @@ extension HostEngine {
                 version: probe.version?.description, loggedIn: probe.loggedIn, loginExpiresAt: probe.loginExpiresAt,
                 updateAvailable: probe.updateAvailable, latestVersion: probe.latestVersion?.description,
                 models: probe.catalog.models, defaultModel: defaults.model, defaultEffort: defaults.effort,
-                isDefault: (config.defaultAgent ?? .claude) == probe.agent)
+                isDefault: (config.defaultAgent ?? .claude) == probe.agent, unusableReason: probe.unusableReason)
         }
     }
 

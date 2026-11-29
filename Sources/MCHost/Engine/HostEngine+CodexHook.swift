@@ -37,13 +37,12 @@ extension HostEngine {
         case .sessionStart, .preToolUse:
             // Both agents report these two; each has its own handling.
             await sharedLifecycle(envelope)
-        case .postToolUse, .postToolUseFailure:
-            toolFinished(envelope)
-        case .permissionRequest, .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
+        case .postToolUse, .postToolUseFailure, .permissionRequest, .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
             // No verdict for a permission request; the rest follows the driver's events.
             break
         case .statusLine:
-            statusLine(envelope)
+            // Usage and metrics come from the drivers' events now (`HostEngine+Usage`).
+            break
         }
         return HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
     }

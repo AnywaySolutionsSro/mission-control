@@ -208,16 +208,16 @@ extension MentionPicker {
     }
 
     /// Whether `mention` may go into the composer: a file whose path is contained and has no
-    /// hidden characters, or an agent or skill with a safe name. `label`, when the caller
+    /// hidden characters, or an agent, skill or app with a safe name. `label`, when the caller
     /// already has it (`label(for:)`), saves revealing the path again.
     public static func isAcceptable(_ mention: Mention, label: RevealedText? = nil) -> Bool {
         switch mention.kind {
         case .file:
             guard let path = mention.path, isContainedPath(path) else { return false }
             return !(label ?? TextSanitizer.reveal(path, maxLength: maxPathBytes)).hadHiddenCharacters
-        case .agent, .skill:
+        case .agent, .skill, .app:
             return mention.path == nil && CommandPalette.isSafeName(mention.name)
-        case .image, .app, .unknown:
+        case .image, .unknown:
             return false
         }
     }

@@ -8,8 +8,9 @@ import MCProtocol
 /// `SessionReducer` into the stored `SessionInfo`. Every text of the agent's is untrusted:
 /// nothing here logs it, and what is shown passes `LiveTimeline` or `TextSanitizer`.
 ///
-/// A request of the agent's goes to `HostEngine+Approvals`. Not served here yet: `catalog`,
-/// `inputState` and `mcp` (the composer and command wiring).
+/// A request of the agent's goes to `HostEngine+Approvals`. The catalog, MCP servers and
+/// input states go to `HostEngine+Catalog` and `HostEngine+Compose`, the limits to
+/// `HostEngine+Usage`.
 extension HostEngine {
     static let turnEndedReason = "cancelled: the turn ended"
     static let withdrawnReason = "cancelled: the agent withdrew the request"
@@ -65,7 +66,13 @@ extension HostEngine {
                 expireDecision(decision, reason: Self.withdrawnReason)
             }
         case .limits(let reported):
-            limits[session.agent] = reported
+            limitsArrived(reported, agent: session.agent)
+        case .catalog(let catalog):
+            catalogArrived(catalog, of: session)
+        case .mcp(let servers):
+            mcpArrived(servers, of: session)
+        case .inputState(let clientId, let state):
+            inputStateArrived(clientId, state, of: sessionId)
         case .notice(let notice):
             noticed(notice, session)
         default:

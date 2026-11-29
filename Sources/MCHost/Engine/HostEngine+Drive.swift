@@ -265,9 +265,10 @@ extension HostEngine {
         return AgentLaunchSpec(
             sessionId: session.id, agent: session.agent, executable: URL(fileURLWithPath: executable),
             workingDirectory: URL(fileURLWithPath: directory), conversation: conversation, mode: session.permissionMode,
-            model: record.model, effort: record.effort, extraDirectories: [], folderTrusted: true,
+            model: record.model, effort: record.effort, extraDirectories: compose.extraDirectories[session.id] ?? [],
+            folderTrusted: true,
             environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()),
-            gitRoot: Self.gitRoot(of: session.projectPath))
+            gitRoot: Self.gitRoot(of: session.projectPath), uploadFolder: uploadFolder(of: session.id))
     }
 
     /// Why the registry refused a driver, as the launch's refusal.
@@ -439,6 +440,7 @@ extension HostEngine {
         drive.unreachable.remove(sessionId)
         drive.recentOutput[sessionId] = nil
         backgroundTasks[sessionId] = nil
+        compose.forget(sessionId: sessionId)
         _ = pending.cancelAll(sessionId: sessionId)
     }
 

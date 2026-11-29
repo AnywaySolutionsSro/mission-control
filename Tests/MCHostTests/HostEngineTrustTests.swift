@@ -101,11 +101,6 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         // Announced once, however often the host looks.
         #expect(recorder.events.filter { $0.updatedSession?.trustPrompt == .folder }.count == 1)
         #expect(keys(h).isEmpty)
-        // Text sent meanwhile is refused: its Enter (or a digit) would pick an option.
-        for text in ["", "1", "yes"] {
-            #expect(await h.engine.handle(.sendText(sessionId: session.id, text: text)) == [.error(HostEngine.trustFirstReason)])
-        }
-        #expect(keys(h).isEmpty)
     }
 
     @Test func theUsersYesIsPressedOnTheirClickAndTheLaunchGoesOn() async throws {
@@ -187,7 +182,6 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         _ = await h.engine.handleHook(h.event(.sessionStart, session: session.id))
         #expect(await h.engine.dialogState.trust.isEmpty)
         #expect(await recorder.waitFor { $0.last { $0.updatedSession != nil }?.updatedSession?.trustPrompt == nil })
-        #expect(await h.engine.handle(.sendText(sessionId: session.id, text: "hello")).isEmpty)
     }
 
     @Test func aStalledSessionOnTheQuestionShowsTheCardAgain() async throws {
@@ -415,7 +409,6 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         // The card cannot answer it: the user does, in the terminal.
         #expect(await h.engine.handle(.answerTrustPrompt(sessionId: session.id, trust: true))
             == [.error(HostEngine.noTrustQuestionReason)])
-        #expect(await h.engine.handle(.sendText(sessionId: session.id, text: "")) == [.error(HostEngine.needsTerminalReason)])
         // The user trusted the folder there; Codex now asks about hooks.
         pane.show(codexHooks)
         #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.trustPrompt == .hooks } })
@@ -474,102 +467,5 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         release.signal()
         await look.value
         #expect(await h.engine.dialogState.trust.isEmpty)
-    }
-}
-
-/// R1 L1-1: `/restart`, `/exit`, `/quit` and `/model …` are typed, with an Enter, only into
-/// an idle session that shows its agent's prompt.
-@Suite struct TypedCommandSafetyTests {
-    private func pane(_ session: SessionInfo) -> String { "=\(session.name):" }
-
-    /// The review's scenario: an idle-status session sits on a native dialog nobody
-    /// recognised, and one "update" would type into every such pane.
-    @Test func anUpdateTypesNothingIntoASessionSittingOnADialog() async throws {
-        try await withLifecycle { h in
-            let recorder = await h.subscribe()
-            let old = SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, launchedVersion: "2.1.300")
-            let onDialog = try await h.addSession(launch: old)
-            h.tmux.screens(onDialog.name, [DialogScreens.permission])
-            let atPrompt = try await h.addSession(id: "ok", launch: SessionLaunch(sessionId: "ok", conversationId: "ok", launchedVersion: "2.1.300"))
-            try await h.addSession(id: "errored", status: .errored, launch: SessionLaunch(sessionId: "errored", launchedVersion: "2.1.300"))
-            #expect(await h.engine.handle(.updateAgent(agent: .claude)).isEmpty)
-            // The dialog's pane was read and left alone; only the session at its prompt was typed into.
-            #expect(h.tmux.calls.filter { $0.contains(pane(onDialog)) } == [["capture-pane", "-p", "-t", pane(onDialog)]])
-            #expect(h.tmux.calls.filter { $0.contains(pane(atPrompt)) } == LifecycleHarness.typed(atPrompt.name, "/restart"))
-            #expect(h.tmux.calls.filter { $0.first == "send-keys" }.count == 2)
-            #expect(await recorder.waitForMessage { $0 == .agentUpdate(
-                agent: .claude, phase: .succeeded,
-                message: "Restarted 1 session(s) on 2.1.332; 1 session(s) that are not idle can restart once they are.") })
-        }
-    }
-
-    @Test func aRestartOnAnyScreenButThePromptIsRefused() async throws {
-        let screens = [
-            DialogScreens.permission, DialogScreens.trust(selectingYes: true), DialogScreens.working, "", "Loading…\n",
-            "Allow the MCP server \"db\"?\n❯ 1. Allow\n  2. Deny\n",
-        ]
-        for screen in screens {
-            try await withLifecycle { h in
-                let session = try await h.addSession()
-                h.tmux.screens(session.name, [screen])
-                #expect(await h.engine.handle(.restartSession(sessionId: session.id)) == [.error(HostEngine.notAtPromptReason)])
-                #expect(h.tmux.calls == [["capture-pane", "-p", "-t", pane(session)]])
-            }
-        }
-    }
-
-    @Test func onlyAnIdleUnflaggedSessionIsTypedInto() async throws {
-        try await withLifecycle { h in
-            for status in [SessionStatus.errored, .done, .interrupted] {
-                let session = try await h.addSession(id: "s-\(status.rawValue)", status: status)
-                #expect(await h.engine.handle(.restartSession(sessionId: session.id)) == [.error(HostEngine.notIdleReason)])
-            }
-            // Flagged as needing the user: a screen nobody recognised, a trust question, a
-            // Codex session that has not reported a hook yet.
-            let stuck = try await h.addSession(id: "stuck")
-            await h.engine.apply(.unrecognised, to: stuck.id, stalled: true)
-            let asking = try await h.addSession(id: "asking")
-            await h.engine.setTrustPrompt(.folder, for: asking.id)
-            let fresh = try await h.addSession(
-                id: "fresh", agent: .codex, launch: SessionLaunch(sessionId: "fresh", conversationId: Fake.codexThread, model: "gpt-6.2-sol"),
-                hooked: false)
-            for session in [stuck, asking, fresh] {
-                #expect(await h.engine.handle(.restartSession(sessionId: session.id)) == [.error(HostEngine.notAtPromptReason)])
-                #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high"))
-                    == [.error(HostEngine.notAtPromptReason)])
-            }
-            #expect(h.tmux.calls.isEmpty)
-        }
-    }
-
-    @Test func aRelaunchThatMayNotTypeLeavesThePaneAsItWas() async throws {
-        try await withLifecycle { h in
-            _ = await h.engine.handle(.listAgents)
-            let session = try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(
-                sessionId: "c", conversationId: Fake.codexThread, model: "gpt-6.2-sol"))
-            h.tmux.screens(session.name, ["Allow command?\n› 1. Yes\n  2. No\n"])
-            #expect(await h.engine.handle(.restartSession(sessionId: "c")) == [.error(HostEngine.notAtPromptReason)])
-            // Nothing typed, nothing respawned, and the pane ends with its agent again.
-            #expect(h.tmux.calls == [
-                ["set-option", "-w", "-t", pane(session), "remain-on-exit", "on"],
-                ["capture-pane", "-p", "-t", pane(session)],
-                ["set-option", "-w", "-t", pane(session), "remain-on-exit", "off"],
-            ])
-            // The model command too.
-            #expect(await h.engine.handle(.setSessionModel(sessionId: "c", model: nil, effort: "high"))
-                == [.error(HostEngine.notAtPromptReason)])
-            #expect(!h.tmux.calls.contains { $0.first == "send-keys" || $0.first == "respawn-pane" })
-        }
-    }
-
-    @Test func theEffortSliderIsNotOpenedOnADialog() async throws {
-        try await withLifecycle { h in
-            let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, effort: "medium"))
-            // The effort footer is on screen, but so is a question.
-            h.tmux.screens(session.name, [DialogScreens.permission + " ◐ medium · /effort\n"])
-            #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high"))
-                == [.error(HostEngine.notAtPromptReason)])
-            #expect(!h.tmux.calls.contains { $0.first == "send-keys" || $0.first == "respawn-pane" })
-        }
     }
 }

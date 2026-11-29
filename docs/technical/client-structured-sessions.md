@@ -51,10 +51,9 @@ while some chip has no answer yet.
   `canSendAgain(_:)`:
   - It needs `canWriteToSession`, so it is hidden while the link has failed.
   - A dropped chip may always be sent again, under a new id.
-  - An unconfirmed one only when `hostConfirmsInputs`: the host has answered some
-    `inputState` on this link, so it confirms and takes a repeated id once. Today's tmux
-    engine ignores `clientId` and never answers, and sending again there would type the
-    message twice.
+  - An unconfirmed one only when the host confirms messages and takes a repeated id once:
+    it announced `HostFeature.confirmsInput`, or it answered some `inputState` on this link
+    (`hostConfirmsInputs`). A host that does neither would type the message twice.
   - The old chip goes only when the message was sent or queued; a full offline queue keeps
     it.
 - **Refused sends keep their text.** `sendText` (through `submit`) returns false when
@@ -212,7 +211,11 @@ None of it waits for the host.
     wraps. If the shown mode isn't listed, it goes to the first.
   - `setMode` records a `ModeChange` in `modeChanges` before it sends
     `setSessionMode(sessionId:mode:proof:)`. The chip (`chipMode(for:)`) moves in the same
-    update.
+    update. A switch that is not to a narrower mode (`PermissionMode.isNarrower(than:)`) is
+    signed first (`PresenceStatement.setMode`); a declined prompt puts the chip back.
+  - A mode narrowed while the session works applies from the next turn: `nextTurnModes`
+    keeps it until the session stops working (`reconcileModes`), and the chip reads
+    "<mode> · next turn" (`modeAppliesNextTurn(for:)`, `ModeChip.appliesNextTurn`).
   - A session update that reports the mode settles the change.
   - A `failure` answering that session's `setSessionMode` reverts only its change
     (`revertModeChange(of:)`). From an older host, an `.error` reverts only the change of a
@@ -229,7 +232,9 @@ None of it waits for the host.
   - the rows are the catalog's;
   - the current model is matched by id or label and checked by its catalog id;
   - the efforts are that model's.
-  The note says "Applies at once" for each list that came from the catalog.
+  The note says "Applies at once" for each list that came from the catalog. Such a session
+  takes a model or effort change mid-turn (`SessionLifecycleModel.takesChangesMidTurn`,
+  `canChooseModel`); a restart still waits for the turn to end.
 
 ## Commands: the palette and `/` completion
 
@@ -271,8 +276,9 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     tooltip and in its accessibility label.
   - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
     the mode, Plan, rename, resume, help (the palette), End session or Review
-    (`openReview`). `mention` and `background` have no sheet of their own yet: the row
-    shows a toast that says where they are (`AppModel.mentionHint`, `backgroundHint`). An
+    (`openReview`). `mention` puts `@` in the composer, where the picker opens on it.
+    `background` has no view of its own yet: the row shows a toast that says where it is
+    (`AppModel.backgroundHint`). An
     `unknown` surface is left out.
   - `native(name)` → `CommandPalette.nativeAction`:
     - **Panels.** MCP, context, usage, status, rules, hooks and memory become
@@ -313,9 +319,12 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - A branch or commit is one word that doesn't start with `-`.
   - Only "Uncommitted", and a compact, need no text.
   - A refused text keeps the sheet open with the reason (`AppModel+CommandSurfaces.swift`).
-- **Running.** `runSessionCommand` sends `.runCommand(sessionId:command:proof: nil)` only on
+- **Running.** `runSessionCommand` sends `.runCommand(sessionId:command:proof:)` only on
   a live link. A command is never queued; a refusal shows "Not connected: the command was
-  not sent."
+  not sent." Every command goes through `sendCommand` (`AppModel+Presence.swift`): one whose
+  `SessionCommand.needsPresence` is true is signed first (`PresenceStatement.command`, one
+  Touch ID on a Mac with an approval key); a declined prompt sends nothing. Rewind, fork,
+  background Stop, panels and MCP sign-in use it too.
 - **State.** `AppModel.palette` (`PaletteState`), `commandArgument` (`CommandArgumentRequest`),
   `commandBackdrop` and `commandOutputs`.
   - The palette and the sheet add `TextInput.palette` / `.commandArgument` to
@@ -502,7 +511,7 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
 ## Mentions: the `@` picker
 
 The composer's `@` picker (spec §8, §8a.3) lists files from the agent's own search, then the
-session's agents (Claude) or skills (Codex).
+session's agents (Claude) or skills and apps (Codex, `SessionCatalog.apps`).
 
 - **The word.** `MentionQuery.active(in:caret:)` (`Sources/MCUI/Model/Session/MentionQuery.swift`)
   finds the `@word` at the caret: the first `@` back from the caret that is at the start of
@@ -516,7 +525,7 @@ session's agents (Claude) or skills (Codex).
   `AppModel.composerCaretMoved(sessionId:text:caret:)` (`Sources/MCUI/Model/AppModel+Mentions.swift`)
   opens, ranks or closes `AppModel.mentionPicker`.
 - **Rows.** `MentionPicker` (`Model/Session/MentionPicker.swift`) is a value.
-  - `MentionIndex` (`MentionIndex.swift`) holds the agents or skills, built once when the
+  - `MentionIndex` (`MentionIndex.swift`) holds the agents, or the skills then the apps, built once when the
     picker opens and again when a `sessionCatalog` arrives. Names must pass
     `CommandPalette.isSafeName`, once each without case.
   - `typing(_:newId:)` ranks at once: the last file answer filtered by the query (its letters
@@ -580,10 +589,11 @@ session's agents (Claude) or skills (Codex).
   ranges with the layout manager's temporary attributes, so the text and the caret are
   untouched. `sendComposer` sends `draftMentions(for:)`, the mentions whose text is still
   there. With attachments, `finishAttachmentSend` adds an image mention for each image stored
-  inside the session's `projectPath`, by its path relative to it
-  (`DraftMentions.images(from:in:)`). Both drivers read image mentions only under the
-  session's folder and refuse the whole message otherwise; uploads are stored in the host's
-  attachment folder, so today they stay text only (their host paths, `AttachmentPrompt`).
+  inside the session's `projectPath`, by its path relative to it, and for each one stored in
+  the host's upload folder of the session (`…/attachments/<sessionId>/<name>`), by its host
+  path (`DraftMentions.images(from:in:sessionId:)`, `isUpload`). Both drivers read an image
+  mention only from those two places and refuse the whole message otherwise. The host paths
+  also stay in the text (`AttachmentPrompt`).
 
 ## Conversation rows
 
@@ -939,6 +949,18 @@ list; the list's scroll position and follow state do not change.
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
 - Panels and their content go with their session.
 
+## ⌘K: sessions and projects
+
+`CommandPalette.placeRows(sessions:projects:except:)` adds the other sessions (newest activity first) and the projects, at most 200 of each, under the sections **Sessions** and **Projects**, titled `›name`. `AppModel.paletteWithPlaces(for:)` appends them to the session's own rows when ⌘K opens and when the catalog changes. `PaletteState.ranked` lists them only once a query is typed. Choosing one performs `PaletteRow.Action.openSession(_:)` (`select(session:)`) or `.openProject(_:)` (`openProject`).
+
+## The `@` picker across a reconnect
+
+`apply(hostFeatures:)` asks for the open picker's query when the host can search again and no search is scheduled, so a picker opened offline never says "Searching files…" with nothing asked. A host that does not announce `structuredSessions` is never asked. `DegradedLinkFlowTests.mentionFileResultsArriveWithinSevenHundredMillisecondsWhileHistoryStreams` checks the 700 ms budget on the degraded link: the 60 ms debounce, the request's way there with one stall, and the interactive lane's p95.
+
+## Command answers and their requests
+
+`sendCommand(_:sessionId:requestId:)` sends `runCommand` with an optional `requestId`. The rewind's dry run sends one and keeps it in `AppModel.dryRunRequests`; `applyRewindPreview` takes a `rewindPreview` only when it names that id, or names none (an older host).
+
 ## Background work, rewind and fork
 
 `Model/AppModel+Rewind.swift`; the request is `RewindRequest` (immutable, in
@@ -992,4 +1014,6 @@ from a laptop (`sendStart`).
 
 `AgentSettingsCard.notes(for:)` adds two lines to the Codex card: the supported version
 (`AgentSettingsCard.supportedCodex`, equal to the host's `CodexVersionGate.supported`, which
-a test checks) and that trust questions are answered in a terminal.
+a test checks) and that trust questions are answered in a terminal. An agent the host can't
+use shows the host's reason (`AgentStatus.unusableReason`, cut to 120 characters) instead of
+"Installed, not answering".

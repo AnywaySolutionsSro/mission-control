@@ -107,7 +107,7 @@ struct ComposerMenuPanel: View {
                 Text(verbatim: Self.note(
                     menu, lifecycle, modelsFromCatalog: modelsFromCatalog, effortsFromCatalog: effortsFromCatalog))
             } icon: {
-                Image(systemName: lifecycle.isSettled ? "info.circle" : "hourglass")
+                Image(systemName: lifecycle.isSettled || lifecycle.takesChangesMidTurn ? "info.circle" : "hourglass")
             }
             .font(Typography.small)
             .foregroundStyle(Palette.textSecondary)
@@ -125,7 +125,8 @@ struct ComposerMenuPanel: View {
     }
 
     @ViewBuilder private var items: some View {
-        let enabled = lifecycle.isSettled && !lifecycle.isSwitching && !lifecycle.isBusy
+        let enabled = lifecycle.canChooseModel
+        let restartable = lifecycle.isSettled && !lifecycle.isSwitching && !lifecycle.isBusy
         switch menu {
         case .model:
             ForEach(lifecycle.models, id: \.id) { option in
@@ -143,7 +144,7 @@ struct ComposerMenuPanel: View {
             if lifecycle.restartAvailable {
                 MenuRow(
                     title: "Restart session", detail: "Runs the newer build; keeps the conversation",
-                    symbol: "arrow.clockwise", isChecked: false, isEnabled: enabled, action: actions.restart)
+                    symbol: "arrow.clockwise", isChecked: false, isEnabled: restartable, action: actions.restart)
             }
             MenuRow(
                 title: "Sign in again…", detail: "If the agent says its sign-in ended", symbol: "person.badge.key",
@@ -164,7 +165,7 @@ struct ComposerMenuPanel: View {
         _ menu: ComposerMenu, _ lifecycle: SessionLifecycleModel, modelsFromCatalog: Bool = false,
         effortsFromCatalog: Bool = false
     ) -> String {
-        if !lifecycle.isSettled {
+        if !lifecycle.isSettled, !lifecycle.takesChangesMidTurn {
             return "Available when the session is idle."
         }
         switch (menu, lifecycle.agent) {

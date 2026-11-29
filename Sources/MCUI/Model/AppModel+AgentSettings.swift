@@ -25,11 +25,16 @@ extension AppModel {
         agents.inventory.filter { $0.agent != .unknown }.map(settingsRow)
     }
 
+    /// The longest "why it can't be used" a row shows.
+    static let maxUnusableReason = 120
+
     private func settingsRow(_ status: AgentStatus) -> AgentSettingsRow {
         let version = status.version.map { "v" + CardText.plain($0, maxLength: AgentStore.Limits.version) }
+        // Why the host can't use it (a Codex Octopod does not support), when it says.
+        let unusable = status.unusableReason.map { CardText.plain($0, maxLength: Self.maxUnusableReason) } ?? "Installed, not answering"
         let installation = !status.installed
             ? "Not installed"
-            : (status.usable ? ["Installed", version].compactMap { $0 }.joined(separator: " · ") : "Installed, not answering")
+            : (status.usable ? ["Installed", version].compactMap { $0 }.joined(separator: " · ") : unusable)
         let latest = status.latestVersion.map { CardText.plain($0, maxLength: AgentStore.Limits.version) }
         let update = status.updateAvailable == true ? (latest.map { "v" + $0 + " available" } ?? "Update available") : nil
         return AgentSettingsRow(

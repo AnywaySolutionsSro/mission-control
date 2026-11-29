@@ -111,7 +111,7 @@ If the terminal can't open, it says **Can’t open this session** and why: tmux 
 Right-click one of your messages in the conversation:
 
 - **Rewind files to here** first asks the agent what would change. A bar under the message ("Rewind files to “…”?") then says how many files go back and lists them; **Rewind files** does it, **Cancel** (Escape) keeps everything. The conversation stays. It isn't offered while the agent works ("Rewinding waits until the agent finishes its step."). One rewind is asked at a time: until the agent has answered the last one (even one you cancelled or that timed out), or for 2 minutes at most, another says "Waiting for the agent's answer to the last rewind." If the conversation moves on before you answer (a new message, or the agent starts or stops), the question goes: "The conversation moved on: ask again to rewind." Done, it says "Files rewound to that message."
-- **Fork from here** starts a new conversation that begins as this one did up to that message. It appears in the Resume list.
+- **Fork from here** starts a new conversation that begins as this one did up to that message. Forking isn't offered from Octopod yet. With Codex the answer is "Fork is not available for Codex yet."; with Claude it says to use **Open in terminal**. From the MacBook a fork asks for Touch ID.
 - **Rewind conversation to here** asks first, under the message: "Everything after it is forgotten. The files stay as they are." **Rewind conversation** does it. It isn't offered while the agent works ("Rewinding waits until the agent finishes its step.").
 
 ## Background work
@@ -135,7 +135,7 @@ Resuming an ended session with **Resume** keeps that session's own permission mo
 
 ## Restart a session to apply an update
 
-Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available when the session is idle. **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same.
+Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available between turns ("session is busy" otherwise). **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same. A restart stops the session's agent and starts it again on the same conversation. A session whose agent isn't running starts on the newer build by itself the next time you write to it.
 
 ## After the Studio restarts
 

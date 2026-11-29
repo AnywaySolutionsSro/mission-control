@@ -32,6 +32,7 @@ enum IdlePrompt {
             // The composer: the one line that starts with Codex's `›`.
             return CodexDialog.detect(in: raw) == nil && screen.lines.filter(\.selected).count == 1
         }
-        return claudeFooters.contains(where: raw.contains) || ClaudeEffortSlider.currentLevel(in: raw) != nil
+        // The effort footer (`◐ medium · /effort`) shows only at the prompt.
+        return claudeFooters.contains(where: raw.contains) || raw.firstMatch(of: /(low|medium|high|xhigh|max) · \/effort/) != nil
     }
 }

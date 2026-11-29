@@ -189,6 +189,13 @@ public actor TimelineService {
         return timeline.store.all.compactMap { Self.excerpt($0.item) }.suffix(limit)
     }
 
+    /// Every item the session's timeline holds, oldest first (an export reads them).
+    public func items(of session: SessionInfo) -> [TimelineItem] {
+        let timeline = timeline(for: session)
+        ingest(timeline)
+        return timeline.store.all.map(\.item)
+    }
+
     static func excerpt(_ item: TimelineItem) -> String? {
         switch item.kind {
         case .userMessage(let text): "User: " + text

@@ -159,7 +159,7 @@ struct CodexHarness {
     }
     /// The scripted folder does not exist on disk: mentions are named under it without a
     /// look at the file. `CodexAttachmentsTests` checks the real reader against a real folder.
-    static let namedOnly = CodexFiles(mentions: { mentions, folder in
+    static let namedOnly = CodexFiles(mentions: { mentions, folder, _ in
         .success(mentions.map { folder + "/" + ($0.path ?? "") })
     })
     /// How many lines a start writes, in a folder Codex trusts and in one it does not:

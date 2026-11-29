@@ -6,9 +6,10 @@ import MCProtocol
 extension HostEngine {
     /// The statement `message` must be proven for, or nil when it needs no proof: approving
     /// a pending request the rules escalated (not one merely "not covered"), starting or
-    /// resuming a session that accepts edits or runs everything without asking, switching a
-    /// session to run everything without asking, trusting a folder, and adding or removing a
-    /// project source.
+    /// resuming a session that accepts edits or runs everything without asking, trusting
+    /// a folder, adding or removing a project source, a session command the agent's own table
+    /// says needs presence (`commandNeedsPresence`, asked here before any command runs), and
+    /// a mode switch that is not to a narrower mode (`modeStatement`).
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
@@ -19,8 +20,6 @@ extension HostEngine {
             else { return nil }
             // The proof is for this approval as asked: its scope, its mode and its values.
             return (.approve(record, scope: scope, form: form, switchMode: switchMode), proof)
-        case .setSessionMode(let sessionId, .bypass, let proof):
-            return (.setMode(sessionId: sessionId, mode: .bypass), proof)
         case .startSession(let path, _, let mode, _, _, _, _, let proof, _, _):
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
@@ -31,6 +30,19 @@ extension HostEngine {
             return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
         case .removeProjectSource(let path, let proof):
             return (.removeSource(path: path), proof)
+        case .runCommand(let sessionId, let command, let proof, _):
+            // A store that cannot say which agent it is asks for a proof all the same.
+            let agent: AgentKind
+            do {
+                guard let found = try session(sessionId) else { return nil }
+                agent = found.agent
+            } catch {
+                agent = .unknown
+            }
+            guard Self.commandNeedsPresence(command, agent: agent) else { return nil }
+            return (.command(sessionId: sessionId, command: command), proof)
+        case .setSessionMode(let sessionId, let mode, let proof):
+            return modeStatement(sessionId, mode).map { ($0, proof) }
         default:
             return nil
         }
@@ -49,6 +61,9 @@ extension HostEngine {
         let connection = client?.presence ?? .local
         guard let refusal = presence.check(proof, for: statement, from: connection, now: clock()) else { return nil }
         log("host: refused a request that needs presence from a remote client: \(refusal)")
+        if case .setSessionMode(let sessionId, _, _) = message {
+            return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
+        }
         return .error(refusal.message)
     }
 }

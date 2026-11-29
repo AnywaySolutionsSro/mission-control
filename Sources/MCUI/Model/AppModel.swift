@@ -137,6 +137,8 @@ public final class AppModel {
     /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
     /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
     var owedDryRuns: [String: Date] = [:]
+    /// The request id each owed dry run went with: a host that echoes it is matched by it.
+    var dryRunRequests: [String: UUID] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -169,6 +171,9 @@ public final class AppModel {
     public internal(set) var catalogs = SessionCatalogStore()
     /// Mode switches sent and not yet confirmed by the session's update; the chip shows them.
     public internal(set) var modeChanges: [String: ModeChange] = [:]
+    /// Narrower modes chosen while a turn ran: the running turn keeps the wider one, and the
+    /// chosen mode applies from the next turn (`AppModel+Modes`).
+    public internal(set) var nextTurnModes: [String: PermissionMode] = [:]
     /// The session whose switch to "Allow everything" waits for the user's yes, if any.
     public internal(set) var pendingBypassConfirmation: String?
     /// The host has answered a sent message with `inputState` on this link: it confirms
@@ -508,8 +513,8 @@ public final class AppModel {
             refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .commandOutput(let sessionId, let command, let output):
-            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .commandOutput(let sessionId, let command, let output, let requestId):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }

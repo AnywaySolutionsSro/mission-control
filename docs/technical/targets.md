@@ -104,15 +104,15 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 | `Sessions/` | `TmuxController`, `TmuxLockdown`, `KeystrokeQueue`, `DialogWatcher`, `DialogTable`, `ClaudeCommand`, `CodexCommand`, `WorkerSettings`, `ProjectScanner`, `ProjectSourceGuard`, `SessionNaming` |
 | `Timeline/` | `TimelineService`, `TranscriptTailer`, `TimelineStore`, `ClaudeTranscriptPath`, `CodexRolloutPath` |
 | `Agents/` | `TimelineParser`, `ClaudeTranscriptParser`, `CodexRolloutParser` and their helpers |
-| `Lifecycle/` | `AgentLifecycle`, `AgentInventory`, `ModelCatalog`, `LaunchFlags`, `LoginCoordinator`, `ConversationIndex` |
-| `Resilience/` | `RunMarker`, `LaunchRecord`, `ResumeCommand`, `KeepAwake`, `RelaunchAgent`, `ReadinessProbe`, `ResilienceConfig` |
+| `Lifecycle/` | `AgentLifecycle`, `AgentInventory`, `ModelCatalog`, `LoginCoordinator`, `ConversationIndex` |
+| `Resilience/` | `RunMarker`, `LaunchRecord`, `KeepAwake`, `RelaunchAgent`, `ReadinessProbe`, `ResilienceConfig` |
 | `Git/` | `GitService`, `GitRunner`, `HardenedGit`, `GitCommands`, `GitHardening`, `GitConfirmations`, `WorktreeRegistry` |
 | `Review/` | `ChangeReview`, `GitChangeParser`, `ReviewFileReader`, `ReviewStartStore` |
 | `Supervisor/` | `SupervisorService`, `SupervisorAgent`, `AnthropicClient`, `SupervisorStore`, `BudgetPolicy`, `SupervisorTools`, `KeychainAPIKeyStore` |
 | `Artifacts/` | `ArtifactService`, `ArtifactLister`, `ArtifactPacker`, `ArtifactRoots` |
 | `Attachments/` | `AttachmentService`, `AttachmentImage`, `AttachmentFiles` |
 | `Ports/` | `PortWatcher`, `PortScanner`, `ListenerParser`, `ProcessTree` |
-| `Health/` | `HealthMonitor`, `HealthSampler`, `HealthParsers`, `CodexLimitsReader` |
+| `Health/` | `HealthMonitor`, `HealthSampler`, `HealthParsers` |
 | `Housekeeping/` | `LeftoverScanner`, `CleanupClass`, `HousekeepingSchedule`, `LeftoverCleaner`, `SafeRemover`, `HiddenChangeScan`, `HousekeepingWire`, `CleanupLog`, `OwnedCaches`, `LoadProbe`, `DiskScope` |
 | `Notify/` | `NtfyNotifier`, `NtfyConfig`, `NtfySubscriber`, `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope`, `KeychainSecretStore` |
 | `Attention/` | `AttentionPush`, `PushGate` |

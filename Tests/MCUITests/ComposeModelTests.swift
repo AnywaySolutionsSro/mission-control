@@ -169,6 +169,9 @@ struct ComposeModelTests {
         #expect(PendingInputText.status(for: chip.phase, agentName: "Codex") == "Not confirmed")
         model.sendAgain(id, sessionId: Self.working)
         #expect(sent.all.filter { $0.sentClientId == id }.count == 1)
+        // A host that announces it confirms every message gets it before any answer.
+        model.apply(hostFeatures: [.structuredSessions, .confirmsInput])
+        #expect(model.pendingChips(for: Self.working).first?.offersSendAgain == true)
     }
 
     /// What the host showed on one link is learnt anew on the next.

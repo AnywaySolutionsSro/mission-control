@@ -8,7 +8,9 @@ import MCProtocol
 /// A mention is the client's word, and the file is whatever the project holds:
 /// - **Confined.** The path is relative to the session's folder, has no empty, `.` or `..`
 ///   part and no hidden character, and is opened through the folder's real path with no
-///   symlink followed anywhere on the way.
+///   symlink followed anywhere on the way. An image may also be a file directly inside the
+///   host's upload folder for the session, named by its absolute path
+///   (`ClaudeAttachments.located`).
 /// - **What it is.** An image must be a regular file of at most `maxImageBytes`. A file
 ///   mention must be a regular file or a folder.
 ///
@@ -25,13 +27,16 @@ enum CodexAttachments {
         case path = "mention path", unreadable = "mention unreadable", tooLarge = "image too large"
     }
 
-    /// The path of every image and file mention of `mentions` under `folder`, in order.
-    static func paths(_ mentions: [Mention], folder: String) -> Result<[String], Refusal> {
+    /// The path of every image and file mention of `mentions` under `folder` (an image also
+    /// directly in `uploads`), in order.
+    static func paths(_ mentions: [Mention], folder: String, uploads: String? = nil) -> Result<[String], Refusal> {
         guard let root = TranscriptTailer.realPath(folder) else { return .failure(.unreadable) }
         var paths: [String] = []
         for mention in mentions where mention.kind == .image || mention.kind == .file {
-            guard let relative = mention.path, CodexReplies.isRelativePath(relative) else { return .failure(.path) }
-            let path = root + "/" + relative
+            let given = mention.path ?? ""
+            guard mention.kind == .image || !given.hasPrefix("/"),
+                  let path = ClaudeAttachments.located(given, root: root, uploads: uploads)
+            else { return .failure(.path) }
             if let refusal = check(path, image: mention.kind == .image) { return .failure(refusal) }
             paths.append(path)
         }
@@ -54,7 +59,7 @@ enum CodexAttachments {
 
 /// The files a session checks. A session holds one, so a test can put another in its place.
 struct CodexFiles: Sendable {
-    var mentions: @Sendable (_ mentions: [Mention], _ folder: String) -> Result<[String], CodexAttachments.Refusal>
+    var mentions: @Sendable (_ mentions: [Mention], _ folder: String, _ uploads: String?) -> Result<[String], CodexAttachments.Refusal>
 
-    static let real = CodexFiles(mentions: { CodexAttachments.paths($0, folder: $1) })
+    static let real = CodexFiles(mentions: { CodexAttachments.paths($0, folder: $1, uploads: $2) })
 }

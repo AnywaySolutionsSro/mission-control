@@ -365,6 +365,8 @@ Every run's prompt starts with the notes part `MemoryPrompt.part` builds (`Tools
 
 A proposal travels on the `ThreadMessage.action` of the supervisor's reply.
 
+`propose_session_reply` refuses a text whose first scalar, once cleaned and trimmed, is `/` ("refused: a reply cannot start with a command", `ProposalTools.replyCommand`) or a nonspacing mark (`replyMark`), as `SessionBriefCheck` does for a brief: a reply is the user's message, never a slash command.
+
 ### The ideas tool
 
 `submit_ideas` is added to an ideas run only. Its input is the structured answer.
