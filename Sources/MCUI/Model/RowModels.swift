@@ -180,7 +180,7 @@ public struct SessionGroup: Identifiable, Equatable, Sendable {
     public let sessions: [SessionRowModel]
 }
 
-/// One entry of the "Decided for you" feed.
+/// One entry of the "Decided for you" feed: a decision a rule or the host made, never the user.
 public struct DecidedRowModel: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let headline: String
@@ -197,6 +197,14 @@ public struct DecidedRowModel: Identifiable, Equatable, Sendable {
         status = record.status
         decidedBy = Self.label(record.decidedBy)
         decidedAt = record.decidedAt ?? record.createdAt
+    }
+
+    /// Decided without the user: by a rule, or by the host (a request that expired).
+    static func isAutomatic(_ decidedBy: DecidedBy?) -> Bool {
+        switch decidedBy {
+        case .rule, nil: true
+        case .user, .phone: false
+        }
     }
 
     private static func label(_ decidedBy: DecidedBy?) -> String {

@@ -11,7 +11,7 @@ The sidebar on the left lists the areas, then your projects, then the connection
 | **Home** | ⌘0 | An overview: what needs you, sessions, usage, housekeeping and projects. |
 | **Inbox** | ⌘1 | Everything waiting on you. Its count turns amber when anything waits. |
 | **Sessions** | ⌘2 | The running sessions, and the open one. |
-| **Decided for you** | ⌘3 | Recent decisions, with who decided and why. |
+| **Decided for you** | ⌘3 | Recent decisions made without you (by a rule, or on expiry), with why. |
 | **Dashboard** | ⌘4 | Usage, Studio health, sessions and housekeeping. |
 
 Below the areas, **Projects** lists your projects with a count of live sessions. Click one to open its [project page](project-page-and-supervisor.md).
@@ -60,7 +60,9 @@ The Sessions area lists the running sessions beside the open one. Pick a session
 
 ## Decided for you
 
-This area shows the recent decisions: the request, the outcome, who decided it and when. The decider reads **rule · NAME** for a rule, **you** for you, and **you · phone** for a phone approval. Requests that the rules allowed without asking appear here too, with the rule's name.
+This area shows the recent decisions that were made without you: the request, the outcome, who decided it and when. The decider reads **rule · NAME** when a rule allowed or denied the request without asking, and **host** when a request expired unanswered. What you decide yourself, in the app or from the phone, is not listed here.
+
+When nothing has been decided for you yet, the area says "Nothing decided for you yet".
 
 ## Dashboard
 

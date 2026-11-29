@@ -214,8 +214,8 @@ phone is asked when no Mac is connected, or after 2 minutes unanswered.
   Studio issued, so they could approve what the phone may approve (a test run), and deny
   anything. They cannot forge a button or move one to another command. Use a private or
   self-hosted ntfy server.
-- **Audit.** A decision made this way is recorded as decided by "phone" and shown in Decided
-  for you.
+- **Audit.** A decision made this way is recorded as decided by "phone". Decided for you lists
+  only what rules decided and what expired, so it does not show there.
 
 ## Security model
 
