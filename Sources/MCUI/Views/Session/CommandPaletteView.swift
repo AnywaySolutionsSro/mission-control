@@ -71,7 +71,7 @@ struct CommandPaletteView: View {
                 }
                 .frame(maxHeight: Self.listHeight)
                 .onChange(of: state.selection) { _, selection in
-                    proxy.scrollTo(state.rows[min(selection, state.rows.count - 1)].id)
+                    proxy.scrollTo(Self.scrollTarget(state.rows, selection: selection))
                 }
             }
         }
@@ -188,15 +188,27 @@ struct PaletteRowView: View {
     }
 }
 
+extension CommandPaletteView {
+    /// The row the list scrolls to for `selection`: the highlighted one, or the last.
+    static func scrollTarget(_ rows: [PaletteRow], selection: Int) -> PaletteRow.ID {
+        rows[min(selection, rows.count - 1)].id
+    }
+}
+
 /// Behind the palette or the argument sheet, over the whole session: a click on it closes
 /// them. It stays (clear) through their exit, swallowing the rest of a double-click.
 struct CommandBackdropView: View {
     let backdrop: CommandBackdrop
     let onTap: () -> Void
 
+    /// Dimmed while the palette or sheet shows; clear (yet still hit) while it lingers.
+    static func opacity(_ backdrop: CommandBackdrop) -> Double {
+        backdrop.lingering ? 0.001 : 0.12
+    }
+
     var body: some View {
         Rectangle()
-            .fill(Color.black.opacity(backdrop.lingering ? 0.001 : 0.12))
+            .fill(Color.black.opacity(Self.opacity(backdrop)))
             .contentShape(Rectangle())
             .onTapGesture(perform: tap)
             .accessibilityHidden(true)

@@ -54,8 +54,11 @@ enum CheckEnvironment {
 
     static func fixed(home: String, user: String, temporary: String, host: [String: String] = [:]) -> [String: String] {
         let passed = host.filter { proxies.contains($0.key) && $0.value.utf8.count <= maxProxyBytes && !$0.value.utf8.contains(0) }
-        return ["HOME": home, "PATH": path, "LANG": lang, "USER": user, "TMPDIR": temporary]
-            .merging(homebrew) { first, _ in first }.merging(passed) { first, _ in first }
+        let base = ["HOME": home, "PATH": path, "LANG": lang, "USER": user, "TMPDIR": temporary]
+        // An added name never replaces one set before it.
+        return (Array(homebrew) + Array(passed)).reduce(into: base) { environment, pair in
+            environment[pair.key] = environment[pair.key] ?? pair.value
+        }
     }
 
     /// Makes `folder` the checks' empty working folder: created with mode 0700 and the marker
@@ -93,10 +96,16 @@ struct CheckProcessRunner: ProcessRunning {
     let outputLimit: Int
     var killGrace: Duration = .seconds(1)
     let groups: ProcessGroups
+    /// Starts the leader. Tests stand in a quit that comes while it starts.
+    var spawn: @Sendable (TransportSpec) throws(TransportFailure) -> Spawn.Child = { spec throws(TransportFailure) in
+        try Spawn.process(spec)
+    }
+    /// Collects the exited leader: its wait status, or nil when it cannot be collected.
+    var reap: @Sendable (pid_t) -> Int32? = { Spawn.reap($0) }
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
         guard !groups.isClosed else { throw CancellationError() }
-        let child = try Spawn.process(TransportSpec(
+        let child = try spawn(TransportSpec(
             executable: executable, arguments: args, environment: environment, workingDirectory: directory))
         // Closed while it started: it is killed at once, then collected as usual.
         if !groups.insert(child.pid) { killpg(child.pid, SIGKILL) }
@@ -107,12 +116,12 @@ struct CheckProcessRunner: ProcessRunning {
         close(child.stdin)
         let control = GroupControl(pid: child.pid, killGrace: killGrace)
         let limits = (timeout: timeout, output: outputLimit)
-        let groups = groups
+        let (groups, reap) = (groups, reap)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
                     continuation.resume(with: Result {
-                        try Self.collect(child, control: control, limits: limits, groups: groups)
+                        try Self.collect(child, control: control, limits: limits, groups: groups, reap: reap)
                     })
                 }
             }
@@ -121,10 +130,11 @@ struct CheckProcessRunner: ProcessRunning {
         }
     }
 
-    /// Reads both pipes, waits for the leader, ends the group and collects the leader.
+    /// Reads both pipes, waits for the leader, ends the group and collects the leader. A
+    /// leader that cannot be collected reads as failed (status 255), never as a success.
     private static func collect(
-        _ child: (pid: Int32, stdin: Int32, stdout: Int32, stderr: Int32), control: GroupControl,
-        limits: (timeout: Duration, output: Int), groups: ProcessGroups
+        _ child: Spawn.Child, control: GroupControl, limits: (timeout: Duration, output: Int), groups: ProcessGroups,
+        reap: (pid_t) -> Int32?
     ) throws -> ProcessResult {
         let deadline = DispatchWorkItem { control.stop(.timedOut) }
         DispatchQueue.global().asyncAfter(deadline: .now() + limits.timeout.seconds, execute: deadline)
@@ -144,7 +154,7 @@ struct CheckProcessRunner: ProcessRunning {
         control.finish(killing: exited)
         _ = readers.wait(timeout: .now() + .seconds(2))
         groups.remove(child.pid)
-        let status = Spawn.reap(child.pid) ?? -1
+        let status = reap(child.pid) ?? -1
         if let failure = control.failure { throw failure }
         return ProcessResult(status: exitStatus(status), stdout: boxes[0].value, stderr: boxes[1].value)
     }
@@ -211,18 +221,16 @@ private final class OutputBox: Sendable {
 
     func drain(_ descriptor: Int32, limit: Int, onOverflow: () -> Void) {
         var buffer = [UInt8](repeating: 0, count: 64 << 10)
-        while true {
+        var total = 0
+        while total <= limit {
             let count = Spawn.retrying { read(descriptor, &buffer, buffer.count) }
             guard count > 0 else { return }
-            let total = data.withLock { stored in
+            total = data.withLock { stored in
                 stored.append(contentsOf: buffer[..<count])
                 return stored.count
             }
-            if total > limit {
-                onOverflow()
-                return
-            }
         }
+        onOverflow()
     }
 }
 

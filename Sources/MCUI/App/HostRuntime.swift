@@ -276,7 +276,9 @@ public final class HostRuntime {
             app: .reading { link.engine },
             runner: runner,
             log: log,
-            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil
+            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
+            // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
+            home: home
         )
         self.supervisor = supervisor
         let engine = HostEngine(

@@ -129,7 +129,8 @@ struct HousekeepingFolderList: View {
     let title: String
     let empty: String
     @State private var typed = ""
-    @State private var problem: String?
+    /// Why the last row could not be added, shown under the field.
+    @State var problem: String?
     @State private var picking = false
 
     var body: some View {

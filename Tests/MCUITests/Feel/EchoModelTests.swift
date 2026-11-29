@@ -86,6 +86,17 @@ struct EchoModelTests {
         #expect(model.pendingChips(for: Self.working).isEmpty)
     }
 
+    /// Two messages waiting: the host's item for the first ends its echo only.
+    @Test func eachEchoWaitsForItsOwnItem() throws {
+        let model = makeModel()
+        let first = try send("one", on: model)
+        let second = try send("two", on: model)
+        timeline([user(first, "one")], on: model)
+        #expect(try !store(model).isLocal(first.uuidString.lowercased()))
+        #expect(try store(model).isLocal(second.uuidString.lowercased()))
+        #expect(model.pendingChips(for: Self.working).map(\.id) == [second])
+    }
+
     /// Tool strips on either side: the echo never splits or joins a strip while it waits,
     /// and the host's item ends one strip and the next call starts another.
     @Test func anEchoBetweenToolStripsKeepsThemApart() throws {

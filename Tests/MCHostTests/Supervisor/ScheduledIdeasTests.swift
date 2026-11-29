@@ -203,6 +203,8 @@ private extension Int {
         try h.store.rawDatabase.execute("ALTER TABLE supervisor_runs RENAME COLUMN origin TO gone")
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
         #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: scheduled ideas cannot read their records:") })
+        // Runs in flight cannot be read either: none reads as stuck.
+        #expect(await h.service.budgetSnapshot().reason == nil)
     }
 
     @Test func aHeadThatCannotBeRecordedIsLoggedAndTheDayStillCounts() async throws {
@@ -338,6 +340,64 @@ private extension Int {
         await h.service.waitForRuns()
     }
 
+    /// Sessions that cannot be read make no project active: an old commit alone is not.
+    @Test func unreadableSessionsMakeNoProjectActive() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now.addingTimeInterval(-30.d))
+        try h.store.upsert(SessionInfo(
+            id: "s-1", name: "mine", projectPath: h.path, status: .idle, lastActivity: h.clock.now.addingTimeInterval(-2.d), task: nil))
+        try h.store.rawDatabase.execute("ALTER TABLE session_titles RENAME TO session_titles_gone")
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(h.http.requests.isEmpty)
+    }
+
+    /// While the API is rate limited a due project waits; once the backoff ends it starts.
+    @Test func aRateLimitHoldsBackADueProject() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        h.http.enqueue(.reply(Responses.error(429)))
+        _ = await h.service.handle(.refreshProjectSummary(projectPath: h.path), client: nil)
+        await h.service.waitForRuns()
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(h.http.requests.count == 1)
+        h.clock.advance(by: 61)
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
+    }
+
+    /// A run whose start cannot be recorded in the ledger does not start.
+    @Test func aRunThatCannotBeRecordedDoesNotStart() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        try h.store.rawDatabase.execute(
+            "CREATE TRIGGER no_runs BEFORE INSERT ON supervisor_runs BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(h.http.requests.isEmpty)
+    }
+
+    /// A project listed twice is started once.
+    @Test func aProjectListedTwiceStartsOnce() async throws {
+        let git = ScheduledGit()
+        let project = try TempProject(name: "twice")
+        defer { project.cleanup() }
+        let h = try ServiceHarness(git: git.fake, projects: [project.info, project.info])
+        defer { h.cleanup() }
+        git.set(project.root.path, head: ScheduledGit.head1, committed: h.clock.now)
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
+        #expect(await h.service.runScheduledIdeasIfDue() == [project.root.path])
+        await h.service.waitForRuns()
+        #expect(h.http.requests.count == 1)
+        let runs = try h.store.rawDatabase.query("SELECT COUNT(*) FROM supervisor_runs") { $0.int(0) }
+        #expect(runs == [1])
+    }
+
     @Test func gitOutputThatIsNotAHeadAndATimeIsNotDue() async throws {
         for answer in ["", "not-a-sha 1800000000", "\(ScheduledGit.head1) soon", "\(ScheduledGit.head1) 99999999999999999999",
                        "\(ScheduledGit.head1)", "\(ScheduledGit.head1) -5", "\(ScheduledGit.head1) 5 extra"] {
@@ -462,6 +522,23 @@ private extension Int {
         #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
         await h.service.waitForRuns()
         #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == ScheduledGit.head1)
+    }
+
+    /// An ideas run where HEAD cannot be read keeps its ideas and records no head.
+    @Test func anIdeasRunWithoutAHeadKeepsItsIdeasAndRecordsNone() async throws {
+        let git = SupervisorFakeGit { args in
+            if args.contains("rev-parse"), args.contains("HEAD"), !args.contains("--abbrev-ref") {
+                return ProcessResult(status: 128, stdout: Data(), stderr: Data("fatal\n".utf8))
+            }
+            return SupervisorFakeGit.standard(args)
+        }
+        let h = try ServiceHarness(git: git)
+        defer { h.cleanup() }
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
+        #expect(await h.service.handle(.requestIdeas(projectPath: h.path), client: nil) == [])
+        await h.service.waitForRuns()
+        #expect(try SupervisorStore(store: h.store).openIdeas(projectPath: h.path).map(\.title) == ["One"])
+        #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == nil)
     }
 
     @Test func anOnDemandRunRecordsItsHead() async throws {

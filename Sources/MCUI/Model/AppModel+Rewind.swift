@@ -18,8 +18,8 @@ extension AppModel {
     /// while a turn runs, and while any dry run of the session is still owed an answer (even
     /// one cancelled or timed out), so a late preview can never be taken for this message.
     public func rewindFiles(to itemId: String, sessionId: String) {
-        guard connection == .connected, !isEcho(itemId, in: sessionId), let session = liveSession(sessionId),
-              let base = rewindBaseline(sessionId) else { return }
+        guard connection == .connected, !isEcho(itemId, in: sessionId), let session = liveSession(sessionId) else { return }
+        let base = rewindBaseline(of: session)
         guard !Self.isWorking(session) else {
             showToast(.info, Self.busyRewindMessage)
             return
@@ -39,7 +39,8 @@ extension AppModel {
     /// Refused while a turn runs or a dry run waits.
     public func rewindConversation(to itemId: String, sessionId: String) {
         guard connection == .connected, rewind?.isChecking != true, !isEcho(itemId, in: sessionId),
-              let session = liveSession(sessionId), let base = rewindBaseline(sessionId) else { return }
+              let session = liveSession(sessionId) else { return }
+        let base = rewindBaseline(of: session)
         guard !Self.isWorking(session) else {
             showToast(.info, Self.busyRewindMessage)
             return
@@ -54,13 +55,15 @@ extension AppModel {
     public func confirmRewind() {
         guard let request = rewind, request.canConfirm else { return }
         rewind = nil
+        // The baseline holds the status, so a conversation asked while idle is still idle here;
+        // its turn is checked again all the same.
         guard connection == .connected, let session = liveSession(request.sessionId),
-              rewindBaseline(request.sessionId) == request.baseline else { return }
+              rewindBaseline(of: session) == request.baseline,
+              request.kind == .files || !Self.isWorking(session) else { return }
         switch request.kind {
         case .files:
             onSend(.runCommand(sessionId: request.sessionId, command: .rewindFiles(itemId: request.itemId, dryRun: false)))
         case .conversation:
-            guard !Self.isWorking(session) else { return }
             onSend(.runCommand(sessionId: request.sessionId, command: .rewindConversation(itemId: request.itemId)))
         }
     }
@@ -90,9 +93,8 @@ extension AppModel {
     }
 
     /// The live session's status and its conversation's newest row and row count.
-    func rewindBaseline(_ sessionId: String) -> RewindRequest.Baseline? {
-        guard let session = liveSession(sessionId) else { return nil }
-        let store = timelines[sessionId]
+    func rewindBaseline(of session: SessionInfo) -> RewindRequest.Baseline {
+        let store = timelines[session.id]
         return RewindRequest.Baseline(status: session.status, lastItemId: store?.lastId, rowCount: store?.rowCount ?? 0)
     }
 
@@ -111,14 +113,15 @@ extension AppModel {
     /// checking; the question is then about the conversation as it is at this moment.
     func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview) {
         guard owedDryRuns.removeValue(forKey: sessionId) != nil, let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
-              let base = rewindBaseline(sessionId) else { return }
-        rewind = request.with(phase: .preview(preview), baseline: base)
+              let session = liveSession(sessionId) else { return }
+        rewind = request.with(phase: .preview(preview), baseline: rewindBaseline(of: session))
     }
 
     /// A preview or a question the conversation has moved past (its status, its newest row
     /// or its row count changed) is dropped, and says so.
     func dropStaleRewind() {
-        guard let request = rewind, request.canConfirm, rewindBaseline(request.sessionId) != request.baseline else { return }
+        guard let request = rewind, request.canConfirm,
+              liveSession(request.sessionId).map(rewindBaseline(of:)) != request.baseline else { return }
         rewind = nil
         showToast(.info, Self.staleRewindMessage)
     }

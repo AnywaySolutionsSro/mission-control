@@ -366,7 +366,7 @@ struct SlashSuggestionList: View {
     let items: [PaletteRow]
     let highlighted: Int
     /// Matches past the list's limit.
-    var hidden = 0
+    let hidden: Int
     let onAccept: (PaletteRow) -> Void
 
     var body: some View {
