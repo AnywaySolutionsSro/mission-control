@@ -54,8 +54,20 @@ public struct KeyInput: Hashable, Sendable {
         if key == Self.backtabCharacter {
             return KeyInput(key: KeyEquivalent.tab.character, modifiers: modifiers.union(.shift))
         }
+        if let letter = controlLetter {
+            return KeyInput(key: letter, modifiers: modifiers)
+        }
         guard !modifiers.isEmpty, key.isLetter, key.isUppercase else { return self }
         return KeyInput(key: Character(key.lowercased()), modifiers: modifiers)
+    }
+
+    /// The letter of a ⌃-letter key that arrives as its control character (⌃K as U+000B).
+    /// Tab and Return keep their own keys.
+    private var controlLetter: Character? {
+        guard modifiers.contains(.control), let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1,
+              (0x01...0x1A).contains(scalar.value), scalar.value != 0x09, scalar.value != 0x0D,
+              let letter = Unicode.Scalar(scalar.value + 0x60) else { return nil }
+        return Character(letter)
     }
 
     /// The key types a character into a text: no ⌘, ⌃ or ⌥, and not a control or arrow key.
@@ -147,6 +159,14 @@ public enum KeyIntent: Hashable, Sendable {
     case showShortcuts
     /// End or ⌘↓ with the conversation focused: back to its newest row, following again.
     case jumpToLatest
+    /// ⌘⇧A: opens or closes the Agents view over the open session.
+    case openAgents
+    /// `x` in the Agents view: stops the highlighted subagent or background task.
+    case stopAgent
+    /// ⌃X in the Agents view: the first key of ⌃X ⌃K.
+    case armStopAll
+    /// ⌃K right after ⌃X in the Agents view: asks once, then stops every one.
+    case stopAllAgents
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -167,7 +187,8 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleSupervisorDoctor,
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
-        .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest,
+        .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
+        .stopAllAgents,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

@@ -303,7 +303,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
             task.reads = SupervisorSelfReads(summary: { path in
                 ProjectSummary(projectPath: path, generatedAt: Date(timeIntervalSince1970: 0), headSha: nil, body: "b")
             })
-            task.git = HardenedSupervisorGit(runner: SupervisorFakeGit())
+            task.git = HardenedSupervisorGit(runner: SupervisorFakeGit(), tools: .fake)
             task.reads.board = { path in
                 let goal = Goal(id: UUID(), title: path ?? "every project", projectPath: path, status: .active, follows: false, createdAt: Date())
                 return [GoalWithSteps(goal: goal, steps: [])]
@@ -469,7 +469,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         let listed = [project.info]
         let service = SupervisorService(
             store: try Store(path: ":memory:"), keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { listed }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: http, clock: { Date() },
+            projects: { listed }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: http, clock: { Date() },
             calendar: TestCalendar.utc, log: { _ in }, home: "/home/someone", brain: brain)
         let recorder = OutboxRecorder()
         defer { recorder.stop() }
@@ -613,7 +613,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         let store = try Store(path: ":memory:")
         let service = SupervisorService(
             store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
-            timeline: { _ in [] }, runner: SupervisorFakeGit(), http: http, clock: { Date() }, calendar: TestCalendar.utc,
+            timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: http, clock: { Date() }, calendar: TestCalendar.utc,
             log: { _ in })
         let recorder = OutboxRecorder()
         defer { recorder.stop() }

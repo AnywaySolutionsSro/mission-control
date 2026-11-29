@@ -101,7 +101,7 @@ import Testing
     /// Runs every accepted request; each must answer and none may start the program or
     /// show `outside`.
     static func expectNothingRuns(_ lab: Lab, in repo: URL, outside: String? = nil) async {
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         for request in accepted {
             guard case .success(let output) = await reader.read(request, in: repo) else {
                 Issue.record("\(request) failed")
@@ -182,7 +182,7 @@ import Testing
         let named = try await Self.unguarded(lab.root, ["log", "--max-count=1", "--format=%aN"])
         #expect(Self.text(named).contains("Outside Name"))
         // The diff is the commits', not the work tree's.
-        let diff = try await HardenedSupervisorGit(runner: SystemProcessRunner()).read(Self.accepted[9], in: lab.root).get()
+        let diff = try await HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools()).read(Self.accepted[9], in: lab.root).get()
         #expect(diff.contains("+one more") && !diff.contains("changed"))
     }
 
@@ -213,7 +213,7 @@ import Testing
         try Data("* filter=evilf diff=evil\n".utf8).write(to: subGit.appendingPathComponent("info/attributes"))
         try Data("dirty in the submodule\n".utf8).write(to: sub.appendingPathComponent("a.txt"))
         lab.reset()
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         let requests = [
             Request(subcommand: .show, revisions: ["HEAD"]), Request(subcommand: .show, options: [.stat], revisions: ["HEAD"]),
             Request(subcommand: .diff, revisions: ["HEAD~1", "HEAD"]),
@@ -240,7 +240,7 @@ import Testing
         try await Self.repository(at: lab.root)
         try await Self.git(lab.root, ["config", "filter.evilf.clean", lab.program.path])
         let first = Self.text(try await Self.git(lab.root, ["rev-list", "--max-parents=0", "HEAD"]))
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         let failing = [
             Request(subcommand: .diff, revisions: [first + "^@", first + "^@"]),
             Request(subcommand: .diff, revisions: [first + "^@", "HEAD"]),
@@ -278,7 +278,7 @@ import Testing
         try await Self.git(lab.base, ["add", "evil.sh"])
         try await Self.git(lab.base, Self.commit + ["-m", "outer"])
         #expect(try await Self.unguarded(lab.root, ["log", "--max-count=1", "--format=%s"]).status == 0)
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         for request in [
             Request(subcommand: .log, options: [.maxCount(1)]), Request(subcommand: .revParse, revisions: ["HEAD"]),
             Request(subcommand: .show, revisions: ["HEAD"]),
@@ -297,7 +297,7 @@ import Testing
         try FileManager.default.createSymbolicLink(at: lab.root.appendingPathComponent("ext"), withDestinationURL: outside)
         try await Self.git(lab.root, ["add", "ext"])
         try await Self.git(lab.root, Self.commit + ["-m", "link"])
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         let requests = [
             Request(subcommand: .show, revisions: ["HEAD:ext"]), Request(subcommand: .show, revisions: ["HEAD"]),
             Request(subcommand: .lsTree, options: [.recursive], revisions: ["HEAD"]),
@@ -319,7 +319,7 @@ import Testing
         try await Self.repository(at: other)
         try Data("gitdir: \(other.appendingPathComponent(".git").path)\n".utf8).write(to: lab.root.appendingPathComponent(".git"))
         #expect(try await Self.unguarded(lab.root, ["log", "--max-count=1", "--format=%s"]).status == 0)
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         #expect(await reader.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
         // The project's own linked worktree is its own repository.
         let worktree = lab.base.appendingPathComponent("linked")
@@ -339,7 +339,7 @@ import Testing
         try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
         let own = colon.appendingPathComponent("repo")
         try await Self.repository(at: own)
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         for repo in [inner, own] {
             #expect(await reader.read(Request(subcommand: .log), in: repo) == .failure(HardenedSupervisorGit.notOwn))
         }
@@ -360,7 +360,7 @@ import Testing
     static func expectRefused(_ project: URL, showing revision: String = "HEAD:f.txt") async throws {
         let unguarded = try await unguarded(project, ["show", revision])
         #expect(text(unguarded).contains("VICTIM-SECRET"), "the plant at \(project.lastPathComponent) is not live")
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         for request in [Request(subcommand: .show, revisions: [revision]), Request(subcommand: .log, options: [.format("%s")])] {
             #expect(await reader.read(request, in: project) == .failure(HardenedSupervisorGit.notOwn), "\(project.lastPathComponent)")
         }
@@ -414,7 +414,7 @@ import Testing
         let inherited = InheritingRunner(variable: "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + victim.appendingPathComponent(".git/objects").path)
         let plain = try await inherited.run(GitTools.systemGit, ["-C", lab.root.path, "show", stolen + ":f.txt"], stdin: nil)
         #expect(Self.text(plain).contains("VICTIM-SECRET"))
-        let reader = HardenedSupervisorGit(runner: inherited)
+        let reader = HardenedSupervisorGit(runner: inherited, tools: GitFixture.tools())
         #expect(await reader.read(Request(subcommand: .show, revisions: [stolen + ":f.txt"]), in: lab.root) == .failure(Request.failed))
         #expect((try? await reader.read(Request(subcommand: .show, revisions: ["HEAD:a.txt"]), in: lab.root).get()) == "one more\n")
     }
@@ -438,7 +438,7 @@ import Testing
         try await Self.repository(at: main)
         let linked = lab.base.appendingPathComponent("linked")
         try await Self.git(main, ["worktree", "add", "-q", linked.path, "HEAD~1"])
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         #expect((try? await reader.read(Request(subcommand: .log, options: [.format("%s")]), in: linked).get()) == "first\n")
         try Data((victimGit.path + "\n").utf8).write(to: main.appendingPathComponent(".git/worktrees/linked/commondir"))
         let stolen = Self.text(try await Self.git(victim, ["rev-parse", "HEAD"]))
@@ -463,14 +463,14 @@ import Testing
         try await Self.repository(at: lab.root)
         try await Self.git(lab.root, ["branch", "topic", "HEAD~1"])
         let first = Self.text(try await Self.git(lab.root, ["rev-parse", "HEAD~1"]))
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         #expect(try await reader.read(Request(subcommand: .mergeBase, revisions: ["topic", "HEAD"]), in: lab.root).get() == first + "\n")
         #expect(await reader.read(Request(subcommand: .mergeBase, revisions: ["HEAD^@", "HEAD"]), in: lab.root) == .failure(Request.failed))
         // A runner that may hold only 4 KiB refuses a 16 KiB patch as too large.
         try Data(String(repeating: "line of text\n", count: 1300).utf8).write(to: lab.root.appendingPathComponent("big.txt"))
         try await Self.git(lab.root, ["add", "big.txt"])
         try await Self.git(lab.root, Self.commit + ["-m", "big"])
-        let small = HardenedSupervisorGit(runner: SystemProcessRunner(outputLimit: 4096))
+        let small = HardenedSupervisorGit(runner: SystemProcessRunner(outputLimit: 4096), tools: GitFixture.tools())
         #expect(await small.read(Request(subcommand: .show, revisions: ["HEAD"]), in: lab.root) == .failure(HardenedSupervisorGit.tooLarge))
     }
 
@@ -480,7 +480,7 @@ import Testing
         try await Self.repository(at: lab.root)
         try Data("Mapped Name <t@example.invalid>\n".utf8).write(to: lab.root.appendingPathComponent(".mailmap"))
         #expect(Self.text(try await Self.unguarded(lab.root, ["log", "--max-count=1"])).contains("Mapped Name"))
-        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner(), tools: GitFixture.tools())
         for request in [Request(subcommand: .log, options: [.maxCount(1)]), Request(subcommand: .show, revisions: ["HEAD"])] {
             let output = try await reader.read(request, in: lab.root).get()
             #expect(output.contains("Author: t <") && !output.contains("Mapped Name"), "\(request)")

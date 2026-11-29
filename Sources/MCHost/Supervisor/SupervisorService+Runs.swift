@@ -219,7 +219,7 @@ extension SupervisorService {
     /// home folder the service was given.
     func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
         var task = task
-        task.git = HardenedSupervisorGit(runner: gatherer.runner)
+        task.git = HardenedSupervisorGit(runner: gatherer.runner, tools: gatherer.tools)
         task.project = { name in ProjectLookup.match(name, in: projects) }
         task.reads = SupervisorSelfReads(
             ideas: { path in await self.recordedIdeas(projectPath: path) },

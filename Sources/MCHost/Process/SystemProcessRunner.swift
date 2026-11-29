@@ -21,15 +21,23 @@ public struct SystemProcessRunner: ProcessRunning {
     private let timeout: Duration
     private let killGrace: Duration
     private let outputLimit: Int
+    /// Makes a run's three pipes (stdin, stdout, stderr). Tests pass their own, to see
+    /// that a finished run keeps none of them.
+    private let makePipe: @Sendable () -> Pipe
 
     public init(
         timeout: Duration = SystemProcessRunner.defaultTimeout,
         killGrace: Duration = SystemProcessRunner.defaultKillGrace,
         outputLimit: Int = SystemProcessRunner.defaultOutputLimit
     ) {
+        self.init(timeout: timeout, killGrace: killGrace, outputLimit: outputLimit, makePipe: Pipe.init)
+    }
+
+    init(timeout: Duration, killGrace: Duration, outputLimit: Int, makePipe: @escaping @Sendable () -> Pipe) {
         self.timeout = timeout
         self.killGrace = killGrace
         self.outputLimit = outputLimit
+        self.makePipe = makePipe
     }
 
     public func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
@@ -41,13 +49,14 @@ public struct SystemProcessRunner: ProcessRunning {
         let supervisor = Supervisor(killGrace: killGrace)
         let timeout = timeout
         let outputLimit = outputLimit
+        let makePipe = makePipe
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global().async {
                     continuation.resume(with: Result {
                         try Self.runBlocking(
                             executable, args, stdin: stdin, supervisor: supervisor,
-                            timeout: timeout, outputLimit: outputLimit
+                            timeout: timeout, outputLimit: outputLimit, makePipe: makePipe
                         )
                     })
                 }
@@ -59,14 +68,14 @@ public struct SystemProcessRunner: ProcessRunning {
 
     private static func runBlocking(
         _ executable: URL, _ args: [String], stdin: Data?, supervisor: Supervisor,
-        timeout: Duration, outputLimit: Int
+        timeout: Duration, outputLimit: Int, makePipe: () -> Pipe
     ) throws -> ProcessResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        let inPipe = Pipe()
+        let outPipe = makePipe()
+        let errPipe = makePipe()
+        let inPipe = makePipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
         process.standardInput = inPipe

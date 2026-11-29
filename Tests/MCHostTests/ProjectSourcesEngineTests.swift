@@ -87,7 +87,7 @@ import Testing
         let engine = h.engine
         let supervisor = SupervisorService(
             store: h.store, keys: FakeKeys(nil), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { await engine.knownProjects() })
+            projects: { await engine.knownProjects() }, git: .fake)
         #expect(await supervisor.listedProjects() == [ProjectInfo(name: "demo", path: h.projectPath)])
         #expect(await supervisor.project(suggested) == nil)
         #expect(await supervisor.project(h.projectPath) != nil)

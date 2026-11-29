@@ -43,15 +43,15 @@ struct SessionViewTests {
 
     // MARK: Turn cursor
 
-    @Test func kAndJMoveThroughTurnsAndPastTheNewestFollowAgain() {
+    @Test func kAndJMoveThroughTurnsAndPastTheNewestFollowAgain() throws {
         let model = makeModel()
-        let store = try? #require(model.selectedTimeline)
+        let store = try #require(model.selectedTimeline)
         #expect(model.turnIds == ["u-1", "a-1", "a-2"])
         #expect(press(model, "j"))
         #expect(model.turnCursorId == nil)
         #expect(press(model, "k"))
         #expect(model.activeTurnCursor == "a-2")
-        #expect(store?.follower.isFollowing == false)
+        #expect(store.follower.isFollowing == false)
         #expect(press(model, "k"))
         #expect(press(model, "k"))
         #expect(press(model, "k"))
@@ -61,7 +61,7 @@ struct SessionViewTests {
         #expect(press(model, "j"))
         #expect(press(model, "j"))
         #expect(model.turnCursorId == nil)
-        #expect(store?.follower.isFollowing == true)
+        #expect(store.follower.isFollowing == true)
         #expect(model.selection.sessionId == "s-9b10")
     }
 

@@ -173,6 +173,13 @@ struct SessionIsolationTests {
     /// The session view is rebuilt for each session: none of the last session's view state
     /// (the conversation's rows mid-transition and scroll position, the composer's text view
     /// with its undo history, slash suggestions, open menus) is carried into the next one.
+    ///
+    /// The keyboard's handover is checked in the same main-actor turn as the switch: the
+    /// layout that inserts the new composer gives it the keyboard there
+    /// (`ComposerTextView.viewDidMoveToWindow`), and the focus coordinator already names it.
+    /// Nothing is read after a later turn, when the composers' deferred focus reports
+    /// (`ComposerEditorCoordinator.focusChanged`) and another test's view update can
+    /// interleave on a loaded machine.
     @Test func switchingSessionsBuildsAFreshSessionView() async throws {
         let model = makeModel()
         model.setComposerDraft("draft of the first", for: Self.ended.id)
@@ -181,24 +188,26 @@ struct SessionIsolationTests {
             defer: true)
         window.contentView = NSHostingView(rootView: SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760))
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
+        // Waits for the event, not for a time: the composer's text view is made.
+        #expect(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let first = try #require(find(ComposerTextView.self, in: window.contentView))
         #expect(first.string == "draft of the first")
         model.select(session: Self.live.id)
+        #expect(model.focus.current == .composer(sessionId: Self.live.id) && model.isComposerFocused)
         window.contentView?.layoutSubtreeIfNeeded()
-        // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while findAll(ComposerTextView.self, in: window.contentView).contains(where: { $0 === first }),
-              ContinuousClock.now < deadline {
-            #expect(window.firstResponder !== first)
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let views = findAll(ComposerTextView.self, in: window.contentView)
-        #expect(views.count == 1)
-        let second = try #require(views.first)
-        #expect(second !== first)
+        // The same turn: the new composer is in the window beside the fading one, and has the keyboard.
+        let second = try #require(findAll(ComposerTextView.self, in: window.contentView).first { $0 !== first })
         #expect(window.firstResponder === second)
         #expect(second.string.isEmpty)
+        // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back,
+        // on any turn until it is gone and the new one is the only one.
+        var tookItBack = false
+        let replaced = await eventually {
+            tookItBack = tookItBack || window.firstResponder === first
+            let views = findAll(ComposerTextView.self, in: window.contentView)
+            return views.count == 1 && views[0] === second
+        }
+        #expect(replaced && !tookItBack)
         #expect(model.composerDraft(for: Self.ended.id) == "draft of the first")
     }
 
@@ -213,7 +222,4 @@ struct SessionIsolationTests {
         return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
     }
 
-    func settle() async throws {
-        try await Task.sleep(for: .milliseconds(80))
-    }
 }

@@ -7,7 +7,7 @@ import Testing
 final class CodexClock: @unchecked Sendable {
     private let lock = NSLock()
     private var now = CodexMapping.t0
-    private let step: TimeInterval
+    private var step: TimeInterval
 
     init(step: TimeInterval = 0) {
         self.step = step
@@ -22,6 +22,11 @@ final class CodexClock: @unchecked Sendable {
 
     func advance(by seconds: TimeInterval) {
         lock.withLock { now += seconds }
+    }
+
+    /// From now on every read is `seconds` later than the one before.
+    func step(by seconds: TimeInterval) {
+        lock.withLock { step = seconds }
     }
 }
 

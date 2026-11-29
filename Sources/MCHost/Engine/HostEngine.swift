@@ -136,6 +136,8 @@ public actor HostEngine {
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
+    /// `gitTools` is the host's git: what the git service, the change review and the
+    /// artifact lister run when `git` or `review` is not given. It has no default.
     public init(
         store: Store,
         rules: RuleEngine,
@@ -151,6 +153,7 @@ public actor HostEngine {
         dialogTiming: DialogTiming = .standard,
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
+        gitTools: GitTools,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
         review: ChangeReview? = nil,
@@ -161,15 +164,15 @@ public actor HostEngine {
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
-        self.review = review ?? ChangeReview()
+        self.review = review ?? ChangeReview(tools: gitTools)
         self.agentHome = home
         self.projectHome = home ?? Self.noHome
-        self.artifacts = ArtifactService(.live(home: home ?? Self.noHome))
+        self.artifacts = ArtifactService(.live(home: home ?? Self.noHome, git: gitTools))
         self.runtime = runtime
         self.agentEnvironment = agentEnvironment
         self.orphanProbe = orphanProbe
         self.newSessionId = newSessionId
-        self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
+        self.git = git ?? GitService(hostRoot: paths.root, tools: gitTools, clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
