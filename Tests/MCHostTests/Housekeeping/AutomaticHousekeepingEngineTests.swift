@@ -106,11 +106,14 @@ final class HousekeepingRig: @unchecked Sendable {
             id: id, name: id, projectPath: path ?? other, status: status, lastActivity: h.clock.now, task: nil, agent: .claude))
     }
 
-    /// The clock moves on and the engine's tick runs.
+    /// The clock moves on, the engine's tick runs, and the run it started (if any) ends.
     func tick(after seconds: TimeInterval) async {
         h.clock.advance(by: seconds)
         await h.engine.housekeepIfDue()
+        await h.engine.housekeepingRunEnded()
     }
+
+    var logFile: String { h.paths.root.path + "/cleanup-log.json" }
 
     func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
@@ -261,7 +264,10 @@ extension StreamRecorder {
         #expect(await eventually { stream.reports.count == 1 })
         #expect(stream.results.isEmpty && stream.reports.count == 1)
         #expect(await r.h.engine.cleanups().isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: r.h.paths.root.path + "/cleanup-log.json"))
+        // (The log was only proved writable.)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: r.logFile)) == Data("[]".utf8))
+        // And the clean-up the user was last shown is not replaced by an empty one.
+        #expect(await r.h.engine.housekeeping.lastCleanup == nil)
     }
 
     @Test func aRegistryThatCannotBeWrittenIsSaidAndTheRemovalStillLogged() async throws {
@@ -287,7 +293,7 @@ extension StreamRecorder {
         await r.tick(after: 601)
         #expect(r.exists(appWorktree))
         #expect(try r.git(["branch"]).contains("mc/ended-a"))
-        #expect(await r.h.engine.housekeeping.lastCleanup?.failed == [appWorktree + ": git refused to remove the worktree"])
+        #expect(await r.h.engine.housekeeping.lastCleanup == nil)
         #expect(r.logs.lines.contains("host: housekeeping left \(appWorktree): git refused to remove the worktree"))
         #expect(await r.h.engine.cleanups().isEmpty)
     }
@@ -307,7 +313,9 @@ extension StreamRecorder {
         #expect(await r.h.engine.lastReport()?.scannedAt == first)
         // It ends: the schedule is asked on that very tick, and a run is due five minutes later.
         let asked = r.probes.withLock { $0 }
+        // (Another session starts on the same tick: the count is the same, a session still ended.)
         try r.h.store.removeSession(id: "s-2")
+        try r.session("s-3", status: .idle)
         await r.tick(after: 1)
         #expect(r.probes.withLock { $0 } == asked + 1)
         await r.tick(after: 200)
@@ -327,6 +335,9 @@ extension StreamRecorder {
         await r.tick(after: 601)
         #expect(r.trash.withLock { $0 } == [r.userBuild] && r.exists(r.scratchpad))
         #expect(r.logs.lines.contains("host: housekeeping left \(r.scratchpad): the sessions could not be read: nothing is removed"))
+        // A scan that cannot know who is live calls nothing removable.
+        let blind = try #require(await r.h.engine.lastReport())
+        #expect(!blind.items.isEmpty && blind.items.allSatisfy { !$0.isSafe && $0.note == "the sessions could not be read: nothing is removed" })
         // And no run starts at all while it stays broken.
         try r.folder(r.userBuild)
         r.age(r.project)
@@ -334,31 +345,185 @@ extension StreamRecorder {
         #expect(r.exists(r.userBuild))
     }
 
-    @Test func attachmentsOfARemovedSessionAreDeletedAndALogThatCannotBeWrittenIsSaid() async throws {
+    static let cache = OwnedCaches.Kind(folder: "previews", olderThan: 86_400, label: "previews of a session that was removed")
+
+    @Test func anAppCacheOfARemovedSessionIsDeletedForGoodAndNeverListed() async throws {
         let r = try await HousekeepingRig()
         defer { r.cleanup() }
-        let attachments = r.h.paths.root.path + "/attachments"
+        let previews = r.h.paths.root.path + "/previews"
         try r.session("here", status: .idle)
-        for name in ["gone", "here", "fresh", ".incoming"] { try r.folder(attachments + "/" + name) }
-        try FileManager.default.setAttributes([.modificationDate: r.h.clock.now], ofItemAtPath: attachments + "/fresh/blob")
-        // Something that is not the log is where the log goes.
-        try FileManager.default.createDirectory(atPath: r.h.paths.root.path + "/cleanup-log.json", withIntermediateDirectories: true)
+        for name in ["gone", "here", "fresh", ".incoming"] { try r.folder(previews + "/" + name) }
+        try FileManager.default.setAttributes([.modificationDate: r.h.clock.now], ofItemAtPath: previews + "/fresh/blob")
         await r.start()
         let stream = await r.h.subscribe()
         defer { stream.cancel() }
+        // The table is empty as shipped: nothing under the app's data folder is a cache.
         await r.tick(after: 601)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: attachments).sorted() == [".incoming", "fresh", "here"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: previews).count == 4 && stream.results.isEmpty)
+        await r.h.engine.useHousekeeping(cacheKinds: [Self.cache])
+        await r.tick(after: 6 * 3600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: previews).sorted() == [".incoming", "fresh", "here"])
         #expect(await eventually { stream.results.count == 1 })
-        #expect(stream.results.first?.cleaned == [attachments + "/gone"] && stream.results.first?.trashedBytes == 0)
-        // The app's own caches are never listed for a client.
-        #expect(stream.reports.allSatisfy { report in !report.items.contains { $0.path.hasPrefix(attachments) } })
-        #expect(r.logs.lines.contains { $0.hasPrefix("host: the cleanup log could not be written") })
-        #expect(await r.h.engine.cleanups().isEmpty)
-        // A click names leftovers only: a cache is not one a client can ask for.
-        try r.folder(attachments + "/gone")
-        let replies = await r.h.engine.handle(.cleanUpLeftovers(ids: ["unknown:" + attachments + "/gone"]))
+        #expect(stream.results.first?.cleaned == [previews + "/gone"] && stream.results.first?.trashedBytes == 0)
+        let cleanups = await r.h.engine.cleanups()
+        #expect(cleanups.map(\.cleanupClass) == ["appCache"] && cleanups.first?.outcome == .deleted)
+        #expect(cleanups.first?.note == "previews of a session that was removed")
+        // The app's own caches are never listed for a client, and a click cannot name one.
+        #expect(stream.reports.allSatisfy { report in !report.items.contains { $0.path.hasPrefix(previews) } })
+        try r.folder(previews + "/gone")
+        let replies = await r.h.engine.handle(.cleanUpLeftovers(ids: ["unknown:" + previews + "/gone"]))
         #expect(replies.first == .housekeepingResult(HousekeepingResult(at: r.h.clock.now, automatic: false, freedBytes: 0, cleaned: [], failed: [])))
-        #expect(r.exists(attachments + "/gone/blob"))
+        #expect(r.exists(previews + "/gone/blob"))
+    }
+
+    @Test func nothingIsRemovedWhileTheLogCannotBeWritten() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        for path in [r.scratchpad, r.userBuild] { try r.folder(path) }
+        r.age(r.project)
+        // Something that is not the log is where the log goes.
+        try FileManager.default.createDirectory(atPath: r.logFile, withIntermediateDirectories: true)
+        await r.start()
+        let stream = await r.h.subscribe()
+        defer { stream.cancel() }
+        // An automatic run only scans.
+        await r.tick(after: 601)
+        #expect(r.exists(r.userBuild) && r.exists(r.scratchpad) && r.trash.withLock { $0 }.isEmpty)
+        #expect(await eventually { stream.reports.count == 1 })
+        #expect(stream.results.isEmpty)
+        #expect(r.logs.lines.filter { $0 == "host: the cleanup log cannot be written: nothing is removed" }.count == 1)
+        #expect(await r.h.engine.housekeeping.lastCleanup == nil)
+        // A click is refused item by item, with the reason.
+        let replies = await r.h.engine.handle(.cleanUpLeftovers(ids: ["buildFolder:" + r.userBuild]))
+        guard case .housekeepingResult(let result)? = replies.first else {
+            Issue.record("no result")
+            return
+        }
+        #expect(result.cleaned.isEmpty && result.failed == [r.userBuild + ": the cleanup log cannot be written: nothing is removed"])
+        #expect(r.exists(r.userBuild + "/blob"))
+    }
+
+    @Test func aRemovalThatCouldNotBeLoggedIsTheLastOfItsRun() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        for path in [r.scratchpad, r.userBuild] { try r.folder(path) }
+        r.age(r.project)
+        await r.start()
+        // The log breaks while the first item goes.
+        r.onTrash.withLock { hook in
+            hook = {
+                try? FileManager.default.removeItem(atPath: r.logFile)
+                try? FileManager.default.createDirectory(atPath: r.logFile, withIntermediateDirectories: true)
+            }
+        }
+        await r.tick(after: 601)
+        #expect(r.trash.withLock { $0 } == [r.userBuild] && r.exists(r.scratchpad + "/blob"))
+        let result = try #require(await r.h.engine.housekeeping.lastCleanup)
+        #expect(result.cleaned == [r.userBuild])
+        #expect(result.failed == [r.scratchpad + ": the cleanup log cannot be written: nothing is removed"])
+        #expect(r.logs.lines.contains { $0.hasPrefix("host: the cleanup log could not be written, housekeeping stops") })
+    }
+
+    @Test func eachRemovalIsLoggedAsItCompletes() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        for path in [r.scratchpad, r.userBuild] { try r.folder(path) }
+        r.age(r.project)
+        await r.start()
+        // When the second item reaches the Trash, the first is already in the log's file.
+        let seen = Mutex<[Int]>([])
+        r.onTrash.withLock { hook in
+            hook = {
+                let stored = (try? JSONDecoder().decode([CleanupRecord].self, from: Data(contentsOf: URL(fileURLWithPath: r.logFile)))) ?? []
+                seen.withLock { $0.append(stored.count) }
+            }
+        }
+        await r.tick(after: 601)
+        #expect(seen.withLock { $0 } == [0, 1])
+        #expect(await r.h.engine.cleanups().count == 2)
+    }
+
+    @Test func aBuildFolderInsideAWorktreeThatGoesIsNotRemovedOrCountedOnItsOwn() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        let appWorktree = try await r.appWorktree("ended-a")
+        try r.folder(appWorktree + "/.build")
+        r.age(appWorktree)
+        await r.start()
+        await r.tick(after: 601)
+        // Git took the worktree whole; deleting the build folder first would have made it look fresh.
+        #expect(!r.exists(appWorktree))
+        let cleanups = await r.h.engine.cleanups()
+        #expect(cleanups.map(\.path) == [appWorktree] && cleanups.first?.outcome == .removedByGit)
+        let result = try #require(await r.h.engine.housekeeping.lastCleanup)
+        #expect(result.failed.isEmpty && result.cleaned == [appWorktree] && result.freedBytes == cleanups.first?.bytes)
+        // The order, and what is held by another chosen item, as a rule.
+        func item(_ kind: HousekeepingItem.Kind, _ path: String, _ cleanupClass: String) -> Leftover {
+            Leftover(item: HousekeepingItem(kind: kind, path: path, bytes: 1, isSafe: true, isAutomatic: true, note: "", cleanupClass: cleanupClass))
+        }
+        let chosen = [
+            item(.worktree, "/w/a", "appWorktree"), item(.buildFolder, "/w/a/.build", "appBuildFolder"), item(.buildFolder, "/w/a/deep/er/.build", "buildFolder"),
+            item(.buildFolder, "/w/ab/.build", "appBuildFolder"), item(.scratchpad, "/s/x", "scratchpad"), item(.buildFolder, "/p/.build", "buildFolder"),
+        ]
+        #expect(HostEngine.inOrder(chosen).map(\.item.path) == ["/p/.build", "/s/x", "/w/ab/.build", "/w/a"])
+    }
+
+    @Test func aRunDoesNotHoldUpTheTickAndItsScheduleIsNotReplaced() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        try r.folder(r.userBuild)
+        r.age(r.project)
+        await r.start()
+        // The run stops in the Trash until the test lets it go on.
+        let reached = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        r.onTrash.withLock { hook in
+            hook = {
+                reached.signal()
+                proceed.wait()
+            }
+        }
+        r.h.clock.advance(by: 601)
+        await r.h.engine.housekeepIfDue()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                reached.wait()
+                continuation.resume()
+            }
+        }
+        // The tick came back while the run is still going; more ticks start no second run.
+        let running = try #require(await r.h.engine.housekeeping.schedule)
+        r.free.withLock { $0 = 1 }
+        r.h.clock.advance(by: 3_700)
+        await r.h.engine.housekeepIfDue()
+        await r.h.engine.configureHousekeeping(home: r.h.base.path)
+        #expect(await r.h.engine.housekeeping.schedule == running)
+        #expect(r.trash.withLock { $0 } == [r.userBuild])
+        proceed.signal()
+        await r.h.engine.housekeepingRunEnded()
+        #expect(await r.h.engine.housekeeping.running == nil)
+        #expect(await r.h.engine.housekeeping.schedule != running)
+        #expect(await r.h.engine.cleanups().map(\.path) == [r.userBuild])
+        // With no run in progress, configuring starts the schedule afresh.
+        await r.h.engine.configureHousekeeping(home: r.h.base.path)
+        #expect(await r.h.engine.housekeeping.schedule == HousekeepingSchedule(startedAt: r.h.clock.now))
+    }
+
+    @Test func unlessReplacedTheTrashIsTheUsersAndRefusesWhatIsNotThere() {
+        // (Nothing is trashed by this test: the path does not exist.)
+        let missing = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-missing-" + UUID().uuidString)
+        #expect(HousekeepingState().trash(missing) == nil)
+        #expect(HousekeepingState().cacheKinds.isEmpty)
+    }
+
+    @Test func theScheduleIsAskedWhenItSaidAndAtLeastOnceAMinute() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        #expect(HostEngine.nextCheck(after: .wait(until: now.addingTimeInterval(10)), at: now) == now.addingTimeInterval(10))
+        #expect(HostEngine.nextCheck(after: .wait(until: now.addingTimeInterval(3_600)), at: now) == now.addingTimeInterval(60))
+        // A time that is not ahead never makes the tick ask again at once.
+        #expect(HostEngine.nextCheck(after: .wait(until: now), at: now) == now.addingTimeInterval(60))
+        #expect(HostEngine.nextCheck(after: .wait(until: now.addingTimeInterval(-5)), at: now) == now.addingTimeInterval(60))
+        #expect(HostEngine.nextCheck(after: .run(.normal), at: now) == now.addingTimeInterval(60))
     }
 }
 

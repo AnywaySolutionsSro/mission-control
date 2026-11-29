@@ -20,13 +20,16 @@ struct HousekeepingState: Sendable {
     var scratchRoot = "/private/tmp/claude-\(getuid())"
     /// When scheduled runs happen; nil until housekeeping is configured.
     var schedule: HousekeepingSchedule?
-    /// The schedule is not asked again before this: the Studio is measured at most once per `checkEvery`.
+    /// The schedule is not asked again before this (`HostEngine.nextCheck`).
     var nextCheckAt: Date?
-    /// How many sessions the last tick saw.
-    var sessionCount: Int?
+    /// The sessions the last tick saw.
+    var sessionIds: Set<String>?
+    /// The scheduled run in progress; nil when none is.
+    var running: Task<Void, Never>?
     var probe = LoadProbe.system
     var volume: @Sendable (String) -> (total: Int64, free: Int64)? = DiskMeter.volume
     var trash: @Sendable (URL) -> URL? = LeftoverCleaner.moveToTrash
+    var cacheKinds = OwnedCaches.table
     /// The longest one scan measures sizes for.
     var scanTime: TimeInterval = 45
 }
@@ -35,19 +38,24 @@ struct HousekeepingState: Sendable {
 /// moments and when asked; local, no model, no cost) and removes only what its own rules
 /// call safe (`LeftoverScanner`, `CleanupClass`), each item classified again at the moment
 /// it is removed (`LeftoverCleaner`): what a client's `cleanUpLeftovers` names (the user's
-/// click) or, if the user turned that on, the automatic classes on a scheduled run. Every
-/// removal is written to `CleanupLog`.
+/// click) or, if the user turned that on, the automatic classes on a scheduled run. Nothing
+/// is removed unless `CleanupLog` can be written, and each removal is written to it as it
+/// completes.
 extension HostEngine {
     static let housekeepingUnavailable = "housekeeping is not available"
-    /// The schedule is asked, and the Studio measured, at most this often.
+    static let logUnwritable = "the cleanup log cannot be written: nothing is removed"
+    /// The Studio is measured at least this often (so that low disk is seen), and never
+    /// more often.
     static let housekeepingCheckEvery = HousekeepingSchedule.shortestRecheck
     /// How many of the log's records a report carries (the newest).
     static let reportedCleanups = 50
     static let loggedPathBytes = 1_200
 
-    /// Turns housekeeping on for the user's home folder and starts its schedule.
+    /// Turns housekeeping on for the user's home folder and starts its schedule. While a
+    /// scheduled run is in progress the schedule that started it stays.
     public func configureHousekeeping(home: String) {
         housekeeping.home = home
+        guard housekeeping.running == nil else { return }
         housekeeping.schedule = HousekeepingSchedule(startedAt: clock())
         housekeeping.nextCheckAt = nil
     }
@@ -73,22 +81,19 @@ extension HostEngine {
 
     /// A scanner over what the host knows right now: where every session works, which
     /// registry worktrees belong to a session that ended (and to none the host still has)
-    /// and which do not.
-    func leftoverScanner(sessions: [SessionInfo], scope: DiskScope) -> LeftoverScanner {
+    /// and which do not. When the store cannot say which sessions there are, the scanner
+    /// is told so, and it calls nothing removable.
+    func currentScanner() -> LeftoverScanner {
+        let stored = try? store.sessions()
+        let sessions = stored ?? []
         let ids = Set(sessions.map(\.id))
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
         return LeftoverScanner(
-            git: git.reader, scope: scope, liveDirectories: sessions.map(\.projectPath) + sessions.map { checkoutRoot(of: $0).path },
+            git: git.reader, scope: diskScope, liveDirectories: sessions.map(\.projectPath) + sessions.map { checkoutRoot(of: $0).path },
             now: clock(), deadline: Date().addingTimeInterval(housekeeping.scanTime), appWorktrees: Set(ended),
-            openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids)
-    }
-
-    /// The scanner a removal classifies with; nil when the store cannot say which sessions
-    /// there are: then nothing is removed.
-    func currentScanner() -> LeftoverScanner? {
-        guard let sessions = try? store.sessions() else { return nil }
-        return leftoverScanner(sessions: sessions, scope: diskScope)
+            openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids, sessionsKnown: stored != nil,
+            cacheKinds: housekeeping.cacheKinds)
     }
 
     /// Scans now, remembers the report and tells every client. `withCaches` also looks for
@@ -97,8 +102,8 @@ extension HostEngine {
     func scanLeftovers(
         priority: TaskPriority = .utility, withCaches: Bool = false
     ) async -> (report: HousekeepingReport, found: [Leftover]) {
-        let scope = diskScope
-        let scanner = leftoverScanner(sessions: storedSessions(), scope: scope)
+        let scanner = currentScanner()
+        let scope = scanner.scope
         let home = housekeeping.home
         let (found, totals, complete, caches) = await Task.detached(priority: priority) {
             let scanned = await scanner.scan(projects: scope.projects)
@@ -121,111 +126,162 @@ extension HostEngine {
         return (report, found + caches)
     }
 
-    /// Scans again and removes the leftovers `wanted` picks (and, on an automatic run, the
-    /// app's own caches), each only if it is still in its class when its turn comes. What
-    /// goes to the Trash goes first, then what is deleted, then worktrees, so that a build
-    /// folder is not reported missing because its worktree went before it.
+    /// Scans again and removes the leftovers `wanted` picks (on an automatic run the app's
+    /// own caches are among them), each only if it is still in its class when its turn
+    /// comes, and only while the cleanup log can be written.
     func cleanUp(
         automatic: Bool, priority: TaskPriority = .utility, _ wanted: @Sendable (HousekeepingItem) -> Bool
     ) async -> HousekeepingResult {
         let cleaner = LeftoverCleaner(git: git.writer, trash: housekeeping.trash) { [weak self] in await self?.currentScanner() }
         let found = await scanLeftovers(priority: priority, withCaches: automatic).found
-        let chosen = found.filter { wanted($0.item) || (automatic && $0.cleanupClass == .appCache) }
-            .sorted { (Self.turn($0), $0.item.path) < (Self.turn($1), $1.item.path) }
-        let verdicts = await Task.detached(priority: priority) {
-            var verdicts: [LeftoverCleaner.Verdict] = []
-            for leftover in chosen { verdicts.append(await cleaner.remove(leftover)) }
-            return verdicts
+        let chosen = Self.inOrder(found.filter { wanted($0.item) })
+        // (Which record names each worktree, while the folders are still there to resolve.)
+        let sessions = git.registry.all.reduce(into: [String: String]()) { $0[DiskScope.canonical($1.path)] = $1.sessionId }
+        guard (try? cleanupLog.append([], now: clock())) != nil else {
+            log("host: " + Self.logUnwritable)
+            return summary(chosen.map { ($0, .left(Self.logUnwritable)) }, automatic: automatic)
+        }
+        let done = await Task.detached(priority: priority) {
+            var done: [(Leftover, LeftoverCleaner.Verdict)] = []
+            var isLogged = true
+            for leftover in chosen {
+                // A removal that could not be logged is the last one of the run.
+                let verdict = isLogged ? await cleaner.remove(leftover) : .left(Self.logUnwritable)
+                done.append((leftover, verdict))
+                if isLogged { isLogged = await self.logged(leftover, verdict, automatic: automatic, session: sessions[leftover.item.path]) }
+            }
+            return done
         }.value
-        return record(zip(chosen, verdicts), automatic: automatic)
+        return summary(done, automatic: automatic)
+    }
+
+    /// The order things go in, without what another chosen item holds: git takes a worktree
+    /// whole, and deleting a build folder inside it first would only make the worktree
+    /// look freshly changed. What goes to the Trash goes first, then what is deleted, then
+    /// worktrees.
+    static func inOrder(_ chosen: [Leftover]) -> [Leftover] {
+        let paths = Set(chosen.map(\.item.path))
+        func isHeld(_ path: String) -> Bool {
+            let parent = (path as NSString).deletingLastPathComponent
+            return parent != path && (paths.contains(parent) || isHeld(parent))
+        }
+        return chosen.filter { !isHeld($0.item.path) }.sorted { (turn($0), $0.item.path) < (turn($1), $1.item.path) }
     }
 
     private static func turn(_ leftover: Leftover) -> Int {
         [CleanupClass.Removal.trash, .permanent].firstIndex(of: LeftoverCleaner.method(leftover)) ?? 2
     }
 
-    /// Writes what a clean-up did to the cleanup log and the host's log, and remembers it.
-    private func record(_ done: Zip2Sequence<[Leftover], [LeftoverCleaner.Verdict]>, automatic: Bool) -> HousekeepingResult {
-        var records: [CleanupRecord] = []
+    /// Writes one removal to the cleanup log as it completes, and tells the registry about
+    /// a worktree git removed. False when the log could not be written.
+    private func logged(_ leftover: Leftover, _ verdict: LeftoverCleaner.Verdict, automatic: Bool, session: String?) -> Bool {
+        let item = leftover.item
+        guard case .removed(let outcome, let trashPath) = verdict else { return true }
+        if outcome == .removedByGit, let session { forgetWorktree(of: session) }
+        do {
+            try cleanupLog.append([CleanupRecord(
+                at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
+                trashPath: trashPath, note: item.note, automatic: automatic)], now: clock())
+            return true
+        } catch {
+            log("host: the cleanup log could not be written, housekeeping stops: \(error)")
+            return false
+        }
+    }
+
+    /// The registry forgets the worktree git just removed, as `GitService` does when it
+    /// removes one itself (the branch, if kept, stays).
+    private func forgetWorktree(of sessionId: String) {
+        do {
+            try git.registry.remove(sessionId)
+        } catch {
+            log("host: could not forget the worktree of \(sessionId): \(error)")
+        }
+    }
+
+    /// What a clean-up did, for the clients and the host's log. An automatic run that
+    /// removed nothing does not replace the last clean-up the user is shown.
+    private func summary(_ done: [(Leftover, LeftoverCleaner.Verdict)], automatic: Bool) -> HousekeepingResult {
+        var cleaned: [HousekeepingItem] = []
+        var trashed: Int64 = 0
         var failed: [String] = []
         for (leftover, verdict) in done {
-            let item = leftover.item
             switch verdict {
             case .left(let problem):
-                failed.append(item.path + ": " + problem)
+                failed.append(leftover.item.path + ": " + problem)
                 // (A path is whatever an agent named a folder: one bounded line of it in the log.)
-                log("host: housekeeping left " + SupervisorText.line(item.path + ": " + problem, maxBytes: Self.loggedPathBytes))
-            case .removed(let outcome, let trashPath):
-                records.append(CleanupRecord(
-                    at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
-                    trashPath: trashPath, note: item.note, automatic: automatic))
+                log("host: housekeeping left " + SupervisorText.line(leftover.item.path + ": " + problem, maxBytes: Self.loggedPathBytes))
+            case .removed(let outcome, _):
+                cleaned.append(leftover.item)
+                trashed += outcome == .trashed ? leftover.item.bytes : 0
             }
         }
-        let bytes = { (kept: [CleanupRecord]) in kept.reduce(Int64(0)) { $0 + $1.bytes } }
+        let freed = cleaned.reduce(Int64(0)) { $0 + $1.bytes }
         let result = HousekeepingResult(
-            at: clock(), automatic: automatic, freedBytes: bytes(records), cleaned: records.map(\.path), failed: failed,
-            trashedBytes: bytes(records.filter { $0.outcome == .trashed }))
-        housekeeping.lastCleanup = result
-        log("host: housekeeping removed \(records.count) leftovers (\(HousekeepingFormat.bytes(result.freedBytes))), left \(failed.count)")
-        guard !records.isEmpty else { return result }
-        if records.contains(where: { $0.outcome == .removedByGit }) { forgetRemovedWorktrees() }
-        do {
-            try cleanupLog.append(records, now: clock())
-        } catch {
-            log("host: the cleanup log could not be written: \(error)")
-        }
+            at: clock(), automatic: automatic, freedBytes: freed, cleaned: cleaned.map(\.path), failed: failed, trashedBytes: trashed)
+        if !automatic || !cleaned.isEmpty { housekeeping.lastCleanup = result }
+        log("host: housekeeping removed \(cleaned.count) leftovers (\(HousekeepingFormat.bytes(freed))), left \(failed.count)")
         return result
     }
 
-    /// After git removed worktrees: the registry forgets its ended records whose folder is
-    /// gone, as `GitService` does when it removes one itself (the branch, if kept, stays).
-    private func forgetRemovedWorktrees() {
-        for record in git.registry.all where record.ended && DiskMeter.type(of: record.path) == 0 {
-            do {
-                try git.registry.remove(record.sessionId)
-            } catch {
-                log("host: could not forget the worktree of \(record.sessionId): \(error)")
-            }
-        }
-    }
-
-    /// Called on every tick. Asks the schedule (at most once per `housekeepingCheckEvery`)
-    /// whether a run is due and the Studio quiet, and then runs: a scan, and with the
-    /// user's switch on the removal of the automatic classes. Nothing happens while the
-    /// store cannot say which sessions there are.
+    /// Called on every tick; it never waits for a run (it is `async` only for its caller). It tells the schedule which sessions
+    /// ended, asks it whether a run is due and the Studio quiet (`nextCheck` says how
+    /// often), and starts the run as a task of its own. Nothing happens while the store
+    /// cannot say which sessions there are.
     func housekeepIfDue() async {
         let now = clock()
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }
-        let before = housekeeping.sessionCount ?? sessions.count
-        housekeeping.sessionCount = sessions.count
-        schedule.sessionsChanged(from: before, to: sessions.count, at: now)
-        // A session ended: the schedule is asked on this tick, whatever the last answer was.
-        let isDue = sessions.count < before || now >= housekeeping.nextCheckAt ?? now
+        let ids = Set(sessions.map(\.id))
+        let before = housekeeping.sessionIds ?? ids
+        // By id: one session ending while another starts is still a session that ended.
+        let ended = before.subtracting(ids).count
+        housekeeping.sessionIds = ids
+        schedule.sessionsChanged(from: before.count, to: before.count - ended, at: now)
         var decision = HousekeepingSchedule.Decision.wait(until: now)
-        if isDue {
+        // A session ended: the schedule is asked on this tick, whatever the last answer was.
+        if ended > 0 || now >= housekeeping.nextCheckAt ?? now {
             let volume = housekeeping.volume(housekeeping.home)
             let conditions = HousekeepingSchedule.Conditions(
                 anySessionWorking: sessions.contains { $0.status == .working }, loadPerCore: housekeeping.probe.loadPerCore(),
                 thermalIsCalm: housekeeping.probe.thermalIsCalm(), freeBytes: volume?.free, totalBytes: volume?.total)
             decision = schedule.decide(
                 at: now, conditions, lowDiskBytes: HousekeepingSchedule.lowDiskThreshold(totalBytes: volume?.total))
-            housekeeping.nextCheckAt = now.addingTimeInterval(Self.housekeepingCheckEvery)
+            housekeeping.nextCheckAt = Self.nextCheck(after: decision, at: now)
         }
         housekeeping.schedule = schedule
         guard case .run(let mode) = decision else { return }
-        await runHousekeeping(priority: mode == .background ? .background : .utility)
-        housekeeping.schedule?.finished(at: clock())
+        let priority: TaskPriority = mode == .background ? .background : .utility
+        housekeeping.running = Task(priority: priority) { [weak self] in await self?.runHousekeeping(priority: priority) }
     }
 
+    /// When the schedule is asked next: when it said to wait until, but within
+    /// `housekeepingCheckEvery` (free space is only seen by asking), and never on the very
+    /// next tick: a time that is not ahead reads as a minute from now.
+    static func nextCheck(after decision: HousekeepingSchedule.Decision, at now: Date) -> Date {
+        let soon = now.addingTimeInterval(housekeepingCheckEvery)
+        guard case .wait(let until) = decision, until > now else { return soon }
+        return min(until, soon)
+    }
+
+    /// One scheduled run: a scan, and with the user's switch on the removal of the
+    /// automatic classes. A run that removed something scans again and tells every client.
     private func runHousekeeping(priority: TaskPriority) async {
-        guard config.housekeeping?.cleansAutomatically == true else {
+        if config.housekeeping?.cleansAutomatically == true {
+            let result = await cleanUp(automatic: true, priority: priority) { $0.isAutomatic }
+            if !result.cleaned.isEmpty {
+                await scanLeftovers(priority: priority)
+                broadcast(.housekeepingResult(result))
+            }
+        } else {
             await scanLeftovers(priority: priority)
-            return
         }
-        let result = await cleanUp(automatic: true, priority: priority) { $0.isAutomatic }
-        guard !result.cleaned.isEmpty else { return }
-        await scanLeftovers(priority: priority)
-        broadcast(.housekeepingResult(result))
+        housekeeping.schedule?.finished(at: clock())
+        housekeeping.running = nil
+    }
+
+    /// Waits for the scheduled run in progress, if there is one.
+    func housekeepingRunEnded() async {
+        await housekeeping.running?.value
     }
 
     /// The log of removals, newest first.
@@ -263,5 +319,9 @@ extension HostEngine {
     func useHousekeeping(probe: LoadProbe, volume: @escaping @Sendable (String) -> (total: Int64, free: Int64)?) {
         housekeeping.probe = probe
         housekeeping.volume = volume
+    }
+
+    func useHousekeeping(cacheKinds: [OwnedCaches.Kind]) {
+        housekeeping.cacheKinds = cacheKinds
     }
 }

@@ -12,10 +12,15 @@ import MCProtocol
 struct CleanupLog: Sendable {
     static let maxRecords = 200
     static let keptFor: TimeInterval = 30 * 86_400
-    static let maxFileBytes = 1 << 20
-    /// The longest path, Trash path, note and class a record may hold, in bytes.
-    static let maxPathBytes = 4_096
-    static let maxNoteBytes = 1_024
+    /// The longest path or Trash path, note and class a record holds, in bytes. A longer one
+    /// is cut when the record is written (`fitted`).
+    static let maxPathBytes = 1_024
+    static let maxNoteBytes = 400
+    static let maxClassBytes = 64
+    /// The largest file read. A full log fits: 200 records of at most 2 × 1 024 + 400 + 64
+    /// bytes of text, six times that when every byte has to be escaped in JSON (3 MiB),
+    /// and under 300 bytes each for the rest.
+    static let maxFileBytes = 4 << 20
 
     let file: URL
     let log: @Sendable (String) -> Void
@@ -45,14 +50,26 @@ struct CleanupLog: Sendable {
         }
     }
 
-    /// Adds `records` (in the order they happened) and drops what is expired or over the limit.
+    /// Adds `records` (in the order they happened), each cut to the log's limits, and drops
+    /// what is expired or over the limit. With no records it only proves that the log can
+    /// be written, which is asked before anything is removed.
     func append(_ records: [CleanupRecord], now: Date) throws {
-        try save(Array(records.reversed()) + writable(), now: now)
+        try save(records.reversed().map(Self.fitted) + writable(), now: now)
+    }
+
+    /// The record with its text cut to the log's limits. A Trash path too long to keep
+    /// whole is dropped: a cut one would name something else.
+    static func fitted(_ record: CleanupRecord) -> CleanupRecord {
+        CleanupRecord(
+            id: record.id, at: record.at, path: SupervisorText.bounded(record.path, maxBytes: maxPathBytes), bytes: max(record.bytes, 0),
+            cleanupClass: SupervisorText.bounded(record.cleanupClass, maxBytes: maxClassBytes), outcome: record.outcome,
+            trashPath: record.trashPath.flatMap { $0.utf8.count <= maxPathBytes ? $0 : nil },
+            note: SupervisorText.bounded(record.note, maxBytes: maxNoteBytes), automatic: record.automatic)
     }
 
     /// Puts `record` in the place of the one with its id; changes nothing when there is none.
     func replace(_ record: CleanupRecord, now: Date) throws {
-        try save(writable().map { $0.id == record.id ? record : $0 }, now: now)
+        try save(writable().map { $0.id == record.id ? Self.fitted(record) : $0 }, now: now)
     }
 
     /// What the file holds, for a write: a damaged file is moved aside first, and a file
@@ -70,6 +87,8 @@ struct CleanupLog: Sendable {
     }
 
     private func save(_ records: [CleanupRecord], now: Date) throws {
+        // (The folder is the user's own private one, as for the worktree registry.)
+        try HostPaths.secureDirectory(file.deletingLastPathComponent().path)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         // Atomic: a new file renamed over the old one, never following a link there.
@@ -84,12 +103,13 @@ struct CleanupLog: Sendable {
         return Array(ordered.map(\.element).prefix(maxRecords))
     }
 
-    /// Absolute paths and bounded text: a record is shown to the user, and its Trash path
+    /// What a stored record must be to be read back: absolute paths and text within the
+    /// limits (as `fitted` writes them). A record is shown to the user, and its Trash path
     /// is what a restore would move.
     static func isValid(_ record: CleanupRecord) -> Bool {
         let paths = [record.path] + [record.trashPath].compactMap { $0 }
         return paths.allSatisfy { $0.hasPrefix("/") && $0.utf8.count <= maxPathBytes }
-            && record.note.utf8.count <= maxNoteBytes && record.cleanupClass.utf8.count <= maxNoteBytes && record.bytes >= 0
+            && record.note.utf8.count <= maxNoteBytes && record.cleanupClass.utf8.count <= maxClassBytes && record.bytes >= 0
     }
 
     func stored() -> Stored {

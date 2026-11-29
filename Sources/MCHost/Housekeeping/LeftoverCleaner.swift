@@ -7,18 +7,30 @@ extension LeftoverScanner {
     /// The app's cache folders that may be deleted now (`OwnedCaches`): each a real folder
     /// in bounds under the app's data folder, of no session the host has, with nothing in
     /// it changed for the entry's age. Nothing when the sessions are not known. They are
-    /// not part of a report: a client is never asked about them.
+    /// not part of a report: a client is never asked about them. `project` holds the
+    /// kind's folder, the root the entry is deleted inside.
     func caches() -> [Leftover] {
-        guard let liveSessionIds else { return [] }
-        return OwnedCaches.entries(appSupport: scope.appSupport, liveSessionIds: liveSessionIds).compactMap { entry in
-            guard outOfBounds(entry.path, under: scope.appSupport) == nil,
-                  let age = Self.age(of: entry.path, at: now, until: deadline), age >= entry.olderThan
-            else { return nil }
-            let item = HousekeepingItem(
-                kind: .unknown, path: entry.path, bytes: 0, isSafe: true, isAutomatic: true, note: entry.label,
-                cleanupClass: CleanupClass.appCache.rawValue)
-            return Leftover.found(item)
-        }
+        cacheEntries.compactMap(cache)
+    }
+
+    /// The one cache at `path`, if an entry of the table is there.
+    func cache(at path: String) -> Leftover? {
+        cacheEntries.first { $0.path == path }.flatMap(cache)
+    }
+
+    private var cacheEntries: [OwnedCaches.Entry] {
+        guard sessionsKnown, let liveSessionIds else { return [] }
+        return OwnedCaches.entries(appSupport: scope.appSupport, liveSessionIds: liveSessionIds, kinds: cacheKinds)
+    }
+
+    private func cache(_ entry: OwnedCaches.Entry) -> Leftover? {
+        guard outOfBounds(entry.path, under: scope.appSupport) == nil,
+              let age = Self.age(of: entry.path, at: now, until: deadline), age >= entry.olderThan
+        else { return nil }
+        let item = HousekeepingItem(
+            kind: .unknown, path: entry.path, bytes: 0, isSafe: true, isAutomatic: true, note: entry.label,
+            cleanupClass: CleanupClass.appCache.rawValue)
+        return Leftover.found(item, project: entry.root)
     }
 
     /// The one leftover classified again from what is on disk and in git now; nil when
@@ -39,9 +51,9 @@ extension LeftoverScanner {
             guard ([leftover.project] + worktrees).contains(root) else { return nil }
             return await buildFolders(in: root, of: leftover.project).first { $0.item.path == path }
         case .scratchpad:
-            return scratchpads(only: path).first
+            return scratchpad(at: path)
         case .unknown:
-            return caches().first { $0.item.path == path }
+            return cache(at: path)
         }
     }
 }
@@ -52,7 +64,7 @@ extension LeftoverScanner {
 /// - a worktree goes through git itself (`git worktree remove`, which refuses a dirty one,
 ///   then `git branch -d`, which refuses an unmerged one; never the forcing forms);
 /// - what the app made and can make again is deleted for good, through `SafeRemover`, inside
-///   its owning root (the worktree for a build folder, the app's data folder for a cache);
+///   its owning root (the app's worktrees folder for a build folder, its kind's folder for a cache);
 /// - everything else goes to the Trash, where it can be put back.
 struct LeftoverCleaner: Sendable {
     enum Verdict: Equatable, Sendable {
@@ -100,14 +112,7 @@ struct LeftoverCleaner: Sendable {
         case .git:
             return await removeWorktree(now)
         case .permanent:
-            // The owning root: the worktree a build folder is at the top of, else the app's data folder.
-            let root = now.cleanupClass == .appBuildFolder ? (path as NSString).deletingLastPathComponent : scanner.scope.appSupport
-            do {
-                try SafeRemover.removeTree(at: path, expected: identity, inside: root)
-                return .removed(.deleted, trashPath: nil)
-            } catch {
-                return .left(Self.deleteFailed + " (\(error))")
-            }
+            return Self.delete(now, identity, appSupport: scanner.scope.appSupport)
         case .trash, .none:
             // (Still the folder that was just classified: the Trash takes a name, not a descriptor.)
             guard SafeRemover.identity(of: path) == identity, let moved = trash(URL(fileURLWithPath: path)) else {
@@ -117,8 +122,28 @@ struct LeftoverCleaner: Sendable {
         }
     }
 
+    /// The folder a permanent removal must lie inside, whatever its class says: the app's
+    /// own worktrees folder for a build folder, and for a cache its kind's folder (which
+    /// the scanner put in `project`).
+    static func root(of leftover: Leftover, appSupport: String) -> String {
+        leftover.cleanupClass == .appBuildFolder ? appSupport + "/worktrees" : leftover.project
+    }
+
+    /// Deletes for good, inside the class's root. A folder anywhere else is refused, even
+    /// one a classifier wrongly put in a permanent class.
+    static func delete(_ leftover: Leftover, _ identity: SafeRemover.Identity, appSupport: String) -> Verdict {
+        do {
+            try SafeRemover.removeTree(at: leftover.item.path, expected: identity, inside: root(of: leftover, appSupport: appSupport))
+            return .removed(.deleted, trashPath: nil)
+        } catch {
+            return .left(deleteFailed + " (\(error))")
+        }
+    }
+
+    /// Git decides once more, with untracked files counted whatever a config says.
     private func removeWorktree(_ leftover: Leftover) async -> Verdict {
-        let removed = try? await git.git(GitCommands.worktreeRemove(path: leftover.item.path), in: leftover.project)
+        let remove = LeftoverScanner.countUntracked + GitCommands.worktreeRemove(path: leftover.item.path)
+        let removed = try? await git.git(remove, in: leftover.project)
         guard removed?.status == 0 else { return .left(Self.gitRefused) }
         if let branch = leftover.branch {
             _ = try? await git.git(GitCommands.deleteMergedBranch(branch), in: leftover.project)

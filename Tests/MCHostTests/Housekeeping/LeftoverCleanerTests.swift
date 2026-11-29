@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -113,7 +114,9 @@ import Testing
         #expect(await scanner.current(forged(.buildFolder, f.repo + "/.build", project: f.base)) == nil)
         #expect(await scanner.current(forged(.buildFolder, f.outside.path + "/.build", project: f.repo)) == nil)
         #expect(await scanner.current(forged(.buildFolder, f.repo + "/src", project: f.repo)) == nil)
-        #expect(await scanner.current(forged(.scratchpad, f.scratch + "/nowhere/s-9")) == nil)
+        for path in [f.scratch + "/nowhere/s-9", f.scratch + "/a", f.scratch + "/a/b/c", f.scratch + "/a/../" + mine, f.outside.path + "/a/b", mine + "x"] {
+            #expect(await scanner.current(forged(.scratchpad, path)) == nil, "\(path)")
+        }
         #expect(await scanner.current(forged(.unknown, f.repo + "/.build")) == nil)
 
         let cleaner = LeftoverCleaner(git: f.runner, trash: trash.take) { scanner }
@@ -143,9 +146,20 @@ import Testing
         // cannot be deleted in full is reported.
         let appBuild = try leftover(ended + "/.build")
         #expect(appBuild.cleanupClass == .appBuildFolder && LeftoverCleaner.method(appBuild) == .permanent)
-        chmod(ended + "/.build/locked", 0o000)
-        #expect(await cleaner.remove(appBuild) == .left("could not be deleted (failed(errno: 13))"))
-        chmod(ended + "/.build/locked", 0o700)
+        #expect(LeftoverCleaner.root(of: appBuild, appSupport: f.fixture.hostRoot.path) == f.fixture.hostRoot.path + "/worktrees")
+        // A project's build folder that something wrongly called the app's is not under the
+        // app's worktrees: refused, whatever its class says. So is a cache outside its kind's folder.
+        let wrong = forged(.buildFolder, f.repo + "/.build-old", project: f.repo, as: "appBuildFolder")
+        let wrongId = try #require(wrong.identity)
+        #expect(LeftoverCleaner.delete(wrong, wrongId, appSupport: f.fixture.hostRoot.path) == .left("could not be deleted (outside)"))
+        for root in ["", f.fixture.hostRoot.path + "/previews", f.repo + "/.build-old"] {
+            let cache = forged(.unknown, f.repo + "/.build-old", project: root, as: "appCache")
+            #expect(LeftoverCleaner.delete(cache, wrongId, appSupport: f.fixture.hostRoot.path) == .left("could not be deleted (outside)"), "\(root)")
+        }
+        #expect(FileManager.default.fileExists(atPath: f.repo + "/.build-old/blob"))
+        chflags(ended + "/.build/locked", UInt32(UF_IMMUTABLE))
+        #expect(await cleaner.remove(appBuild) == .left("could not be deleted (failed(errno: 1))"))
+        chflags(ended + "/.build/locked", 0)
         #expect(await cleaner.remove(appBuild) == .removed(.deleted, trashPath: nil))
         #expect(!FileManager.default.fileExists(atPath: ended + "/.build") && FileManager.default.fileExists(atPath: ended))
         #expect(trash.taken.isEmpty)
@@ -171,18 +185,115 @@ import Testing
         #expect(item(found, elsewhere)?.cleanupClass == "needsReview")
         #expect(scanner.isOpenAppWorktree(open) && !scanner.isOpenAppWorktree(elsewhere) && !scanner.isAppWorktree(open))
 
-        // App caches: none while the sessions are not known; then only old folders of no session.
-        let attachments = f.fixture.hostRoot.path + "/attachments"
-        for name in ["gone", "here"] { try f.folder(attachments + "/" + name) }
-        #expect(scanner.caches().isEmpty)
-        let knowing = f.scanner(sessions: ["here"])
+        // App caches: none as shipped, none while the sessions are not known; then only old
+        // folders of no session, each with its kind's folder as the root it is deleted inside.
+        let kind = OwnedCaches.Kind(folder: "previews", olderThan: 86_400, label: "previews of a session that was removed")
+        let previews = f.fixture.hostRoot.path + "/previews"
+        for name in ["gone", "here"] { try f.folder(previews + "/" + name) }
+        #expect(f.scanner(sessions: ["here"]).caches().isEmpty)
+        #expect(f.scanner(kinds: [kind]).caches().isEmpty)
+        #expect(f.scanner(sessions: ["here"], known: false, kinds: [kind]).caches().isEmpty)
+        let knowing = f.scanner(sessions: ["here"], kinds: [kind])
         let caches = knowing.caches()
-        #expect(caches.map(\.item.path) == [attachments + "/gone"])
-        #expect(caches.first?.cleanupClass == .appCache && caches.first?.identity == SafeRemover.identity(of: attachments + "/gone"))
+        #expect(caches.map(\.item.path) == [previews + "/gone"] && caches.first?.project == previews)
+        #expect(caches.first?.cleanupClass == .appCache && caches.first?.identity == SafeRemover.identity(of: previews + "/gone"))
         #expect(caches.first.map(LeftoverCleaner.method) == .permanent)
         #expect(await knowing.current(try #require(caches.first)) == caches.first)
+        #expect(knowing.cache(at: previews + "/here") == nil && knowing.cache(at: previews) == nil)
         // Too recent, or under an exclusion: not a candidate.
-        #expect(f.scanner(age: 3_600, sessions: ["here"]).caches().isEmpty)
-        #expect(f.scanner(excluded: [f.fixture.hostRoot.path], sessions: ["here"]).caches().isEmpty)
+        #expect(f.scanner(age: 3_600, sessions: ["here"], kinds: [kind]).caches().isEmpty)
+        #expect(f.scanner(excluded: [f.fixture.hostRoot.path], sessions: ["here"], kinds: [kind]).caches().isEmpty)
+        // Deleted for good, inside the kind's folder.
+        let cleaner = LeftoverCleaner(git: f.runner, trash: { _ in nil }) { knowing }
+        #expect(await cleaner.remove(try #require(caches.first)) == .removed(.deleted, trashPath: nil))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: previews) == ["here"])
+    }
+
+    /// A git whose `ls-files` fails; everything else runs.
+    struct NoListing: ProcessRunning {
+        func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+            if args.contains("ls-files") { return ProcessResult(status: 128, stdout: Data(), stderr: Data()) }
+            return try await SystemProcessRunner().run(executable, args, stdin: stdin)
+        }
+    }
+
+    /// Records what git is asked, and answers that it worked.
+    final class RecordingGit: ProcessRunning, @unchecked Sendable {
+        let calls = Mutex<[[String]]>([])
+
+        func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+            calls.withLock { $0.append(args) }
+            return ProcessResult(status: 0, stdout: Data(), stderr: Data())
+        }
+    }
+
+    @Test func untrackedAndHiddenWorkIsNeverCleanWhateverTheConfigSays() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        let untracked = try f.addWorktree("untracked")
+        let assumed = try f.addWorktree("assumed")
+        let skipped = try f.addWorktree("skipped")
+        let clean = try f.addWorktree("clean")
+        // The repository tells git not to show untracked files: status and `worktree remove` would both call this clean.
+        try f.fixture.git(["config", "status.showUntrackedFiles", "no"])
+        try f.fixture.write("notes.txt", "unsaved", in: untracked)
+        #expect(try f.fixture.git(["status", "--porcelain"], in: untracked).isEmpty)
+        // Edits in files git was told not to look at show in no status at all.
+        try f.fixture.git(["update-index", "--assume-unchanged", "README.md"], in: assumed)
+        try f.fixture.write("README.md", "rewritten", in: assumed)
+        try f.fixture.git(["update-index", "--skip-worktree", "README.md"], in: skipped)
+        try f.fixture.write("README.md", "rewritten too", in: skipped)
+        for path in [assumed, skipped] {
+            #expect(try f.fixture.git(["-c", "status.showUntrackedFiles=all", "status", "--porcelain"], in: path).isEmpty)
+        }
+
+        let scanner = f.scanner()
+        let found = await scanner.scan(projects: [f.repo]).found
+        for path in [untracked, assumed, skipped] {
+            let kept = try #require(item(found, path), "\(path)")
+            #expect(kept.cleanupClass == "never" && !kept.isSafe && kept.note == "has uncommitted or untracked changes", "\(path)")
+        }
+        #expect(item(found, clean)?.cleanupClass == "needsReview")
+        // Git itself, asked the way the cleaner asks, refuses the worktree with the untracked file.
+        let asked = try await f.runner.git(LeftoverScanner.countUntracked + GitCommands.worktreeRemove(path: untracked), in: f.repo)
+        #expect(asked.status != 0 && FileManager.default.fileExists(atPath: untracked + "/notes.txt"))
+        // And that is how the cleaner asks.
+        let recorder = RecordingGit()
+        let cleaner = LeftoverCleaner(git: GitRunner(runner: recorder, tools: GitTools(git: GitFixture.git, gh: nil)), trash: { _ in nil }) { scanner }
+        #expect(await cleaner.remove(try #require(found.first { $0.item.path == clean })) == .removed(.removedByGit, trashPath: nil))
+        let removal = try #require(recorder.calls.withLock { $0 }.first { $0.contains("remove") })
+        #expect(removal.suffix(5) == ["-c", "status.showUntrackedFiles=all", "worktree", "remove", clean])
+
+        // A git that cannot list the files it skips leaves the worktree not clean.
+        let unlisted = LeftoverScanner(
+            git: GitRunner(runner: NoListing(), tools: GitTools(git: GitFixture.git, gh: nil)), scope: f.scope(), liveDirectories: [],
+            now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture)
+        let blind = await unlisted.scan(projects: [f.repo]).found
+        #expect(item(blind, clean)?.cleanupClass == "never" && item(blind, clean)?.note == "has uncommitted or untracked changes")
+
+        // The listing: any file git does not check makes a worktree not clean.
+        #expect(!LeftoverScanner.hidesChanges("H README.md\nH src/a.swift\n") && !LeftoverScanner.hidesChanges(""))
+        for listing in ["h README.md", "H a\nS b\n", "H a\ns b", "? odd", " a"] {
+            #expect(LeftoverScanner.hidesChanges(listing), "\(listing)")
+        }
+    }
+
+    @Test func withoutKnowingTheSessionsNothingIsRemovable() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        let merged = try f.addWorktree("merged")
+        try f.folder(f.repo + "/.build")
+        let mine = f.scratch + "/" + LeftoverScanner.escaped(f.repo) + "/s-1"
+        try f.folder(mine)
+        let found = await f.scanner(known: false).scan(projects: [f.repo]).found
+        #expect(Set(found.map(\.item.path)) == [merged, f.repo + "/.build", mine])
+        #expect(found.allSatisfy { $0.cleanupClass == .never && !$0.item.isSafe && !$0.item.isAutomatic })
+        #expect(found.allSatisfy { $0.item.note == "the sessions could not be read: nothing is removed" })
+        let cleaner = LeftoverCleaner(git: f.runner, trash: { _ in nil }) { f.scanner(known: false) }
+        let known = await f.scanner().scan(projects: [f.repo]).found
+        for leftover in known {
+            #expect(await cleaner.remove(leftover) == .left("the sessions could not be read: nothing is removed"))
+        }
+        #expect(FileManager.default.fileExists(atPath: merged) && FileManager.default.fileExists(atPath: mine))
     }
 }

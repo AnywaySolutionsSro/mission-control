@@ -12,7 +12,9 @@ import Foundation
 /// - everything under it is then removed relative to open descriptors (`openat`,
 ///   `unlinkat`), so a name swapped during the walk is never followed anywhere else;
 /// - a link is unlinked, never followed; a hard-linked file loses this one name only;
-/// - a folder on another device (a volume mounted inside) is not entered: the walk stops.
+/// - a folder on another device (a volume mounted inside) is not entered: the walk stops;
+/// - a folder in the tree that the user owns but may not read or change (a module cache
+///   written read-only) is given the owner's rights first, never through a link.
 ///
 /// The walk stops at the first thing it cannot remove; what it removed before stays removed.
 enum SafeRemover {
@@ -33,8 +35,11 @@ enum SafeRemover {
 
     /// How far the walk goes, and what tells it a folder is on another volume (replaced in tests).
     struct Walk: Sendable {
-        /// Folders nested deeper than this are not entered: one descriptor is open per level.
-        var maxDepth = 128
+        /// Folders nested deeper than this are not entered. One descriptor stays open per
+        /// level, and a process may hold 256 by default: 64 leaves the host the rest.
+        var maxDepth = 64
+        /// Reads an open folder (`fdopendir`).
+        var list: @Sendable (Int32) -> UnsafeMutablePointer<DIR>? = { fdopendir($0) }
         /// The device a folder counts as being on, from its name and the device `fstat` gave.
         var device: @Sendable (String, dev_t) -> dev_t = { _, device in device }
     }
@@ -66,6 +71,7 @@ enum SafeRemover {
             close(folder)
             throw .changed
         }
+        unlock(folder)
         try empty(folder, on: expected.device, depth: 0, walk)
         guard unlinkat(parent, name, AT_REMOVEDIR) == 0 else { throw .failed(errno: errno) }
     }
@@ -88,6 +94,13 @@ enum SafeRemover {
         return Identity(device: info.st_dev, inode: info.st_ino)
     }
 
+    /// Gives the user every right on an open folder of theirs that lacks one.
+    private static func unlock(_ descriptor: Int32) {
+        var info = stat()
+        _ = fstat(descriptor, &info)
+        if info.st_uid == getuid(), info.st_mode & S_IRWXU != S_IRWXU { _ = fchmod(descriptor, (info.st_mode & 0o7777) | S_IRWXU) }
+    }
+
     /// Where the open folder really is, as the system resolves it; empty when it will not say.
     private static func realPath(ofOpen descriptor: Int32) -> String {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
@@ -103,8 +116,11 @@ enum SafeRemover {
     /// Removes everything in the open folder and closes it. Names are read first and removed
     /// after: whatever appears meanwhile stays, and the folder then cannot be removed.
     private static func empty(_ descriptor: Int32, on device: dev_t, depth: Int, _ walk: Walk) throws(Failure) {
-        // (Fails only without memory: the descriptor is an open folder.)
-        let stream = fdopendir(descriptor)!
+        guard let stream = walk.list(descriptor) else {
+            let code = errno
+            close(descriptor)
+            throw .failed(errno: code)
+        }
         defer { closedir(stream) }
         var names: [[CChar]] = []
         while let entry = readdir(stream) {
@@ -122,6 +138,10 @@ enum SafeRemover {
                 continue
             }
             guard depth < walk.maxDepth else { throw .failed(errno: ENAMETOOLONG) }
+            // A folder of the user's that cannot be opened is opened up first (the name itself, never a link's target).
+            if info.st_uid == getuid(), info.st_mode & S_IRWXU != S_IRWXU {
+                _ = fchmodat(descriptor, name, (info.st_mode & 0o7777) | S_IRWXU, AT_SYMLINK_NOFOLLOW)
+            }
             let folder = openat(descriptor, name, directoryFlags)
             guard folder >= 0 else { throw .failed(errno: errno) }
             guard walk.device(text(name), identity(ofOpen: folder).device) == device else {

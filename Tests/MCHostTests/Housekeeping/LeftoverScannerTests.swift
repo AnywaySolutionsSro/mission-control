@@ -45,11 +45,13 @@ struct LeftoverFixture {
     /// A scanner for which everything on disk is `age` old.
     func scanner(
         live: [String] = [], age: TimeInterval = 30 * 86_400, deadline: Date = .distantFuture, app: Set<String> = [],
-        excluded: [String] = [], open: Set<String> = [], sessions: Set<String>? = nil
+        excluded: [String] = [], open: Set<String> = [], sessions: Set<String>? = nil, known: Bool = true,
+        kinds: [OwnedCaches.Kind] = OwnedCaches.table
     ) -> LeftoverScanner {
         LeftoverScanner(
             git: runner, scope: scope(), liveDirectories: live, now: Date().addingTimeInterval(age), deadline: deadline,
-            appWorktrees: app, excluded: excluded, openWorktrees: open, liveSessionIds: sessions)
+            appWorktrees: app, excluded: excluded, openWorktrees: open, liveSessionIds: sessions, sessionsKnown: known,
+            cacheKinds: kinds)
     }
 
     /// A worktree where the app makes them, `<host folder>/worktrees/<repo key>/<session>`, on branch `name`.

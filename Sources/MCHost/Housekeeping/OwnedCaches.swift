@@ -4,35 +4,45 @@ import Foundation
 /// The folders under the app's data folder that housekeeping may delete for good
 /// (`CleanupClass.appCache`): only what the app made and makes again when it is needed.
 ///
-/// The table holds only folders that exist in the host's data folder today. A session's
-/// settings file is not here: the orphan sweep (`HostPaths.removeOrphanSettings`) removes it.
-/// Worktrees, logs, logos, the database, the config and this log are never listed.
+/// The table is empty today: nothing under the host's data folder is both the app's to
+/// remake and without a sweep of its own. A session's attachments are removed by
+/// `AttachmentService.sweep`, and its settings file by `HostPaths.removeOrphanSettings`.
+/// Worktrees, logs, logos, the database, the config and the cleanup log are never caches.
 struct OwnedCaches: Sendable {
-    struct Entry: Equatable, Sendable {
-        let path: String
-        /// Nothing in it may have changed for this long.
+    /// One kind of cache: `<app data>/<folder>/<session id>`, one folder per session.
+    struct Kind: Equatable, Sendable {
+        /// The name of the folder under the app's data folder that holds them.
+        let folder: String
+        /// Nothing in an entry may have changed for this long.
         let olderThan: TimeInterval
         let label: String
     }
 
-    static let attachments = "attachments"
-    /// At most this many folders are listed by one scan.
-    static let maxEntries = 512
-    static let attachmentsAge: TimeInterval = 86_400
-    static let attachmentsLabel = "attachments of a session that was removed"
+    struct Entry: Equatable, Sendable {
+        let path: String
+        let olderThan: TimeInterval
+        let label: String
+        /// The kind's own folder: the only place the entry is ever deleted inside.
+        let root: String
+    }
 
-    /// The cache folders that are there now and belong to no session in `liveSessionIds`.
-    ///
-    /// - `attachments/<session id>`: the files a client attached to a session's messages
-    ///   (`AttachmentService`). Once the session is removed nothing reads them; attaching a
-    ///   file again makes the folder again. Partial uploads (`.incoming`) are not listed.
-    static func entries(appSupport: String, liveSessionIds: Set<String>) -> [Entry] {
-        let folder = appSupport + "/" + attachments
-        let names = [try? FileManager.default.contentsOfDirectory(atPath: folder)].compactMap { $0 }.flatMap { $0 }
-        return names.sorted().lazy
-            .filter { AttachmentFiles.isSafeSessionId($0) && !liveSessionIds.contains($0) }
-            .map { Entry(path: folder + "/" + $0, olderThan: attachmentsAge, label: attachmentsLabel) }
-            .filter { DiskMeter.type(of: $0.path) == S_IFDIR }
-            .prefix(maxEntries).map { $0 }
+    /// Each entry's comment names what makes the folder again.
+    static let table: [Kind] = []
+    /// At most this many folders are listed per kind by one scan.
+    static let maxEntries = 512
+
+    /// The cache folders that are there now and belong to no session in `liveSessionIds`:
+    /// real folders, named by a session id, directly in a kind's folder. A kind whose
+    /// folder is not one plain name is skipped.
+    static func entries(appSupport: String, liveSessionIds: Set<String>, kinds: [Kind] = table) -> [Entry] {
+        kinds.filter { SafeRemover.isPlain("/" + $0.folder) }.flatMap { kind -> [Entry] in
+            let root = appSupport + "/" + kind.folder
+            let names = [try? FileManager.default.contentsOfDirectory(atPath: root)].compactMap { $0 }.flatMap { $0 }
+            return names.sorted().lazy
+                .filter { AttachmentFiles.isSafeSessionId($0) && !liveSessionIds.contains($0) }
+                .map { Entry(path: root + "/" + $0, olderThan: kind.olderThan, label: kind.label, root: root) }
+                .filter { DiskMeter.type(of: $0.path) == S_IFDIR }
+                .prefix(maxEntries).map { $0 }
+        }
     }
 }

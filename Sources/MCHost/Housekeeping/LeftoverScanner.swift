@@ -45,6 +45,10 @@ struct LeftoverScanner: Sendable {
     static let quietTime = CleanupClass.dayQuiet
     static let excludedNote = "under a folder housekeeping is told never to touch"
     static let linkNote = "a link, or reached through one: never followed"
+    static let unknownSessionsNote = "the sessions could not be read: nothing is removed"
+    /// Passed to git wherever it decides whether a worktree is clean: untracked files count,
+    /// whatever the repository's or the user's config says.
+    static let countUntracked = ["-c", "status.showUntrackedFiles=all"]
 
     let git: GitRunner
     let scope: DiskScope
@@ -64,12 +68,19 @@ struct LeftoverScanner: Sendable {
     /// The ids of the sessions the host has; nil when they are not known, and then no
     /// app cache is a candidate (`caches()`).
     let liveSessionIds: Set<String>?
+    /// False when the host could not read its sessions: what is live is then unknown, and
+    /// every item is `never`.
+    let sessionsKnown: Bool
+    /// The kinds of app cache looked for (`OwnedCaches.table`; replaced in tests).
+    let cacheKinds: [OwnedCaches.Kind]
 
     init(
         git: GitRunner, scope: DiskScope, liveDirectories: [String], now: Date, deadline: Date,
         appWorktrees: Set<String> = [], excluded: [String] = [], openWorktrees: Set<String> = [],
-        liveSessionIds: Set<String>? = nil
+        liveSessionIds: Set<String>? = nil, sessionsKnown: Bool = true, cacheKinds: [OwnedCaches.Kind] = OwnedCaches.table
     ) {
+        self.sessionsKnown = sessionsKnown
+        self.cacheKinds = cacheKinds
         self.git = git
         self.scope = scope
         // A session's folder as it was given and where it really is: either may be what a path is compared with.
@@ -112,9 +123,10 @@ struct LeftoverScanner: Sendable {
         return (measured.sorted { ($1.item.bytes, $0.item.path) < ($0.item.bytes, $1.item.path) }, complete)
     }
 
-    static func leftover(
-        _ kind: HousekeepingItem.Kind, _ path: String, _ classed: (CleanupClass, note: String), outside: String?
+    func leftover(
+        _ kind: HousekeepingItem.Kind, _ path: String, _ decided: (CleanupClass, note: String), outside: String?
     ) -> HousekeepingItem {
+        let classed = sessionsKnown ? decided : (.never, note: Self.unknownSessionsNote)
         // The classifier knows only "out of scope"; the scanner knows which rule it was.
         let note = outside.flatMap { classed.note == CleanupClass.outsideNote ? $0 : nil } ?? classed.note
         return HousekeepingItem(
@@ -160,7 +172,7 @@ struct LeftoverScanner: Sendable {
             inScope: outside == nil, quietForADay: quietTime(of: worktree.path) >= Self.quietTime,
             isClean: await isClean(worktree.path), mergedInto: await mergedInto(worktree, in: project),
             hasRemote: remote.exists, isOnRemote: remote.hasHead)
-        let item = Self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
+        let item = self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
         return Leftover.found(item, project: project, branch: worktree.branch)
     }
 
@@ -176,10 +188,27 @@ struct LeftoverScanner: Sendable {
         openWorktrees.contains(path) && DiskScope.isInside(path, scope.appSupport + "/worktrees")
     }
 
-    /// No uncommitted change and no untracked file that git does not ignore.
+    /// No uncommitted change, no untracked file that git does not ignore, and no file whose
+    /// changes git was told not to look at.
+    ///
+    /// - `status.showUntrackedFiles=no` in a config would hide untracked files: it is overridden.
+    /// - A file marked assume-unchanged or skip-worktree can hold edits no status shows:
+    ///   any such file (`git ls-files -v`: a lower-case tag, or `S`) makes the worktree not clean.
+    /// - A listing git cannot give, or one over the runner's output limit, reads as not clean.
     private func isClean(_ path: String) async -> Bool {
-        let status = try? await git.git(["status", "--porcelain"], in: path)
-        return status?.status == 0 && status?.stdout.isEmpty == true
+        let status = try? await git.git(Self.countUntracked + ["status", "--porcelain", "--untracked-files=all"], in: path)
+        guard status?.status == 0, status?.stdout.isEmpty == true else { return false }
+        let listed = try? await git.git(["ls-files", "-v"], in: path)
+        guard listed?.status == 0, let text = listed?.stdoutText else { return false }
+        return !Self.hidesChanges(text)
+    }
+
+    /// Whether `git ls-files -v` output (`<tag> <path>` per line) names a file git does not
+    /// check for changes: a lower-case tag (assume-unchanged) or `S` (skip-worktree).
+    static func hidesChanges(_ listing: String) -> Bool {
+        listing.split(separator: "\n").contains { line in
+            line.unicodeScalars.first.map { $0 == "S" || !("A"..."Z").contains($0) } == true
+        }
     }
 
     static let mainBranches = ["main", "master", "develop"]
@@ -221,7 +250,7 @@ struct LeftoverScanner: Sendable {
             let classed = CleanupClass.buildFolder(
                 inAppWorktree: isAppWorktree(root), ignoredByGit: ignored, isLive: false, inScope: outside == nil,
                 quiet: quietTime(of: root))
-            found.append(Leftover.found(Self.leftover(.buildFolder, path, classed, outside: outside), project: project))
+            found.append(Leftover.found(self.leftover(.buildFolder, path, classed, outside: outside), project: project))
         }
         return found
     }
@@ -232,23 +261,34 @@ struct LeftoverScanner: Sendable {
     /// link in that place is skipped. Only a scratch folder whose name is exactly that of a
     /// folder the host knows (a project, a session's folder, an app worktree) can be
     /// automatic: any other, such as one of a `claude` run in a terminal, waits for a click.
-    /// With `only`, just the scratchpad at that path is looked at.
-    func scratchpads(only: String? = nil) -> [Leftover] {
-        // (A path too long for a whole name gets a cut one with a hash, which is never known.)
-        let known = Set((scope.projects + liveDirectories + appWorktrees).map(Self.escaped).filter { $0.utf8.count <= Self.maxEscapedLength })
-        var found: [Leftover] = []
-        for project in Self.children(of: scope.scratchRoot) {
-            let isLive = liveDirectories.contains { Self.names(project, $0) }
-            for session in Self.children(of: scope.scratchRoot + "/" + project) {
-                let path = scope.scratchRoot + "/" + project + "/" + session
-                guard only ?? path == path, DiskMeter.type(of: path) == S_IFDIR else { continue }
-                let outside = outOfBounds(path, under: scope.scratchRoot) ?? (isExcluded(scratchProject: project) ? Self.excludedNote : nil)
-                found.append(Leftover.found(Self.leftover(
-                    .scratchpad, path, outside.map { (.never, note: $0) } ?? scratchpad(path, isLive: isLive, isKnown: known.contains(project)),
-                    outside: outside)))
-            }
+    func scratchpads() -> [Leftover] {
+        let known = knownScratchNames
+        return Self.children(of: scope.scratchRoot).flatMap { project in
+            Self.children(of: scope.scratchRoot + "/" + project).compactMap { scratchpad(project: project, session: $0, known: known) }
         }
-        return found
+    }
+
+    /// The one scratchpad at `path`, if that is where a scratchpad is.
+    func scratchpad(at path: String) -> Leftover? {
+        let names = path.dropFirst(scope.scratchRoot.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard path.hasPrefix(scope.scratchRoot + "/"), names.count == 3, SafeRemover.isPlain(path) else { return nil }
+        return scratchpad(project: names[1], session: names[2], known: knownScratchNames)
+    }
+
+    /// The scratch names of the folders the host knows.
+    private var knownScratchNames: Set<String> {
+        // (A path too long for a whole name gets a cut one with a hash, which is never known.)
+        Set((scope.projects + liveDirectories + appWorktrees).map(Self.escaped).filter { $0.utf8.count <= Self.maxEscapedLength })
+    }
+
+    private func scratchpad(project: String, session: String, known: Set<String>) -> Leftover? {
+        let path = scope.scratchRoot + "/" + project + "/" + session
+        guard DiskMeter.type(of: path) == S_IFDIR else { return nil }
+        let isLive = liveDirectories.contains { Self.names(project, $0) }
+        let outside = outOfBounds(path, under: scope.scratchRoot) ?? (isExcluded(scratchProject: project) ? Self.excludedNote : nil)
+        return Leftover.found(leftover(
+            .scratchpad, path, outside.map { (.never, note: $0) } ?? scratchpad(path, isLive: isLive, isKnown: known.contains(project)),
+            outside: outside))
     }
 
     /// The class of a scratchpad that is in bounds (whose it is was checked with them): only

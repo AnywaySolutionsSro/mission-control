@@ -13,7 +13,7 @@ import Testing
         var log: CleanupLog { CleanupLog(file: file, log: logs.append) }
 
         init() throws {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
 
         func record(_ name: String, ago: TimeInterval = 0, outcome: CleanupRecord.Outcome = .trashed, trash: String? = "/t/x") -> CleanupRecord {
@@ -63,19 +63,66 @@ import Testing
         #expect(f.log.all(now: f.now).map(\.path) == ["/p/b", "/p/a"])
     }
 
-    @Test func recordsThatCouldNotBeShownOrRestoredSafelyAreDropped() throws {
+    @Test func overLongTextIsCutAndARecordIsNeverLostForIt() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        func made(path: String = "/p/x", trash: String? = nil, note: String = "n", kind: String = "buildFolder", bytes: Int64 = 1) -> CleanupRecord {
+            CleanupRecord(at: f.now, path: path, bytes: bytes, cleanupClass: kind, outcome: .trashed, trashPath: trash, note: note, automatic: false)
+        }
+        let long = String(repeating: "x", count: 5_000)
+        try f.log.append([
+            made(path: "/" + long, trash: "/t/kept"), made(path: "/long-trash", trash: "/" + long),
+            made(path: "/long-note", note: String(repeating: "é", count: 5_000)), made(path: "/long-class", kind: long), made(path: "/negative", bytes: -1),
+        ], now: f.now)
+        let all = f.log.all(now: f.now)
+        #expect(all.count == 5)
+        #expect(all.allSatisfy { $0.path.utf8.count <= CleanupLog.maxPathBytes && $0.note.utf8.count <= CleanupLog.maxNoteBytes })
+        #expect(all[4].path.hasPrefix("/xxx") && all[4].path.hasSuffix("…") && all[4].trashPath == "/t/kept")
+        // A Trash path that does not fit is not kept cut: a cut one would name something else.
+        #expect(all[3].path == "/long-trash" && all[3].trashPath == nil)
+        #expect(all[2].note.hasSuffix("…") && all[1].cleanupClass.utf8.count <= CleanupLog.maxClassBytes && all[0].bytes == 0)
+        // The same holds for a record put in another's place.
+        try f.log.replace(CleanupRecord(
+            id: all[0].id, at: f.now, path: "/negative", bytes: 1, cleanupClass: "x", outcome: .restored, note: long, automatic: false), now: f.now)
+        #expect(f.log.all(now: f.now)[0].note.utf8.count == CleanupLog.maxNoteBytes)
+        // A full log of the longest records, every byte of them escaped, is still read back.
+        let worst = String(repeating: "\u{1}", count: CleanupLog.maxPathBytes - 1)
+        try f.log.append((0..<CleanupLog.maxRecords).map { _ in
+            made(path: "/" + worst, trash: "/" + worst, note: String(repeating: "\u{1}", count: CleanupLog.maxNoteBytes), kind: String(repeating: "\u{1}", count: CleanupLog.maxClassBytes))
+        }, now: f.now)
+        #expect(try Data(contentsOf: f.file).count <= CleanupLog.maxFileBytes)
+        #expect(f.log.all(now: f.now).count == CleanupLog.maxRecords && f.log.stored() != .damaged)
+    }
+
+    @Test func storedRecordsThatAreNotTheLogsOwnAreDropped() throws {
         let f = try Fixture()
         defer { f.cleanup() }
         func made(path: String = "/p/x", trash: String? = nil, note: String = "n", kind: String = "buildFolder", bytes: Int64 = 1) -> CleanupRecord {
             CleanupRecord(at: f.now, path: path, bytes: bytes, cleanupClass: kind, outcome: .deleted, trashPath: trash, note: note, automatic: false)
         }
+        // Written by something else: paths that are not absolute, text over the limits, a negative size.
         let long = String(repeating: "x", count: CleanupLog.maxPathBytes)
         let bad = [
             made(path: "relative"), made(path: ""), made(path: "/" + long), made(trash: "~/.Trash/x"), made(trash: "/" + long),
-            made(note: String(repeating: "é", count: CleanupLog.maxNoteBytes)), made(kind: long), made(bytes: -1),
+            made(note: long), made(kind: long), made(bytes: -1),
         ]
-        try f.log.append(bad + [made(path: "/ok", trash: "/t/ok")], now: f.now)
+        try JSONEncoder().encode(bad + [made(path: "/ok", trash: "/t/ok")]).write(to: f.file)
         #expect(f.log.all(now: f.now).map(\.path) == ["/ok"])
+        // A path that is not absolute is not made one by cutting: it is still dropped when appended.
+        try f.log.append([made(path: "relative")], now: f.now)
+        #expect(f.log.all(now: f.now).map(\.path) == ["/ok"])
+    }
+
+    @Test func theLogIsOnlyWrittenIntoAPrivateFolderOfTheUsers() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        chmod(f.folder.path, 0o755)
+        #expect(throws: HostPathsError.insecureDirectory(f.folder.path)) { try f.log.append([f.record("a")], now: f.now) }
+        #expect(!FileManager.default.fileExists(atPath: f.file.path))
+        chmod(f.folder.path, 0o700)
+        // An append of nothing proves the log can be written, and writes an empty one.
+        try f.log.append([], now: f.now)
+        #expect(try Data(contentsOf: f.file) == Data("[]".utf8))
     }
 
     @Test func anUnreadableLogReadsAsEmptyAndIsNotOverwrittenBlindly() throws {

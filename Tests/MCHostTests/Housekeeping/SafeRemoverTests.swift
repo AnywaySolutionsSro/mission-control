@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -38,8 +39,11 @@ struct RemoverFixture {
     }
 
     func cleanup() {
-        // (Folders a test made unreadable are opened again first.)
-        for path in [build + "/sub", build, root] { chmod(path, 0o700) }
+        // (Folders a test locked or made unreadable are opened again first.)
+        for path in [build + "/sub/inner", build + "/sub/b.o", build + "/sub", build, root] {
+            chflags(path, 0)
+            chmod(path, 0o700)
+        }
         try? FileManager.default.removeItem(atPath: base)
     }
 }
@@ -174,44 +178,73 @@ struct RemoverFixture {
         #expect(f.read(f.build + "/mounted/disk.img") == "other volume")
     }
 
-    @Test func anEmptiedFolderThatCannotBeTakenOutStopsTheWalk() throws {
+    @Test func readOnlyFoldersOfTheUsersAreOpenedUpAndRemoved() throws {
         let f = try RemoverFixture()
         defer { f.cleanup() }
+        // As a module cache writes them: folders that may not change, one that may not even be read.
         try FileManager.default.createDirectory(atPath: f.build + "/sub/inner", withIntermediateDirectories: true)
-        try FileManager.default.removeItem(atPath: f.build + "/sub/b.o")
+        try f.write(f.build + "/sub/inner/c.o", "c")
         let id = try #require(SafeRemover.identity(of: f.build))
-        // `inner` is empty, but the folder that holds it may not change.
+        chmod(f.build + "/sub/inner", 0o000)
         chmod(f.build + "/sub", 0o500)
-        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root) }
-        #expect(f.exists(f.build + "/sub/inner"))
-        chmod(f.build + "/sub", 0o700)
+        chmod(f.build, 0o500)
+        // A link in the tree to a read-only folder outside: unlinked, and its target keeps its mode.
+        chmod(f.outside, 0o500)
+        defer { chmod(f.outside, 0o700) }
+        try FileManager.default.createSymbolicLink(atPath: f.base + "/link", withDestinationPath: f.outside)
+        chmod(f.build, 0o700)
+        try FileManager.default.moveItem(atPath: f.base + "/link", toPath: f.build + "/link")
+        chmod(f.build, 0o500)
         try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root)
         #expect(!f.exists(f.build))
+        var info = stat()
+        #expect(lstat(f.outside, &info) == 0 && info.st_mode & 0o777 == 0o500)
+        #expect(f.read(f.outside + "/keep.txt") == "keep")
     }
 
     @Test func whatCannotBeRemovedStopsTheWalkWithItsError() throws {
         let f = try RemoverFixture()
         defer { f.cleanup() }
+        try FileManager.default.createDirectory(atPath: f.build + "/sub/inner", withIntermediateDirectories: true)
         let id = try #require(SafeRemover.identity(of: f.build))
-        // Deeper than the walk goes.
-        #expect(throws: SafeRemover.Failure.failed(errno: ENAMETOOLONG)) {
-            try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root, walk: SafeRemover.Walk(maxDepth: 0))
+        func fails(_ code: Int32, _ walk: SafeRemover.Walk = SafeRemover.Walk()) {
+            #expect(throws: SafeRemover.Failure.failed(errno: code)) {
+                try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root, walk: walk)
+            }
         }
+        // Deeper than the walk goes.
+        fails(ENAMETOOLONG, SafeRemover.Walk(maxDepth: 0))
         #expect(f.read(f.build + "/sub/b.o") == "b")
-        // A folder that cannot be opened.
-        chmod(f.build + "/sub", 0o000)
-        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root) }
-        // One that can be read but not changed.
-        chmod(f.build + "/sub", 0o500)
-        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root) }
+        // A folder that cannot be read: its descriptor is closed again.
+        let seen = Mutex<[Int32]>([])
+        fails(ENOMEM, SafeRemover.Walk(list: { descriptor in
+            seen.withLock { $0.append(descriptor) }
+            errno = ENOMEM
+            return nil
+        }))
+        #expect(seen.withLock { $0.count } == 1)
+        #expect(fcntl(try #require(seen.withLock { $0.first }), F_GETFD) == -1)
+        // A folder locked against every change (the immutable flag) cannot be opened up...
+        chmod(f.build + "/sub/inner", 0o000)
+        chflags(f.build + "/sub/inner", UInt32(UF_IMMUTABLE))
+        fails(EACCES)
+        chflags(f.build + "/sub/inner", 0)
+        // ...nor can a name be taken out of one: an emptied folder, or a file.
+        chflags(f.build + "/sub", UInt32(UF_IMMUTABLE))
+        fails(EPERM)
+        #expect(f.exists(f.build + "/sub/inner"))
+        chflags(f.build + "/sub", 0)
+        try FileManager.default.removeItem(atPath: f.build + "/sub/inner")
+        chflags(f.build + "/sub/b.o", UInt32(UF_IMMUTABLE))
+        fails(EPERM)
         #expect(f.read(f.build + "/sub/b.o") == "b")
-        // Emptied, but its own name cannot be taken out of a folder that may not change.
-        chmod(f.build + "/sub", 0o700)
+        chflags(f.build + "/sub/b.o", 0)
+        // Emptied, but its own name cannot be taken out of a folder outside the tree, which is not opened up.
         chmod(f.root, 0o500)
-        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root) }
+        fails(EACCES)
         #expect(f.exists(f.build) && !f.exists(f.build + "/sub"))
         // A parent that cannot be read is an error of its own, not "changed".
         chmod(f.root, 0o300)
-        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeTree(at: f.build, expected: id, inside: f.root) }
+        fails(EACCES)
     }
 }
