@@ -108,20 +108,25 @@ public struct SessionCatalog: Codable, Sendable, Hashable {
         case sessionId, commands, agents, models, modes, mcp
     }
 
-    /// Lenient, so a newer host's catalog still arrives: a missing list is empty, a command
-    /// this version cannot read (a route or a native command it does not know) is left out,
-    /// and modes it does not know are dropped rather than repeated as `.rules`.
+    /// Lenient, so a newer host's catalog still arrives and never ends the connection:
+    /// - a missing list is empty;
+    /// - a command, model or MCP server that does not decode is left out, and so is a command
+    ///   whose route is a native command this version does not know;
+    /// - a mode is kept once: a mode this version does not know reads as `.rules`
+    ///   (`PermissionMode`), and the repeat that makes is dropped.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try container.decode(String.self, forKey: .sessionId)
         commands = (try container.decodeIfPresent([Readable<AgentCommandInfo>].self, forKey: .commands) ?? [])
             .compactMap(\.value)
+            .filter { $0.route != .native(.unknown) }
         agents = try container.decodeIfPresent([String].self, forKey: .agents) ?? []
-        models = try container.decodeIfPresent([AgentModelOption].self, forKey: .models) ?? []
+        models = (try container.decodeIfPresent([Readable<AgentModelOption>].self, forKey: .models) ?? [])
+            .compactMap(\.value)
         var seen: Set<PermissionMode> = []
         modes = (try container.decodeIfPresent([PermissionMode].self, forKey: .modes) ?? [])
             .filter { seen.insert($0).inserted }
-        mcp = try container.decodeIfPresent([McpServerInfo].self, forKey: .mcp) ?? []
+        mcp = (try container.decodeIfPresent([Readable<McpServerInfo>].self, forKey: .mcp) ?? []).compactMap(\.value)
     }
 
     /// An array element that may not decode: `nil` instead of failing the whole array.
@@ -139,6 +144,12 @@ public struct SessionCatalog: Codable, Sendable, Hashable {
 public struct Mention: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, Sendable {
         case file, image, agent, skill, app
+        /// A kind from a newer client. The host drops the mention and keeps the message.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
     }
 
     public let kind: Kind
@@ -149,6 +160,13 @@ public struct Mention: Codable, Sendable, Hashable {
         self.kind = kind
         self.name = name
         self.path = path
+    }
+}
+
+extension Array where Element == Mention {
+    /// Without the mentions of a kind this version does not know.
+    public var known: [Mention] {
+        filter { $0.kind != .unknown }
     }
 }
 
