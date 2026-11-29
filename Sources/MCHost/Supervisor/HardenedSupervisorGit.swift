@@ -29,6 +29,10 @@ struct HardenedSupervisorGit: SupervisorGitReading {
     let runner: any ProcessRunning
 
     static let notOwn = ToolRefusal("refused: the project is not a git repository of its own")
+    /// The most one read returns. The runner's own output limit bounds what is held while
+    /// git runs (`SystemProcessRunner.outputLimit`); either one refuses with `tooLarge`.
+    static let maxOutputBytes = 4 << 20
+    static let tooLarge = ToolRefusal("refused: git's answer is too large to read; ask for less")
 
     /// Inherited variables that would make git read another repository, other objects or
     /// another config, or run a diff program; `env -u` removes each.
@@ -36,7 +40,11 @@ struct HardenedSupervisorGit: SupervisorGitReading {
         "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT",
         "GIT_CONFIG_PARAMETERS", "GIT_EXTERNAL_DIFF", "GIT_NAMESPACE", "GIT_EXEC_PATH", "GIT_PAGER",
+        "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
     ]
+
+    /// Set for every git: no `refs/replace` object stands in for another.
+    static let setVariables = ["GIT_NO_REPLACE_OBJECTS=1"]
 
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal> {
         guard request.arguments != nil else { return .failure(SupervisorGitRequest.invalid) }
@@ -49,9 +57,21 @@ struct HardenedSupervisorGit: SupervisorGitReading {
             guard let blobs = await blobGuards(repo) else { return .failure(SupervisorGitRequest.failed) }
             prefix = blobs
         }
-        guard let output = await git(repo, prefix + arguments), output.status == 0 else {
+        return await answer(repo, prefix + arguments)
+    }
+
+    /// The command's output, or `tooLarge` past `maxOutputBytes` or the runner's own limit.
+    func answer(_ repo: URL, _ command: [String]) async -> Result<String, ToolRefusal> {
+        let output: ProcessResult
+        do {
+            output = try await runner.run(GitHardening.env, Self.argv(repo, command), stdin: nil)
+        } catch ProcessRunnerError.outputTooLarge {
+            return .failure(Self.tooLarge)
+        } catch {
             return .failure(SupervisorGitRequest.failed)
         }
+        guard output.status == 0 else { return .failure(SupervisorGitRequest.failed) }
+        guard output.stdout.count <= Self.maxOutputBytes else { return .failure(Self.tooLarge) }
         return .success(String(decoding: output.stdout, as: UTF8.self))
     }
 
@@ -113,7 +133,7 @@ struct HardenedSupervisorGit: SupervisorGitReading {
             "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
         ]
         let unset = unsetVariables.flatMap { ["-u", $0] }
-        return unset + ["GIT_CEILING_DIRECTORIES=" + ceiling] + GitHardening.arguments(git: git, fixed + command)
+        return unset + setVariables + ["GIT_CEILING_DIRECTORIES=" + ceiling] + GitHardening.arguments(git: git, fixed + command)
     }
 
     func git(_ repo: URL, _ command: [String]) async -> ProcessResult? {

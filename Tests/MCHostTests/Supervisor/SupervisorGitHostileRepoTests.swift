@@ -93,6 +93,7 @@ import Testing
         Request(subcommand: .revParse, options: [.abbrevRef], revisions: ["HEAD"]),
         Request(subcommand: .lsTree, options: [.recursive], revisions: ["HEAD"]),
         Request(subcommand: .forEachRef, options: [.format("%(refname)")], revisions: ["refs/heads"]),
+        Request(subcommand: .mergeBase, revisions: ["HEAD~1", "HEAD"]),
     ]
 
     /// Runs every accepted request; each must answer and none may start the program or
@@ -440,6 +441,35 @@ import Testing
         try Data((victimGit.path + "\n").utf8).write(to: main.appendingPathComponent(".git/worktrees/linked/commondir"))
         let stolen = Self.text(try await Self.git(victim, ["rev-parse", "HEAD"]))
         try await Self.expectRefused(linked, showing: stolen + ":f.txt")
+    }
+
+    /// R5 case A: the project's `.git` is a symlink to another repository's worktree `.git` file.
+    @Test func aGitSymlinkToAnotherWorktreesGitFileIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let victim = try await Self.victim(lab)
+        let victimWorktree = lab.base.appendingPathComponent("victim-worktree")
+        try await Self.git(victim, ["worktree", "add", "-q", victimWorktree.path])
+        try FileManager.default.createSymbolicLink(
+            at: lab.root.appendingPathComponent(".git"), withDestinationURL: victimWorktree.appendingPathComponent(".git"))
+        try await Self.expectRefused(lab.root)
+    }
+
+    @Test func mergeBaseAnswersOneIdAndAHugeAnswerIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        try await Self.repository(at: lab.root)
+        try await Self.git(lab.root, ["branch", "topic", "HEAD~1"])
+        let first = Self.text(try await Self.git(lab.root, ["rev-parse", "HEAD~1"]))
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        #expect(try await reader.read(Request(subcommand: .mergeBase, revisions: ["topic", "HEAD"]), in: lab.root).get() == first + "\n")
+        #expect(await reader.read(Request(subcommand: .mergeBase, revisions: ["HEAD^@", "HEAD"]), in: lab.root) == .failure(Request.failed))
+        // A runner that may hold only 4 KiB refuses a 16 KiB patch as too large.
+        try Data(String(repeating: "line of text\n", count: 1300).utf8).write(to: lab.root.appendingPathComponent("big.txt"))
+        try await Self.git(lab.root, ["add", "big.txt"])
+        try await Self.git(lab.root, Self.commit + ["-m", "big"])
+        let small = HardenedSupervisorGit(runner: SystemProcessRunner(outputLimit: 4096))
+        #expect(await small.read(Request(subcommand: .show, revisions: ["HEAD"]), in: lab.root) == .failure(HardenedSupervisorGit.tooLarge))
     }
 
     @Test func aWorkTreeMailmapNeverRenamesAnAuthor() async throws {

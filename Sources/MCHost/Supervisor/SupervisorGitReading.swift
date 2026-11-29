@@ -30,6 +30,8 @@ struct SupervisorGitRequest: Equatable, Sendable {
         /// Exactly one tree.
         case lsTree = "ls-tree"
         case forEachRef = "for-each-ref"
+        /// The best common ancestor of exactly two commits: one object id.
+        case mergeBase = "merge-base"
 
         /// The git words the subcommand runs as.
         var command: [String] {
@@ -38,7 +40,7 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .revParse: ["rev-parse", "--verify"]
             // No `.mailmap` of the work tree renames an author.
             case .log, .show: [rawValue, "--no-mailmap"]
-            case .lsTree, .forEachRef: [rawValue]
+            case .lsTree, .forEachRef, .mergeBase: [rawValue]
             }
         }
 
@@ -47,7 +49,7 @@ struct SupervisorGitRequest: Equatable, Sendable {
         /// nil when revisions are passed as given.
         func target(of revision: String) -> String? {
             switch self {
-            case .diff: revision + "^{commit}"
+            case .diff, .mergeBase: revision + "^{commit}"
             case .lsTree: revision + "^{tree}"
             case .show: revision.contains(":") ? revision : revision + "^{commit}"
             case .log, .revParse, .forEachRef: nil
@@ -66,13 +68,14 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .revParse: [.abbrevRef]
             case .lsTree: [.recursive, .nameOnly]
             case .forEachRef: [.format]
+            case .mergeBase: []
             }
         }
 
         /// How many revisions it takes.
         var revisionCount: ClosedRange<Int> {
             switch self {
-            case .diff: 2...2
+            case .diff, .mergeBase: 2...2
             case .lsTree, .revParse: 1...1
             case .log, .show, .forEachRef: 0...SupervisorGitRequest.maxValues
             }
@@ -175,9 +178,9 @@ struct SupervisorGitRequest: Equatable, Sendable {
             && options.allSatisfy { subcommand.options.contains($0.kind) }
             && subcommand.revisionCount.contains(revisions.count)
             && (revisions + paths).allSatisfy(Self.staysInside)
-            && (subcommand != .revParse && subcommand != .forEachRef || paths.isEmpty)
-            // diff compares commits and ls-tree lists a tree: never a `rev:path`.
-            && (subcommand != .diff && subcommand != .lsTree || !revisions.contains { $0.contains(":") })
+            && (![.revParse, .forEachRef, .mergeBase].contains(subcommand) || paths.isEmpty)
+            // diff and merge-base take commits and ls-tree a tree: never a `rev:path`.
+            && (![.diff, .lsTree, .mergeBase].contains(subcommand) || !revisions.contains { $0.contains(":") })
     }
 
     /// Non-empty, bounded, one line, no control characters.

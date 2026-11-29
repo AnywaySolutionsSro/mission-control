@@ -9,7 +9,8 @@ import Testing
     typealias Request = SupervisorGitRequest
 
     @Test func onlyCommitReadingSubcommandsExist() {
-        #expect(Request.Subcommand.allCases.map(\.rawValue) == ["log", "show", "diff", "rev-parse", "ls-tree", "for-each-ref"])
+        #expect(Request.Subcommand.allCases.map(\.rawValue)
+            == ["log", "show", "diff", "rev-parse", "ls-tree", "for-each-ref", "merge-base"])
         #expect(Request.Subcommand.allCases.filter(\.readsBlobs) == [.log, .show, .diff])
     }
 
@@ -139,7 +140,7 @@ import Testing
             "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
         ]
         let env = [GitHardening.env.path] + HardenedSupervisorGit.unsetVariables.flatMap { ["-u", $0] }
-            + ["GIT_CEILING_DIRECTORIES=" + repo.deletingLastPathComponent().path]
+            + ["GIT_NO_REPLACE_OBJECTS=1", "GIT_CEILING_DIRECTORIES=" + repo.deletingLastPathComponent().path]
         let ownership = ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]
         #expect(fake.recorded == [
             env + GitHardening.arguments(git: HardenedSupervisorGit.git, fixed + ownership),
@@ -153,7 +154,9 @@ import Testing
         #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(HardenedSupervisorGit.notOwn))
         // A folder that does not exist has no real path; its ceiling is its parent as given.
         #expect(HardenedSupervisorGit.argv(URL(fileURLWithPath: "/p/demo"), ["x"]).contains("GIT_CEILING_DIRECTORIES=/p"))
-        #expect(HardenedSupervisorGit.unsetVariables.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES"))
+        for name in ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"] {
+            #expect(HardenedSupervisorGit.unsetVariables.contains(name))
+        }
     }
 
     @Test func showDiffAndLsTreeGetOnlyResolvedObjectIds() async {
@@ -231,6 +234,15 @@ import Testing
         #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
         try Data("/somewhere/else/.git\n".utf8).write(to: back)
         #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
+        try Data((own + "\n").utf8).write(to: back)
+        // The project's `.git` must be a regular file: absent, or a symlink to another worktree's, it is refused.
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
+        let elsewhere = lab.base.appendingPathComponent("elsewhere.git")
+        try Data("gitdir: \(worktree.path)\n".utf8).write(to: elsewhere)
+        try FileManager.default.createSymbolicLink(atPath: own, withDestinationPath: elsewhere.path)
+        try Data((elsewhere.path + "\n").utf8).write(to: back)
+        #expect(!HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
+        try FileManager.default.removeItem(atPath: own)
         try lab.write(".git", "gitdir: \(worktree.path)\n")
         try Data((own + "\n").utf8).write(to: back)
         #expect(HardenedSupervisorGit.isOwn(gitDir: worktree.path, common: common, root: root))
@@ -264,11 +276,89 @@ import Testing
         }
     }
 
+    @Test func theObjectAndRefStoresMustBeTheRepositorysOwn() throws {
+        let lab = try TempProject()
+        defer { lab.cleanup() }
+        let common = lab.base.appendingPathComponent("store/.git")
+        let elsewhere = lab.base.appendingPathComponent("elsewhere")
+        let fm = FileManager.default
+        for name in ["objects/pack", "objects/info", "refs"] {
+            try fm.createDirectory(at: common.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: elsewhere.appendingPathComponent("file"))
+        let store = common.path
+        #expect(HardenedSupervisorGit.hasOwnStore(store))
+        try Data("# pack-refs\n".utf8).write(to: common.appendingPathComponent("packed-refs"))
+        #expect(HardenedSupervisorGit.hasOwnStore(store))
+        // Each borrowed part refuses; putting it back accepts again.
+        let plants: [(String, URL)] = [
+            ("packed-refs", elsewhere.appendingPathComponent("file")), ("objects/pack", elsewhere),
+            ("objects", elsewhere), ("refs", elsewhere),
+        ]
+        for (name, target) in plants {
+            let path = common.appendingPathComponent(name)
+            let saved = lab.base.appendingPathComponent("saved")
+            try fm.moveItem(at: path, to: saved)
+            try fm.createSymbolicLink(at: path, withDestinationURL: target)
+            #expect(!HardenedSupervisorGit.hasOwnStore(store), "\(name)")
+            try fm.removeItem(at: path)
+            try fm.moveItem(at: saved, to: path)
+            #expect(HardenedSupervisorGit.hasOwnStore(store), "\(name)")
+        }
+        // No pack folder at all is fine; alternates of either kind are not.
+        try fm.removeItem(at: common.appendingPathComponent("objects/pack"))
+        #expect(HardenedSupervisorGit.hasOwnStore(store))
+        for name in ["alternates", "http-alternates"] {
+            let file = common.appendingPathComponent("objects/info/" + name)
+            try Data("/elsewhere\n".utf8).write(to: file)
+            #expect(!HardenedSupervisorGit.hasOwnStore(store), "\(name)")
+            try fm.removeItem(at: file)
+        }
+        #expect(HardenedSupervisorGit.hasOwnStore(store))
+    }
+
+    @Test func mergeBaseTakesTwoCommitsAndNothingElse() {
+        #expect(Request(subcommand: .mergeBase, revisions: ["main", "topic"]).arguments
+            == ["merge-base", "--end-of-options", "main", "topic"])
+        for request in [
+            Request(subcommand: .mergeBase, revisions: ["main"]), Request(subcommand: .mergeBase, revisions: ["a", "b", "c"]),
+            Request(subcommand: .mergeBase, revisions: ["main", "topic"], paths: ["a"]),
+            Request(subcommand: .mergeBase, options: [.oneline], revisions: ["main", "topic"]),
+            Request(subcommand: .mergeBase, revisions: ["HEAD:a", "main"]),
+        ] {
+            #expect(request.arguments == nil)
+        }
+        #expect(Request.Subcommand.mergeBase.target(of: "main") == "main^{commit}")
+        #expect(!Request.Subcommand.mergeBase.readsBlobs)
+    }
+
+    @Test func anAnswerOverTheCapIsRefused() async {
+        let huge = String(repeating: "x", count: HardenedSupervisorGit.maxOutputBytes + 1)
+        let big = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(huge) })
+        #expect(await big.read(Request(subcommand: .log), in: Self.repo) == .failure(HardenedSupervisorGit.tooLarge))
+        let exact = String(repeating: "x", count: HardenedSupervisorGit.maxOutputBytes)
+        let fits = HardenedSupervisorGit(runner: Self.own { args in args.contains("config") ? Self.ok("", status: 1) : Self.ok(exact) })
+        #expect(await fits.read(Request(subcommand: .log), in: Self.repo) == .success(exact))
+        // The runner's own limit reads the same.
+        let limited = HardenedSupervisorGit(runner: LimitedRunner())
+        #expect(await limited.read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(HardenedSupervisorGit.tooLarge))
+    }
+
     @Test func mailmapPlaceholdersAreRefused() {
         for format in ["%aN", "x %cE", "%aL", "%(authorname:mailmap)"] {
             #expect(Request(subcommand: .log, options: [.format(format)]).arguments == nil)
         }
         #expect(Request(subcommand: .log, options: [.format("%an %ae %cn")]).arguments != nil)
+    }
+}
+
+/// A runner that answers the ownership check, then hits its output limit.
+struct LimitedRunner: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        guard args.contains("--absolute-git-dir") else { throw ProcessRunnerError.outputTooLarge }
+        let own = SupervisorGitReadingTests.repo.path + "/.git\n"
+        return ProcessResult(status: 0, stdout: Data((own + own).utf8), stderr: Data())
     }
 }
 
