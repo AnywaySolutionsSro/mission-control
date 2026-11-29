@@ -262,6 +262,12 @@ struct SessionControlCardTests {
         #expect(model.controlStatement(F.proposal(.compact(instructions: nil), session: F.working)) == nil)
         #expect(model.controlStatement(F.proposal(.stopTask(id: "t1"), session: F.working)) == nil)
         #expect(model.controlStatement(F.proposal(.resume, session: F.interrupted)) == nil)
+        // A session that does not ask first is resumed with the `resume` proof, as `resume(sessionId:)` signs it.
+        let wide = SessionInfo(
+            id: "s-wide", name: "mc-atelier-s-wide", projectPath: "/Users/someone/code/atelier", status: .interrupted,
+            lastActivity: Date(timeIntervalSince1970: 1), task: nil, agent: .claude, permissionMode: .acceptEdits)
+        model.apply(.event(seq: 900, .sessionUpdated(wide)))
+        #expect(model.controlStatement(F.proposal(.resume, session: "s-wide")) == .resume(sessionId: "s-wide", mode: .acceptEdits))
         let signer = FakePresenceSigner()
         model.presenceSigner = signer
         let id = post(1, F.working, .compact(instructions: nil))

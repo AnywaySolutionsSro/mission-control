@@ -156,8 +156,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
     }
 
     /// Loads and validates the config. The file must be a regular file owned by this user
-    /// (symlinks are refused); its mode is tightened to 0600.
-    public static func load(from url: URL) throws -> HostConfig {
+    /// (symlinks are refused); its mode is tightened to 0600. `home` is what clean-up's
+    /// `~/…` rows open into; without one they stay as written (`HousekeepingRows.read`), which
+    /// a load that only rewrites the file wants.
+    public static func load(from url: URL, home: String? = nil) throws -> HostConfig {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw HostConfigError.invalidFile(url.path) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -165,10 +167,16 @@ public struct HostConfig: Codable, Sendable, Equatable {
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
               fchmod(fd, 0o600) == 0,
               let data = try? handle.read(upToCount: maxFileBytes + 1), data.count <= maxFileBytes,
-              let config = try? JSONDecoder().decode(HostConfig.self, from: data)
+              let config = try? decoder(home: home).decode(HostConfig.self, from: data)
         else { throw HostConfigError.invalidFile(url.path) }
         try config.validate()
         return config
+    }
+
+    private static func decoder(home: String?) -> JSONDecoder {
+        let decoder = JSONDecoder()
+        if let home { decoder.userInfo[HousekeepingConfig.homeKey] = home }
+        return decoder
     }
 
     /// Writes the config atomically with mode 0600; never one too large for `load`.
@@ -195,7 +203,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
     ) throws -> HostConfig {
         var info = stat()
         guard lstat(url.path, &info) != 0, errno == ENOENT else {
-            var loaded = try load(from: url)
+            var loaded = try load(from: url, home: home)
             if loaded.codexPath == nil, let codex = locateCodex(home: home, isExecutable: isExecutable) {
                 loaded.codexPath = codex
                 try? loaded.save(to: url)

@@ -144,6 +144,9 @@ enum Migrations {
         // 20: what durable sessions need of the host (`Store+Durable`): the agent request
         // behind each decision, and each session's last reported policy.
         Store.durableMigration,
+        // 21: what the host must know after a restart (`Store+Restarts`): each terminal
+        // window's processes, and the presence proofs already used.
+        Store.restartsMigration,
     ]
 
     static let sessionLaunch = [

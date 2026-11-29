@@ -126,7 +126,14 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case retire(sessionId: String)
     /// Resumes an interrupted session's conversation with its original launch settings.
     /// Nothing is re-sent to the agent; a host that predates it answers with an error.
-    case resumeSession(sessionId: String)
+    /// From a laptop, a session whose mode lets its agent do more than `rules` needs a
+    /// presence proof (`PresenceStatement.resume`).
+    case resumeSession(sessionId: String, proof: PresenceProof? = nil)
+    /// Starts the agent of a cold session on its conversation, from a laptop whose input the
+    /// host refused with `presenceRequired` (the session's mode lets its agent do more than
+    /// `rules`). Needs the same proof as `resumeSession` (`PresenceStatement.resume`). The
+    /// client sends it once, then its input again. An older host answers "unsupported".
+    case wakeSession(sessionId: String, proof: PresenceProof? = nil)
     case listProjects
     /// Starts streaming a session's conversation to this client: everything after the
     /// item `after` (all of it when nil), then each new or updated item as it happens.
@@ -192,8 +199,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil,
         proof: PresenceProof? = nil)
     /// Signs the host's agent in again; the host answers with `loginPrompt`.
-    /// Claude's (a terminal on the Studio) needs a presence proof from a laptop
-    /// (`PresenceStatement.signIn`); Codex's needs none.
+    /// From a laptop it needs a presence proof (`PresenceStatement.signIn`), for either agent.
     case beginLogin(agent: AgentKind, proof: PresenceProof? = nil)
     /// The code the sign-in page showed (Claude), typed into the host's sign-in.
     case submitLoginCode(agent: AgentKind, code: String)
@@ -206,8 +212,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Updates the agent's CLI and restarts its idle sessions on the new version. From a
     /// suggestion card, `facts` is the item's facts (`"0.172.1->0.172.3"`): the host reads the
     /// inventory again first and refuses unless it still offers exactly that update, inside the
-    /// supported Codex minor. Absent from Settings and from older clients.
-    case updateAgent(agent: AgentKind, facts: String? = nil)
+    /// supported Codex minor. Absent from Settings and from older clients. From a laptop it
+    /// needs a presence proof (`PresenceStatement.updateAgent`), bound to `facts` too.
+    case updateAgent(agent: AgentKind, facts: String? = nil, proof: PresenceProof? = nil)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
     case ping(nonce: Int64)

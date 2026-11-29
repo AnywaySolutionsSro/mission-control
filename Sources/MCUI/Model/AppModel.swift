@@ -56,8 +56,14 @@ public final class AppModel {
     /// Resolved decisions, newest first, capped at `decidedLimit`.
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
-    /// Actions taken while the host was unreachable, sent when it is back (see `AppModel+Offline`).
+    /// Verdicts given while the host was unreachable, sent when it is back (see `AppModel+Offline`).
     public internal(set) var queue = OfflineQueue()
+    /// Messages sent while the host was unreachable, sent in order when it is back (spec R26).
+    public internal(set) var heldSends = HeldSends()
+    /// "Reconnecting…", once the link has been down for `LinkMemory.chipDelay`.
+    public internal(set) var reconnectChip: ReconnectChip?
+    /// The link's drop, catch-up and what the Studio promises about repeated messages.
+    @ObservationIgnored var link = LinkMemory()
     /// While offline: when the state on screen was last live (the cache's save time, or
     /// when the link dropped). Nil while live, or when nothing was ever shown.
     public internal(set) var offlineSince: Date?
@@ -111,6 +117,8 @@ public final class AppModel {
     public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
     public let logos = ProjectLogos()
+    /// The supervisor's suggestions feed (see `AppModel+Suggestions`).
+    public let suggestions = SuggestionsStore()
     public internal(set) var toast: Toast? {
         didSet { commitHeldActionIfGone() }
     }
@@ -135,6 +143,12 @@ public final class AppModel {
     public internal(set) var terminalAsk: TerminalAsk?
     /// Opens and returns sent and not yet seen in the session's drive, by session id.
     public internal(set) var terminalFlights: [String: HandoffFlight] = [:]
+    /// Input a host refused with `presenceRequired` because it would wake a wide-mode session
+    /// (`AppModel+Wake`), held by session while the wake is signed.
+    var wakes: [String: [ClientMessage]] = [:]
+    /// Recent commands (by request id) and control claims (by message id), so one refused
+    /// for a wake can be sent again.
+    var wakeResends: [UUID: (sessionId: String, message: ClientMessage)] = [:]
     /// The sessions in a terminal at the last host event: a session leaving it is noticed.
     @ObservationIgnored var terminalSessions: Set<String> = []
     /// The open panel and each panel's last content (`AppModel+Handoff`).
@@ -433,6 +447,7 @@ public final class AppModel {
         ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
         projectSources.send = { [weak self] in self?.onSend($0) }
+        wireSuggestions()
     }
 
     /// Starts the New session panel from the remembered choices, and remembers new ones.
@@ -465,13 +480,16 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
+            suggestionRequestFailed(nil, message: text)
             applyLegacyError(text)
         case .failure(let error):
+            suggestionRequestFailed(error.subject?.request, message: error.message)
             applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
         case .projectState(let state):
             projectPage?.apply(state)
+            applyProjectSuggestions(state)
         case .ideaUpdated(let idea):
             projectPage?.apply(idea)
         case .threadMessage(let message):
@@ -494,7 +512,11 @@ public final class AppModel {
             return
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
-        case .pong, .ports, .forwardAuthorized, .signInLinks, .suggestions, .updateProgress:
+        case .suggestions(let items, let more, let mutes):
+            suggestions.apply(items: items, more: more, mutes: mutes)
+        case .updateProgress(let id, let state, let logTail):
+            applySuggestionProgress(id: id, state: state, logTail: logTail)
+        case .pong, .ports, .forwardAuthorized, .signInLinks:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return
@@ -620,16 +642,19 @@ public final class AppModel {
         connection = state
         syncWatch()
         if state == .connected {
+            linkRestored()
             flushQueueIfLive()
             if !wasConnected {
                 logos.linkRestored()
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
+                resubscribeSuggestions()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
             if case .failed = state { closeMentionPicker() }
             linkLost()
+            suggestionsLinkLost()
             handoffLinkLost()
             housekeepingLinkLost()
             linkReset()
@@ -761,11 +786,13 @@ public final class AppModel {
 
     public func tick() {
         now = clock()
+        refreshReconnectChip()
         expireModeChanges()
         expireCommands()
         pruneQueue()
         rebuildAttention()
         trimTimelines()
+        suggestionsTick()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.
@@ -773,19 +800,5 @@ public final class AppModel {
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }
-    }
-}
-
-/// A verdict sent to the host and not yet confirmed, with the record it was given on.
-struct InFlightVerdict: Equatable {
-    let record: DecisionRecord
-    let verdict: Verdict
-    let message: String?
-    /// A plain verdict that may be re-sent as it is (see `removeOptimistically`).
-    let resendable: Bool
-    var resent = false
-
-    func resending() -> InFlightVerdict {
-        InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable, resent: true)
     }
 }

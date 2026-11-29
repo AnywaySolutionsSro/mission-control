@@ -11,7 +11,7 @@ import Testing
 struct OfflineViewTests {
     static let utc = TimeZone(identifier: "UTC")!
 
-    /// The typical model, reconnecting, with one verdict and one message queued.
+    /// The typical model, reconnecting, with one verdict queued and one message held.
     static func queued() -> AppModel {
         let model = Models.typical()
         model.apply(.reconnecting(attempt: 2))
@@ -34,6 +34,10 @@ struct OfflineViewTests {
 
     @Test func theWindowWhileOfflineWithACache() {
         let model = Self.queued()
+        // The drop has lasted past the chip's delay: "Reconnecting…" shows over the content.
+        model.link.droppedAt = Fixtures.now.addingTimeInterval(-LinkMemory.chipDelay)
+        model.refreshReconnectChip()
+        #expect(model.reconnectChip == .reconnecting)
         assertAppearances(
             of: ViewSnapshotTests.pinned(model, ViewSnapshotTests.studio).environment(\.timeZone, Self.utc),
             size: SnapshotSize.window, named: "offline-window")
@@ -85,7 +89,7 @@ struct OfflineViewTests {
         let model = Self.queued()
         let chip = QueuedActionChip(model: model, action: model.queuedActions[0])
         chip.cancel()
-        #expect(model.queuedActions.count == 1)
+        #expect(model.queuedActions.isEmpty)
         #expect(model.pending.contains { $0.id == Fixtures.id(1) })
     }
 }

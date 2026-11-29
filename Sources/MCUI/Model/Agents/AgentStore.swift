@@ -145,6 +145,8 @@ public final class AgentStore {
             if let flow = login, flow.agent.rawValue == subject.itemId, flow.awaitsHost {
                 login = flow.with(phase: .failed("The host refused the sign-in."))
             }
+        case RequestName.updateAgent?:
+            if let agent = subject.itemId.flatMap(AgentKind.init(rawValue:)) { cancelUpdating(agent) }
         default:
             return
         }
@@ -198,6 +200,13 @@ public final class AgentStore {
 
     func markUpdating(_ agent: AgentKind) {
         updates[agent] = AgentUpdateProgress(phase: .started, message: nil)
+    }
+
+    /// An update that was not sent, or that the host refused before it began: the button
+    /// can be used again.
+    func cancelUpdating(_ agent: AgentKind) {
+        guard updates[agent]?.phase == .started else { return }
+        updates[agent] = nil
     }
 
     static func order(_ agent: AgentKind) -> Int {

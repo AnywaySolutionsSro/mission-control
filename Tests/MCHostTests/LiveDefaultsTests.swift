@@ -8,7 +8,7 @@ import Testing
 ///   system's process probe, the login shell, the Keychain, this Mac's git
 ///   (`GitTools.locate`) and the user's home are named
 ///   only in the files listed here. `Sources/Octopod/OctopodApp.swift` is the composition
-///   root. The other entries are default arguments that were there before this rule: each
+///   root. So are the process's own environment and the broker's real system. The other entries are default arguments that were there before this rule: each
 ///   is listed by file, so a new one fails the test, and so does a stale entry.
 /// - `Tests/`: nothing names the app's live environment or its live pieces (`liveOnly`: tests
 ///   give the shell an `AppEnvironment` of fakes), installs an event monitor without
@@ -53,10 +53,22 @@ import Testing
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
             "Sources/MCClient/Network/SSHControlDirectory.swift", "Sources/MCClient/Offline/OfflineCache.swift",
-            "Sources/MCHost/Housekeeping/HousekeepingConfig.swift", "Sources/MCHost/Initiative/InitiativeSetup.swift",
-            "Sources/MCHost/Resilience/RelaunchAgent.swift", "Sources/MCHost/Review/ReviewFileReader.swift",
+            "Sources/MCHost/Initiative/InitiativeSetup.swift", "Sources/MCHost/Resilience/RelaunchAgent.swift",
             "Sources/MCUI/App/AppShell.swift",
         ],
+        // The app's own environment: what the agents and the helpers start from. The engine
+        // is handed it (`HostEngine(agentEnvironment:)`), never reads it itself.
+        "ProcessInfo.processInfo.environment": [
+            "Sources/mc-hook/main.swift", "Sources/mc-relay/main.swift", "Sources/MCHost/Broker/BrokerMain.swift",
+            "Sources/MCHost/Git/GitHardening.swift", "Sources/MCHost/Process/LoginShellPath.swift",
+            "Sources/MCHost/Process/RealProcesses.swift", "Sources/MCUI/App/HostRuntime.swift",
+            "Sources/MCUI/App/LaunchOptions.swift", "Sources/MCUI/Model/Feel/FeelBudget.swift",
+            "Sources/MCUI/Views/TerminalPane.swift",
+            // A default argument from before this rule. Do not add to it.
+            "Sources/MCHost/Initiative/InitiativeSetup.swift",
+        ],
+        // The broker's real system is named by its program's `main` alone, never by default.
+        "BrokerSystem = .live": [],
     ]
 
     /// Names of live factories no test may use: the app's environment and its pieces that

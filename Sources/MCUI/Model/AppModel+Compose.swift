@@ -31,7 +31,7 @@ public struct PendingChip: Equatable, Identifiable, Sendable {
 /// pending chip, until the conversation shows the host's item for it: the host's item with
 /// the same id takes the row over in place. The host's `inputState` says whether the agent
 /// took it into the current step or an interrupt dropped it (then "Send again"). There is
-/// no local queue: the only holding back is the offline queue while the link comes back
+/// no local queue: the only holding back is `HeldSends` while the link comes back
 /// (`AppModel+Offline`).
 extension AppModel {
     /// A chip without an answer says "Sending…" after this long (spec §8a.1).
@@ -40,7 +40,7 @@ extension AppModel {
     public static let unconfirmedAfter: TimeInterval = 30
 
     /// Sends the selected session's draft, records it in the session's prompt history and
-    /// clears the draft; while the link is coming back it is queued and sent on reconnect
+    /// clears the draft; while the link is coming back it is held and sent on reconnect
     /// (`sendText`). Refused (draft kept) when it is blank, the session is gone, or the host
     /// is unreachable for good.
     public func sendComposer() {
@@ -58,7 +58,7 @@ extension AppModel {
             }
             return
         }
-        // Refused (a full offline queue): the draft and its mentions stay.
+        // Refused (too many held): the draft and its mentions stay.
         guard sendText(sessionId: id, text: text, mentions: draftMentions(for: id)) else { return }
         clearDraft(for: id)
         recordSent(text, in: id)
@@ -106,15 +106,15 @@ extension AppModel {
         }
     }
 
-    /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
-    /// when nothing went: a failed link, a blank text, a gone session, or a full offline queue.
+    /// Sends `text` now, or holds it while the link comes back, under `clientId`. False
+    /// when nothing went: a failed link, a blank text, a gone session, or too many held.
     @discardableResult
     func submit(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) -> Bool {
-        guard canWriteToSession, let session = sessions.first(where: { $0.id == sessionId }),
+        guard canWriteToSession, sessions.contains(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         // While the link is coming back, the message waits (`AppModel+Offline`).
-        guard !isQueueing else {
-            return enqueueText(session, text: text, clientId: clientId, mentions: mentions)
+        guard !holdsSends else {
+            return hold(text, to: sessionId, clientId: clientId, mentions: mentions)
         }
         deliver(text, to: sessionId, clientId: clientId, mentions: mentions)
         return true
@@ -167,6 +167,7 @@ extension AppModel {
         // Only the live link's answers count: one arriving as the link drops is not trusted.
         guard connection == .connected else { return }
         hostConfirmsInputs = true
+        link.confirmsInputs = true
         guard let input = sentInputs.input(clientId, in: sessionId) else { return }
         guard input.isTakingBack, state == .dropped else {
             sentInputs = sentInputs.applying(state, clientId: clientId, in: sessionId)
@@ -174,10 +175,15 @@ extension AppModel {
         }
         sentInputs = sentInputs.removing(clientId, from: sessionId)
         removeEchoes([input.itemId], in: sessionId)
+        returnToComposer(input.text, mentions: input.mentions, in: sessionId)
+    }
+
+    /// Puts a message that was not sent back into the composer, after what is there, with its
+    /// mentions.
+    func returnToComposer(_ text: String, mentions: [Mention], in sessionId: String) {
         let draft = composerDraft(for: sessionId)
-        setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
-        // Its mentions come back with it.
-        composerMentions[sessionId] = input.mentions.reduce(composerMentions[sessionId] ?? []) {
+        setComposerDraft(draft.isEmpty ? text : draft + "\n" + text, for: sessionId)
+        composerMentions[sessionId] = mentions.reduce(composerMentions[sessionId] ?? []) {
             DraftMentions.adding($1, to: $0)
         }
     }

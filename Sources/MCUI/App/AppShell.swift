@@ -438,6 +438,10 @@ public final class AppShell {
             isEnabled: { [settings] in settings!.showsNotifications },
             kindEnabled: { [settings] kind in settings!.attention.notifies(kind) }
         )
+        if let settings {
+            router.suggestionNotices = settings.suggestions
+        }
+        model.followSuggestions()
         let launcher = environment.launcher
         let remote = RemoteParts(endpoint: endpoint, environment: environment)
         sshOptions = remote?.options

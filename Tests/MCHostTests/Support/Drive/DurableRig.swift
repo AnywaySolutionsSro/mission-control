@@ -77,6 +77,11 @@ final class FakeBrokers: @unchecked Sendable {
     var afterDrain: [String: BrokerScan] = [:]
     /// A stray broker's transport does not exit on stop.
     var straysHang = false
+    /// What a scan left out: folders it did not judge, or an `agents` folder it could not read.
+    var unjudged: [String] = []
+    var unreadable = false
+    /// Whether this build's broker program is there (`BrokerRuntime.launches`).
+    var launches = true
     /// The agent process the next transports name.
     var process: ProcessIdentity? = DurableRig.process
     /// Runs at each pause of a wait for a broker to let go (`BrokerRuntime.sleep`).
@@ -101,7 +106,7 @@ final class FakeBrokers: @unchecked Sendable {
     }
 
     var runtime: BrokerRuntime {
-        BrokerRuntime(
+        var runtime = BrokerRuntime(
             transport: { [self] id, _, use, _ in
                 let transport = FakeDurable(sessionId: id, use: use)
                 transport.exitsOnStop = !straysHang
@@ -112,13 +117,13 @@ final class FakeBrokers: @unchecked Sendable {
             scan: { [self] in
                 lock.withLock {
                     scanCount += 1
-                    return BrokerScanReport(entries: found, skipped: 0)
+                    return BrokerScanReport(entries: found, unjudged: unjudged, unreadable: unreadable)
                 }
             },
             scanSession: { [self] id in
                 lock.withLock {
                     scanCount += 1
-                    return found.first { $0.sessionId == id }
+                    return found.first { $0.sessionId == id || $0 == .invalid(folder: id) }
                 }
             },
             terminate: { [self] identity in
@@ -148,6 +153,8 @@ final class FakeBrokers: @unchecked Sendable {
                 await Task.yield()
             },
             drainLimit: .milliseconds(5), drainPoll: .milliseconds(1))
+        runtime.launches = launches
+        return runtime
     }
 
     static func meta(_ id: String, broker: ProcessIdentity = DurableRig.broker, agent: ProcessIdentity? = DurableRig.agent) -> BrokerMeta {
@@ -197,6 +204,8 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
     var holdsAnswers = false
     /// `answer` fails with this.
     var answerRefusal: AgentFailure?
+    /// `apply` fails with this.
+    var applyFailure: AgentFailure?
     /// Runs when the engine asks for the open requests (once): a test emits events then.
     var onOpenRequests: (@Sendable () -> Void)?
     /// The conversation from the agent's own files; nil: none.
@@ -274,7 +283,10 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
         guard taken else { throw .refused(ClaudeSession.unknownRequest) }
     }
 
-    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
+    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
+        if let applyFailure { throw applyFailure }
+    }
+
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }
     func history() async throws(AgentFailure) -> [TimelineItem] {

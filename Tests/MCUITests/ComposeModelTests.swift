@@ -240,24 +240,27 @@ struct ComposeModelTests {
         model.apply(.failed("gone"))
         model.sendAgain(id, sessionId: Self.working)
         #expect(model.pendingInputs(for: Self.working).map(\.id) == [id])
-        // A full offline queue takes nothing either.
+        // Too many held messages take nothing either.
         model.apply(.reconnecting(attempt: 1))
-        for n in 0..<OfflineQueue.capacity {
+        for n in 0..<HeldSends.capacity {
             model.sendText(sessionId: Self.waiting, text: "m\(n)")
         }
         model.sendAgain(id, sessionId: Self.working)
         #expect(model.pendingInputs(for: Self.working).map(\.id) == [id])
-        #expect(model.queuedActions.count == OfflineQueue.capacity)
+        #expect(model.heldSends.items.count == HeldSends.capacity)
+        #expect(model.toast?.message == HeldSends.fullMessage)
     }
 
-    @Test func sendAgainWhileReconnectingQueuesItAndTheChipGoes() throws {
+    @Test func sendAgainWhileReconnectingHoldsItAndTheChipGoes() throws {
         let model = makeModel()
         let id = try send("run it again", on: model)
         model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
         model.apply(.reconnecting(attempt: 1))
         model.sendAgain(id, sessionId: Self.working)
         #expect(model.pendingInputs(for: Self.working).isEmpty)
-        #expect(model.queuedActions.count == 1)
+        #expect(model.held(for: Self.working).map(\.text) == ["run it again"])
+        // Sent anew: under a new id.
+        #expect(model.held(for: Self.working).first?.id != id)
     }
 
     @Test func takingBackWaitsForTheHostThenAppendsTheText() throws {
@@ -314,11 +317,11 @@ struct ComposeModelTests {
         #expect(sent.all.filter { $0 == .cancelInput(sessionId: Self.working, clientId: id) }.count == 2)
     }
 
-    /// Review round 2: a refused send (a full offline queue) never loses the text.
-    @Test func aFullOfflineQueueKeepsTheDraft() throws {
+    /// Review round 2: a refused send (too many held messages) never loses the text.
+    @Test func tooManyHeldMessagesKeepTheDraft() throws {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
-        for n in 0..<OfflineQueue.capacity {
+        for n in 0..<HeldSends.capacity {
             model.sendText(sessionId: Self.waiting, text: "m\(n)")
         }
         model.composerDraft = "keep me"
@@ -437,13 +440,13 @@ struct PendingInputViewTests {
     }
 }
 
-/// Review round 2: the other senders keep their text when the offline queue refuses it.
+/// Review round 2: the other senders keep their text when the held messages refuse it.
 @MainActor
 struct RefusedSendTests {
-    /// Fills the offline queue while the link comes back.
+    /// Fills the held messages while the link comes back.
     func fill(_ model: AppModel, session: String) {
         model.apply(.reconnecting(attempt: 1))
-        for n in 0..<OfflineQueue.capacity {
+        for n in 0..<HeldSends.capacity {
             model.sendText(sessionId: session, text: "m\(n)")
         }
     }

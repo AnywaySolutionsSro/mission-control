@@ -105,7 +105,9 @@ public struct SettingsView: View {
         case .notifications: NotificationSettingsPage(settings: shell.settings, host: shell.hostSettings)
         case .projects: ProjectSettingsPage(host: shell.hostSettings, model: shell.model)
         case .supervisor:
-            SupervisorSettingsPage(host: shell.hostSettings, key: shell.supervisorKey, budget: shell.model.supervisorBudget)
+            SupervisorSettingsPage(
+                host: shell.hostSettings, key: shell.supervisorKey, budget: shell.model.supervisorBudget,
+                model: shell.model, notices: shell.settings.suggestions)
         case .updates: UpdateSettingsPage(settings: shell.settings)
         }
     }

@@ -164,7 +164,6 @@ public actor AgentBroker {
     private var abandoned = false
     /// The agent's lines that were given up: neither journaled nor delivered.
     private var lostLines = 0
-    private var metaRetry: Task<Void, Never>?
 
     /// `isAlive` says whether a process still exists: a host whose process is gone no longer
     /// holds the broker. `build` is the broker's own, for `welcome` and `meta.json`.
@@ -193,7 +192,11 @@ public actor AgentBroker {
     /// made final. Returns the status the process exits with.
     ///
     /// `meta.json` is written first, without an agent. A broker that cannot write it does
-    /// not start an agent that no host could find again.
+    /// not start an agent that no host could find again. Once the agent runs, `meta.json`
+    /// names it before any host may attach (`ready`): until then the agent has been given
+    /// nothing, so a broker killed in between leaves an agent with no input, whose input
+    /// closes with the broker. An agent that cannot be named (`nameAgent`) is stopped and
+    /// never given to a host.
     public func run() async -> Int32 {
         log.note(.started)
         guard writeMeta() else {
@@ -216,8 +219,13 @@ public actor AgentBroker {
         }
         agent = await transport.identity()
         if let agent { log.note(.agentStarted, agent.pid) }
+        guard await nameAgent() else {
+            // Stopped first: whoever waits for `ready` hears `unusable` only once it was asked to end.
+            await stop(grace: .zero)?.value
+            markStarted(BrokerStatus.unusable)
+            return conclude(await finish(await pump(events), status: BrokerStatus.unusable))
+        }
         markStarted(BrokerStatus.ok)
-        saveMeta()
         return conclude(await finish(await pump(events), status: BrokerStatus.ok))
     }
 
@@ -404,7 +412,6 @@ public actor AgentBroker {
     private func conclude(_ status: Int32) -> Int32 {
         result = status
         log.note(.ended, status)
-        metaRetry?.cancel()
         powerTimer?.cancel()
         refreshPower()
         return status
@@ -427,20 +434,16 @@ public actor AgentBroker {
         return true
     }
 
-    /// Writes `meta.json` again while the agent runs. A write that fails is tried again on
-    /// the retry tick until one succeeds or the broker ends; each try writes what is true then.
-    private func saveMeta() {
-        guard !writeMeta(), metaRetry == nil else { return }
-        metaRetry = Task {
-            while await self.retriesMeta() {}
-        }
-    }
-
-    /// One retry tick. False when the file is written, or the broker has ended.
-    private func retriesMeta() async -> Bool {
-        guard (try? await clock.sleep(limits.retryInterval)) != nil, result == nil, !writeMeta() else {
-            metaRetry = nil
-            return false
+    /// Writes `meta.json` naming the started agent. A write that fails is tried again on the
+    /// retry tick, `Limits.endingTries` more times at most, and not once the agent is being
+    /// stopped. False when it was never written.
+    private func nameAgent() async -> Bool {
+        var tries = 0
+        while !writeMeta() {
+            guard tries < limits.endingTries, stopGrace == nil, (try? await clock.sleep(limits.retryInterval)) != nil else {
+                return false
+            }
+            tries += 1
         }
         return true
     }
@@ -448,7 +451,6 @@ public actor AgentBroker {
     /// The last write, with the journal final: tried `Limits.endingTries` more times, then
     /// left. A host that finds an older file reads the journal, which is the truth.
     private func saveFinalMeta() async {
-        metaRetry?.cancel()
         var tries = 0
         while !writeMeta(), tries < limits.endingTries, (try? await clock.sleep(limits.retryInterval)) != nil {
             tries += 1

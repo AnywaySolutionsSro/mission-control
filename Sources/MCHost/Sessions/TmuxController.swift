@@ -153,10 +153,12 @@ public struct TmuxController: Sendable {
     static func isLeakedVariable(_ name: String) -> Bool {
         let upper = name.uppercased()
         if upper.hasPrefix("MC_") { return false }
-        // `AI_AGENT` names the agent the host was started from (Claude Code 2.1.332 sets it).
-        let prefixes = ["CLAUDE", "CODEX", "ANTHROPIC", "OPENAI", "AI_AGENT"]
+        // The agents' own scrub (`AgentEnvironment`): their variables, their providers' keys
+        // and addresses, and `AI_AGENT`, which names the agent the host was started from
+        // (Claude Code 2.1.332 sets it). Here without case, and with every secret besides.
         let markers = ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY"]
-        return prefixes.contains { upper.hasPrefix($0) } || markers.contains { upper.contains($0) }
+        return AgentEnvironment.strippedPrefixes.contains { upper.hasPrefix($0) }
+            || AgentEnvironment.strippedSuffixes.contains { upper.hasSuffix($0) } || markers.contains { upper.contains($0) }
     }
 
     /// The leaked names in the app's environment and (when enabled) the server's global one,
@@ -276,7 +278,10 @@ public struct TmuxController: Sendable {
         try await execute(["kill-session", "-t", Self.sessionTarget(name)])
     }
 
-    /// Session names on this server. A server that is not running has no sessions.
+    /// Session names on this server. A server that is not running has no sessions: tmux
+    /// says "no server running", or that its socket is not there ("error connecting to …
+    /// (No such file or directory)"). Any other failure to connect (permission denied, a
+    /// socket that is not one) says nothing about the sessions, and throws.
     public func list() async throws -> [String] {
         try await listing(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").map(String.init)
     }
@@ -326,12 +331,16 @@ public struct TmuxController: Sendable {
         let result = try await runner.run(tmux, ["-L", server] + args, stdin: nil)
         guard result.status == 0 else {
             let message = String(decoding: result.stderr, as: UTF8.self)
-            if message.contains("no server running") || message.contains("error connecting to") {
-                return ""
-            }
+            if Self.saysNoServer(message) { return "" }
             throw TmuxError.commandFailed(status: result.status, stderr: message)
         }
         return try Self.decode(result.stdout)
+    }
+
+    /// Whether tmux's error says that no server runs on the socket.
+    static func saysNoServer(_ message: String) -> Bool {
+        message.contains("no server running")
+            || message.contains("error connecting to") && message.contains("(No such file or directory)")
     }
 
     /// The last `lines` of the pane. `joined` undoes the terminal's line wrapping (`-J`).

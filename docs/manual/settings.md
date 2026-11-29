@@ -75,6 +75,11 @@ Projects you already had join the 90-day rule on their next Octopod session, or 
 
 On the Studio: **Run the supervisor**, **Suggest ideas on a schedule** (on by default: at most once a day for each active project that changed, up to $1.50 a day, never past the warning; see [Ideas the supervisor has by itself](project-page-and-supervisor.md#ideas-the-supervisor-has-by-itself)), the **Anthropic API key**, **Monthly limits** and **This period**. See [Set it up](project-page-and-supervisor.md#set-it-up-on-the-studio).
 
+On every Mac, **Suggestions**:
+
+- **Notify me of urgent suggestions** (on by default): a security update for macOS, or the disk nearly full, at most once for each and once a day for each kind. It belongs to this Mac.
+- Every **Don't suggest this again**, with **Suggest Again** to undo it. These are the Studio's, the same on every Mac. See [Suggestions](suggestions.md#dismiss-snooze-and-mute).
+
 ## Updates
 
 - **Check for updates automatically**: once a day. You are always asked before anything installs.

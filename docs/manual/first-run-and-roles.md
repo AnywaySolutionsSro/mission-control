@@ -51,7 +51,7 @@ At this point the laptop uses your own ssh key, which is a full shell on the Stu
 
 The bottom of the sidebar shows the host and the state of the link: **connecting…**, **connected**, **reconnecting · attempt N** or **failed · reason**. Hover it to see the round trip time.
 
-When the link drops, the laptop keeps showing what it last saw, with **Offline — showing cached state from HH:MM** and **Decisions sync when the link is back.** See [Working offline](sessions.md#when-the-laptop-is-offline).
+When the link drops, the laptop keeps showing what it last saw. After a second a small **Reconnecting…** chip appears at the top; it goes when the link is back. Before the laptop first reaches the Studio, and when the connection fails for good, a banner says so instead: **Offline — showing cached state from HH:MM** and **Decisions sync when the link is back.** See [Working offline](sessions.md#when-the-laptop-is-offline).
 
 ## The app lock (laptop)
 

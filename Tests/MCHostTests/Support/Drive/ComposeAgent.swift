@@ -45,6 +45,8 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     var searchFailure: AgentFailure?
     /// Events emitted while `send` runs, before it returns.
     var duringSend: [AgentEvent] = []
+    /// Awaited inside `send`, after the input is recorded: holds a send under way.
+    var sendGate: (@Sendable () async -> Void)?
     /// Runs while `send` is under way.
     var whileSending: (@Sendable () async -> Void)?
 
@@ -67,6 +69,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
 
     func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         state.withLock { $0.inputs.append(input) }
+        await sendGate?()
         duringSend.forEach(emit)
         await whileSending?()
         if let sendFailure { throw sendFailure }
@@ -168,7 +171,12 @@ func received(_ outbox: ClientOutbox) async -> [ServerMessage] {
 extension HostEngine {
     /// What the engine knows became of the message `clientId`.
     func inputState(of clientId: UUID) -> InputState? {
-        compose.sent[clientId]?.state
+        compose.inputs[clientId]?.state
+    }
+
+    /// Repeats of `clientId` waiting, without a connection, for the first send's answer.
+    func repeatWaiterCount(_ clientId: UUID) -> Int {
+        compose.repeatWaiters[clientId]?.count ?? 0
     }
 }
 

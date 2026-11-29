@@ -375,7 +375,7 @@ struct LingeringEngineTests {
         // A second one changes nothing and logs nothing more.
         #expect(await t.engine.handle(.skipLingeringCheck()) == [.lingeringCheckFailed(false)])
         #expect(log.all.filter { $0.contains("continue without checking") }.count == 1)
-        #expect(await t.engine.presenceStatement(for: .skipLingeringCheck())?.0 == .skipLingeringCheck)
+        #expect(try await t.engine.presenceStatement(for: .skipLingeringCheck())?.0 == .skipLingeringCheck)
         #expect(ClientMessage.retryLingeringCheck.isSlowRequest && ClientMessage.skipLingeringCheck().isSlowRequest)
     }
 
@@ -413,7 +413,7 @@ struct LingeringEngineTests {
         #expect(reply.count == 1)
         #expect(reply.first?.lingeringIds == nil)
         #expect(t.tmux.windows == ["demo-aaaaaa"])
-        #expect(await t.engine.presenceStatement(for: .endLingeringSessions(ids: ["a", "b"]))?.0 == .endLingering(ids: ["a", "b"]))
+        #expect(try await t.engine.presenceStatement(for: .endLingeringSessions(ids: ["a", "b"]))?.0 == .endLingering(ids: ["a", "b"]))
     }
 
     @Test func endIsASlowRequestThatNamesNoSession() {

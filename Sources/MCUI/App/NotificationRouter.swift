@@ -40,6 +40,9 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// At most one notification per session and kind every two minutes (not approvals).
     var coalescer = AttentionCoalescer()
     let log: @MainActor (String) -> Void
+    /// Urgent suggestions' switch and ledger (Settings › Supervisor); the shell gives the
+    /// stored one, so their limits hold across launches.
+    public var suggestionNotices = SuggestionNoticeSettings(preferences: nil)
     /// Where a notification's logo is written before the system takes it.
     var logoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Octopod-notification-logos")
 
@@ -103,6 +106,9 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         if case .housekeepingResult(let result) = message {
             await postAutomaticCleanup(result)
         }
+        if case .suggestions(let items, _, _) = message {
+            await postUrgentSuggestions(items)
+        }
         guard let center, case .event(_, let event) = message else { return }
         switch event {
         case .decisionCreated(let record) where shouldPost && kindEnabled(.approval):
@@ -140,6 +146,32 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
 
     static let devicesThread = "devices"
     static let housekeepingThread = "housekeeping"
+    static let suggestionsThread = "suggestions"
+    static let suggestionPrefix = "suggestion."
+
+    /// Only urgent suggestions notify (a security macOS update, the disk under half the
+    /// low-disk threshold): at most once per item and once per kind a day, and never while
+    /// notifications or this kind of them are off (`SuggestionNoticeSettings`).
+    func postUrgentSuggestions(_ items: [Suggestion]) async {
+        guard let center, isEnabled() else { return }
+        for item in suggestionNotices.admit(items) {
+            do {
+                try await center.add(Self.request(for: item))
+            } catch {
+                log("notifications: posting failed")
+            }
+        }
+    }
+
+    static func request(for item: Suggestion) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = CardText.plain(item.title, maxLength: AppModel.Limits.headline)
+        content.threadIdentifier = suggestionsThread
+        content.categoryIdentifier = reviewCategory
+        content.sound = .default
+        return UNNotificationRequest(identifier: suggestionPrefix + item.id, content: content, trigger: nil)
+    }
 
     /// A scheduled run that removed something is told, quietly: its one-line summary as a
     /// passive notification, with no sound and nothing to answer. A run that removed
@@ -189,6 +221,12 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     public func respond(action: String, identifier: String) {
         if let attentionId = Self.attentionId(identifier) {
             openAttention(attentionId, action: action)
+            return
+        }
+        if identifier.hasPrefix(Self.suggestionPrefix) {
+            guard action != UNNotificationDismissActionIdentifier else { return }
+            model.showSuggestion(String(identifier.dropFirst(Self.suggestionPrefix.count)))
+            onOpen()
             return
         }
         guard action != UNNotificationDismissActionIdentifier, let id = UUID(uuidString: identifier) else { return }

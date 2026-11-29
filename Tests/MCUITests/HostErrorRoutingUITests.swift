@@ -172,6 +172,22 @@ struct HostErrorRoutingUITests {
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
     }
 
+    /// Z0 I-4: an update the host refused (a laptop's proof that did not fit) frees its button.
+    @Test func anUpdateErrorEndsOnlyThatAgentsUpdate() {
+        let model = makeModel()
+        model.agents.markUpdating(.codex)
+        model.agents.markUpdating(.claude)
+        model.apply(failure(request: RequestName.updateAgent, itemId: "codex"))
+        model.apply(failure(request: RequestName.updateAgent, itemId: "nobody"))
+        model.apply(failure(request: RequestName.updateAgent))
+        #expect(model.agents.updates[.codex] == nil)
+        #expect(model.agents.updates[.claude]?.phase == .started)
+        // One that has begun is told by its own progress, not by an error.
+        model.apply(.agentUpdate(agent: .claude, phase: .succeeded, message: nil))
+        model.apply(failure(request: RequestName.updateAgent, itemId: "claude"))
+        #expect(model.agents.updates[.claude]?.phase == .succeeded)
+    }
+
     // MARK: Commands
 
     @Test func aCommandErrorEndsOnlyItsOwnPanelRefresh() {

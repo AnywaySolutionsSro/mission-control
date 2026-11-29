@@ -34,15 +34,28 @@ extension HostEngine {
         return codexLoginHosts.contains(host)
     }
 
-    /// Claude's sign-in opens a terminal on the Studio: from a laptop only with a presence
-    /// proof (`PresenceStatement.signIn`), whichever message asks for it. Nil when allowed.
+    /// A sign-in replaces the account every session of the agent runs under: Claude's opens
+    /// a terminal on the Studio, and Codex's page signs in whoever opens it. From a laptop
+    /// either needs a presence proof (`PresenceStatement.signIn`), whichever message asks
+    /// for it. Nil when allowed.
     func refuseSignIn(_ agent: AgentKind, proof: PresenceProof?, client: ClientOutbox?) -> [ServerMessage]? {
-        guard agent == .claude else { return nil }
-        let statement = PresenceStatement.signIn(agent: agent)
+        refusePresence(.signIn(agent: agent), proof: proof, client: client, doing: "open the \(agent.rawValue) sign-in")
+    }
+
+    /// An update replaces the program every session of the agent runs (Codex), or restarts
+    /// its idle sessions (Claude): from a laptop it needs a presence proof
+    /// (`PresenceStatement.updateAgent`), bound to the version facts it carries. Nil when allowed.
+    func refuseUpdate(_ agent: AgentKind, facts: String?, proof: PresenceProof?, client: ClientOutbox?) -> [ServerMessage]? {
+        refusePresence(.updateAgent(agent: agent, facts: facts), proof: proof, client: client, doing: "update \(agent.rawValue)")
+    }
+
+    private func refusePresence(
+        _ statement: PresenceStatement, proof: PresenceProof?, client: ClientOutbox?, doing what: String
+    ) -> [ServerMessage]? {
         guard let refusal = presence.check(proof, for: statement, from: client?.presence ?? .local, now: clock()) else {
             return nil
         }
-        log("host: refused to open the \(agent.rawValue) sign-in for a remote client: \(refusal)")
+        log("host: refused to \(what) for a remote client: \(refusal)")
         return [.error(refusal.message)]
     }
 
