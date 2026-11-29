@@ -39,6 +39,7 @@ See [Notifications](notifications.md) and [Approving from the phone](approvals.m
 
 - **Projects**, **Suggestions** and **Project sources**: the projects you added, the repositories your sources suggest, and the folders that suggest them (see [Projects and project sources](projects.md)).
 - On the Studio, **Housekeeping** (see below and [Automatic clean-up](health-and-housekeeping.md#automatic-clean-up)).
+- **Recent cleanups**: what housekeeping removed in the last 30 days (see [Recent cleanups](health-and-housekeeping.md#recent-cleanups)).
 - **New sessions › Separate worktree by default** (see [Separate worktrees](git-and-review.md#separate-worktrees)).
 
 ### Housekeeping

@@ -88,6 +88,7 @@ struct ProjectSettingsPage: View {
                     HousekeepingSettingsCard(draft: draft, volumeBytes: model.housekeeping.volumeTotalBytes)
                 }
             }
+            RecentCleanupsSettingsCard(model: model)
             WorktreeDefaultCard(git: model.git)
         }
     }
