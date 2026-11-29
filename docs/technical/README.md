@@ -30,7 +30,7 @@ Start with [architecture.md](architecture.md).
 | [store.md](store.md) | The host folder, the SQLite store, tables, audit triggers, retention, migrations, configuration files |
 | [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions |
 | [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
-| [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**; points to the spec |
+| [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: the driver contracts so far, and pointers to the spec |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
 | [resilience.md](resilience.md) | Start order, restart causes, interrupted sessions, keep-awake, relaunch after a crash, readiness, logging |
 

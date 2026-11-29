@@ -73,6 +73,29 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
+    /// A newer client's command, review target or mention kind inside a message this host
+    /// knows: the command is refused, the mention is dropped, and the link stays.
+    @Test func aNewerClientsNestedValuesNeverEndTheLink() async throws {
+        try await withServers { h in
+            let client = try await connectControl(h)
+            let lines = [
+                #"{"runCommand":{"sessionId":"s-1","command":{"teleport":{"to":"mars"}}}}"#,
+                #"{"runCommand":{"sessionId":"s-1","command":{"review":{"_0":{"pullRequest":{"_0":"7"}}}}}}"#,
+                #"{"runCommand":{"sessionId":"s-1","command":{"rewindFiles":{"itemId":7}}}}"#,
+            ]
+            for line in lines {
+                try await client.write(Data((line + "\n").utf8))
+                #expect(try await readMessage(ServerMessage.self, from: client) == .error("unsupported command"))
+            }
+            let text = #"{"sendText":{"sessionId":"nope","text":"hi","mentions":[{"kind":"hologram","name":"x"}]}}"#
+            try await client.write(Data((text + "\n").utf8))
+            #expect(try await readMessage(ServerMessage.self, from: client) == .error("unknown session"))
+            try await send(ClientMessage.ping(nonce: 7), on: client)
+            #expect(try await readMessage(ServerMessage.self, from: client) == .pong(nonce: 7))
+            await client.close()
+        }
+    }
+
     @Test func aNewerClientsUnknownMessageIsAnsweredAndTheLinkStays() async throws {
         try await withServers { h in
             let client = try await connectControl(h)
