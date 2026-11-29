@@ -82,7 +82,9 @@ struct SessionControlCardTests {
         let message = F.message(1, session, control)
         model.apply(.supervisorThread([message]))
         model.runProposedControl(messageId: message.id)
-        return sent.all.map { message in
+        // The first message is the host's record of the card (see `theHostRecordsTheCardAsSent`).
+        guard sent.all.first == .recordProposalControl(messageId: message.id, projectPath: ThreadMessage.globalThread) else { return [] }
+        return sent.all.dropFirst().map { message in
             guard case .runCommand(let id, let command, let proof, _) = message else { return message }
             return .runCommand(sessionId: id, command: command, proof: proof)
         }
@@ -155,6 +157,9 @@ struct SessionControlCardTests {
         // The other facts come from the client's own state too.
         #expect(SessionControlCard.detail(F.proposal(.compact(instructions: nil), session: F.working), in: model) == "Context 62% used")
         #expect(SessionControlCard.detail(F.proposal(.compact(instructions: nil), session: F.idle), in: model) == nil)
+        #expect(SessionControlCard.detail(F.proposal(.resume, session: F.interrupted), in: model) == "Last active 1m ago")
+        #expect(SessionControlCard.detail(F.proposal(.resume, session: "ghost"), in: model) == nil)
+        #expect(SessionControlCard.detail(F.proposal(.interrupt, session: F.working), in: model) == nil)
         #expect(SessionControlCard.detail(F.proposal(.setModel(model: "opus", effort: "high"), session: F.idle), in: model)
             == "Model Sonnet 5.5 → Opus 5.5 · effort medium → high")
         #expect(SessionControlCard.detail(F.proposal(.setModel(model: "opus", effort: nil), session: F.working), in: model)
@@ -197,13 +202,44 @@ struct SessionControlCardTests {
         card.run()
         card.run()
         model.runProposedControl(messageId: id)
-        #expect(sent.all == [.interrupt(sessionId: F.working)])
+        #expect(sent.all == [.recordProposalControl(messageId: id, projectPath: ThreadMessage.globalThread), .interrupt(sessionId: F.working)])
         #expect(SessionControlCard.state(proposal, messageId: id, in: model) == .done("Sent"))
         #expect(!SessionControlCard.canRun(proposal, messageId: id, in: model, gate: nil))
         // A card drawn for another proposal than the message now holds sends nothing.
         let other = post(2, F.working, .interrupt)
         SessionControlCard(model: model, messageId: other, proposal: F.proposal(.interrupt, session: F.busy)).run()
-        #expect(sent.all.count == 1)
+        #expect(sent.all.count == 2)
+    }
+
+    /// "Once" is the host's: a card it recorded as sent stays sent after a relaunch, on another
+    /// client and after a reconnect, in the panel and in a project's thread.
+    @Test func theHostRecordsTheCardAsSent() throws {
+        let message = F.message(1, F.working, .interrupt)
+        let recorded = message.with(started: ProposalStart(sessionId: F.working, at: Fixtures.ago(5)))
+        // Another client, or this one relaunched: the thread arrives with the record.
+        model.apply(.supervisorThread([recorded]))
+        let proposal = try #require(model.controlProposal(message.id))
+        #expect(proposal.sent)
+        #expect(SessionControlCard.state(proposal, messageId: message.id, in: model) == .done("Sent"))
+        model.runProposedControl(messageId: message.id)
+        #expect(sent.all.isEmpty)
+        // A live push of the record turns an open card into "Sent" too.
+        let fresh = F.message(2, F.working, .interrupt)
+        model.apply(.threadMessage(fresh))
+        #expect(model.controlProposal(fresh.id)?.sent == false)
+        model.apply(.threadMessage(fresh.with(started: ProposalStart(sessionId: F.working, at: Fixtures.ago(1)))))
+        #expect(model.controlProposal(fresh.id)?.sent == true)
+        // A project's thread carries it the same way, and the click names that thread.
+        let page = Models.projectPage(state: ProjectFixtures.state(ideas: [], thread: []))
+        let pageSent = SentMessages()
+        page.onSend = { pageSent.record($0) }
+        let session = try #require(page.projectPageSessions.first { $0.status == .waitingOnMe || $0.status == .working })
+        let control = LogoFixtures.proposal(61, .sessionControl(sessionId: session.id, control: .interrupt, reason: ""))
+        page.apply(.threadMessage(control))
+        page.runProposedControl(messageId: control.id)
+        #expect(pageSent.all.first == .recordProposalControl(messageId: control.id, projectPath: ProjectFixtures.path))
+        page.apply(.threadMessage(control.with(started: ProposalStart(sessionId: session.id, at: Fixtures.ago(1)))))
+        #expect(page.controlProposal(control.id)?.sent == true)
     }
 
     @Test func aProjectThreadsProposalIsFoundToo() throws {

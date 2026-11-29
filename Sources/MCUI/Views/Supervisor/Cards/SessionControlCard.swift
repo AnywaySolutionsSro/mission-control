@@ -52,9 +52,9 @@ struct SessionControlCard: View {
         }
     }
 
-    /// "Sent" once this card was clicked; else the session's availability for the control.
+    /// "Sent" once this card was clicked here or the host recorded it sent; else the session's availability for the control.
     static func state(_ proposal: SessionControlProposalModel, messageId: UUID, in model: AppModel) -> ControlAvailability {
-        model.controlledProposals.contains(messageId) ? .done(sent) : model.controlAvailability(proposal)
+        model.isControlSent(proposal, messageId: messageId) ? .done(sent) : model.controlAvailability(proposal)
     }
 
     static let sent = "Sent"
@@ -118,7 +118,9 @@ struct SessionControlCard: View {
             return task(id, of: session)
         case .compact:
             return session?.contextUsedPercent.map { String(format: "Context %.0f%% used", min(max($0, 0), 100)) }
-        case .interrupt, .resume:
+        case .resume:
+            return session.map { "Last active " + DashboardFormat.duration(model.now.timeIntervalSince($0.lastActivity)) + " ago" }
+        case .interrupt:
             return nil
         }
     }

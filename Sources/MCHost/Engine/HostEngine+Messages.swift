@@ -57,7 +57,7 @@ extension HostEngine {
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage, .addSupervisorNote,
              .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
-             .runSuggestedUpdate, .openSoftwareUpdate:
+             .runSuggestedUpdate, .openSoftwareUpdate, .recordProposalControl:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
         case .runHookTest(let messageId, let proof):

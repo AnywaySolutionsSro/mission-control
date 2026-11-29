@@ -57,16 +57,19 @@ public struct SessionControlProposalModel: Equatable, Sendable {
     public let reason: String
     /// Compact's instructions kept every scalar they show; true for other controls.
     public let intact: Bool
+    /// The host recorded it as sent (its message's `started`, `recordProposalControl`).
+    public let sent: Bool
 
     /// Nil for another action, an unusable session id, or a control with an unusable or
     /// empty value (see `ActionCardText.cleaned`).
-    init?(_ action: ThreadAction) {
+    init?(_ action: ThreadAction, sent: Bool = false) {
         guard case .sessionControl(let sessionId, let raw, let reason) = action,
               ActionCardText.isCleanId(sessionId),
               let (control, intact) = ActionCardText.cleaned(raw) else { return nil }
         self.sessionId = sessionId
         self.control = control
         self.intact = intact
+        self.sent = sent
         self.reason = ActionCardText.paragraph(reason, maxBytes: ActionCardLimits.reasonBytes)
     }
 }
@@ -144,7 +147,7 @@ public struct ActionProposals: Equatable, Sendable {
     init(_ action: ThreadAction?, projectPath: String, started: Bool = false) {
         gitAction = action.flatMap(GitActionProposalModel.init)
         note = action.flatMap { NoteProposalModel($0, projectPath: projectPath) }
-        sessionControl = action.flatMap(SessionControlProposalModel.init)
+        sessionControl = action.flatMap { SessionControlProposalModel($0, sent: started) }
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
         hookTest = action.flatMap { HookTestProposalModel($0, ran: started) }
     }

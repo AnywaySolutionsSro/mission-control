@@ -104,8 +104,14 @@ extension AppModel {
         guard current.canChooseModel else { return }
         guard change.model.map({ $0 != current.model }) ?? true, change.effort.map({ $0 != current.effort }) ?? true
         else { return }
-        agents.markSwitching(session.id, change)
-        onSend(.setSessionModel(sessionId: session.id, model: change.model, effort: change.effort))
+        changeModel(sessionId: session.id, change)
+    }
+
+    /// Sends a model or effort change and shows the session as switching until the host
+    /// confirms it: the composer's menus and a supervisor's "Change model" card.
+    func changeModel(sessionId: String, _ change: ModelChange) {
+        agents.markSwitching(sessionId, change)
+        onSend(.setSessionModel(sessionId: sessionId, model: change.model, effort: change.effort))
     }
 
     // MARK: Restart and resume

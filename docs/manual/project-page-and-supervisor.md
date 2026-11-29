@@ -155,14 +155,14 @@ Ask the supervisor to stop a session, to compact it, to switch its model or effo
 
 | Card | What it shows | The button | Ready while |
 |---|---|---|---|
-| **Proposed: interrupt** | The session and its status | **Interrupt session** | the session is working or waiting on you |
+| **Proposed: interrupt** | The session and its status (not yet how long it has been working) | **Interrupt session** | the session is working or waiting on you |
 | **Proposed: compact** | The session, how full its context is, and the instructions for the summary in full | **Compact** | the session runs in Octopod (not in a terminal) |
 | **Proposed: change model** | The session, and its model and effort now → proposed | **Change model** | the session lists that model and effort and can change now |
 | **Proposed: stop a task** | The session, and the task's kind and summary as the session reports them | **Stop task** | the session still lists that task |
-| **Proposed: resume** | The session, "Interrupted" | **Resume session** | the session is still interrupted |
+| **Proposed: resume** | The session, "Interrupted", and when it was last active | **Resume session** | the session is still interrupted |
 
-- **The button does what the session's own control does.** Interrupt is the session's Interrupt, Compact is the palette's compact, Change model is the composer's model menu, Stop task is Stop in its background work, and Resume session is Resume. Touch ID and every check apply as there.
-- **Each card works once.** After you press it, the card reads **Sent** and its button is gone.
+- **The button does what the session's own control does.** Interrupt is the session's Interrupt, Compact is the palette's compact, Change model is the composer's model menu, Stop task is Stop in its background work, and Resume session is Resume. Every check applies as there. None of these asks for Touch ID.
+- **Each card works once.** After you press it, the card reads **Sent** and its button is gone, on every Mac connected to the Studio and after Octopod restarts.
 - **It checks again when you press it.** When the session is no longer in that state, the card says why instead of showing its button, and nothing is sent. For example: "The session is not working any more.", "That task has finished.", "The session is open in a terminal.", "The session has ended." When the session already runs the proposed model, it reads "Already on this model."
 - **Long instructions open first.** Compact's instructions longer than 8 lines or 600 bytes show **Show all**; **Compact** stays disabled until you used it.
 - **What you read is Octopod's.** The session's name, status, model and task come from what the Studio reports, not from the supervisor. "The supervisor says: …" is its reason, an opinion.

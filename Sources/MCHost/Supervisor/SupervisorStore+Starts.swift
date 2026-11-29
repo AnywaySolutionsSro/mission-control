@@ -23,6 +23,8 @@ extension SupervisorStore {
         case message, idea
         /// A thread proposal the user dismissed: recorded with no session.
         case dismissed
+        /// A session control the user sent from its card: recorded with its session.
+        case control
     }
 
     /// Records that proposal `id` started `sessionId`. The first start is kept: a later one

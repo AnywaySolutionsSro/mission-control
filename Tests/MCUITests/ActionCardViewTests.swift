@@ -72,7 +72,7 @@ struct ActionCardViewTests {
         #expect(detail(.setModel(model: "sonnet", effort: nil)) == "Model → sonnet")
         #expect(detail(.stopTask(id: "task-7")) == "Background task task-7")
         #expect(detail(.interrupt, session.id) == nil)
-        #expect(detail(.resume, session.id) == nil)
+        #expect(detail(.resume, session.id)?.hasPrefix("Last active ") == true)
         #expect(detail(.compact(instructions: "x"), session.id) == nil)
         #expect(SessionControlCard.session("ghost", in: model) == "Session ended")
         #expect(SessionControlCard.session(session.id, in: model).hasPrefix("Session “"))

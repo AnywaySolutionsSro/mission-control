@@ -33,19 +33,35 @@ extension AppModel {
     static let controlNotInterrupted = "The session is not interrupted any more."
 
     /// The card's button: sends the proposal of `messageId` once, when it is ready and, for
-    /// compact, its instructions kept every scalar. A second click, a stale card or another
+    /// compact, its instructions kept every scalar. With the control's own request it sends
+    /// `recordProposalControl`, so the host marks the message as sent for every client and
+    /// after a relaunch. A second click, a card the host marked sent, a stale card or another
     /// message sends nothing.
     public func runProposedControl(messageId: UUID) {
-        guard !controlledProposals.contains(messageId), let proposal = controlProposal(messageId), proposal.intact,
-              controlAvailability(proposal) == .ready else { return }
+        guard !controlledProposals.contains(messageId), let (proposal, thread) = controlThread(messageId), !proposal.sent,
+              proposal.intact, controlAvailability(proposal) == .ready else { return }
         controlledProposals.insert(messageId)
+        onSend(.recordProposalControl(messageId: messageId, projectPath: thread))
         send(proposal)
+    }
+
+    /// The card was sent: by this client in this run, or by any client as the host recorded.
+    func isControlSent(_ proposal: SessionControlProposalModel, messageId: UUID) -> Bool {
+        proposal.sent || controlledProposals.contains(messageId)
     }
 
     /// The session control proposed by `messageId`, in the open project's thread or the panel.
     func controlProposal(_ messageId: UUID) -> SessionControlProposalModel? {
-        projectPage?.thread.first { $0.id == messageId }?.actions.sessionControl
-            ?? supervisorPanel.thread.first { $0.id == messageId }?.actions.sessionControl
+        controlThread(messageId)?.proposal
+    }
+
+    /// The proposal and the thread it is in: the open project's path, or the panel's
+    /// `ThreadMessage.globalThread`.
+    private func controlThread(_ messageId: UUID) -> (proposal: SessionControlProposalModel, thread: String)? {
+        if let page = projectPage, let proposal = page.thread.first(where: { $0.id == messageId })?.actions.sessionControl {
+            return (proposal, page.projectPath)
+        }
+        return supervisorPanel.thread.first { $0.id == messageId }?.actions.sessionControl.map { ($0, ThreadMessage.globalThread) }
     }
 
     /// Whether `proposal` can be sent now: connected, the session listed and not in a
@@ -92,8 +108,7 @@ extension AppModel {
         case .compact(let instructions):
             sendCommand(.compact(instructions: instructions), sessionId: id)
         case .setModel(let model, let effort):
-            agents.markSwitching(id, ModelChange(model: model, effort: effort))
-            onSend(.setSessionModel(sessionId: id, model: model, effort: effort))
+            changeModel(sessionId: id, ModelChange(model: model, effort: effort))
         case .stopTask(let task):
             stopBackgroundTask(task, sessionId: id)
         case .resume:
