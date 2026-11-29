@@ -331,7 +331,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 - `Sources/MCProtocol/AgentCatalog.swift`: `SessionCatalog` (a session's commands, agents, models, modes and MCP servers), `AgentCommandInfo` (with `Source`, `Surface` and `Route`), `McpServerInfo`, `Mention`, `FileMatch`, `InputState`.
 - `Sources/MCProtocol/SessionCommands.swift`: `SessionCommand` (27 commands, each with a `SessionCommand.Name`), `ReviewTarget`, `CommandOutput`. `SessionCommand.allSamples` holds one command of every name, for tests.
 - `Sources/MCProtocol/Questions.swift`: `FormPrompt` and `FormField` (kinds `text`, `number`, `boolean`, `choice`). `QuestionItem` gains `secret` (default `false`) and `id`.
-- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId` and `userModified`.
+- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId`, `userModified` and `summaryIsWhole` (a command's summary is the whole command; absent from an older host, and then a reader treats the summary as part of the command).
 - `Sources/MCProtocol/Models.swift`: `PermissionMode.plan`, `SessionDrive`, `SessionRestriction`, `DecisionScope`, and the new `SessionInfo` and `DecisionRecord` fields listed under [Core models](#core-models).
 
 ### Messages

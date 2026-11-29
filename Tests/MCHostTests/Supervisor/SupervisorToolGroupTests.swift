@@ -31,7 +31,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(filled.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "sessions", "decisionReview",
             "suggestions", "doctor",
-            "plan", "memory",
+            "plan", "memory", "follow",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
@@ -61,7 +61,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
         #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name)
-            + [GitProposalTools.proposeGitAction])
+            + [GitProposalTools.proposeGitAction, FollowTools.shipReadiness])
         for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
@@ -83,7 +83,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance)
             + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, GitProposalTools.group.guidance,
                SessionReadTools.group.guidance, DecisionReviewTools.group.guidance, SuggestionTools.group.guidance, PlanTools.group.guidance,
-               MemoryTools.group.guidance])
+               MemoryTools.group.guidance, FollowTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

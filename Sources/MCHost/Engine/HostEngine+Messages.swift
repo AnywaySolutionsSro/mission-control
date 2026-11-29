@@ -84,7 +84,13 @@ extension HostEngine {
         case .confirmGitAction(let token):
             return await confirmGitAction(token)
 
-        case .listChanges, .fileDiff, .readFile:
+        case .fileDiff(let sessionId, _, _):
+            // The review asks for its first file's diff when it opens: a diff served to a
+            // client means the user opened it.
+            let replies = await handleReview(message)
+            if case .fileDiff? = replies.first { noteReviewOpened(sessionId) }
+            return replies
+        case .listChanges, .readFile:
             return await handleReview(message)
 
         case .watchHealth, .unwatchHealth:
