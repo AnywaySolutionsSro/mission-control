@@ -49,6 +49,9 @@ struct ProjectFiles: Sendable {
     /// A doctor run's view (`hidingAgentConfig`): names that hold `doctorHiddenWords` and
     /// the `doctorHiddenNames` folders are refused too, as secrets are.
     private(set) var hidesAgentConfig = false
+    /// A view whose reader redacts what it returns (`openingAgentConfig`): the names in
+    /// `redactedNames` are read although `SensitiveNames` refuses them.
+    private(set) var opensAgentConfig = false
     /// `realpath`; tests stand in for a path that is swapped while it is being checked.
     let resolveLinks: @Sendable (String) -> String?
     /// The mount flags of an open file's volume (`fstatfs`), asked of each folder a walk opens.
@@ -208,7 +211,7 @@ struct ProjectFiles: Sendable {
     /// Words a doctor run never opens a name holding (case- and width-insensitive): the agents'
     /// credential and token files are named so (spec §15.2).
     static let doctorHiddenWords = ["auth", "credential", "token", "secret"]
-    /// Folders of agent config a doctor run reads only through redacted readers (S15).
+    /// Folders of agent config a doctor run never reads through the file tools.
     static let doctorHiddenNames: Set<String> = [".codex"]
 
     /// The same project with agent config and credential-like names hidden as well.
@@ -218,11 +221,29 @@ struct ProjectFiles: Sendable {
         return copy
     }
 
+    /// The agent config a doctor run reads through `ConfigRedactor`: exactly these names, as
+    /// written. Any other spelling (`.Claude`) stays refused.
+    static let redactedNames: Set<String> = [".claude", ".mcp.json"]
+
+    /// The same view with `redactedNames` readable, when it is the doctor's
+    /// (`hidingAgentConfig`); on any other view this changes nothing. Only for a caller that
+    /// passes every byte it returns through `ConfigRedactor` (`ProjectReadTools`, in a doctor
+    /// run): everything else stays hidden as before, credential-like names under `.claude`
+    /// included.
+    var openingAgentConfig: ProjectFiles {
+        var copy = self
+        copy.opensAgentConfig = true
+        return copy
+    }
+
     /// Whether one path component is refused and left out of listings and searches.
     func hides(_ name: String) -> Bool {
-        guard !Self.isSensitive(name) else { return true }
-        guard hidesAgentConfig else { return false }
-        let folded = name.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
-        return Self.doctorHiddenNames.contains(folded) || Self.doctorHiddenWords.contains(where: folded.contains)
+        if hidesAgentConfig {
+            let folded = name.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+            if Self.doctorHiddenNames.contains(folded) || Self.doctorHiddenWords.contains(where: folded.contains) { return true }
+            // Opened only in the doctor's view, after its own names were refused.
+            if opensAgentConfig, Self.redactedNames.contains(name) { return false }
+        }
+        return Self.isSensitive(name)
     }
 }

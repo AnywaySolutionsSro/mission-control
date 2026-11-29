@@ -21,16 +21,20 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
     public var hardStopUSD: Double
     /// The day of the month the period starts (clamped to short months).
     public var billingDay: Int
+    /// Whether the supervisor proposes ideas for active projects by itself (scheduled ideas,
+    /// spec §17.2). On by default; off, no scheduled run starts.
+    public var scheduledIdeas: Bool
     /// Which brain answers. Only stored so far: every run is answered by the API key
     /// (`APIBrain`) whatever it says.
     public var brain: BrainChoice
 
     public init(
         enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int,
-        brain: BrainChoice = .apiOnly
+        scheduledIdeas: Bool = true, brain: BrainChoice = .apiOnly
     ) {
         self.brain = brain
         self.enabled = enabled
+        self.scheduledIdeas = scheduledIdeas
         self.monthlyCapUSD = monthlyCapUSD
         self.warnUSD = warnUSD
         self.hardStopUSD = hardStopUSD
@@ -46,6 +50,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
         warnUSD = try container.decodeIfPresent(Double.self, forKey: .warnUSD) ?? standard.warnUSD
         hardStopUSD = try container.decodeIfPresent(Double.self, forKey: .hardStopUSD) ?? standard.hardStopUSD
         billingDay = try container.decodeIfPresent(Int.self, forKey: .billingDay) ?? standard.billingDay
+        scheduledIdeas = try container.decodeIfPresent(Bool.self, forKey: .scheduledIdeas) ?? standard.scheduledIdeas
         brain = try container.decodeIfPresent(BrainChoice.self, forKey: .brain) ?? standard.brain
     }
 

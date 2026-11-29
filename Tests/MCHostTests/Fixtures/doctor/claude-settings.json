@@ -1,0 +1,15 @@
+{
+  "model": "opus",
+  "apiKeyHelper": "/usr/local/bin/print-FAKEHELPER",
+  "env": {"ANTHROPIC_AUTH_TOKEN": "sk-ant-FAKE0123456789", "PLAIN_NAME": "FAKEPLAINVALUE"},
+  "permissions": {"allow": ["Bash(git status)", "Bash(mysql -u root -pFAKERULEPW shop:*)"], "defaultMode": "default"},
+  "statusLine": {"type": "command", "command": "~/.claude/statusline.sh --token FAKESTATUSTOKEN"},
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "node \"$HOME/.claude/plugins/cache/ecc/hooks/run.js\" pre", "timeout": 5}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "curl -H 'Authorization: Bearer FAKEBEARER.abc.def' https://example.com/done"}]}
+    ]
+  }
+}

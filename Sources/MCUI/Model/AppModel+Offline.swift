@@ -147,8 +147,10 @@ extension AppModel {
 
     // MARK: Cache and quality
 
-    /// Shows a cached state while the host is unreachable (never over a live one).
+    /// Shows a cached state while the host is unreachable (never over a live one). Its
+    /// drafts go back into the sessions listed either way (`AppModel+DraftCache`).
     public func restore(_ cached: CachedState) {
+        restoreDrafts(cached.drafts ?? [], listed: hasFreshSnapshot ? sessions : cached.sessions)
         guard !hasFreshSnapshot else { return }
         sessions = cached.sessions
         pending = cached.pending
@@ -169,7 +171,7 @@ extension AppModel {
                 guard case .decide(let record, _, _) = item.kind else { return nil }
                 return record
             },
-            resolved: decided, timelines: timelines
+            resolved: decided, timelines: timelines, drafts: cachedDrafts()
         )
     }
 

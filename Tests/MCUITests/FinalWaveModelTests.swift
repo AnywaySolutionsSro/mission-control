@@ -46,7 +46,7 @@ struct FinalWaveModelTests {
         #expect(!card.canApproveInline)
 
         model.approveSelected()
-        #expect(model.handle(KeyInput(key: "a", modifiers: [])))
+        #expect(!model.handle(KeyInput(key: "y", modifiers: [])))
         model.decide(id: card.id, verdict: .allow)
         #expect(sentVerdicts.isEmpty)
         #expect(model.pending.count == 1)

@@ -71,6 +71,16 @@ struct StructuredWireTests {
         #expect(try decode(SessionInfo.self, newer).drive == .structured)
     }
 
+    /// A known trust question decodes; an unknown or malformed one reads as none.
+    @Test func aSessionsTrustPromptDecodesOnlyWhenKnown() throws {
+        let base = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":0"#
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"folder"}"#).trustPrompt == .folder)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"hooks"}"#).trustPrompt == .hooks)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"network"}"#).trustPrompt == nil)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":3}"#).trustPrompt == nil)
+        #expect(try decode(SessionInfo.self, base + "}").trustPrompt == nil)
+    }
+
     // MARK: Decisions, questions, forms
 
     @Test func anUnknownScopeIsTheNarrowestOne() throws {
@@ -205,7 +215,7 @@ struct StructuredWireTests {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
         // Announced only once the engine drives sessions through the structured drivers.
-        #expect(HostFeature.current == [.ping, .linkAck])
+        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors])
     }
 
     // MARK: Catalog
@@ -245,6 +255,9 @@ struct StructuredWireTests {
         #expect(try decode(AgentCommandInfo.Source.self, "\"skill\"") == .skill)
         #expect(try decode(AgentCommandInfo.Surface.self, "\"voice\"") == .unknown)
         #expect(try decode(AgentCommandInfo.Surface.self, "\"endSession\"") == .endSession)
+        for surface: AgentCommandInfo.Surface in [.review, .mention, .background] {
+            #expect(try decode(AgentCommandInfo.Surface.self, "\"\(surface.rawValue)\"") == surface)
+        }
         #expect(try decode(McpServerInfo.State.self, "\"sleeping\"") == .unknown)
         #expect(try decode(McpServerInfo.State.self, "\"failed\"") == .failed)
         #expect(try decode(InputState.self, "\"teleported\"") == .queued)

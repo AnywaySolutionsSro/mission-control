@@ -1,0 +1,7 @@
+{"comment":"A review of the changes against a base branch, after a start: review/start answers with its turn, which then runs inline. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"review/start","params":{"threadId":"${SESSION}","target":{"type":"baseBranch","branch":"main"},"delivery":"inline"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-r1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null},"reviewThreadId":"${SESSION}"}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-r1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"enteredReviewMode","id":"review-1","review":"changes against main"},"threadId":"${SESSION}","turnId":"turn-r1"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"exitedReviewMode","id":"review-2","review":"No issues found."},"threadId":"${SESSION}","turnId":"turn-r1"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-r1","status":"completed","error":null,"items":[],"durationMs":900}}}}

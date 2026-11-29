@@ -154,6 +154,9 @@ struct HandoffSnapshotTests {
         let bar = TerminalHandoffBar(agent: .claude, onReturn: { returned += 1 })
         bar.onReturn()
         #expect(returned == 1)
+        // While the return is on its way the button waits, with no key to press.
+        #expect(TerminalHandoffBar.returnButton(isReturning: false) == (TerminalHandoffBar.returnTitle, "⌘T"))
+        #expect(TerminalHandoffBar.returnButton(isReturning: true) == ("Returning…", nil))
         #expect(renderPNG(NSHostingController(rootView: bar), size: SnapshotSize.card) != nil)
         #expect(renderPNG(NSHostingController(rootView: OpenInTerminalConfirmBar(onConfirm: {}, onCancel: {})), size: SnapshotSize.card) != nil)
     }

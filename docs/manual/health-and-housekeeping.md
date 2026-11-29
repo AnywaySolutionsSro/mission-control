@@ -44,7 +44,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 1. Press **Clean up safe items…**. It shows exactly what would be removed.
 2. Press **Remove N items (SIZE)**, or **Cancel**.
 
-Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
+Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. A short message then says what was removed, for example "Removed 1.2 GB: 2 build folders, 1 worktree (1 left alone; 0.8 GB in the Trash on the Studio)." The card keeps the last result, for example "Freed 1.2 GB (3 removed, 1 left alone)".
 
 The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It runs only when you confirm it.
 
@@ -72,7 +72,27 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 **What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`; a project you already had joins on its next Octopod session, or when you list it), and scratchpads of `claude` runs you started in a terminal.
 
-Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
+Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed.
+
+**The summary.** A run that removed something says so once, in one quiet line: a message in the window and a silent notification, never a dialog. For example: "Freed 3.2 GB: 4 build folders, 2 scratchpads." When some of it went to the Trash it says "Removed" and how much is in the Trash, for example "Removed 3.2 GB: 4 build folders, 2 scratchpads (1.1 GB in the Trash on the Studio)." When the disk was nearly full, it ends instead with "1.1 GB is in the Trash until you empty it." A Studio running an older version says the total only, for example "Freed 3.2 GB: 6 items." A run that removed nothing says nothing.
+
+### Recent cleanups
+
+The **Housekeeping** card and **Settings › Projects › Recent cleanups** list the Studio's recent cleanups, newest first. The card shows the last 8, then "and N more in the last 30 days" (or "and at least N more" when the Studio could not send its whole count); Settings shows every one it received. Each line shows:
+
+- the folder, with your home folder on the Studio shown as `~` (a Studio running an older version shows the whole path);
+- what it was (**Build folder**, **Scratchpad**, **Worktree**, **Cache folder**, …) and whether it was **removed automatically** or **removed by you**, and how long ago;
+- its size;
+- where it went:
+  - **Moved to the Trash on the Studio**: restore it from the Trash in Finder (the line says so when it can come back);
+  - **Deleted (can be rebuilt)**: a build folder or cache Octopod made; Octopod makes it again;
+  - **Deleted for good**: for example an **Old session log**; it can't be brought back;
+  - **Worktree removed · its commits are in main**: git removed the worktree, and its commits are in the branch named;
+  - **Put back from the Trash**.
+
+**Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size and when the scan found them. It is one entry, updated by each scan. Remove them with **Clean up safe items…**, or ask the supervisor.
+
+In Settings, before the Studio's first scan the section says so. It says "Nothing was removed in the last 30 days." only when the Studio said its log is empty; otherwise, with no lines, "The Studio sent no recent cleanups."
 
 ## Keep the Studio available
 

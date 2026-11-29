@@ -89,4 +89,88 @@ import Testing
         #expect(HousekeepingFormat.bytes(12_000) == "12 KB")
         #expect(HousekeepingFormat.bytes(0) == "0 KB" && HousekeepingFormat.bytes(-5) == "0 KB")
     }
+
+    @Test func aResultSaysWhatStartedItAndHowManyOfEachClassAndOlderHostsStillRead() throws {
+        let result = HousekeepingResult(
+            at: Date(timeIntervalSince1970: 1), automatic: true, freedBytes: 9, cleaned: ["/a", "/b"], failed: [], trashedBytes: 4,
+            mode: .lowDisk, classCounts: ["buildFolder": 1, "scratchpad": 1])
+        let read = try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(result))
+        #expect(read == result && read.mode == .lowDisk && read.classCounts == ["buildFolder": 1, "scratchpad": 1])
+        // An older host sends neither.
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(result))
+        old["mode"] = nil
+        old["classCounts"] = nil
+        let older = try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(old))
+        #expect(older.mode == nil && older.classCounts == nil)
+        // A mode a newer host invents is read as unknown.
+        old["mode"] = .string("weekly")
+        #expect(try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(old)).mode == .unknown)
+        for mode in [HousekeepingResult.Mode.scheduled, .click, .unknown] {
+            old["mode"] = .string(mode.rawValue)
+            #expect(try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(old)).mode == mode)
+        }
+    }
+
+    @Test func aRecordIsShownWithTheHostsHomeAsATilde() throws {
+        func record(_ path: String) -> CleanupRecord {
+            CleanupRecord(at: Date(timeIntervalSince1970: 1), path: path, bytes: 1, cleanupClass: "x", outcome: .trashed, note: "", automatic: true)
+        }
+        #expect(record("/Users/someone/code/.build").shown(home: "/Users/someone").displayPath == "~/code/.build")
+        #expect(record("/Users/someone").shown(home: "/Users/someone").displayPath == "~")
+        // A folder that only starts like the home keeps its path; so does one elsewhere.
+        #expect(record("/Users/someone2/a").shown(home: "/Users/someone").displayPath == "/Users/someone2/a")
+        #expect(record("/private/tmp/a").shown(home: "/Users/someone").displayPath == "/private/tmp/a")
+        // No home, or not an absolute one: nothing is set.
+        for home in ["", "/", "relative"] {
+            #expect(record("/a").shown(home: home).displayPath == nil)
+        }
+        let original = record("/Users/someone/a")
+        let shown = original.shown(home: "/Users/someone")
+        // Everything else is the record's own.
+        #expect(shown.id == original.id && shown.path == original.path && shown.outcome == original.outcome && shown.at == original.at)
+        let read = try JSONDecoder().decode(CleanupRecord.self, from: try JSONEncoder().encode(shown))
+        #expect(read == shown)
+        // From an older host: absent.
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(shown))
+        old["displayPath"] = nil
+        #expect(try JSONDecoder().decode(CleanupRecord.self, from: try JSONEncoder().encode(old)).displayPath == nil)
+    }
+
+    @Test func newerFieldsThatAreMalformedReadAsAbsent() throws {
+        let result = HousekeepingResult(
+            at: Date(timeIntervalSince1970: 1), automatic: true, freedBytes: 9, cleaned: ["/a"], failed: [], mode: .scheduled,
+            classCounts: ["scratchpad": 1])
+        var object = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(result))
+        object["mode"] = .number(3)
+        object["classCounts"] = .string("many")
+        let read = try JSONDecoder().decode(HousekeepingResult.self, from: try JSONEncoder().encode(object))
+        #expect(read.mode == nil && read.classCounts == nil && read.cleanedCount == 1 && read.freedBytes == 9)
+        // The log's count: carried, absent from older hosts, absent when malformed.
+        let report = HousekeepingReport(
+            scannedAt: Date(timeIntervalSince1970: 2), volumeTotalBytes: nil, volumeFreeBytes: nil, items: [], totals: [], isComplete: true,
+            lastCleanup: nil, cleanupCount: 120)
+        #expect(try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(report)).cleanupCount == 120)
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(report))
+        old["cleanupCount"] = nil
+        #expect(try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(old)).cleanupCount == nil)
+        old["cleanupCount"] = .string("lots")
+        #expect(try JSONDecoder().decode(HousekeepingReport.self, from: try JSONEncoder().encode(old)).cleanupCount == nil)
+    }
+
+    @Test func aRecordCarriesWhetherItCanComeBackAndWhereItsCommitsAre() throws {
+        let record = CleanupRecord(
+            at: Date(timeIntervalSince1970: 1), path: "/w", bytes: 1, cleanupClass: "appWorktree", outcome: .removedByGit, note: "n",
+            automatic: true, restorable: false, mergedInto: "main")
+        let read = try JSONDecoder().decode(CleanupRecord.self, from: try JSONEncoder().encode(record))
+        #expect(read == record && read.restorable == false && read.mergedInto == "main")
+        // Showing it keeps both; replacing them keeps what is not given.
+        #expect(record.shown(home: "/Users/someone").mergedInto == "main" && record.shown(home: "/x").restorable == false)
+        #expect(record.with(displayPath: "~/w", restorable: true, mergedInto: "dev").restorable == true)
+        #expect(record.with(displayPath: nil).mergedInto == "main")
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: try JSONEncoder().encode(record))
+        old["restorable"] = nil
+        old["mergedInto"] = nil
+        let older = try JSONDecoder().decode(CleanupRecord.self, from: try JSONEncoder().encode(old))
+        #expect(older.restorable == nil && older.mergedInto == nil)
+    }
 }

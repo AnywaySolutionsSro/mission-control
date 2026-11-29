@@ -53,7 +53,7 @@ extension AppModel {
             }
             return
         }
-        let draft = composerDrafts[sessionId] ?? ""
+        let draft = composerDraft(for: sessionId)
         let mentions = draftMentions(for: sessionId)
         attachments.upload(sessionId) { [weak self] paths in
             self?.finishAttachmentSend(sessionId, draft: draft, paths: paths, mentions: mentions)
@@ -71,10 +71,11 @@ extension AppModel {
         else { return }
         attachments.finishSend(sessionId)
         // Text typed while the upload ran stays in the composer.
-        if composerDrafts[sessionId] == draft {
-            composerDrafts[sessionId] = nil
-            composerMentions[sessionId] = nil
+        if composerDraft(for: sessionId) == draft {
+            clearDraft(for: sessionId)
         }
+        // The history keeps what was typed, without the host paths added for the attachments.
+        recordSent(draft.trimmingCharacters(in: .whitespacesAndNewlines), in: sessionId)
         // The upload may finish after the user opened another session: only this one jumps.
         conversationJumpedToLatest(in: sessionId)
     }

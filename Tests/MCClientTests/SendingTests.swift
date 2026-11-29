@@ -156,6 +156,8 @@ import Testing
         let second = PingChannel()
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection, first)
+        // The first ping's pong is read: it cannot arrive late and answer the probe.
+        await waitUntil { await connection.pinger.linesHeard == 2 }
         first.stallWrites()
         first.set(pongs: .ignore)
         try await connection.send(.interrupt(sessionId: "s"))
@@ -226,6 +228,27 @@ import Testing
         #expect(channel.sent[3] == decision)
         #expect(channel.sent.last == .attachmentChunk(uploadId: upload, index: 2, data: Data(count: 8)))
         await connection.stop()
+    }
+
+    /// A write still hanging when the host ends the link fails once the link is closed; the
+    /// link is over by then, so that failure closes nothing again and resets nothing.
+    @Test func aWriteThatFailsAfterTheLinkEndedChangesNothing() async throws {
+        let channel = PingChannel()
+        let script = LinkScript([channel])
+        let connection = connection(script)
+        var states = await connected(connection, channel)
+        channel.stallWrites()
+        try await connection.send(.interrupt(sessionId: "s"))
+        await waitUntil { channel.stalledWrites == 1 }
+        channel.hangUp()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await waitUntil {
+            let calls = await script.calls
+            return channel.stalledWrites == 0 && calls == 2
+        }
+        await connection.stop()
+        #expect(channel.closes == 1)
+        #expect(resets.value == 0)
     }
 
     @Test func aChannelThatRefusesHelloIsNotADeadLinkAndBacksOff() async throws {

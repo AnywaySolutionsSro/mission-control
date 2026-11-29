@@ -21,12 +21,15 @@ public struct SupervisorBudgetConfig: Codable, Sendable, Equatable {
     public var warnUSD: Double?
     /// Past this nothing runs; `nil` means `hardStopFraction` of the cap.
     public var hardStopUSD: Double?
+    /// Whether scheduled ideas runs may start (`SupervisorConfig.scheduledIdeas`).
+    public var scheduledIdeas: Bool
 
     public init(
         monthlyCapUSD: Double = SupervisorBudgetConfig.creditUSD, billingDay: Int? = nil,
-        enabled: Bool = true, warnUSD: Double? = nil, hardStopUSD: Double? = nil
+        enabled: Bool = true, warnUSD: Double? = nil, hardStopUSD: Double? = nil, scheduledIdeas: Bool = true
     ) {
         self.enabled = enabled
+        self.scheduledIdeas = scheduledIdeas
         self.monthlyCapUSD = monthlyCapUSD
         self.billingDay = billingDay
         self.warnUSD = warnUSD
@@ -37,7 +40,7 @@ public struct SupervisorBudgetConfig: Codable, Sendable, Equatable {
     public init(_ config: SupervisorConfig) {
         self.init(
             monthlyCapUSD: config.monthlyCapUSD, billingDay: config.billingDay, enabled: config.enabled,
-            warnUSD: config.warnUSD, hardStopUSD: config.hardStopUSD)
+            warnUSD: config.warnUSD, hardStopUSD: config.hardStopUSD, scheduledIdeas: config.scheduledIdeas)
     }
 
     /// The cap, at most the credit; `nil` when it is not a positive number.

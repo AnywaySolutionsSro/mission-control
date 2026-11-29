@@ -1,0 +1,9 @@
+{"comment":"Background terminals, after a start: one is stopped, then all are cleaned; the list is read again after each. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"thread/backgroundTerminals/terminate","params":{"threadId":"${SESSION}","processId":"proc-1"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"terminated":true}}}
+{"expect":{"method":"thread/backgroundTerminals/list","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[{"itemId":"exec-proc-2","processId":"proc-2","command":"/bin/zsh -lc 'npm run dev'","cwd":"${CWD}","osPid":null,"cpuPercent":0.5,"rssKb":2048}],"nextCursor":null}}}
+{"expect":{"method":"thread/backgroundTerminals/clean","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{}}}
+{"expect":{"method":"thread/backgroundTerminals/list","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[],"nextCursor":null}}}

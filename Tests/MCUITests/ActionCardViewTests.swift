@@ -76,6 +76,10 @@ struct ActionCardViewTests {
         let pending = Fixtures.decisions[0]
         #expect(DecisionReviewCard.request(pending.id, in: model).hasPrefix(pending.toolName + " · "))
         #expect(DecisionReviewCard.request(Fixtures.id(999), in: model) == "This request is no longer listed")
+        // A request whose session is no longer listed says so.
+        let orphan = Fixtures.decision(42, session: "ghost", headline: "Push", detail: "git push", age: 10)
+        model.apply(.event(seq: 90, .snapshot(sessions: Fixtures.sessions, pending: [orphan])))
+        #expect(DecisionReviewCard.request(orphan.id, in: model) == "Bash · Session “session ended”")
     }
 
     /// "Show all" only opens text: it never sends, and an inert card has nothing to send.
