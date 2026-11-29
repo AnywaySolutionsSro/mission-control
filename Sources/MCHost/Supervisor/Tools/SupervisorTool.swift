@@ -32,6 +32,9 @@ public struct SupervisorAppAccess: Sendable {
     public var volume: @Sendable () async -> (total: Int64, free: Int64)? = { nil }
     /// Housekeeping's last scan, as it is (never a new one); nil before the first.
     public var housekeepingReport: @Sendable () async -> HousekeepingReport? = { nil }
+    /// Whether other heavy work runs now (a housekeeping scan or clean-up): the initiative
+    /// checks wait for it.
+    public var heavyWork: @Sendable () async -> Bool = { false }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },

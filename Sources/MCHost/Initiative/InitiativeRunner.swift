@@ -5,14 +5,18 @@ import MCProtocol
 ///
 /// Each call runs at most one due check, the longest-waiting first. While the Studio is not
 /// quiet (spec §16.1) only the disk pressure check runs, plus a check that has waited
-/// `longestWait` past its due time, as housekeeping does. A failed check leaves the feed as
-/// it was and logs one line, written by the host; the schedule then holds it off for at
-/// least `CheckSchedule.failureRetry`. A tool that is not installed clears its kinds.
+/// `longestWait` past its due time or the launch, whichever is later, as housekeeping does;
+/// such a forced check waits while other heavy work (a housekeeping scan) runs, and runs at
+/// background priority. A failed check leaves the feed as it was and logs one line, written
+/// by the host; the schedule then holds it off for at least `CheckSchedule.failureRetry`. A
+/// tool that is not installed clears its kinds, except for checks in `keepsWithoutResult`.
 struct InitiativeRunner: Sendable {
     /// A check this long past due runs even when the Studio is busy (spec §16.1).
     static let longestWait: TimeInterval = 12 * 3600
     /// The checks that run whatever the Studio is doing.
     static let busyChecks: Set<String> = [DiskPressureInitiative.checkId]
+    /// The checks whose `notInstalled` means "nothing to read yet": their items stay.
+    static let keepsWithoutResult: Set<String> = [CleanupReviewInitiative.checkId]
 
     let checks: [any InitiativeCheck]
     let runner: any ProcessRunning
@@ -40,10 +44,13 @@ struct InitiativeRunner: Sendable {
     }
 
     /// Runs the one check due next, if any, and records it in `schedule`. True when the feed
-    /// changed. A clock that is not finite runs nothing.
-    func runDue(_ schedule: inout CheckSchedule, now: Date, isQuiet: Bool) async -> Bool {
-        guard now.timeIntervalSince1970.isFinite, let check = next(in: schedule, now: now, isQuiet: isQuiet) else { return false }
-        let result = await check.run(runner, tools: tools)
+    /// changed. A clock that is not finite runs nothing. `heavyWork` is true while another
+    /// heavy job (a housekeeping scan) runs: no check is forced then.
+    func runDue(_ schedule: inout CheckSchedule, now: Date, isQuiet: Bool, heavyWork: Bool = false) async -> Bool {
+        guard now.timeIntervalSince1970.isFinite,
+              let (check, forced) = next(in: schedule, now: now, isQuiet: isQuiet, heavyWork: heavyWork)
+        else { return false }
+        let result = forced ? await Self.inBackground(check, runner: runner, tools: tools) : await check.run(runner, tools: tools)
         if case .failed = result {
             schedule.ran(check.id, at: now, failed: true)
         } else {
@@ -52,11 +59,31 @@ struct InitiativeRunner: Sendable {
         return apply(result, of: check, now: now)
     }
 
-    /// The check to run now: the longest-waiting due one the Studio's state allows.
-    private func next(in schedule: CheckSchedule, now: Date, isQuiet: Bool) -> (any InitiativeCheck)? {
-        let overdue = Set(schedule.due(at: now.addingTimeInterval(-Self.longestWait)))
-        let allowed = schedule.due(at: now).first { isQuiet || Self.busyChecks.contains($0) || overdue.contains($0) }
-        return allowed.flatMap { id in checks.first { $0.id == id } }
+    /// The check to run now: the longest-waiting due one the Studio's state allows, and
+    /// whether it is forced on a busy Studio. The wait for the override counts from the
+    /// launch at the earliest, so a long downtime does not make every check overdue at once.
+    private func next(
+        in schedule: CheckSchedule, now: Date, isQuiet: Bool, heavyWork: Bool
+    ) -> (check: any InitiativeCheck, forced: Bool)? {
+        let cutoff = now.addingTimeInterval(-Self.longestWait)
+        let overdue = heavyWork || schedule.startedAt > cutoff ? [] : Set(schedule.due(at: cutoff))
+        guard let id = schedule.due(at: now).first(where: { isQuiet || Self.busyChecks.contains($0) || overdue.contains($0) }),
+              let check = checks.first(where: { $0.id == id })
+        else { return nil }
+        return (check, !isQuiet && !Self.busyChecks.contains(id))
+    }
+
+    /// Runs `check` in a background-priority task, with its processes at background priority.
+    /// The result comes back through a continuation: awaiting the task itself would raise its
+    /// priority to the caller's.
+    private static func inBackground(_ check: any InitiativeCheck, runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult {
+        await withCheckedContinuation { continuation in
+            Task(priority: .background) {
+                continuation.resume(returning: await CheckPriority.$isBackground.withValue(true) {
+                    await check.run(runner, tools: tools)
+                })
+            }
+        }
     }
 
     /// Stores what a run found. The feed before and after are compared, all projects together.
@@ -67,6 +94,7 @@ struct InitiativeRunner: Sendable {
             log("initiative: \(check.id) failed: \(reason)")
             return false
         case .notInstalled:
+            guard !Self.keepsWithoutResult.contains(check.id) else { return false }
             facts = []
         case .facts(let found, let skipped):
             if skipped > 0 { log("initiative: \(check.id) dropped \(skipped) entries that failed validation") }
@@ -134,11 +162,12 @@ struct DiskPressureInitiative: InitiativeCheck {
 }
 
 /// The clean-up to review check (`CleanupReviewCheck`) over housekeeping's last scan. With no
-/// scan (housekeeping off, or not yet run) there is nothing to review.
+/// scan yet it is `notInstalled`, and the runner keeps the item it had (`keepsWithoutResult`).
 struct CleanupReviewInitiative: InitiativeCheck {
+    static let checkId = "cleanup"
     /// How often the last scan is read: a scan runs every few hours.
     static let every: TimeInterval = 3600
-    var id: String { "cleanup" }
+    var id: String { Self.checkId }
     var kinds: [Suggestion.Kind] { [.cleanupReview] }
     var interval: TimeInterval { Self.every }
     let report: @Sendable () async -> HousekeepingReport?
@@ -147,22 +176,5 @@ struct CleanupReviewInitiative: InitiativeCheck {
         guard let report = await report() else { return .notInstalled }
         let fact = CleanupReviewCheck.fact(needsReviewBytes: report.needsReviewBytes)
         return .facts(fact.map { [$0] } ?? [], skipped: 0)
-    }
-}
-
-/// Runs a check's command through `/usr/bin/env` with a fixed `PATH`, so a package manager
-/// that is a Node or Python script finds its interpreter in Homebrew's prefix. Only `PATH` is
-/// set; the arguments are passed as they are. An executable that is not an absolute path, or
-/// holds `=`, is refused unrun: `env` would read it as an option or a variable.
-struct FixedPathRunner: ProcessRunning {
-    static let env = URL(fileURLWithPath: "/usr/bin/env")
-    static let path = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-
-    let base: any ProcessRunning
-
-    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
-        let tool = executable.path(percentEncoded: false)
-        guard tool.hasPrefix("/"), !tool.contains("=") else { throw ProcessRunnerError.invalidArgument }
-        return try await base.run(Self.env, ["PATH=" + Self.path, tool] + args, stdin: stdin)
     }
 }

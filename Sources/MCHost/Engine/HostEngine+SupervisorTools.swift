@@ -42,6 +42,11 @@ extension HostEngine {
         return housekeeping.probe.loadPerCore() < HousekeepingSchedule.quietLoadPerCore && housekeeping.probe.thermalIsCalm()
     }
 
+    /// Whether a scheduled housekeeping run is in progress.
+    public func supervisorHeavyWork() -> Bool {
+        housekeeping.running != nil
+    }
+
     /// The home folder's volume; nil before housekeeping knows the home folder, or when the
     /// system does not say.
     public func supervisorVolume() -> (total: Int64, free: Int64)? {
@@ -71,6 +76,7 @@ extension SupervisorAppAccess {
         access.quiet = { await engine()?.supervisorIsQuiet() ?? false }
         access.volume = { await engine()?.supervisorVolume() }
         access.housekeepingReport = { await engine()?.lastReport() }
+        access.heavyWork = { await engine()?.supervisorHeavyWork() ?? false }
         return access
     }
 }

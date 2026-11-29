@@ -60,7 +60,7 @@ extension SupervisorService {
     @discardableResult
     func pushState(_ path: String) -> Bool {
         do {
-            broadcast(.projectState(try state(of: path)), to: path)
+            send(try state(of: path))
             return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")

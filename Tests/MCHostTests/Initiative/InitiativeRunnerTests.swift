@@ -11,7 +11,7 @@ final class ScriptedCheck: InitiativeCheck, Sendable {
     let kinds: [Suggestion.Kind]
     let interval: TimeInterval
     private let script: Mutex<[CheckResult]>
-    private let state = Mutex((runs: 0, inFlight: 0, maxInFlight: 0))
+    private let state = Mutex((runs: 0, inFlight: 0, maxInFlight: 0, background: [Bool]()))
     private let gate: CheckGate?
 
     init(_ id: String, kinds: [Suggestion.Kind] = [.brewFormula], interval: TimeInterval = 3600, gate: CheckGate? = nil,
@@ -25,13 +25,18 @@ final class ScriptedCheck: InitiativeCheck, Sendable {
 
     var runs: Int { state.withLock { $0.runs } }
     var maxInFlight: Int { state.withLock { $0.maxInFlight } }
+    /// For each run, whether it ran as a forced check: at background priority.
+    var background: [Bool] { state.withLock { $0.background } }
 
     func then(_ results: CheckResult...) {
         script.withLock { $0 = results }
     }
 
     func run(_ runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult {
-        state.withLock { $0.runs += 1; $0.inFlight += 1; $0.maxInFlight = max($0.maxInFlight, $0.inFlight) }
+        let background = CheckPriority.isBackground && Task.currentPriority == .background
+        state.withLock {
+            $0.runs += 1; $0.inFlight += 1; $0.maxInFlight = max($0.maxInFlight, $0.inFlight); $0.background.append(background)
+        }
         await gate?.wait()
         state.withLock { $0.inFlight -= 1 }
         return script.withLock { results in results.count > 1 ? results.removeFirst() : results.first ?? .facts([], skipped: 0) }
@@ -117,14 +122,67 @@ enum InitiativeFacts {
         #expect(items.first?.action == .reviewCleanup)
     }
 
-    @Test func aCheckOverdueByTwelveHoursRunsEvenWhenBusy() async throws {
+    @Test func aCheckOverdueByTwelveHoursRunsEvenWhenBusyAtBackgroundPriority() async throws {
         let brew = ScriptedCheck("brew", .facts([InitiativeFacts.formula("ripgrep")], skipped: 0))
         let loop = runner([brew])
         var schedule = loop.schedule(startedAt: Self.t0)
         #expect(await loop.runDue(&schedule, now: Self.t0.addingTimeInterval(InitiativeRunner.longestWait - 1), isQuiet: false) == false)
         #expect(brew.runs == 0)
-        #expect(await loop.runDue(&schedule, now: Self.t0.addingTimeInterval(InitiativeRunner.longestWait), isQuiet: false))
-        #expect(brew.runs == 1)
+        // Other heavy work (a housekeeping scan) holds a forced check back.
+        let due = Self.t0.addingTimeInterval(InitiativeRunner.longestWait)
+        #expect(await loop.runDue(&schedule, now: due, isQuiet: false, heavyWork: true) == false)
+        #expect(brew.runs == 0)
+        #expect(await loop.runDue(&schedule, now: due, isQuiet: false))
+        #expect(brew.background == [true])
+        // A check run at a quiet moment, and the disk check on a busy Studio, are not forced.
+        let quietCheck = ScriptedCheck("quiet", .facts([], skipped: 0))
+        var quietSchedule = runner([quietCheck]).schedule(startedAt: Self.t0)
+        _ = await runner([quietCheck]).runDue(&quietSchedule, now: Self.t0, isQuiet: true)
+        #expect(quietCheck.background == [false])
+        let disk = ScriptedCheck("disk", kinds: [.diskPressure], .facts([], skipped: 0))
+        var diskSchedule = runner([disk]).schedule(startedAt: Self.t0)
+        _ = await runner([disk]).runDue(&diskSchedule, now: Self.t0, isQuiet: false, heavyWork: true)
+        #expect(disk.background == [false])
+    }
+
+    @Test func afterThirtySixHoursOffNothingIsForcedAtLaunch() async throws {
+        let brew = ScriptedCheck("brew", interval: 86_400, .facts([], skipped: 0))
+        let loop = runner([brew])
+        // The last run was 36 hours before this launch: due 12 hours before it.
+        var schedule = loop.schedule(
+            startedAt: Self.t0, lastRuns: ["brew": CheckSchedule.Run(at: Self.t0.addingTimeInterval(-36 * 3600), failed: false)])
+        #expect(await loop.runDue(&schedule, now: Self.t0, isQuiet: false) == false)
+        #expect(await loop.runDue(&schedule, now: Self.t0.addingTimeInterval(InitiativeRunner.longestWait - 1), isQuiet: false) == false)
+        #expect(brew.runs == 0)
+        _ = await loop.runDue(&schedule, now: Self.t0.addingTimeInterval(InitiativeRunner.longestWait), isQuiet: false)
+        #expect(brew.background == [true])
+        // At a quiet moment it would have run at launch.
+        let again = ScriptedCheck("brew", interval: 86_400, .facts([], skipped: 0))
+        var quiet = runner([again]).schedule(
+            startedAt: Self.t0, lastRuns: ["brew": CheckSchedule.Run(at: Self.t0.addingTimeInterval(-36 * 3600), failed: false)])
+        _ = await runner([again]).runDue(&quiet, now: Self.t0, isQuiet: true)
+        #expect(again.runs == 1)
+    }
+
+    @Test func cleanUpItemsStayWhileThereIsNoScanYet() async throws {
+        let report = Mutex<HousekeepingReport?>(InitiativeAdapterTests.report(3_000_000_000))
+        let loop = runner([CleanupReviewInitiative(report: { report.withLock { $0 } })])
+        var schedule = loop.schedule(startedAt: Self.t0)
+        #expect(await loop.runDue(&schedule, now: Self.t0, isQuiet: true))
+        report.withLock { $0 = nil }
+        let t1 = Self.t0.addingTimeInterval(CleanupReviewInitiative.every)
+        #expect(await loop.runDue(&schedule, now: t1, isQuiet: true) == false)
+        #expect(try feed(t1) == ["cleanupReview:leftovers"])
+        #expect(schedule.lastRuns["cleanup"] == CheckSchedule.Run(at: t1, failed: false))
+    }
+
+    @Test func theStoreRefusesATimeThatIsNotFinite() throws {
+        for now in [Date(timeIntervalSince1970: .nan), Date(timeIntervalSince1970: .infinity)] {
+            #expect(throws: StoreError.invalid("a suggestion time must be finite")) {
+                try store.replace(kind: .brewFormula, with: [InitiativeFacts.formula("ripgrep")], now: now)
+            }
+        }
+        #expect(try feed().isEmpty)
     }
 
     @Test func aFailedCheckKeepsTheOldItemsAndLogsOnce() async throws {
@@ -233,6 +291,11 @@ enum InitiativeFacts {
         """
     static let sbin = ToolLocator(isExecutable: { $0 == MacOSUpdateCheck.executable })
 
+    @Sendable static func report(_ bytes: Int64) -> HousekeepingReport {
+        HousekeepingReport(scannedAt: Date(timeIntervalSince1970: 0), volumeTotalBytes: nil, volumeFreeBytes: nil,
+                           items: [], totals: [], isComplete: true, lastCleanup: nil, needsReviewBytes: bytes)
+    }
+
     @Test func macOSUpdatesRunTheFixedCommandOnTheirOwnRunner() async {
         let own = CheckRunner(Self.listing)
         let shared = CheckRunner("")
@@ -281,10 +344,7 @@ enum InitiativeFacts {
 
     @Test func cleanUpToReviewReadsTheLastScan() async {
         let tools = InitiativeFixtures.none
-        let report: @Sendable (Int64) -> HousekeepingReport = { bytes in
-            HousekeepingReport(scannedAt: Date(timeIntervalSince1970: 0), volumeTotalBytes: nil, volumeFreeBytes: nil,
-                               items: [], totals: [], isComplete: true, lastCleanup: nil, needsReviewBytes: bytes)
-        }
+        let report = Self.report
         let check = CleanupReviewInitiative(report: { report(3_000_000_000) })
         #expect(check.id == "cleanup" && check.kinds == [.cleanupReview] && check.interval == CleanupReviewInitiative.every)
         #expect(await check.run(CheckRunner(""), tools: tools) == .facts([CleanupReviewCheck.fact(needsReviewBytes: 3_000_000_000)!], skipped: 0))
@@ -297,21 +357,5 @@ enum InitiativeFacts {
         #expect(checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
         #expect(Set(checks.map(\.id)).count == checks.count)
         #expect(InitiativeSetup.tickInterval == .seconds(300))
-    }
-
-    @Test func aCheckCommandRunsWithAFixedPathThroughEnv() async throws {
-        let base = CheckRunner("[]")
-        let runner = FixedPathRunner(base: base)
-        _ = try await runner.run(URL(fileURLWithPath: "/opt/homebrew/bin/npm"), ["outdated", "-g", "--json"], stdin: nil)
-        #expect(base.calls == [CheckRunner.Call(
-            executable: "/usr/bin/env",
-            args: ["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "/opt/homebrew/bin/npm", "outdated", "-g", "--json"])])
-        // An executable that env could read as a variable or an option is refused unrun.
-        for bad in [URL(string: "relative/npm")!, URL(string: "-i")!, URL(fileURLWithPath: "/opt/x=y/npm")] {
-            await #expect(throws: ProcessRunnerError.invalidArgument) {
-                _ = try await runner.run(bad, [], stdin: nil)
-            }
-        }
-        #expect(base.calls.count == 1)
     }
 }

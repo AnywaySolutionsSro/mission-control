@@ -39,6 +39,13 @@ import Testing
         for idea in ideas { try ledger.insert(idea, runId: run) }
     }
 
+    /// Waits until everything sent to `recorder` before this call has been received.
+    static func flush(_ recorder: OutboxRecorder) async {
+        let marker = ServerMessage.error("flush-\(UUID().uuidString)")
+        _ = recorder.outbox.send(marker)
+        _ = await recorder.waitFor { $0.contains(marker) }
+    }
+
     @Test func checksNeedNoAPIKeyAndSpendNothing() async throws {
         let h = try ServiceHarness(keys: FakeKeys(nil))
         defer { h.cleanup() }
@@ -112,7 +119,9 @@ import Testing
         // Nothing changed: no second push. The other project's subscriber gets nothing.
         h.clock.advance(by: 60)
         await service.initiativeTick()
-        try? await Task.sleep(for: .milliseconds(50))
+        // Pushes reach the outbox during the tick: a marker sent after it arrives after them.
+        await Self.flush(mine)
+        await Self.flush(theirs)
         #expect(mine.messages.compactMap(\.projectStateValue).count == 1)
         #expect(theirs.messages.compactMap(\.projectStateValue).isEmpty)
         // A dismissal through the store is a change the next tick pushes.
@@ -204,11 +213,67 @@ import Testing
         })
         #expect(await eventually { brew.runs == 1 })
         #expect(await eventually { sleeps.withLock { $0 } == 2 })
-        _ = running
+        let loop = try #require(running?.initiativeLoop)
         running = nil
-        try? await Task.sleep(for: .milliseconds(50))
+        await loop.ended()
         #expect(sleeps.withLock { $0 } == 2)
         #expect(brew.runs == 1)
+    }
+
+    @Test func stoppingTheInitiativeEndsTheLoop() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        let brew = ScriptedCheck("brew", .facts([], skipped: 0))
+        let service = service(h, checks: [brew])
+        service.stopInitiative()
+        await service.initiativeLoop.ended()
+        #expect(brew.runs == 0)
+    }
+
+    @Test func heavyWorkMakesTheStudioBusy() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        var app = Self.quiet
+        app.heavyWork = { true }
+        let brew = ScriptedCheck("brew", .facts([], skipped: 0))
+        let service = service(h, checks: [brew], app: app)
+        await service.initiativeTick()
+        #expect(brew.runs == 0)
+    }
+
+    @Test func theAppsSetupRunsInAPrivateFolderOrNotAtAll() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        let folder = h.project.root.appendingPathComponent("initiative")
+        let setup = try #require(InitiativeSetup.standard(app: SupervisorAppAccess(), folder: folder, log: { _ in }))
+        #expect(setup.checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
+        var info = stat()
+        #expect(lstat(folder.path, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        let file = h.project.root.appendingPathComponent("a-file")
+        try Data().write(to: file)
+        #expect(InitiativeSetup.standard(app: SupervisorAppAccess(), folder: file, log: { line in h.logs.withLock { $0.append(line) } }) == nil)
+        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("initiative: the checks' folder cannot be used") })
+        // The public init starts the app's loop only with a folder; its first tick is minutes away.
+        let app = SupervisorService(
+            store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, initiativeFolder: folder)
+        #expect(await app.hasChecks)
+        app.stopInitiative()
+        await app.initiativeLoop.ended()
+        let none = SupervisorService(store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] })
+        #expect(await !none.hasChecks)
+    }
+
+    @Test func ideasBeyondTheFeedAreCounted() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        try insert((0..<55).map { Self.idea("Idea \($0)", project: h.path, at: Double($0)) }, into: h)
+        let service = service(h, checks: [])
+        let project = await service.suggestions(projectPath: h.path)
+        #expect(project.items.count == 50 && project.more == 5)
+        let all = await service.suggestions(projectPath: nil)
+        #expect(all.items.count == 50 && all.more == 5)
+        // The newest 50 are the ones read; shown oldest first.
+        #expect(all.items.first?.title == "Idea 5")
     }
 
     @Test func runsArePersistedAcrossRestartsAndBadRowsIgnored() async throws {
@@ -219,6 +284,7 @@ import Testing
         #expect(brew.runs == 1)
         try h.store.withDatabase { db in
             try db.execute("INSERT INTO supervisor_initiative_runs (id, at, failed) VALUES ('npm', ?, 0)", [.real(.infinity)])
+            try db.execute("INSERT INTO supervisor_initiative_runs (id, at, failed) VALUES ('removed', 0, 0)")
         }
         h.clock.advance(by: 3600)
         let npm = ScriptedCheck("npm", kinds: [.npmGlobal], interval: 86_400, .facts([], skipped: 0))
@@ -227,6 +293,9 @@ import Testing
         await restarted.initiativeTick()
         #expect(brew.runs == 1)
         #expect(npm.runs == 1)
+        // A check that no longer exists is forgotten when the runs are saved.
+        let ids = try h.store.withDatabase { db in try db.query("SELECT id FROM supervisor_initiative_runs ORDER BY id") { try $0.text(0) } }
+        #expect(ids == ["brew", "npm"])
     }
 
     @Test func anUnreadableRunTableIsLoggedAndTheChecksStillRun() async throws {
@@ -317,6 +386,7 @@ import Testing
         let engine = h.engine
         let app = SupervisorAppAccess.reading { engine }
         #expect(await app.quiet())
+        #expect(await !app.heavyWork())
         load.withLock { $0 = 0.7 }
         #expect(await !app.quiet())
         load.withLock { $0 = .nan }
@@ -336,6 +406,8 @@ import Testing
         // An engine that is gone reads as busy, with nothing to measure.
         let gone = SupervisorAppAccess.reading { nil }
         #expect(await !gone.quiet())
+        #expect(await !gone.heavyWork())
+        #expect(await !SupervisorAppAccess().heavyWork())
         #expect(await gone.volume() == nil)
         #expect(await gone.housekeepingReport() == nil)
         #expect(await !SupervisorAppAccess().quiet())
