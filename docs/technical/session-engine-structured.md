@@ -326,8 +326,12 @@ conforms to `AgentSession`. The host does not create one yet.
 `ClaudeSession.make(spec:makeTransport:clock:requestTimeout:log:)` builds the session for a
 launch spec. It takes the launch line from `ClaudeLaunch.transportSpec` and passes the
 environment through `AgentEnvironment.scrubbed` again, whatever the caller put in the spec:
-no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODEX_API_KEY`,
-`CODEX_HOME` or `MC_*` variable reaches the process.
+no `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `ANTHROPIC*`, `CODEX*`, `OPENAI*`, `AZURE_OPENAI*`,
+`AI_AGENT*` or `MC_*` variable reaches the process, and no variable ending in `_API_KEY`,
+`_API_BASE`, `_API_URL`, `_API_HOST` or `_BASE_URL` (`AgentEnvironment.strippedPrefixes`,
+`strippedSuffixes`): no provider's key, base URL or organisation, whichever provider. The
+terminal windows are scrubbed by the same lists, without case, and of every other secret
+besides (`TmuxController.isLeakedVariable`).
 
 ### Start and the handshake
 
@@ -1591,6 +1595,7 @@ push API.
 | `HostEngine+DriveEvents.swift` | `handle(_:from:)`: what each `AgentEvent` changes |
 | `HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
 | `TerminalHandoff.swift`, `HostEngine+Handoff.swift`, `HostEngine+HandoffSignIn.swift`, `HandoffState.swift` | The terminal hand-off ([below](#terminal-hand-off)) |
+| `LingeringTerminals.swift`, `HostEngine+Lingering.swift`, `Sources/MCHost/Sessions/TmuxPane.swift` | Agents that run without the engine: old terminal sessions and agents it cannot take over ([below](#lingering-sessions)) |
 | `OrphanReaper.swift` | Killing the agents a dead host left behind ([resilience.md](resilience.md#orphaned-agents)) |
 | `Sources/MCHost/Drive/AgentRuntime+Live.swift` | `AgentRuntime.live` and `AgentRuntime.unavailable` |
 
@@ -1607,7 +1612,7 @@ push API.
 1. A launch that is already under way for the session is awaited (`DriveState.starting`). There is one spawn, however many callers.
 2. `admit` refuses the launch: while the host quits; for a session that is being ended (`DriveState.ending`); for one whose `drive` is `terminal`, or whose stored drive, read at that moment, is `terminal`, or that has a hand-off under way (`refuseWhileInTerminal`; tmux is never asked); for one whose broker was lost; and for one in a crash loop.
 3. **One writer.** If an earlier agent of the session was stopped and its pump has not handled its last event yet (`DriveState.draining`), the launch waits for that pump.
-4. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it.
+4. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it. After `launchSpec`, a launch (not an attach) that resumes a conversation a terminal session from before the update may run is refused (`lingeringHold`, [below](#lingering-sessions)).
 5. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig` (for Codex also the one the agent inventory found), the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`, and `gitRoot`.
 6. The runtime makes the driver, and `start()` runs its handshake.
 7. `greeting` reads the driver's events up to its `ready`, which both drivers emit before `start()` returns. The conversation it reports must be a UUID that no other session holds, stored or live. This runs before the pump exists, so a refused agent never changes the session. A driver that ends without `ready` is refused.
@@ -1624,7 +1629,7 @@ Any failure after step 6 stops the driver before `ensureRunning` throws. That dr
 
 ### Conversations
 
-- A conversation is bound to its live session when the driver is registered. `conversationIsFree` is the one check: no other stored session and no other live session holds it, compared without case. A store that cannot answer says "held".
+- A conversation is bound to its live session when the driver is registered. `conversationIsFree` is the one check: no other stored session, no other live session and no terminal session from before the update that names it (`lingeringHolder`; launches also check the TUI's folder, `lingeringHold`) holds it, compared without case. A store that cannot answer says "held".
 - A live agent that later reports another conversation (`ready` again) goes through `bindConversation`. A refused one is stopped (`dropAgent`); the session becomes `errored`, with a notice.
 - The conversation is stored once the agent has taken a message for it: when the first prompt's `send` is accepted, and at `turnStarted` (`keepConversation`). Before that the agent may have nothing on disk, so a later launch starts a new conversation instead of resuming one that does not exist.
 - The Resume list (`resumeConversation`, `Sources/MCHost/Lifecycle/HostEngine+Relaunch.swift`) stores a new session bound to the chosen conversation and calls `ensureRunning`, which resumes it. No tmux session and no settings file are made. A failure rolls the session back.
@@ -1715,7 +1720,7 @@ A session is driven by its structured agent or by a terminal, never both (spec �
 
 `TmuxController.start` refuses a start folder that is not absolute or holds `#` or a control character (`TmuxError.invalidDirectory`): tmux expands formats in the folder of `-c`, and `#(…)` would run a command.
 
-`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`, in memory only) and the sign-in opens under way (`signIns`).
+`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`) and the sign-in opens under way (`signIns`). The processes are kept in the store too (`Store.saveTerminalProcesses`, table `terminal_processes`, at most 8 per session): after a host restart `terminalProcesses(of:)` reads them from there. A store that does not take them is logged and the memory keeps them. A store that cannot be read when they are needed counts as "the agent there runs": a laptop's return asks for a proof, and a return is refused (`HandoffRefusal.store`) until the store answers.
 
 **Open** (`ClientMessage.openInTerminal`):
 
@@ -1731,7 +1736,7 @@ A session is driven by its structured agent or by a terminal, never both (spec �
 
 Only the hand-off needs tmux. When tmux cannot run, open and return are refused ("the terminal did not answer") and the agent is left as it was; sessions start and run without it.
 
-**Return** (`ClientMessage.returnFromTerminal`): from a laptop, while the terminal's agent runs (`terminalAgentRuns`), the request needs a presence proof for `PresenceStatement.returnFromTerminal(sessionId:)`, because the return ends that agent. The agent runs when the processes read at the open still run (pid and start time); without those, when tmux has the window; and whenever tmux cannot say. A request without a proof is answered with `ServerMessage.failure` and the code `presenceRequired`, and changes nothing; a proof that does not verify is answered with the gate's own text. When the agent has exited no proof is asked. Then `TerminalHandoff.close` with the processes remembered at the open (after a host restart, those read from the window). Only then is the session stored and announced with `drive: structured` and `idle`. The session leaves `DriveState.driven`, `seeded` and `looked`, so the timeline is seeded again with what was said in the terminal: from the agent's files when the conversation is next watched (`seedColdHistory`), and from the agent's history at its next launch (`seedHistory`). No agent is started by the return: it starts on the next input.
+**Return** (`ClientMessage.returnFromTerminal`): from a laptop, while the terminal's agent runs (`terminalAgentRuns`), the request needs a presence proof for `PresenceStatement.returnFromTerminal(sessionId:)`, because the return ends that agent. The agent runs when the processes read at the open still run (pid and start time); without those, when tmux has the window; and whenever tmux cannot say. A request without a proof is answered with `ServerMessage.failure` and the code `presenceRequired`, and changes nothing; a proof that does not verify is answered with the gate's own text. When the agent has exited no proof is asked. Then `TerminalHandoff.close` with the processes remembered at the open, from the store after a host restart (read from the window only when none was kept). Only then is the session stored and announced with `drive: structured` and `idle`. The session leaves `DriveState.driven`, `seeded` and `looked`, so the timeline is seeded again with what was said in the terminal: from the agent's files when the conversation is next watched (`seedColdHistory`), and from the agent's history at its next launch (`seedHistory`). No agent is started by the return: it starts on the next input.
 
 **The reconcile tick** (`reconcileTerminals`, called by `reconcileSessions` every 5 s):
 
@@ -1756,8 +1761,42 @@ Only the hand-off needs tmux. When tmux cannot run, open and return are refused 
 
 Not done here: a Codex fork that is still loaded read-only in the process that made it is not unloaded before the fork's own session opens in a terminal. `CodexMethod` has no unload request.
 
+### Lingering sessions
+
+Two kinds of agent can run on the Studio without the engine driving them. `HostEngine+Lingering.swift` lists them and holds what they may run; `HostEngine+LingeringEnd.swift` lists the second kind and ends either only when the user clicks End. The state is `LingeringState` (`HostEngine.lingering`).
+
+**Terminal sessions from before the update.** A build from before structured sessions ran each session's TUI in a window of the app's tmux server. Migration 18 reset the sessions table, so the store no longer knows those windows, and their TUIs may still run.
+
+- `listLingeringTerminals` runs at `start(after:)`, right after `reattachSessions`. It asks tmux for every pane (`TmuxController.panes`: `list-panes -a -F` with `TmuxPane.format`, which carries `#{session_id}`) and reads them with `TmuxPane.parse`: at most 256 panes; a line longer than 16 KiB, a session name `TmuxController.validate` refuses, a session id that is not `$` and 1 to 12 digits, a pid that is not above 1, or another shape is skipped.
+- `LingeringTerminals.find` keeps, per tmux session, the first live pane that runs `claude` or `codex` (`reading`) and whose pid the kernel gives a start time. A pane runs an agent when its start command's program has that file name (after `/usr/bin/env`, its `-u NAME` and `NAME=value`); failing that, when any word of the command does (a path with a space, odd arguments); failing that, when the kernel names that program for the pane's process (`OrphanReaper.Probe.executable`). Only the first way reads a conversation and a folder.
+- Left out: dead panes, names longer than 64 bytes, the windows of sessions stored with `drive: terminal` (I4's hand-offs) and the sign-in windows `login-claude` and `login-codex`. A window that shares a driven session's name is listed, and the hand-off tick (`reconcileTerminals`) does not close it.
+- The conversation is read from the command line: Claude's first `--resume`, `-r` or `--session-id` (also with `=`) whose value is a UUID, before `--`; Codex's `resume <id>` or `resume -- <id>` as its first words. The folder is Codex's `--cd`, `-C` or `--cd=` (absolute), else the pane's folder (absolute), standardized with symlinks resolved; else unknown.
+- **What a TUI holds** (`LingeringTerminal.holds`). A TUI may switch conversations (`/clear`, `/resume`), and an old Codex TUI on a new thread names none. So a TUI holds the conversation it names, and every conversation of its agent in its folder; with no readable folder, every conversation of its agent. A conversation this run started new (`LingeringState.fresh`, noted when a launch, not an attach, on a new conversation registers) is held only by a TUI that names it. **Known limit:** an old TUI that `/resume`s such a conversation is not seen until a restart of the host, after which the folder rule holds it again. `conversationIsFree` counts the named id.
+- **Launches.** `spawn` checks a launch (not an attach) that resumes a stored conversation with `lingeringHold`, after `launchSpec`, with the launch's folder: it refuses with `AgentFailure.refused("conversation in old terminal <name>")`, whose `message` is "This conversation is still open in the terminal session <name> from before the update. End it first." (code `busy`). The Resume list (`resumeConversation`) checks the same with the project's folder and answers the same text. The name passed `TmuxController.validate`.
+- **Until the first good listing** (`LingeringState.checked`, cleared at the start of `start(after:)`), the same places refuse with `refused("checking old terminals")`: "Octopod is still checking for terminal sessions from before the update. Try again in a moment." (code `busy`). Automatic resume goes through `spawn` and is refused the same way, and a session whose live agent runs a conversation this run did not start new (one re-attached at start) takes no message, fork or terminal (`conflictRefusal`). The host serves no client before its engine's start. A listing that fails while no tmux server can run counts as a good, empty one. `TmuxController.serverIsAbsent()` decides from the socket alone, at each of `socketPaths` (`$TMUX_TMPDIR` of the app's environment when it names a folder, and `/tmp`, each `tmux-<uid>/<server>`): a `connect()` (`TmuxSocketProbe`, `Sources/MCHost/Sessions/TmuxSocket.swift`) that fails with `ENOENT` (no file) or `ECONNREFUSED` (a stale file) is no server; one that connects is a live server, and any other error says nothing. Only when every path is "no server" is the server absent. tmux's program is not looked at. The probe is `.system` in `HostRuntime` and `.assumeLive` (nothing looked at, so a failure stays a failure) everywhere else.
+
+**A check that keeps failing** (`HostEngine+LingeringCheck.swift`). After `lingeringStuckAfter` (3) failed listings in a row with none good, `ServerMessage.lingeringCheckFailed(true)` goes to every client (and to a new one after its snapshot), and each session that waits for the check (`conflictRefusal`) gets a notice that points to the banner. Two ways out, both the user's:
+- `ClientMessage.retryLingeringCheck` lists now and answers `lingeringCheckFailed(<still stuck>)` and the list. A retry while the check is not stuck, or within 1 s of the last listing (`lingeringRetryPause`), lists nothing and answers the state alone.
+- `ClientMessage.skipLingeringCheck(proof:)` sets `checked` without a listing, is logged, and answers `lingeringCheckFailed(false)`. From a laptop it needs a presence proof for `PresenceStatement.skipLingeringCheck`. The tick goes on listing; what a later listing finds is held as ever.
+A good listing clears the state (`lingeringCheckFailed(false)`).
+- **Held sessions** (`markConflicts`, after every listing and after every attach). A stored session whose conversation (stored, or its live agent's) a listed TUI holds is marked in `LingeringState.conflicts`, with a notice in its conversation ("The terminal session <name> from before the update may run this conversation too. Octopod holds this session until you end that terminal in the banner at the top of the window."). While marked, `sendText`, a `fork` command and `openInTerminal` are refused with the same text as a launch. Neither agent is ended. The mark goes when the TUI leaves the list, and with the session.
+- A listing that fails keeps the last list and sets `LingeringState.unlisted`. The reconcile tick (`refreshLingering`) lists again while anything is listed or the last listing failed, so a TUI that ended by itself leaves the list. With nothing listed the tick asks tmux nothing more.
+
+**Agents that cannot be taken over** (from the I6 review). A Codex broker whose thread was loaded writable in a folder that Codex no longer trusts refuses every attach: the driver's `threadLoaded` fails with `handshakeFailed(CodexSession.unexpectedSandbox)` (or `refused(CodexSession.untrustedFolder)` for bypass), and the driver lets go of the process (`refuseStart`, detach). `spawn` calls `noteRefusedAttach` when a driver's `start()` fails on an attach: a Codex session with one of those two codes (`untakeableCodes`) is listed. A later attach that goes through, and `forgetDrive`, take it off the list. A session the store cannot read stays listed, as "session".
+
+**The list.** `lingeringList()` is the terminals, then the listed sessions that are still stored, as `LingeringSession` (at most 64). `publishLingering` sends `ServerMessage.lingeringSessions` to every client when the list changes; `subscribe` sends it to a new client after its snapshot when it is not empty.
+
+**End** (`ClientMessage.endLingeringSessions(ids:proof:)`, on the slow lane). From a laptop it needs a presence proof for exactly these ids, in this order (`PresenceStatement.endLingering`, see [presence-and-phone.md](presence-and-phone.md)). 1 to 64 ids, each at most 160 bytes, each handled once, one at a time; an id already being ended is skipped.
+
+- `terminal:<name>`: tmux is asked for its panes again. Only while a live pane with the listed tmux session id has the listed pid, still reads as the listed agent (`reading`: the command, or the kernel's program), and the kernel gives that pid the listed start time, `TerminalHandoff.close(sessionId:process:)` runs: `kill-session -t $<n>` (tmux never gives that id to another session while the server runs), a wait until `list-sessions -F #{session_id}` no longer shows it, then until the process is gone; a process that outlives its window gets `SIGKILL` to its group only if it is still that process and leads its group. Nothing else is signalled.
+- `agent:<session id>`: the session must still be listed and stored and have no driver (one that has a driver is taken off the list; one being launched answers "session is busy"). `stopColdAgent` attaches to its broker for a moment and stops the agent; it counts only with `exited` and no broker failure. The session stays; its next start launches its own agent.
+- The reply is `lingeringSessions` with the list after a fresh listing, then the first refusal, if any: "unknown terminal session", "the terminal session changed, so nothing was ended", "the terminal session did not end", "the agent could not be stopped", "tmux failed", "session is busy" or "invalid message". Each has a code in `HostErrorCode.fixedTexts`.
+
+**Names.** Session names are `<project slug>-<first 6 characters of the id>`, and a Claude session resumed from the Resume list takes its conversation's id, as the old engine's sessions did. So a new session can share an old TUI's name. The engine therefore never takes a window's name as proof that it is a hand-off: only sessions stored with `drive: terminal` are left out of the list, and the hand-off tick does not close a listed TUI.
+
 ### Tests
 
+- `Tests/MCHostTests/Engine/LingeringTerminalsTests.swift`: the pane listing, command lines, folders and what a TUI holds, with hostile input. `LingeringEngineTests.swift`: listing at start, the launch refusals by id and by folder, the check before the first listing, held sessions, End and End all with identity checks and kills by tmux id, presence, the tick, over `HandoffTmux` and `FakeProcesses`. `LingeringAgentTests.swift`: the Codex agent that cannot be taken over, over `DurableRig`'s fake brokers.
 - `Tests/MCHostTests/Engine/TerminalHandoffTests.swift`: the commands, the window, closing and the processes, over a fake tmux (`HandoffTmux`) and a process table (`FakeProcesses`).
 - `Tests/MCHostTests/Engine/HandoffEngineTests.swift` (open, proof of exit), `HandoffReturnTests.swift` (return, the tick, the launch guard), `HandoffSignInTests.swift` and `HandoffPaneTests.swift` (the old engine's handlers), with `HandoffAgent` drivers from `Tests/MCHostTests/Support/HandoffHarness.swift`. No tmux, agent or terminal app runs.
 - `Tests/MCHostTests/Engine/DriveStartTests.swift`, `DriveEventTests.swift`, `DriveExitTests.swift`: starting, the pump, exits, ending and quitting.
@@ -1773,7 +1812,8 @@ The client messages of a structured session reach its driver through these files
 
 | File | What it holds |
 |---|---|
-| `ComposeState.swift` | `ComposeState`: tracked messages by `clientId`, catalogs, MCP servers, searches per client, added folders, forks |
+| `ComposeState.swift` | `ComposeState`: tracked messages (`inputs`), catalogs, MCP servers, searches per client, added folders, forks |
+| `RecentInputs.swift` | `RecentInputs`: the messages tracked by `clientId`, the connection each answers, and what a repeat gets |
 | `HostEngine+Compose.swift` | `sendText`, `cancelInput`, `interruptSession`, mention checks, `inputStateArrived` |
 | `HostEngine+Commands.swift` | `runCommand`, `searchFiles`, the host's own commands (export, add a folder, a Codex fork) |
 | `HostEngine+Modes.swift` | `setSessionMode`, `modeStatement` |
@@ -1787,23 +1827,29 @@ The client messages of a structured session reach its driver through these files
 
 1. The text is normalised (`normalizeLineBreaks`), capped at `HostEngine.maxTextBytes` ("text too long") and refused with control characters ("invalid characters").
 2. Mentions (`checkedMentions`): only known kinds (`[Mention].known`), at most 64, names up to 256 bytes without control characters, paths up to 4 096 bytes. A path is relative (`ClaudeReplies.isRelativePath`: no `..`, `.`, empty part or hidden character), except an image of the session's upload folder, named by its absolute path (`isUpload`: a file directly in `<root>/attachments/<sessionId>/`). Anything else is "invalid mention".
-3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal". A session the old engine runs (no `drive`) that still needs its terminal (a Codex session before its first hook) answers "session needs the terminal", and nothing is sent.
-4. A `clientId` the engine already tracks is acknowledged with its last known `inputState` and not sent again. The same id for another session is "invalid message".
-5. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
-6. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
+3. A blank message without mentions is "empty message".
+4. A `clientId` the engine already tracks is a repeat (a client resending after its link dropped, spec §7a row 3). It is never sent again, whatever became of the session since (`RecentInputs.repeatAnswer`):
+   - a known state is answered with that `inputState`;
+   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeaters`); a repeat without a connection waits for that answer (`ComposeState.repeatWaiters`);
+   - a send whose write timed out answers `mayNotHaveBeenSent` again;
+   - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
+   A repeat from a connection binds that connection to the message (`RecentInputs.bind`): closed outboxes (`ClientOutbox.isClosed`) are let go, open ones stay bound, at most 4. The agent's later word goes to each.
+5. Then the session: a store failure, an unknown session, a session open in a terminal ("this conversation is open in a terminal"), or a session the old engine runs (no `drive`) that still needs its terminal (a Codex session before its first hook: "session needs the terminal") refuses it, and nothing is sent.
+6. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
+7. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
 
 A failed send:
 
-- `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id says the same, unless the agent has reported the message since; a repeat while the first send is still under way is acknowledged as `queued`.
+- `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id says the same, unless the agent has reported the message since; a repeat while the first send is still under way gets that send's answer (step 4).
 - Any other failure answers `inputState(.dropped)` and an error. A driver's refusal "Use the command palette for /x" (a typed palette-only command) is passed on as that hint (`paletteHint`); every other failure says `AgentFailure.message`.
 
-A message without a `clientId` (an older client) gets no `inputState`.
+Every refusal of a message with a `clientId` before it reached an agent (steps 1–3 and 5) is answered `inputState(.dropped)` first, then the error, so the client's chip never waits for a word that will not come. The session id is echoed back only when it is 1–128 bytes; otherwise the error goes alone. A refused message is not tracked: the same id may be sent again. A message without a `clientId` (an older client) gets no `inputState`.
 
-`ComposeState` holds each sender's `ClientOutbox` weakly, so a connection that went is released. It keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
+`RecentInputs` holds each connection weakly, so a connection that went is released. It keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
 
 ### Input states, taking back and interrupting
 
-- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, and to no other (`inputStateArrived`).
+- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it and is still open, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
 - `interrupt` first goes through I4's `paneInterruptReply` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
 - Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`, the counterpart of the pane handlers' `paneRefusal(for:)`.

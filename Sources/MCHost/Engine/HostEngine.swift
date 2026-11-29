@@ -92,8 +92,9 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// How many devices never seen before may be recorded (`HostEngine+Clients`).
     var newDevices = NewDeviceLimiter()
-    /// Checks laptops' presence proofs and remembers the ones used (`HostEngine+Presence`).
-    var presence = PresenceGate()
+    /// Checks laptops' presence proofs and remembers the ones used, in the store too, so a
+    /// restart forgets none (`HostEngine+Presence`).
+    var presence: PresenceGate
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts: ArtifactService
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
@@ -115,6 +116,9 @@ public actor HostEngine {
     var compose = ComposeState()
     /// Terminal hand-offs under way, and what each terminal window ran (`HostEngine+Handoff`).
     var handoffs = HandoffState()
+    /// Agents that run without the engine: old terminal sessions, and agents it cannot take
+    /// over (`HostEngine+Lingering`).
+    var lingering = LingeringState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).
     let agentEnvironment: @Sendable () -> [String: String]
     /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).
@@ -162,7 +166,7 @@ public actor HostEngine {
         review: ChangeReview? = nil,
         home: String? = nil,
         runtime: AgentRuntime = .unavailable,
-        agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
+        agentEnvironment: @escaping @Sendable () -> [String: String],
         orphanProbe: OrphanReaper.Probe = .none,
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
@@ -183,6 +187,7 @@ public actor HostEngine {
         self.timeline = timeline
         self.supervisor = supervisor
         self.store = store
+        self.presence = .kept(in: store)
         self.rules = rules
         self.tmux = tmux
         self.notifier = notifier
@@ -240,8 +245,13 @@ public actor HostEngine {
     /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
     /// old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
+        // Nothing is resumed until the old terminals were listed once (`HostEngine+Lingering`).
+        lingering.checked = false
         await tmux.relock()
         try await reattachSessions(after: cause)
+        // After the brokers: the stored sessions' names are final, and so is what holds a
+        // conversation. Then the TUIs a build from before structured sessions left in tmux.
+        await listLingeringTerminals()
         await sweepWorktrees()
         removeOrphanSettings()
         await sweepAttachmentsIfDue()

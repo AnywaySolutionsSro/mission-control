@@ -16,7 +16,10 @@ extension AppModel {
         let requestId: UUID? = if case .stopTask = proposal.control { UUID() } else { nil }
         let make: @MainActor (PresenceProof?) -> ClientMessage = { [weak self] proof in
             self?.showSending(proposal, requestId: requestId)
-            return .recordProposalControl(messageId: messageId, projectPath: thread, proof: proof, requestId: requestId)
+            let claim = ClientMessage.recordProposalControl(messageId: messageId, projectPath: thread, proof: proof, requestId: requestId)
+            // A claim the host refuses because it would wake a wide-mode session goes again after the wake.
+            self?.rememberForWake(claim, sessionId: proposal.sessionId, id: messageId)
+            return claim
         }
         guard let statement else { return onSend(make(nil)) }
         sendProven(statement, reason: Self.commandReason, declined: { [weak self] in
@@ -26,12 +29,18 @@ extension AppModel {
 
     /// The presence statement the control's own request signs; nil when it signs none. As
     /// `sendCommand`: compact and stop sign `.command` when the command needs presence.
-    /// (Interrupt and a model change sign nothing; resume signs what `resume(sessionId:)` does.)
+    /// (Interrupt and a model change sign nothing; resume signs what `resume(sessionId:)` does:
+    /// `.resume` for a session whose mode is wider than `rules`.)
     func controlStatement(_ proposal: SessionControlProposalModel) -> PresenceStatement? {
         switch proposal.control {
         case .compact(let instructions): commandStatement(.compact(instructions: instructions), proposal.sessionId)
         case .stopTask(let id): commandStatement(.stopTask(id: id), proposal.sessionId)
-        case .interrupt, .setModel, .resume: nil
+        case .resume:
+            sessions.first { $0.id == proposal.sessionId }.flatMap { session in
+                PermissionMode.rules.isNarrower(than: session.permissionMode)
+                    ? .resume(sessionId: session.id, mode: session.permissionMode) : nil
+            }
+        case .interrupt, .setModel: nil
         }
     }
 

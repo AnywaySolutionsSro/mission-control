@@ -49,22 +49,22 @@ import Testing
         model.composerDraft = "run the tests"
         let before = sent.all.count
         model.sendComposer()
-        // Nothing goes out, the draft is taken, and the message waits as a chip.
+        // Nothing goes out, the draft is taken, and the message waits, held.
         #expect(sent.all.count == before)
         #expect(model.composerDraft.isEmpty)
-        #expect(model.queuedActions.count == 1)
+        #expect(model.held(for: Self.session).count == 1)
 
         model.apply(.connected)
         model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: [])))
         #expect(sent.all.map(\.withoutClientId).contains(.sendText(sessionId: Self.session, text: "run the tests")))
-        #expect(model.queuedActions.isEmpty)
+        #expect(model.held(for: Self.session).isEmpty)
 
         // Unreachable for good: nothing is taken or queued.
         model.apply(.failed("no route"))
         #expect(!model.canWriteToSession)
         model.composerDraft = "later"
         model.sendComposer()
-        #expect(model.composerDraft == "later" && model.queuedActions.isEmpty)
+        #expect(model.composerDraft == "later" && model.heldSends.isEmpty)
         #expect(!model.focusComposer())
     }
 

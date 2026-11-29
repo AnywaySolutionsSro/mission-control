@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -187,6 +188,19 @@ func listWithoutServerIsEmpty(stderr: String) async throws {
     #expect(try await makeController(runner).list().isEmpty)
 }
 
+/// Z0 M-5: a socket that is there and cannot be reached says nothing about the sessions.
+@Test(arguments: [
+    "error connecting to /private/tmp/tmux-501/mc-fake (Permission denied)",
+    "error connecting to /private/tmp/tmux-501/mc-fake (Connection refused)",
+    "error connecting to /private/tmp/tmux-501/mc-fake (Socket operation on non-socket)",
+])
+func listThatCannotConnectThrows(stderr: String) async {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(1, stderr)])
+    await #expect(throws: TmuxError.commandFailed(status: 1, stderr: stderr)) {
+        try await makeController(runner).list()
+    }
+}
+
 @Test func listOtherFailureThrows() async {
     let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
     await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) {
@@ -250,4 +264,80 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
     let controller = makeController(FakeProcessRunner())
     #expect(await controller.scrubPrefix(env: ["PATH": "/login/bin:/usr/bin"]) == ["/usr/bin/env", "PATH=/login/bin:/usr/bin"])
     #expect(await controller.scrubPrefix(env: [:]).isEmpty)
+}
+
+@Test func panesListsEveryPaneOfTheServer() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("demo-1\t$3\t5001\t0\t/tmp\tclaude --resume x\nbad line\n")])
+    let panes = try await makeController(runner).panes()
+    #expect(panes == [TmuxPane(session: "demo-1", sessionId: "$3", pid: 5_001, dead: false, path: "/tmp", command: "claude --resume x")])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "list-panes", "-a", "-F", TmuxPane.format]])
+}
+
+@Test func panesWithoutServerAreNoneAndAFailureThrows() async throws {
+    let none = FakeProcessRunner(results: [FakeProcessRunner.failure(1, "no server running on /private/tmp/tmux-501/x")])
+    #expect(try await makeController(none).panes().isEmpty)
+    let failing = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
+    await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) { try await makeController(failing).panes() }
+}
+
+@Test func aSessionIsKilledByItsIdAndOnlyAnIdIsTaken() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok(""), FakeProcessRunner.ok("$1\n$12\n")])
+    let controller = makeController(runner)
+    try await controller.kill(sessionId: "$12")
+    #expect(try await controller.sessionIds() == ["$1", "$12"])
+    #expect(runner.calls.map(\.args) == [
+        ["-L", "mission-control", "kill-session", "-t", "$12"],
+        ["-L", "mission-control", "list-sessions", "-F", "#{session_id}"],
+    ])
+    for bad in ["12", "$", "$1a", "=x", "$1234567890123", "-t"] {
+        await #expect(throws: TmuxError.invalidSessionName(bad)) { try await controller.kill(sessionId: bad) }
+    }
+    #expect(runner.calls.count == 2)
+}
+
+@Test func theServersSocketIsWhereTmuxPutsIt() {
+    let tail = "/tmux-\(getuid())/mc-fake"
+    let plain = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake")
+    #expect(plain.socketPaths == ["/tmp" + tail])
+    let moved = TmuxController(
+        runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": "/var/x"])
+    #expect(moved.socketPaths == ["/var/x" + tail, "/tmp" + tail])
+    for folder in ["", "/tmp"] {
+        let same = TmuxController(
+            runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": folder])
+        #expect(same.socketPaths == plain.socketPaths)
+    }
+    // Nothing is looked at by default: a server counts as running.
+    #expect(!plain.serverIsAbsent())
+}
+
+@Test func aServerIsAbsentOnlyWhenNoSocketTakesAConnection() {
+    let asked = Mutex<[String]>([])
+    func controller(_ states: [String: TmuxSocketState]) -> TmuxController {
+        TmuxController(
+            runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake",
+            appEnvironment: ["TMUX_TMPDIR": "/var/x"],
+            socket: TmuxSocketProbe { path in
+                asked.withLock { $0.append(path) }
+                return states[path.hasPrefix("/var/x") ? "moved" : "tmp"] ?? .absent
+            })
+    }
+    #expect(controller([:]).serverIsAbsent())
+    #expect(asked.withLock { $0.count } == 2)
+    #expect(!controller(["moved": .live]).serverIsAbsent())
+    #expect(!controller(["tmp": .unknown]).serverIsAbsent())
+}
+
+@Test func aConnectionsAnswerIsReadAsAState() throws {
+    #expect(TmuxSocketProbe.classify((0, 0)) == .live)
+    #expect(TmuxSocketProbe.classify((-1, ENOENT)) == .absent)
+    #expect(TmuxSocketProbe.classify((-1, ECONNREFUSED)) == .absent)
+    #expect(TmuxSocketProbe.classify((-1, EACCES)) == .unknown)
+    // A path nothing is at, in a test's own temporary folder: no server is reached.
+    let nowhere = NSTemporaryDirectory() + "mc-sock-" + UUID().uuidString
+    #expect(TmuxSocketProbe.connectResult(to: nowhere) == (-1, ENOENT))
+    #expect(TmuxSocketProbe.system.state(nowhere) == .absent)
+    let long = "/" + String(repeating: "a", count: 200)
+    #expect(TmuxSocketProbe.connectResult(to: long) == (-1, ENAMETOOLONG))
+    #expect(TmuxSocketProbe.assumeLive.state(nowhere) == .live)
 }

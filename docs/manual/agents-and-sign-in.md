@@ -27,7 +27,7 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 
 Pressing it again while the terminal is open shows the same sign-in; it is not started over. When the button is greyed out, the sheet says why: "Connect to the Studio first.", or "The Studio’s Octopod is too old to open it. Update it, or run claude auth login in a terminal on the Studio." Octopod never offers Claude's API-billing sign-in (`--console`).
 
-**Codex** signs in in a browser. The sheet says "The sign-in runs on the Studio. Finish it in a browser here; nothing is stored on this Mac."
+**Codex** signs in in a browser. On the laptop, confirm it with Touch ID first ("sign Codex in on the Studio"): the sign-in replaces the account every Codex session on the Studio uses. If you cancel, the sheet closes. The sheet says "The sign-in runs on the Studio. Finish it in a browser here; nothing is stored on this Mac."
 
 1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The link is the ChatGPT sign-in page that Codex on the Studio gives Octopod. Octopod shows it only when it is on `auth.openai.com`. It is valid for 10 minutes ("Link expires in 9:05").
 2. **Sign in on the page.** "Sign in on the page. Codex on the Studio finishes the sign-in, and this sheet updates." No code is typed.
@@ -56,7 +56,7 @@ After **Sign in**: "Finish signing in in the browser. This card updates when the
 
 ## Update an agent
 
-**Update** on an agent's card updates it on the Studio.
+**Update** on an agent's card updates it on the Studio. On the laptop, confirm it with Touch ID first ("update the agent on the Studio"); if you cancel, nothing is sent and **Update** can be pressed again.
 
 - Claude: "Claude updates itself; this restarts idle sessions on the new build." Only sessions whose agent is running are restarted, each between turns; the message says how many, and how many wait for their turn to end.
 - Codex: "Updates Codex on the host, then resumes its idle sessions." It runs only while no Codex session is working, then restarts each running Codex agent ("Codex 0.172.4; restarted 1 running session(s)."). A session whose agent isn't running starts on the new version the next time you write to it.

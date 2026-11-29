@@ -29,6 +29,11 @@ public final class ClientOutbox: Sendable {
     }
 
     private let announced = Mutex<Set<ClientFeature>>([])
+    private let ended = Mutex(false)
+
+    /// The connection is over: finished, cut off, or its reader stopped. Nothing sent
+    /// reaches the client any more.
+    public var isClosed: Bool { ended.withLock { $0 } }
 
     /// The features the client's `hello` announced: none before its `hello`, and none from
     /// a client that predates them. What a feature stands for is never assumed of a client
@@ -43,6 +48,7 @@ public final class ClientOutbox: Sendable {
         self.id = id
         (messages, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(buffer))
+        continuation.onTermination = { [weak self] _ in self?.ended.withLock { $0 = true } }
     }
 
     /// False once the client is gone or too far behind: the sender then forgets it.

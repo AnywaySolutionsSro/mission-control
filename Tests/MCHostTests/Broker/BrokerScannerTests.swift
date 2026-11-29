@@ -198,6 +198,16 @@ extension BrokerScan {
         chmod(outside.paths.agents.path, 0o755)
         #expect(await outside.scanner().scan().isEmpty)
         #expect(await BrokerScanner(paths: BrokerPaths(dataRoot: linked.url.appendingPathComponent("missing")), build: FakeBroker.build).scan().isEmpty)
+        // Such a folder says nothing about which sessions have brokers; a missing one does.
+        #expect(await BrokerScanner(paths: BrokerPaths(dataRoot: linked.url), build: FakeBroker.build).report().unreadable)
+        #expect(await outside.scanner().report().unreadable)
+        let missing = await BrokerScanner(paths: BrokerPaths(dataRoot: linked.url.appendingPathComponent("missing")), build: FakeBroker.build).report()
+        #expect(missing == BrokerScanReport(entries: [], skipped: 0))
+        #expect(!missing.unreadable)
+        // A path that cannot be looked at (a file where a folder should be) is not "missing".
+        let file = linked.url.appendingPathComponent("plain-file")
+        try Data("x".utf8).write(to: file)
+        #expect(await BrokerScanner(paths: BrokerPaths(dataRoot: file), build: FakeBroker.build).report().unreadable)
     }
 
     @Test func aSessionIsOnlyDeadWhenNobodyListensAndNobodyHoldsItsFolder() async throws {
@@ -292,6 +302,8 @@ extension BrokerScan {
         let report = await f.scanner().report()
         // The entries that were left out are counted, and the rest keep the order of their names.
         #expect(report.skipped == 6)
+        #expect(report.unjudged == (BrokerScanner.maxFolders..<(BrokerScanner.maxFolders + 6)).map { String(format: "entry-%04d", $0) })
+        #expect(!report.unreadable)
         #expect(report.entries == (0..<BrokerScanner.maxFolders).map { .invalid(folder: String(format: "entry-%04d", $0)) })
     }
 

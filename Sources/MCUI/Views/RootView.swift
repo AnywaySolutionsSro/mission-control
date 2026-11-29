@@ -34,10 +34,15 @@ public struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { reviewPane }
+                // Over the content, never in its layout: a drop moves nothing (spec §7a row 3).
+                .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        ConnectionBanner(state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince)
+                        ConnectionBanner(
+                            state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince,
+                            isShown: model.showsConnectionBanner)
                         RecoveryBanner(model: model)
+                        LingeringBanner(model: model)
                         QueuedActionsView(model: model)
                     }
                 }

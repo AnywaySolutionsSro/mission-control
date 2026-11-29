@@ -14,7 +14,7 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 
 ## The link is slow, or drops
 
-- When the link dies (the lid closes, Wi-Fi drops, the Studio sleeps), the laptop notices within about 8 seconds and the sidebar shows **reconnecting · attempt N**.
+- When the link dies (the lid closes, Wi-Fi drops, the Studio sleeps), the laptop notices within about 8 seconds and the sidebar shows **reconnecting · attempt N**. A **Reconnecting…** chip shows at the top of the window. You can keep typing; messages wait and go once the Studio is back (see [While the Studio is out of reach](conversation-and-composer.md#while-the-studio-is-out-of-reach)).
 - It then tries again after a quarter second, and at most every 3 seconds. After about half a minute without success it tries every 20 seconds. When the Mac wakes or the network changes, it checks the link at once.
 - With a Studio that runs an older Octopod, noticing a dead link takes up to 45 seconds.
 - On a slow link, approvals and your own actions go ahead of downloads, uploads and conversation history. A large download makes other things slower, but it does not hold them up for long.
@@ -48,6 +48,12 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 - A message shows **May not have been received**: open the session in a terminal (⌘T) to see what the agent got.
 - A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
+
+## "This conversation is still open in the terminal session …"
+
+A terminal from before the update still runs that conversation, and Octopod won't start a second agent on it. Press **End** on that row of the banner at the top of the window, then resume again. See [Terminal sessions from before the update](health-and-housekeeping.md#terminal-sessions-from-before-the-update).
+
+If **End** says "the terminal session changed, so nothing was ended", the terminal was replaced since Octopod listed it; the banner now shows it as it is. Press **End** again.
 
 ## The terminal view doesn't open
 

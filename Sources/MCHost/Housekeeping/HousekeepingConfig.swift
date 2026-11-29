@@ -21,8 +21,8 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
     /// The longest folder row, in bytes (`PATH_MAX`).
     public static let maxExclusionBytes = 1_024
     public static let standard = HousekeepingConfig()
-    /// The decoder `userInfo` key for the home folder `~/…` rows open into (the process's
-    /// home when absent; tests give one).
+    /// The decoder `userInfo` key for the home folder `~/…` rows open into. Without one they
+    /// stay as written (`HousekeepingRows.read`).
     public static let homeKey = CodingUserInfoKey(rawValue: "housekeepingHome")!
 
     /// Whether a scheduled run removes the automatic classes by itself.
@@ -62,7 +62,7 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
     /// A file written before a setting existed gets its standard value.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let home = decoder.userInfo[Self.homeKey] as? String ?? NSHomeDirectory()
+        let home = decoder.userInfo[Self.homeKey] as? String
         func rows(_ key: CodingKeys) throws -> [String] {
             HousekeepingRows.read(try container.decodeIfPresent([String].self, forKey: key) ?? [], home: home)
         }

@@ -39,8 +39,9 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
     /// interrupting its running turn or not: a proof for one never fits the other.
     case openInTerminal(sessionId: String, interrupt: Bool)
-    /// Opening the agent's sign-in in a terminal on the Studio ("Open Claude sign-in on the
-    /// Studio"): a terminal there that types into the Studio's own sign-in.
+    /// Signing the Studio's `agent` in: Claude's sign-in in a terminal on the Studio ("Open
+    /// Claude sign-in on the Studio"), or Codex's page (`beginLogin`). Either replaces the
+    /// account every session of that agent runs under.
     case signIn(agent: AgentKind)
     /// Returning session `sessionId` from its terminal while the agent there still runs
     /// ("Return to Octopod"): the return ends that agent.
@@ -66,6 +67,19 @@ public enum PresenceStatement: Equatable, Sendable {
     case runUpdate(suggestionId: String, facts: String)
     /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
     case openSoftwareUpdate
+    /// Updating `agent`'s CLI on the Studio (`ClientMessage.updateAgent`): it replaces the
+    /// program every session of that agent runs, and restarts the idle ones. Bound to the
+    /// version `facts` the request carries, when it carries any.
+    case updateAgent(agent: AgentKind, facts: String? = nil)
+    /// Resuming session `sessionId`, whose mode `mode` lets its agent do more without asking
+    /// than `rules` (`ClientMessage.resumeSession`).
+    case resume(sessionId: String, mode: PermissionMode)
+    /// Ending the agents with these `LingeringSession.id`s, in this order
+    /// (`ClientMessage.endLingeringSessions`): running processes on the Studio.
+    case endLingering(ids: [String])
+    /// Resuming conversations without checking for terminal sessions from before the update
+    /// (`ClientMessage.skipLingeringCheck`): one of them may run a conversation a second time.
+    case skipLingeringCheck
     /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`,
     /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
     /// a proof for one message, one content, or for an apply, never fits another.
@@ -139,6 +153,11 @@ public enum PresenceStatement: Equatable, Sendable {
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]
+        case .updateAgent(let agent, let facts): ["agent-update", agent.rawValue] + (facts.map { [Self.hash($0)] } ?? [])
+        case .resume(let sessionId, let mode): ["resume", mode.rawValue, Self.hash(sessionId)]
+        // Each id hashed on its own, so no list of ids signs like another.
+        case .endLingering(let ids): ["lingering-end", Self.hash(ids.map(Self.hash).joined(separator: ","))]
+        case .skipLingeringCheck: ["lingering-skip"]
         case .configChange(let messageId, let undo, let filesHash):
             ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
         }

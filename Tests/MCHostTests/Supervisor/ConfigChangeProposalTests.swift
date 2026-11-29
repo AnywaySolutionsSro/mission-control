@@ -35,7 +35,8 @@ struct ConfigChangeRig {
             tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: paths, config: listsProject ? config.addingProjects([doctor.project.path]) : config,
             hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, supervisor: supervisor,
-            gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: paths.root), review: ChangeReview.none, home: home ?? doctor.home.path)
+            gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: paths.root), review: ChangeReview.none, home: home ?? doctor.home.path,
+            agentEnvironment: { [:] })
     }
 
     func cleanup() {
@@ -330,7 +331,7 @@ struct ConfigChangeRig {
                 tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: rig.paths, config: HostConfig(projectRoots: [], ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "t", enabled: false), claudePath: "/c", tmuxPath: "/t"),
                 hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { Date() }, supervisor: rig.supervisor,
-                gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: rig.paths.root), review: ChangeReview.none)
+                gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: rig.paths.root), review: ChangeReview.none, agentEnvironment: { [:] })
             #expect(await homeless.handle(.applyConfigChange(messageId: id)) == [.error(HostEngine.configChangeNoHome)])
             try rig.store.withDatabase { try $0.execute("DROP TABLE supervisor_message_actions") }
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.error(HostErrorText.storeFailure)])

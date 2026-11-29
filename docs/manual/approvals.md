@@ -232,5 +232,5 @@ conversation then shows **Answered (hidden)** instead of the answer.
 ### While the Studio reconnects
 
 Approving a plan, submitting a form and **Approve for this session** need a live connection:
-they aren't queued. The card says so ("approve once connected"). Sending a plan back,
+they aren't queued. The card says so ("approve once connected"). If the link drops while you confirm with Touch ID, the approval is not sent: approve again once the Studio is back. Sending a plan back,
 declining a form and a plain approval are queued as usual and sent when the Studio is back.

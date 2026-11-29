@@ -125,6 +125,10 @@ struct SessionView: View {
         model.open(.mcp, sessionId: session.id)
     }
 
+    func cancelHeld(_ id: UUID) {
+        model.cancelHeld(id, sessionId: session.id)
+    }
+
     // MARK: Conversation
 
     /// Drops attach only while the composer is live.
@@ -207,6 +211,11 @@ struct SessionView: View {
             }
             if !isEnded, model.runningAgents(in: session.id) > 0 {
                 AgentsStrip(count: model.runningAgents(in: session.id), onOpen: openAgents)
+                    .column()
+            }
+            // Typed while the Studio was out of reach (R26): they go, in order, once it is back.
+            if !isEnded, !model.held(for: session.id).isEmpty {
+                HeldSendsView(sends: model.held(for: session.id), onCancel: cancelHeld)
                     .column()
             }
             composer

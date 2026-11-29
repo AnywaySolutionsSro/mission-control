@@ -139,6 +139,20 @@ On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O ope
 | ⌘Return | Start session, or Resume |
 | Escape | Cancel |
 
+## Suggestions
+
+These work after you click a row of a **Suggestions** list (see [Suggestions](suggestions.md)).
+
+| Keys | Does |
+|---|---|
+| `j` / ↓ | Next row |
+| `k` / ↑ | Previous row |
+| Return | The row's button; on **Update…**, the first Return shows the command and the second runs it |
+| `d` | Dismiss |
+| `s` | Snooze for a day |
+| `S` | Snooze for a week |
+| Escape | Put a shown command away, then leave the list |
+
 ## Start picker (ideas and proposals)
 
 | Keys | Does |

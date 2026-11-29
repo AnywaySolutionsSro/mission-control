@@ -57,6 +57,8 @@ extension AppModel {
         if hostFeatures != features {
             hostFeatures = features
         }
+        // Whether the Studio takes a repeated message once: learnt from every announcement.
+        noteStudioConfirms()
         guard canSearchFiles, mentionSearch == nil, let picker = mentionPicker, picker.isSearching,
               let query = picker.query, let requestId = picker.requestId else { return }
         scheduleMentionSearch(.searchFiles(sessionId: picker.sessionId, query: query, requestId: requestId))

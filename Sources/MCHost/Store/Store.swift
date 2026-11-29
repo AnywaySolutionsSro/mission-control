@@ -182,14 +182,21 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// Removes the session and everything kept beside it, all or nothing.
     public func removeSession(id: String) throws {
         try queue.sync {
-            try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
-            try database.execute("DELETE FROM session_titles WHERE session_id = ?", [.text(id)])
-            // What durable sessions keep (`Store+Durable`): its links and its policy.
-            try database.execute("DELETE FROM decision_requests WHERE session_id = ?", [.text(id)])
-            try database.execute("DELETE FROM session_policies WHERE session_id = ?", [.text(id)])
+            try database.transaction { try deleteSessionRows(id) }
         }
+    }
+
+    private func deleteSessionRows(_ id: String) throws {
+        try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
+        try database.execute("DELETE FROM session_titles WHERE session_id = ?", [.text(id)])
+        // What durable sessions keep (`Store+Durable`): its links and its policy.
+        try database.execute("DELETE FROM decision_requests WHERE session_id = ?", [.text(id)])
+        try database.execute("DELETE FROM session_policies WHERE session_id = ?", [.text(id)])
+        // Its terminal's processes (`Store+Restarts`).
+        try database.execute("DELETE FROM terminal_processes WHERE session_id = ?", [.text(id)])
     }
 
     // MARK: Decisions

@@ -101,6 +101,7 @@ import Testing
         // The client's proof and request id go into the requests that carry them.
         let proof = PresenceProof(signedAt: ProposalStartTests.at, signature: Data([1, 2, 3]))
         let carried = ClaimedControl.Carried(proof: proof, requestId: UUID())
+        #expect(ClaimedControl(sessionId: "s", control: .resume).request(carried) == .resumeSession(sessionId: "s", proof: proof))
         #expect(ClaimedControl(sessionId: "s", control: .stopTask(id: "t1")).request(carried)
             == .runCommand(sessionId: "s", command: .stopTask(id: "t1"), proof: proof, requestId: carried.requestId))
         #expect(ClaimedControl(sessionId: "s", control: .compact(instructions: nil)).request(carried)

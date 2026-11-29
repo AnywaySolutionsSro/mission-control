@@ -35,9 +35,13 @@ import Testing
         return context
     }
 
+    /// The plan tools with `propose_plan` switched on: the chat registry holds it back until A6
+    /// draws its card (`PlanTools.proposesPlans`).
+    static let registry = SupervisorToolRegistry(tools: PlanTools.group(proposing: true).tools)
+
     func call(_ name: String, _ input: JSONValue, _ context: ToolContext? = nil) async -> ToolOutcome {
         var allowance = RunAllowance(kind: .chat)
-        return await SupervisorTools.registry.call(name, input: input, context: context ?? self.context(), allowance: &allowance)
+        return await Self.registry.call(name, input: input, context: context ?? self.context(), allowance: &allowance)
     }
 
     func call(_ name: String, stepsWith extra: [String: JSONValue]) async -> ToolOutcome {
@@ -310,9 +314,14 @@ import Testing
 
     @Test func thePlanToolsAreOfferedToChatsAndThePanelOnly() {
         defer { project.cleanup() }
-        #expect(SupervisorToolGroup.plan.tools.map(\.name) == ["read_board", "propose_plan"])
-        #expect(!SupervisorToolGroup.plan.guidance.isEmpty)
-        let names = { (context: ToolContext) in SupervisorTools.registry.offered(in: context).map(\.name) }
+        // Until A6 draws the plan card, the chat registry offers `read_board` alone.
+        #expect(!PlanTools.proposesPlans)
+        #expect(SupervisorToolGroup.plan.tools.map(\.name) == ["read_board"])
+        #expect(SupervisorToolGroup.plan.guidance == PlanTools.readGuidance && !PlanTools.readGuidance.contains("propose_plan"))
+        #expect(PlanTools.group(proposing: true).tools.map(\.name) == ["read_board", "propose_plan"])
+        #expect(PlanTools.group(proposing: true).guidance == PlanTools.guidance)
+        #expect(!SupervisorTools.registry.offered(in: context()).map(\.name).contains("propose_plan"))
+        let names = { (context: ToolContext) in Self.registry.offered(in: context).map(\.name) }
         #expect(names(context()).contains("propose_plan") && names(context(projectThread: false)).contains("propose_plan"))
         var summary = context()
         summary.kind = .summary

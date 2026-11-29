@@ -33,6 +33,16 @@ extension Store {
         }
     }
 
+    /// Sets the session's launch model and effort, each only when given, and nothing else
+    /// of its row: a conversation stored meanwhile stays as it is.
+    func saveLaunchChoice(model: String?, effort: String?, sessionId: String) throws {
+        try queue.sync {
+            try database.execute(
+                "UPDATE sessions SET launch_model = COALESCE(?, launch_model), effort = COALESCE(?, effort) WHERE id = ?",
+                [Self.optional(model), Self.optional(effort), .text(sessionId)])
+        }
+    }
+
     func launch(sessionId: String) throws -> SessionLaunch? {
         try queue.sync {
             try database.query(

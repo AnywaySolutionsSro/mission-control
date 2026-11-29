@@ -90,14 +90,19 @@ struct ConnectionView: View {
 /// A calm banner over the content while the host is unreachable. Nothing is lost:
 /// decisions replay from the cursor when the link returns. While it shows a state that is
 /// no longer live (cached, or from before the drop), it says so, and from when.
+///
+/// The window shows it only before the first live link and for a failed one
+/// (`AppModel.showsConnectionBanner`): a drop of a live link gets the quiet
+/// `ReconnectChipView` instead, so a blip moves nothing on screen.
 struct ConnectionBanner: View {
     let state: ConnectionState
     let hostLabel: String
     var offlineSince: Date?
+    var isShown = true
     @Environment(\.timeZone) private var timeZone
 
     var body: some View {
-        if state != .connected {
+        if state != .connected, isShown {
             let description = ConnectionDescription.describe(state)
             HStack(spacing: Metrics.sm) {
                 Circle()

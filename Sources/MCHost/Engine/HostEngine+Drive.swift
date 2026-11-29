@@ -57,6 +57,13 @@ struct DriveState {
     var settleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// Who waits for a collection to end (`collect`).
     var collectWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Sessions with an untrusted helper folder and no recorded agent that were offered to
+    /// be set aside (`endUntrusted`): the next end sets them aside.
+    var setAsideOffered: Set<String> = []
+    /// The start found `agents` there and could not read it (`BrokerScanReport.unreadable`):
+    /// a stop that is not proven says so (`agentsUnreadableNotice`) until a look at one
+    /// session's folder answers anything else.
+    var agentsUnreadable = false
     /// The deletion of a session's broker folder after its agent ended: a new broker for
     /// the session waits for it (a launch needs a folder without a journal).
     var folderRemovals: [String: Task<Void, Never>] = [:]
@@ -147,17 +154,21 @@ extension HostEngine {
     ///
     /// `launch` starts a new broker; `attach` re-attaches to the one that runs the agent (a
     /// restore: its events are a replay until the gate ends). A session whose broker was
-    /// lost is looked at first (`recheckBroker`): one found running is attached, never
-    /// launched a second time.
+    /// lost is looked at first (`recheckBroker`), and so is every session a launch would run
+    /// as a process of the host's own (without this build's broker program): one found
+    /// running is attached, never launched a second time. The session stays unreachable
+    /// until an attach registers; one that fails after the agent was reached leaves it so,
+    /// with `notReattachedNotice`.
     func spawn(_ session: SessionInfo, use: BrokerRuntime.Use) async throws(AgentFailure) -> any AgentSession {
-        if use == .launch, drive.unreachable.contains(session.id), !drive.stopping {
+        let direct = runtime.broker.map { !$0.launches } ?? false
+        if use == .launch, drive.unreachable.contains(session.id) || direct, !drive.stopping {
             switch await recheckBroker(of: session.id) {
             case .attach: return try await spawn(session, use: .attach)
             case .collect: await collect(session)
-            case .clear, .unreachable: break
+            case .clear, .unreachable, .untrusted: break
             }
         }
-        try admit(session)
+        try admit(session, use: use)
         // One writer: the last agent's final events are handled before another one starts.
         if let draining = drive.draining[session.id] {
             await draining.value
@@ -166,6 +177,12 @@ extension HostEngine {
         if let removal = drive.folderRemovals.removeValue(forKey: session.id) { await removal.value }
         let conversation = try launchConversation(of: session)
         let spec = try await launchSpec(for: session, conversation: conversation)
+        // A new agent never resumes what an old terminal may run, nor before the terminals
+        // were listed once. One that already runs under its broker is attached; a terminal
+        // that may run its conversation then holds the session (`markConflicts`).
+        if use == .launch, case .resume(let id) = conversation {
+            try lingeringHold(agent: session.agent, conversation: id, folder: spec.workingDirectory.path)
+        }
         let box = TransportBox()
         guard let driver = runtime.makeSession(spec, transportMaker(for: session, use: use, box: box)) else {
             throw .unsupported("no driver")
@@ -175,11 +192,12 @@ extension HostEngine {
             try await driver.start()
         } catch {
             endGate(of: session.id)
+            if use == .attach { noteRefusedAttach(session, error) }
             return try await startFailed(error, session: session, use: use, transport: box.transport)
         }
         var exited = false
         do throws(AgentFailure) {
-            let greeting = try await greeting(of: driver, for: session.id, exited: &exited)
+            let greeting = try await greeting(of: driver, for: session.id, use: use, exited: &exited)
             try await recordProcess(of: session.id, transport: box.transport)
             if use == .attach {
                 await holdHistory(of: session, from: driver, conversation: conversation, transport: box.transport)
@@ -189,14 +207,25 @@ extension HostEngine {
             let replayed = use == .attach ? await (driver as? any EventCounting)?.emittedEvents ?? 0 : 0
             // The waits above let other work in: the session may have been ended, or the host quit.
             guard isKnown(session.id) else { throw .refused(Self.sessionEndedCode) }
-            try admit(session)
+            try admit(session, use: use)
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
+            // Its agent is the one this driver holds: the session is reachable again.
+            drive.unreachable.remove(session.id)
+            forgetLingering(session.id)
+            // An attached agent's conversation was started by an earlier run: never fresh.
+            if use == .launch, conversation.isNew { noteFreshConversation(greeting.conversation) }
+            if use == .attach { await markConflicts() }
             if drive.gate.expect(session.id, events: replayed) { await settleRestore(of: session.id) }
         } catch {
             endGate(of: session.id)
             if drive.stopping || (use == .attach && error != .refused(Self.sessionEndedCode)) {
-                // Left to its broker: it runs on, and a later scan finds it.
+                // Left to its broker: it runs on, and a later scan finds it. Until then
+                // nothing else is started for the session (a journal being collected is
+                // kept by `collect` instead).
                 await release(driver)
+                if !drive.stopping, !drive.collecting.contains(session.id), !drive.unreachable.contains(session.id) {
+                    await leaveUnreachable(session.id, notice: Self.notReattachedNotice)
+                }
                 throw error
             }
             // The driver has no pump: its exit is read here. Unless it is seen, the agent
@@ -222,15 +251,16 @@ extension HostEngine {
         return driver
     }
 
-    /// Whether anything may be started for the session now.
-    private func admit(_ session: SessionInfo) throws(AgentFailure) {
+    /// Whether anything may be started for the session now. An attach starts no agent: it
+    /// may reach one of a session that is unreachable.
+    private func admit(_ session: SessionInfo, use: BrokerRuntime.Use) throws(AgentFailure) {
         guard !drive.stopping else { throw .refused(Self.stoppingCode) }
         guard !drive.ending.contains(session.id) else { throw .refused(Self.sessionEndedCode) }
         guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
         // The terminal's side of the invariant: no hand-off under way, and the store, read
         // now, does not say the session is in a terminal.
         try refuseWhileInTerminal(session)
-        guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
+        guard use == .attach || !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
         guard !isCrashLooping(session.id) else { throw .refused(Self.crashLoopCode) }
     }
 
@@ -238,8 +268,10 @@ extension HostEngine {
     /// returns. The conversation it reports must be a conversation id that no other
     /// session holds, stored or live: the check runs before the pump exists, so a refused
     /// agent never changes the session. A driver that ends without `ready` is refused too.
+    /// An old terminal on the conversation refuses a launch, not an attach: that agent runs
+    /// already, and the terminal stays listed.
     private func greeting(
-        of driver: any AgentSession, for sessionId: String, exited: inout Bool
+        of driver: any AgentSession, for sessionId: String, use: BrokerRuntime.Use, exited: inout Bool
     ) async throws(AgentFailure) -> (events: [AgentEvent], conversation: String) {
         var events: [AgentEvent] = []
         for await event in driver.events {
@@ -248,7 +280,9 @@ extension HostEngine {
             if case .exited = event { exited = true }
             guard case .ready(let ready) = event else { continue }
             guard Self.isConversationId(ready.conversationId) else { throw .refused(Self.conversationIdCode) }
-            guard conversationIsFree(ready.conversationId, for: sessionId) else { throw .refused(Self.conversationInUseCode) }
+            guard conversationIsFree(ready.conversationId, for: sessionId, countingTerminals: use == .launch) else {
+                throw .refused(Self.conversationInUseCode)
+            }
             return (events, ready.conversationId)
         }
         throw .handshakeFailed(Self.noReadyStep)
@@ -421,9 +455,11 @@ extension HostEngine {
         LaunchRecord.isSafeId(id) && UUID(uuidString: id) != nil
     }
 
-    /// No other session holds `conversation`: neither a stored one nor a live one. A store
-    /// that cannot answer says "held".
-    func conversationIsFree(_ conversation: String, for sessionId: String) -> Bool {
+    /// No other session holds `conversation`: neither a stored one, nor a live one, nor
+    /// (unless `countingTerminals` is false) a terminal session from before the update
+    /// (`lingeringHolder`). A store that cannot answer says "held".
+    func conversationIsFree(_ conversation: String, for sessionId: String, countingTerminals: Bool = true) -> Bool {
+        guard !countingTerminals || lingeringHolder(of: conversation) == nil else { return false }
         do {
             if let owner = try store.session(conversationId: conversation), owner != sessionId { return false }
         } catch {
@@ -464,11 +500,12 @@ extension HostEngine {
     /// Returns whether the stop is proven: a durable transport reports no failure after it,
     /// or, with no driver, nothing runs for the session (`stopColdAgent`: a broker an
     /// earlier run left is attached and stopped). False leaves the session unreachable.
+    /// `ending` is true only for "End session" (`stopColdAgent`).
     @discardableResult
-    func stopAgent(of sessionId: String) async -> Bool {
+    func stopAgent(of sessionId: String, ending: Bool = false) async -> Bool {
         if let underway = drive.starting[sessionId] { _ = await underway.value }
         let transport = registry.transport(sessionId)
-        guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId) }
+        guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId, ending: ending) }
         drive.draining[sessionId] = pump
         drive.proving.insert(sessionId)
         _ = await driver.stop()
@@ -504,9 +541,12 @@ extension HostEngine {
         drive.looked.remove(sessionId)
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
+        forgetLingering(sessionId)
+        lingering.conflicts[sessionId] = nil
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)
+        drive.setAsideOffered.remove(sessionId)
         drive.attachHistory[sessionId] = nil
         drive.replayedIds[sessionId] = nil
         drive.recentOutput[sessionId] = nil

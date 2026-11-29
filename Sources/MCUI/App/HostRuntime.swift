@@ -296,7 +296,7 @@ public final class HostRuntime {
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
-                lockedConfig: installTmuxConfig()),
+                lockedConfig: installTmuxConfig(), socket: .system),
             notifier: makeNotifier(config),
             paths: paths,
             config: config,
@@ -314,6 +314,8 @@ public final class HostRuntime {
                 home: home, searchPath: searchPath),
             home: home,
             runtime: Self.prepared(agentRuntime, dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, log: log),
+            // The agents start from the app's own environment, scrubbed (`AgentEnvironment`).
+            agentEnvironment: { ProcessInfo.processInfo.environment },
             orphanProbe: orphanProbe
         )
         link.engine = engine
@@ -369,7 +371,7 @@ public final class HostRuntime {
     public func reloadConfig() async -> Bool {
         guard let engine = servers?.engine else { return false }
         do {
-            let config = try HostConfig.load(from: paths.config)
+            let config = try HostConfig.load(from: paths.config, home: home)
             await engine.reconfigure(config, notifier: makeNotifier(config))
             await engine.setPhone(makePhone(config))
             return true

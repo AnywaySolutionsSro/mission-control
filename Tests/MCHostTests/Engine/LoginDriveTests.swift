@@ -261,7 +261,7 @@ import Testing
     }
 
     /// A laptop opens Claude's sign-in terminal only with a fresh presence proof, by either
-    /// message; the Studio itself needs none, and Codex's sign-in (no terminal) needs none.
+    /// message; the Studio itself needs none.
     @Test func aRemoteClaudeSignInNeedsPresence() async throws {
         let (h, _) = try Self.harness()
         defer { h.cleanup() }
@@ -292,15 +292,26 @@ import Testing
         _ = await h.engine.handle(.cancelLogin(agent: .claude))
     }
 
-    @Test func aRemoteCodexSignInNeedsNoPresence() async throws {
-        let (h, _) = try Self.harness(codex: Self.script(success: nil))
+    /// Z0 I-4: Codex's sign-in replaces the Studio's account too, so a laptop needs a proof
+    /// bound to the agent; a copied SSH key cannot sign the Studio in as someone else.
+    @Test func aRemoteCodexSignInNeedsPresence() async throws {
+        let (h, recorder) = try Self.harness(codex: Self.script(success: nil))
         defer { h.cleanup() }
+        let key = LaptopKey()
         let laptop = ClientOutbox()
-        laptop.setPresence(.remote(key: LaptopKey().raw))
+        laptop.setPresence(.remote(key: key.raw))
+        #expect(await h.engine.handle(.beginLogin(agent: .codex), client: laptop) == [.error(PresenceGate.Refusal.missing.message)])
+        let claudes = try key.proof(.signIn(agent: .claude), at: h.clock.now)
+        #expect(await h.engine.handle(.beginLogin(agent: .codex, proof: claudes), client: laptop)
+            == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(recorder.transportSpecs.isEmpty)
         let client = await h.subscribe()
-        #expect(await h.engine.handle(.beginLogin(agent: .codex), client: laptop) == [])
+        let proof = try key.proof(.signIn(agent: .codex), at: h.clock.now)
+        #expect(await h.engine.handle(.beginLogin(agent: .codex, proof: proof), client: laptop) == [])
         #expect(await client.waitForMessage { if case .loginPrompt = $0 { true } else { false } })
         _ = await h.engine.handle(.cancelLogin(agent: .codex))
+        #expect(PresenceStatement.signIn(agent: .codex).message(signedAt: Date(timeIntervalSince1970: 5))
+            == Data("mc-presence-1|sign-in|codex|5".utf8))
     }
 
     /// Without Claude on the Studio there is no window to open.

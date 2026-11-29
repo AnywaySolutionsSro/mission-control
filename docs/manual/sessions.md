@@ -159,15 +159,17 @@ Every session's conversation is saved by the agent, so you can carry on later in
 - **From an ended session:** the composer is replaced by "Session ended. Its conversation stays here to read. Resume it to carry on where it stopped." Press **Resume**.
 - **Any saved conversation:** choose **Session › Resume a Conversation…**, or **Resume** at the top of the New session panel. Pick the project, then the permission mode, then the conversation (its first prompt, agent and age), and press **Resume**.
 
-Resuming an ended session with **Resume** keeps that session's own permission mode. Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
+Resuming an ended session with **Resume** keeps that session's own permission mode. From the laptop, resuming an interrupted session that runs in **Accept edits** or **Allow everything** asks for Touch ID ("resume a session that does not ask first"). Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
 
 ## Restart a session to apply an update
 
-Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available between turns ("session is busy" otherwise). **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same. A restart stops the session's agent and starts it again on the same conversation. A session whose agent isn't running starts on the newer build by itself the next time you write to it.
+Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available between turns ("session is busy" otherwise). **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same. A restart stops the session's agent and starts it again on the same conversation. If Octopod can't be sure the agent stopped, it starts nothing and answers that the agent was not stopped; the same holds for switching to **Allow everything** and for adding a folder (`/add-dir`). A session whose agent isn't running starts on the newer build by itself the next time you write to it.
 
 ## After the Studio restarts
 
 Sessions that were running show **Interrupted by a restart**, and a banner offers to resume them. See [After the Studio restarts](health-and-housekeeping.md#after-the-studio-restarts).
+
+Terminals that an Octopod from before the update started may still run. A banner lists them, and **End** stops one. See [Terminal sessions from before the update](health-and-housekeeping.md#terminal-sessions-from-before-the-update).
 
 When Octopod on the Studio quits, crashes or is updated, sessions keep running: each agent runs under a small helper process that outlives the app. When Octopod starts again, it finds them and picks up where they are.
 
@@ -176,6 +178,9 @@ When Octopod on the Studio quits, crashes or is updated, sessions keep running: 
 - If you decided an approval just before Octopod went away and the agent never got the answer, the agent gets it now.
 - If the helper process itself stopped, the session shows **Interrupted**, with a note, and keeps the conversation up to that point. **Resume** continues it.
 - If Octopod cannot reach a session's agent, or another Octopod is using it, the session shows **Interrupted** with a note saying so, and Octopod starts nothing for it. **Resume** looks again.
+- If the helper's folder for a session can't be trusted (it can't be read, or something else owns it), the session shows **Interrupted** with "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it." Octopod starts nothing for it. **End session** stops the agent Octopod recorded when it started, and only that process. If Octopod can't be sure that agent stopped, the session is kept. If Octopod has no record of the agent, the first **End session** says "Octopod can't check this session's helper folder and has no record of its agent. End the session again to set it aside: it ends, and the folder waits for you in Housekeeping." Ending it again sets it aside: the session ends, and its helper folder is kept, listed in Housekeeping as a **Helper folder** that is removed only when you choose to. A session that ends after its recorded agent was stopped leaves its folder there too. Only **End session** does this: restarting a session never sets it aside.
+- If the folder that holds all sessions' helpers can't be read, sessions show **Interrupted** with "Octopod cannot read the folder that holds its sessions' helpers, so it can't tell whether this session's agent still runs, and can't end it. Check the folder agents in Octopod's data folder: it must belong to you and be private." **End session** says the same until the folder can be read.
+- If Octopod tried to pick a session up again and failed, the note says "Octopod could not re-attach to this session's agent. It was left as it is." Octopod starts no second agent beside it; **Resume** tries again.
 
 After the Studio itself restarts, agents are gone:
 
@@ -201,9 +206,9 @@ While a turn runs, Octopod keeps the Studio awake (Settings › Studio, **Keep t
 
 ## When the laptop is offline
 
-When the link to the Studio drops, the laptop keeps showing the last state, with **Offline — showing cached state from HH:MM**.
+When the link to the Studio drops, the laptop keeps showing the last state, and after a second a quiet **Reconnecting…** chip at the top of the window. When the laptop has not reached the Studio yet since it started, a banner says **Offline — showing cached state from HH:MM** instead.
 
-While it reconnects, approvals, denials and messages are queued, up to 20. Each shows **Will send when reconnected** with **Don’t send**. Queued messages expire after 10 minutes. A queued verdict is dropped if the decision was answered elsewhere.
+While it reconnects, approvals and denials are queued, up to 20. Each shows **Will send when reconnected** with **Don’t send**. A queued verdict is dropped if the decision was answered elsewhere. One that has waited 10 minutes is not sent: its card comes back with "…waited over 10 minutes. Decide again." Messages wait above the composer instead, up to 50, and never expire; see [While the Studio is out of reach](conversation-and-composer.md#while-the-studio-is-out-of-reach). When the Studio is back, verdicts go first, then the messages, in order.
 
 These are not queued: signed approvals, question answers, attachments, renaming, sign-in, model and effort changes, restarts and resuming. Do them once the Studio is back.
 

@@ -76,10 +76,16 @@ extension HostEngine {
     /// crash. The session is interrupted, and nothing is started for it until the brokers
     /// were scanned (`DriveState.unreachable`): a second agent on its conversation would
     /// write the same transcript.
-    func lostContact(_ sessionId: String) async -> Bool {
+    ///
+    /// A broker that is gone (`.gone`) hands over its journal's exit: one that is not a
+    /// crash is the broker's own record that the agent ended, so it is an exit like any
+    /// other (`agentExited`: the recorded process is forgotten), not a lost contact. A crash
+    /// there may mean "no exit was recorded", and stays a lost contact.
+    func lostContact(_ sessionId: String, exit: AgentExit) async -> Bool {
         guard let durable = registry.transport(sessionId) as? any DurableTransport,
               let failure = await durable.failure()
         else { return false }
+        if failure == .gone, exit.reason != .crashed { return false }
         registry.remove(sessionId)
         drive.unreachable.insert(sessionId)
         log("host: lost the broker of session \(sessionId) (\(failure)); its agent may still run")

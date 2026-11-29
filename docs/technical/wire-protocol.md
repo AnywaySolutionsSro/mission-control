@@ -305,7 +305,7 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `hookTest` | `agent` (`AgentKind`), `event`, `command` (redacted by the host), `source` (`~` for the home folder), `sample` (the JSON its stdin gets), `projectFile?` (left out when false) | supervisor tools v2 (doctor) |
 | `configChange` | `files` (1 to 4 `ConfigFileChange`: `target`, `displayPath`, `isNew`, `executable`, `diff`, `baseSHA256?`, `newSHA256`), `backupFolder`, `projectPath?` | environment doctor (S18) |
 
-The host sends `savePlan` (`propose_plan`), `retireNote` and `saveNote` with its optional fields (`propose_note`, `propose_note_retire`). It sends no `startBrief` or `startBriefs` while the delegation tools are off ([supervisor.md](supervisor.md#delegation-tools)), and no `giveGrant`. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
+The host sends `saveNote` with its optional fields (`propose_note`). It sends no `savePlan` or `retireNote` while `propose_plan` and `propose_note_retire` are held back ([supervisor.md](supervisor.md#plan-tools)), no `startBrief` or `startBriefs` while the delegation tools are off ([supervisor.md](supervisor.md#delegation-tools)), and no `giveGrant`. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
 
 `runHookTest(messageId:proof:)` is the click on a `hookTest` card. It carries only the message's id: the host runs the test it stored with that message, once, and answers with an error (its subject names `runHookTest` and the message id) or nothing. The message comes back with `started` set, then the result arrives as a `threadMessage`. A host that predates it cannot decode the line and drops it.
 
@@ -379,6 +379,8 @@ Errors are plain text: "unknown proposal", "that proposal was already carried ou
 | `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
 | `returnFromTerminal(sessionId:proof:)` | End the terminal hand-off |
 | `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
+| `retryLingeringCheck`, `skipLingeringCheck(proof:)` | The banner's Retry and "Continue without checking" while the host cannot check for old terminal sessions; the second from a laptop with a presence proof |
+| `endLingeringSessions(ids:proof:)` | End the listed agents that run without Octopod (the banner's End and End all); sent only to a host that listed them. From a laptop with a presence proof for exactly these ids |
 
 | `ServerMessage` | Meaning |
 |---|---|
@@ -386,6 +388,8 @@ Errors are plain text: "unknown proposal", "that proposal was already carried ou
 | `fileMatches(sessionId:requestId:items:)` | The answer to `searchFiles` |
 | `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
 | `inputState(sessionId:clientId:state:)` | What became of a sent message |
+| `lingeringCheckFailed(Bool)` | True while the host's check for old terminal sessions has failed again and again and nothing is resumed; after the snapshot while true, and to every client on a change |
+| `lingeringSessions([LingeringSession])` | The agents that run on the Studio without Octopod (`Sources/MCProtocol/LingeringSessions.swift`): terminal sessions from before the update, and agents the host cannot take over. Sent after the snapshot when not empty, and to every client when it changes. Ids are at most 160 bytes, names and folders are cleaned by `TextSanitizer`, a conversation id that is not a UUID is dropped, and a kind a client does not know decodes as `unknown` (shown, never ended). At most 64 |
 
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
 tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and

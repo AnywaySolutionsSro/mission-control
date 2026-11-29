@@ -137,8 +137,11 @@ import Testing
         #expect(many.exclusions.count == 51 && many.damage == "a list of over 50 folders")
         host.housekeeping = many
         #expect(host.effectiveHousekeeping.exclusions == ["/"] && !host.effectiveHousekeeping.cleansAutomatically)
-        // Without a home given, the process's own is used (only the text: nothing is read).
-        #expect(try decode(#"{"exclusions":["~/x"]}"#).exclusions == [NSHomeDirectory() + "/x"])
+        // Without a home given, a `~` row stays as written: damage, so nothing is cleaned on its account.
+        let homeless = try decode(#"{"exclusions":["~/x", "~"]}"#)
+        #expect(homeless.exclusions == ["~/x", "~"])
+        #expect(homeless.damage == "“~/x”")
+        #expect(homeless.inForce.exclusions == ["/"] && !homeless.inForce.cleansAutomatically)
     }
 
     @Test func rowsOnAMountedDiskAreComparedAsWrittenTidiedAndWithoutCase() throws {

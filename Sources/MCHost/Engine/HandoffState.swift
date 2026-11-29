@@ -30,7 +30,8 @@ struct HandoffState {
     /// Sign-in windows being opened, by agent: a second caller waits for the first.
     var signIns: [AgentKind: Task<Result<String, HandoffRefusal>, Never>] = [:]
     /// The processes each terminal window ran when it opened (`TerminalHandoff.processes`).
-    /// In memory only: after a restart they are read from the window when it closes.
+    /// The store keeps them too (`Store.terminalProcesses`): after a restart they are read
+    /// from there (`HostEngine.terminalProcesses(of:)`).
     var processes: [String: [ProcessIdentity]] = [:]
 }
 

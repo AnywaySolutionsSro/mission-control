@@ -14,6 +14,8 @@ extension AppModel {
            let sessionId = subject.sessionId, proveReturn(of: sessionId) {
             return
         }
+        // Not a failure either: the input would wake a wide-mode session, and is sent again once signed.
+        if error.code == .presenceRequired, proveWake(subject) { return }
         agents.requestFailed(subject)
         commandsFailed(subject)
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
@@ -26,6 +28,10 @@ extension AppModel {
         if subject.answers(RequestName.interrupt), let sessionId = subject.sessionId {
             // Nothing was interrupted: the toast that said it was sent is replaced by why.
             return showToast(.error, interruptRefused(sessionId, CardText.plain(error.message, maxLength: Limits.toast)))
+        }
+        if subject.answers(RequestName.retryLingeringCheck, RequestName.skipLingeringCheck) {
+            // Refused: the banner's buttons are free again.
+            lingering.deciding = false
         }
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
             revertModeChange(of: sessionId)
@@ -79,6 +85,7 @@ extension AppModel {
         supervisorPanel.noteError()
         supervisorPanel.noteHookTestsFailed()
         housekeepingRequestFailed()
+        lingering.deciding = false
         projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.

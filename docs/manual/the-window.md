@@ -33,6 +33,7 @@ Home starts with a row of counts: **Approvals**, **Questions**, **Sessions**, **
 - **Needs you**: the cards waiting on you. When there are many, it ends with "N more in the Inbox".
 - **Sessions**: the running sessions. Click one to open it.
 - **Usage**: the same meters as the Dashboard.
+- **Suggestions**: the supervisor's quiet list of updates, problems and ideas (see [Suggestions](suggestions.md)). Its count shows on **Home** in the sidebar.
 - **Housekeeping**: the same card as the Dashboard (see [Health and housekeeping](health-and-housekeeping.md)).
 - **Projects**: your projects. Click one to open its page.
 

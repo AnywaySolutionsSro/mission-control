@@ -6,10 +6,14 @@ import MCProtocol
 ///
 /// - A message reaches the agent only through its driver (`AgentSession.send`). A session
 ///   without a live agent gets one first: its own conversation is resumed (`ensureRunning`).
-/// - Every message with a `clientId` is answered with its `inputState`, or with an error that
-///   says why it was not sent. A repeated `clientId` is acknowledged and not sent again.
+/// - Every message with a `clientId` is answered with its `inputState`: one refused before it
+///   reached an agent is answered `dropped`, then with the error that says why. A write that
+///   timed out is the one exception (below).
+/// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`). The repeating
+///   connection is bound to the message too: a send still under way answers it as well (a
+///   repeat with no connection waits for that answer), and so does the agent's later word.
 /// - What the agent later says about a message (`AgentEvent.inputState`) goes to the
-///   connection that sent it, and to no other.
+///   open connections that sent or repeated it, and to no other.
 /// - A write that timed out may still have landed: it is answered "may not have been sent",
 ///   never "dropped", so nothing invites a blind resend.
 extension HostEngine {
@@ -35,43 +39,92 @@ extension HostEngine {
 
     func sendText(_ message: Outgoing, client: ClientOutbox?) async -> [ServerMessage] {
         let text = Self.normalizeLineBreaks(message.text)
-        guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
-        guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
+        guard text.utf8.count <= Self.maxTextBytes else { return refusing(message, "text too long") }
+        guard !Self.hasControlCharacters(text) else { return refusing(message, "invalid characters") }
         let mentions: [Mention]
         switch checkedMentions(message.mentions, sessionId: message.sessionId) {
         case .success(let checked): mentions = checked
-        case .failure(let refusal): return [.error(refusal.message)]
+        case .failure(let refusal): return refusing(message, refusal.message)
         }
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard !blank || !mentions.isEmpty else { return [.error(Self.emptyMessageReason)] }
+        guard !blank || !mentions.isEmpty else { return refusing(message, Self.emptyMessageReason) }
+        // A resend after a reconnect, or a second press: acknowledged, never sent twice,
+        // whatever became of the session since.
+        if let clientId = message.clientId,
+           let repeated = compose.inputs.repeatAnswer(clientId, sessionId: message.sessionId, client: client) {
+            // Without a connection to answer later, the repeat waits for the first send's answer.
+            guard repeated == .underWay, client == nil else { return answer(repeated, to: message, clientId: clientId) }
+            return await withCheckedContinuation { compose.repeatWaiters[clientId, default: []].append($0) }
+        }
         let found: SessionInfo?
         do {
             found = try session(message.sessionId)
         } catch {
-            return [.error(HostErrorText.storeFailure)]
+            return refusing(message, HostErrorText.storeFailure)
         }
-        guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        guard let session = found else { return refusing(message, HostErrorText.unknownSession) }
+        if let reason = Self.driveRefusal(for: session) { return refusing(message, reason) }
+        if let held = conflictRefusal(session.id) { return refusing(message, held) }
         // A session the old engine runs that still waits on its terminal (a Codex session
         // before its first hook) gets nothing: it could answer a dialog there.
-        if session.drive == nil, needsTerminal(sessionId: session.id) { return [.error(Self.needsTerminalReason)] }
-        if let clientId = message.clientId, let known = compose.sent[clientId] {
-            // A resend after a reconnect, or a second press: acknowledged, never sent twice.
-            guard known.sessionId == session.id else { return [.error("invalid message")] }
-            // A send that timed out has no state the host knows: it says so again.
-            if known.state == nil, !known.sending { return [.error(Self.mayNotHaveBeenSent)] }
-            return [.inputState(sessionId: session.id, clientId: clientId, state: known.state ?? .queued)]
-        }
+        if session.drive == nil, needsTerminal(sessionId: session.id) { return refusing(message, Self.needsTerminalReason) }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
-        compose.track(input.clientId, sessionId: session.id, client: client)
-        return await deliver(input, to: session, answering: message.clientId != nil)
+        compose.inputs.track(input.clientId, sessionId: session.id, client: client)
+        let replies = await deliver(input, to: session, answering: message.clientId != nil)
+        forwardToRepeaters(input.clientId, replies, sentBy: client)
+        return replies
+    }
+
+    /// A message that never reached an agent: with a `clientId`, it is answered `dropped`
+    /// first, so the client's chip never waits for a word that will not come.
+    /// A message held back by an old terminal (I7): answered `dropped` first, then the hold.
+    private func refusing(_ message: Outgoing, _ held: [ServerMessage]) -> [ServerMessage] {
+        let dropped: [ServerMessage] = message.clientId.flatMap { clientId in
+            Self.isBoundedId(message.sessionId)
+                ? [.inputState(sessionId: message.sessionId, clientId: clientId, state: .dropped)] : nil
+        } ?? []
+        return dropped + held
+    }
+
+    private func refusing(_ message: Outgoing, _ reason: String) -> [ServerMessage] {
+        let dropped: [ServerMessage] = message.clientId.flatMap { clientId in
+            Self.isBoundedId(message.sessionId)
+                ? [.inputState(sessionId: message.sessionId, clientId: clientId, state: .dropped)] : nil
+        } ?? []
+        return dropped + [.error(reason)]
+    }
+
+    /// An id the client may be told back: 1 to 128 bytes.
+    static func isBoundedId(_ id: String) -> Bool {
+        (1...128).contains(id.utf8.count)
+    }
+
+    /// The answer to a repeated `clientId`. A send still under way answers when it returns
+    /// (`forwardToRepeaters`). One whose write timed out says so again, never "dropped": it
+    /// may have landed, and the agent's own word about it follows if it did.
+    private func answer(_ repeated: RecentInputs.Repeat, to message: Outgoing, clientId: UUID) -> [ServerMessage] {
+        switch repeated {
+        case .known(let state): [.inputState(sessionId: message.sessionId, clientId: clientId, state: state)]
+        case .underWay: []
+        case .uncertain: [.error(Self.mayNotHaveBeenSent)]
+        case .otherSession: refusing(message, "invalid message")
+        }
+    }
+
+    /// Repeats that came while the send was under way get its answer as their own: each
+    /// other connection bound to the message, and each repeat waiting without one.
+    private func forwardToRepeaters(_ clientId: UUID, _ replies: [ServerMessage], sentBy client: ClientOutbox?) {
+        for repeater in compose.inputs[clientId]?.clients ?? [] where repeater !== client {
+            replies.forEach { repeater.send($0) }
+        }
+        compose.repeatWaiters.removeValue(forKey: clientId)?.forEach { $0.resume(returning: replies) }
     }
 
     /// Hands the message to the session's agent, started first when it has none.
     private func deliver(_ input: AgentInput, to session: SessionInfo, answering: Bool) async -> [ServerMessage] {
         let receipt: SendReceipt
-        defer { compose.sent(input.clientId) }
+        defer { compose.inputs.sendEnded(input.clientId) }
         do throws(AgentFailure) {
             let driver = try await ensureRunning(session)
             receipt = try await driver.send(input)
@@ -83,9 +136,9 @@ extension HostEngine {
         keepConversation(of: session.id)
         if receipt == .startedTurn { _ = setStatus(of: session.id, to: .working) }
         let reported: InputState = receipt == .queued ? .queued : .delivered
-        compose.note(input.clientId, reported)
+        compose.inputs.note(input.clientId, reported)
         guard answering else { return [] }
-        let state = compose.state(of: input.clientId, or: reported)
+        let state = compose.inputs.state(of: input.clientId, or: reported)
         return [.inputState(sessionId: session.id, clientId: input.clientId, state: state)]
     }
 
@@ -93,8 +146,11 @@ extension HostEngine {
     /// any other is dropped, and the user is told why in fixed words.
     private func sendFailed(_ clientId: UUID, of sessionId: String, _ failure: AgentFailure, answering: Bool) -> [ServerMessage] {
         log("host: a message to session \(sessionId) was not sent (\(failure.logWord))")
-        if case .timedOut = failure { return [.error(Self.mayNotHaveBeenSent)] }
-        compose.note(clientId, .dropped)
+        if case .timedOut = failure {
+            compose.inputs.sendEnded(clientId)
+            return [.error(Self.mayNotHaveBeenSent)]
+        }
+        compose.inputs.note(clientId, .dropped)
         let reason = Self.paletteHint(failure) ?? failure.message
         let dropped: [ServerMessage] = answering ? [.inputState(sessionId: sessionId, clientId: clientId, state: .dropped)] : []
         return dropped + [.error(reason)]
@@ -150,29 +206,30 @@ extension HostEngine {
     /// when the agent already took it, or could not say.
     func cancelInput(_ clientId: UUID, in sessionId: String) async -> [ServerMessage] {
         guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
-        let known = compose.sent[clientId].flatMap { $0.sessionId == sessionId ? $0 : nil }
+        let known = compose.inputs[clientId].flatMap { $0.sessionId == sessionId ? $0 : nil }
         let answer = { (state: InputState) in [ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: state)] }
         guard let known, known.state != .dropped else { return answer(.dropped) }
         guard known.state != .delivered else { return answer(.delivered) }
         guard let driver = registry.session(sessionId) else {
-            compose.note(clientId, .dropped)
+            compose.inputs.note(clientId, .dropped)
             return answer(.dropped)
         }
         do throws(AgentFailure) {
             try await driver.cancelInput(clientId)
-            compose.note(clientId, .dropped)
+            compose.inputs.note(clientId, .dropped)
             return answer(.dropped)
         } catch {
             log("host: a message to session \(sessionId) could not be taken back (\(error.logWord))")
-            return answer(compose.settled(clientId))
+            return answer(compose.inputs.settled(clientId))
         }
     }
 
-    /// The agent's word about a message: kept, and sent to the connection that sent it.
+    /// The agent's word about a message: kept, and sent to the connections bound to it.
     func inputStateArrived(_ clientId: UUID, _ state: InputState, of sessionId: String) {
-        guard let sent = compose.sent[clientId], sent.sessionId == sessionId else { return }
-        compose.note(clientId, state)
-        sent.client?.send(.inputState(sessionId: sessionId, clientId: clientId, state: compose.state(of: clientId, or: state)))
+        guard let sent = compose.inputs[clientId], sent.sessionId == sessionId else { return }
+        compose.inputs.note(clientId, state)
+        let answer = ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: compose.inputs.state(of: clientId, or: state))
+        sent.clients.forEach { $0.send(answer) }
     }
 
     // MARK: Interrupting

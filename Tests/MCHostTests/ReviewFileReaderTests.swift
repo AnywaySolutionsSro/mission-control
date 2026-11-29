@@ -201,7 +201,7 @@ import Testing
         }
     }
 
-    @Test func defaultHome() {
-        #expect(ReviewFileReader().home == NSHomeDirectory())
+    @Test func theHomeIsTheOneGiven() {
+        #expect(ReviewFileReader(home: "/Users/someone").home == "/Users/someone")
     }
 }

@@ -23,8 +23,9 @@ import Testing
         #expect(await propose(["text": " "], store: store) == .failure(ToolRefusal("give the note's text")))
     }
 
-    @Test func theNotesGroupDefinesNoToolOfItsOwn() {
-        #expect(NoteTools.group.tools.isEmpty)
+    @Test func proposeNoteIsTheMemoryGroupsAndThereIsNoNotesGroup() {
+        #expect(!SupervisorTools.groups.map(\.name).contains("notes"))
         #expect(SupervisorTools.groups.flatMap(\.tools).filter { $0.name == MemoryTools.proposeNote }.count == 1)
+        #expect(SupervisorToolGroup.memory.tools.map(\.name).contains(MemoryTools.proposeNote))
     }
 }

@@ -17,6 +17,7 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `limits` | Each agent's subscription windows as a session last reported them |
 | `drive` | `DriveState`: launches under way, each session's `LiveTimeline`, pending flushes, restrictions |
 | `handoffs` | `HandoffState`: terminal hand-offs under way and the processes of each open terminal window ([session-engine-structured.md](session-engine-structured.md#terminal-hand-off)) |
+| `lingering` | `LingeringState`: terminal sessions from before the update and agents the engine cannot take over ([session-engine-structured.md](session-engine-structured.md#lingering-sessions)) |
 | `subscribers`, `lastSeq` | The event stream |
 | `remoteSubscribers` | Subscribers that came through `mc-relay` |
 | `config` | The `HostConfig` in use |
@@ -85,9 +86,10 @@ Four things call into the engine.
 | `Engine/HostEngine+Drive.swift` | `ensureRunning`, `launchSpec`, conversations, `stopAgent` |
 | `Engine/HostEngine+DriveEvents.swift` | `handle(_:from:)`: the event pump, the timeline feed, background work |
 | `Engine/HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
+| `Engine/HostEngine+Lingering.swift`, `LingeringTerminals.swift` | Old terminal sessions and agents that cannot be taken over: listed, held, ended on the user's click |
 | `Engine/SessionRegistry.swift` | The live drivers and their conversations |
 | `Engine/OrphanReaper.swift` | Killing the agents a dead host left behind |
-| `Engine/HostEngine+Compose.swift`, `ComposeState.swift` | `sendText`, `cancelInput`, `interrupt`, input states |
+| `Engine/HostEngine+Compose.swift`, `ComposeState.swift`, `RecentInputs.swift` | `sendText`, `cancelInput`, `interrupt`, input states |
 | `Engine/HostEngine+Commands.swift`, `SessionExport.swift` | `runCommand`, `searchFiles`, export, added folders, Codex forks |
 | `Engine/HostEngine+Modes.swift` | `setSessionMode` |
 | `Engine/HostEngine+Catalog.swift` | Each session's `sessionCatalog` |
@@ -211,7 +213,7 @@ Three paths end in `remove(_:)`:
 
 `maintain(every:)` runs until its task is cancelled. Every 5 s it:
 
-1. reconciles sessions without a `drive` with tmux, then terminal hand-offs (a terminal whose window is gone returns);
+1. reconciles sessions without a `drive` with tmux, then terminal hand-offs (a terminal whose window is gone returns), then lists the terminal sessions from before the update again while any are listed (`refreshLingering`);
 2. checks stalled sessions without a `drive` (`checkStalledSessions`);
 3. runs the lifecycle tick (agent inventory, sign-in scan);
 4. sweeps attachments if due;
