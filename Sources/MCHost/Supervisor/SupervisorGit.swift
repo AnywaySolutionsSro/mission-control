@@ -90,13 +90,15 @@ struct SupervisorGit: Sendable {
     /// What `HEAD` changed since it left `base`: file names and line counts, or with `path`
     /// the patch of that one file. The comparison starts at the merge base of `base` and
     /// `HEAD`, which the facade's `merge-base` gives. Uncommitted work is never read: no
-    /// base, no diff. (Both ends are commits of `HEAD`'s own history, so a stash commit given
-    /// as `base` by its id shows nothing of the stash.)
+    /// base, no diff. `HEAD` itself is checked for the shape of a stash first (a detached
+    /// checkout of one). Both ends are then commits of `HEAD`'s own history, so a stash
+    /// commit given as `base` by its id shows nothing of the stash.
     func diff(base: String?, path: String?) async -> Result<String, Failure> {
         await attempt { () async throws(Failure) -> String in
             guard let given = base else { throw .uncommitted }
             let base = try Self.checked(ref: given)
             let path = try Self.checked(path: path)
+            _ = try await commit(named: "HEAD")
             guard let fork = Self.objectId(try await read(Self.mergeBaseRequest(base: base))) else { throw .unavailable(Self.unreadable) }
             let raw = try await read(Self.diffRequest(from: fork, path: path))
             let note = "changes on HEAD since it left \(base) (at \(fork.prefix(12)))\n"

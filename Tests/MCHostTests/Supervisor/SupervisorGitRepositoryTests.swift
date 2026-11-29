@@ -252,6 +252,14 @@ import Testing
                 for mark in marks { #expect(!text.contains(mark), "\(name): \(mark) in \(text.prefix(200))") }
             }
         }
+        // A detached checkout of a stash is not diffed, by any base.
+        try await Hostile.git(repo.root, ["checkout", "-q", "--detach", newest])
+        for base in ["main", "feat", "sneaky~1", older] {
+            #expect(await git.diff(base: base, path: nil) == .failure(.stash), "\(base)")
+            #expect(await git.diff(base: base, path: "a.txt") == .failure(.stash), "\(base)")
+        }
+        try await Hostile.git(repo.root, ["checkout", "-q", "feat"])
+        #expect(try (await git.diff(base: "main", path: nil)).get().hasSuffix("4 files changed"))
         // The commit under the stash is ordinary, and the lists never hold a stash.
         #expect(try (await git.show(commit: "sneaky~1", path: nil)).get().contains("feat work"))
         let branches = try (await git.branches()).get()

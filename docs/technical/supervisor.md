@@ -317,7 +317,7 @@ The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `ma
 
 **Requests.** These are the only ones made (`shapeRequest`, `logRequest`, `showRequest`, `mergeBaseRequest`, `diffRequest`, `branchesRequest`, `worktreesRequest`); the facade adds its own guards.
 
-- before `git_log` and `git_show`: `log --no-color --max-count=1 --format=%H%x1f%P%x1f%s --end-of-options <ref> --` (`shapeRequest`), and once more for the second parent of a commit with two or three parents. See Stashes below. The commands that follow get the full id this printed, not the name, so the commit that was checked is the commit that is read.
+- before `git_log` and `git_show` (the commit named), and before `git_diff` (`HEAD`): `log --no-color --max-count=1 --format=%H%x1f%P%x1f%s --end-of-options <ref> --` (`shapeRequest`), and once more for the second parent of a commit with two or three parents. See Stashes below. `git_log` and `git_show` then get the full id this printed, not the name, so the commit that was checked is the commit that is read.
 - `git_log`: `log --no-color --max-count=<limit + skip> --format=%h%x1f%as%x1f%an%x1f%s --end-of-options <ref | since..ref> -- [path]`. The facade has no `--skip`, so the skipped commits are read and dropped.
 - `git_show`: `show --no-color --numstat --format=%H%x1f%aI%x1f%an%x1f%B%x1e --end-of-options <commit> --`, or with a path `show --no-color --format=%h --end-of-options <commit> -- <path>`.
 - `git_diff`: first `merge-base --end-of-options <base> HEAD`, then `diff-tree -r --no-color --numstat --end-of-options <merge base> HEAD --`, or with a path `diff-tree -r -p --no-color --end-of-options <merge base> HEAD -- <path>`.
@@ -345,7 +345,9 @@ The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `ma
 
 The shape was chosen over comparing ids with `refs/stash`: the facade cannot list the stash's reflog, and a comparison would miss older stashes and commits made with `git stash create`. Its cost: an ordinary commit with such a subject and parent count is refused too.
 
-`git_diff` needs no shape check. Both ends of its diff are commits of `HEAD`'s own history (the merge base and `HEAD`), so a stash id given as `base` shows nothing of the stash. `since` only removes commits from a list.
+`git_diff` checks the shape of `HEAD` the same way (one `commit(named: "HEAD")`), so a detached checkout of a stash is not diffed. Its `base` needs no shape check: both ends of the diff are commits of `HEAD`'s own history (the merge base and `HEAD`), so a stash id given as `base` shows nothing of the stash. `since` only removes commits from a list.
+
+A stash's subject line can still appear, as a subject only: in `git_log` when a listed commit has a stash among its ancestors, and in `git_branches` when a branch points at one.
 
 **Sessions in the worktree list.** `git_worktrees` asks `SupervisorAppAccess.sessionDirectory` (the engine's `supervisorSessionDirectory`, which reads `GitService.worktreePath(of:)`) for the worktree of each listed session, at most 512, and names a session on the line whose path is exactly that directory. A path git printed is only compared and shown: it is never opened, and no part of it is taken for a session id.
 
@@ -353,7 +355,7 @@ The shape was chosen over comparing ids with `refs/stash`: the facade cannot lis
 
 **Size.** The facade refuses an answer of git over its own cap (`HardenedSupervisorGit.tooLarge`), so nothing larger is ever held or scanned here.
 
-**Cost in processes.** One call spends one of the run's 24 `subprocesses`. It starts more than one git: the facade's own checks and resolutions for each request, two requests for `git_diff`, and two or three for `git_log` and `git_show` (the shape first).
+**Cost in processes.** One call spends one of the run's 24 `subprocesses`. It starts more than one git: the facade's own checks and resolutions for each request, the shape first for every tool that reads commits, then one request for `git_log` and `git_show` and two for `git_diff`.
 
 Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTests`, and `SupervisorGitRepositoryTests`, which runs the tools' reads in real temporary repositories: a moved base, a secret file, a folder path, a tag of a blob, a file that becomes a symlink, two real stashes (`git stash` and `git stash -u -m`, by name, id, part, branch and tag), a folder that is no repository, uncommitted, staged and untracked work with `status.showUntrackedFiles=no`, and the hostile repositories of `SupervisorGitHostileRepoTests` (each program-running config, an included config, every plant at once with `diff.srcPrefix`, a hostile submodule).
 

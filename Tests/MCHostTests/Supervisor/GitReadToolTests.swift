@@ -91,7 +91,8 @@ import Testing
         let facade = RecordingSupervisorGit { $0.subcommand == .mergeBase ? .success(SupervisorGitTests.shaA + "\n") : .success("1\t0\ta.txt\n") }
         #expect(await Self.call("git_diff", .object(["base": .string("main")]), Self.context(facade))
             == .text("changes on HEAD since it left main (at aaaaaaaaaaaa)\na.txt | +1 -0\n1 file changed"))
-        #expect(facade.requests == [SupervisorGit.mergeBaseRequest(base: "main"), SupervisorGit.diffRequest(from: SupervisorGitTests.shaA, path: nil)])
+        #expect(facade.requests.first == SupervisorGit.shapeRequest("HEAD"))
+        #expect(facade.reads == [SupervisorGit.mergeBaseRequest(base: "main"), SupervisorGit.diffRequest(from: SupervisorGitTests.shaA, path: nil)])
     }
 
     @Test func refusalsReachTheModelInWordsAndNothingIsAsked() async {

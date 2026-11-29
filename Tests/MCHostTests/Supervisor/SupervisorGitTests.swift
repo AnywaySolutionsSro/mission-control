@@ -365,6 +365,9 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
             #expect(await git.show(commit: "HEAD", path: nil) == .failure(.stash))
             #expect(await git.show(commit: "HEAD", path: "a.txt") == .failure(.stash))
             #expect(await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil) == .failure(.stash))
+            // A detached checkout of a stash: HEAD is the stash, and it is not diffed.
+            #expect(await git.diff(base: "main", path: nil) == .failure(.stash))
+            #expect(await git.diff(base: "main", path: "a.txt") == .failure(.stash))
             #expect(facade.reads.isEmpty)
         }
     }
@@ -437,7 +440,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         let (git, facade) = Self.diffing(fork: Self.shaA + "\n", diff: "2\t1\ta.txt\n")
         let text = try (await git.diff(base: "main", path: nil)).get()
         #expect(text == "changes on HEAD since it left main (at aaaaaaaaaaaa)\na.txt | +2 -1\n1 file changed")
-        #expect(facade.requests == [SupervisorGit.mergeBaseRequest(base: "main"), SupervisorGit.diffRequest(from: Self.shaA, path: nil)])
+        #expect(facade.reads == [SupervisorGit.mergeBaseRequest(base: "main"), SupervisorGit.diffRequest(from: Self.shaA, path: nil)])
         let (one, oneFacade) = Self.diffing(fork: Self.shaA, diff: Self.patch("a.txt"))
         #expect(try (await one.diff(base: "main", path: "a.txt")).get()
             == "changes on HEAD since it left main (at aaaaaaaaaaaa)\n" + Self.patch("a.txt"))
@@ -452,7 +455,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         for fork in odd {
             let (git, facade) = Self.diffing(fork: fork, diff: "9\t9\tnever.txt\n")
             #expect(await git.diff(base: "main", path: nil) == .failure(.unavailable(SupervisorGit.unreadable)), "\(fork.debugDescription)")
-            #expect(facade.requests == [SupervisorGit.mergeBaseRequest(base: "main")])
+            #expect(facade.reads == [SupervisorGit.mergeBaseRequest(base: "main")])
         }
     }
 
