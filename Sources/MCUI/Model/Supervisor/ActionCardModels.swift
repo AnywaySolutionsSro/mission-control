@@ -83,6 +83,39 @@ public struct DecisionReviewProposalModel: Equatable, Sendable {
     }
 }
 
+/// A test of one of the user's hooks the doctor proposes (spec §15.3): the command and its
+/// config file as the host read them, and the sample the hook gets on stdin. What the card
+/// shows is what runs: a command or sample that sanitizing would change is shown cleaned and
+/// never run (`intact` false).
+public struct HookTestProposalModel: Equatable, Sendable {
+    public let agent: AgentKind
+    public let event: String
+    public let command: String
+    public let source: String
+    public let sample: String
+    /// Sanitizing changed neither the command nor the sample.
+    public let intact: Bool
+    /// The host says this test already ran (its message's `started`).
+    public let ran: Bool
+
+    /// UTF-8 bytes of a command (the host lists none longer) and of a sample.
+    public static let commandBytes = 4 << 10, sampleBytes = 4 << 10
+
+    /// Nil for another action, an unknown agent, or an event or source that is not clean.
+    init?(_ action: ThreadAction, ran: Bool) {
+        guard case .hookTest(let agent, let event, let command, let source, let sample) = action, agent != .unknown,
+              ActionCardText.isCleanId(event), ActionCardText.isClean(source, maxBytes: ActionCardLimits.pathBytes)
+        else { return nil }
+        self.agent = agent
+        self.event = event
+        self.source = source
+        self.ran = ran
+        intact = ActionCardText.isClean(command, maxBytes: Self.commandBytes) && ActionCardText.isClean(sample, maxBytes: Self.sampleBytes)
+        self.command = intact ? command : ActionCardText.paragraph(command, maxBytes: Self.commandBytes)
+        self.sample = intact ? sample : ActionCardText.paragraph(sample, maxBytes: Self.sampleBytes)
+    }
+}
+
 /// The v2 proposals of one message; all nil for a user's message (the caller passes nil)
 /// or another action. A message carries one action, so at most one is set.
 public struct ActionProposals: Equatable, Sendable {
@@ -90,12 +123,15 @@ public struct ActionProposals: Equatable, Sendable {
     public let note: NoteProposalModel?
     public let sessionControl: SessionControlProposalModel?
     public let decisionReview: DecisionReviewProposalModel?
+    public let hookTest: HookTestProposalModel?
 
-    init(_ action: ThreadAction?, projectPath: String) {
+    /// `started`: the host recorded that the message's proposal was acted on.
+    init(_ action: ThreadAction?, projectPath: String, started: Bool = false) {
         gitAction = action.flatMap(GitActionProposalModel.init)
         note = action.flatMap { NoteProposalModel($0, projectPath: projectPath) }
         sessionControl = action.flatMap(SessionControlProposalModel.init)
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
+        hookTest = action.flatMap { HookTestProposalModel($0, ran: started) }
     }
 }
 

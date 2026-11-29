@@ -53,6 +53,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Running the hook test that thread message `messageId` proposes: the user's own hook,
+    /// run on the Studio as the user. The host keeps the test with the message, so the id
+    /// names exactly one command and sample.
+    case hookTest(messageId: UUID)
 
     static let version = "mc-presence-1"
 
@@ -109,6 +113,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .hookTest(let messageId): ["hook-test", messageId.uuidString.lowercased()]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

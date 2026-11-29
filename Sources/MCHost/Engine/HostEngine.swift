@@ -131,6 +131,8 @@ public actor HostEngine {
     /// The home folder the agents keep their conversations under (`~/.claude`, `~/.codex`),
     /// as the host was given it. `nil`: none is read (an engine built without one).
     let agentHome: String?
+    /// Runs the doctor's hook tests (`HostEngine+Messages.hookTestRunner`).
+    var hookProcesses: any HookProcessRunning = SpawnedHookProcess()
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 

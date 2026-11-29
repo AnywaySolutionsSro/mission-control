@@ -104,7 +104,13 @@ Each of these is true of the code today. A change that breaks one is a security 
   - `~/.codex/auth.json`, `~/.claude/.credentials.json`, keychains, any name holding `auth`, `credential`, `token` or `secret`, anything `SensitiveNames` refuses and anything outside the home and the attached project are never opened, by the path as written and by where it leads;
   - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it. It and the shells' startup files are never read as hook scripts;
   - the home folder is given to `SupervisorService` by `HostRuntime`; nothing in the supervisor looks one up;
-  - nothing is written and no hook is run. See [supervisor.md](supervisor.md#doctor-tools).
+  - nothing is written. See [supervisor.md](supervisor.md#doctor-tools).
+- **A hook test runs the user's own hook as the user** (`runHookTest`, spec §15.3, ruling R25). It is not a sandbox, and the card says so. What limits it:
+  - it runs only after the user's click on a card that showed the command, its config file and the whole sample, with a presence proof from a laptop (`PresenceStatement.hookTest(messageId:)`);
+  - the click names only the message; the host runs the command it stored with the proposal, which it read from the config itself (the model names a hook by index, never a command), and only when the config still lists that command for that event in that file. Each test runs once;
+  - `/bin/sh -c <command>` with the sample on stdin, the agents' environment without API keys (`AgentEnvironment.scrubbed`), in a new empty folder under the system's temporary folder that is removed afterwards, never in a project; its process group is killed at 10 s and when the shell exits;
+  - its output reaches the model only cleaned, redacted line by line (`ConfigRedactor.redact`) and cut to 8 KiB a stream, inside the fence. The command in the result is redacted too. The card itself shows the command unredacted, to the user only.
+  See [supervisor.md](supervisor.md#hook-tests).
 - The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
 
 ### The network

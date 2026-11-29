@@ -223,6 +223,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
+    /// the host looks the test up by its message, runs it once if the config still has that
+    /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
+    /// it needs a presence proof (`PresenceStatement.hookTest`). A host that predates it drops it.
+    case runHookTest(messageId: UUID, proof: PresenceProof? = nil)
     // Composer attachments (see Attachments.swift). Each step is answered with
     // `attachmentProgress`, the last with `attachmentStored`, any refusal with `attachmentError`.
     /// Starts an upload into the session's folder: the file's name (only a sanitized part is

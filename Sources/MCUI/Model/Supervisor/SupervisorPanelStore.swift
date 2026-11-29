@@ -56,13 +56,13 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let contextLabel: String?
     /// Leftovers the supervisor proposes to remove, for the user to confirm.
     public let cleanup: CleanupProposalModel?
-    /// A session control or request review it proposes (the panel's v2 cards).
+    /// A session control, request review or hook test it proposes (the panel's v2 cards).
     public let actions: ActionProposals
 
     init(_ message: ThreadMessage) {
         let action = message.role == .supervisor ? message.action : nil
         cleanup = action.flatMap(CleanupProposalModel.init)
-        actions = ActionProposals(action, projectPath: message.projectPath)
+        actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         id = message.id
         role = message.role
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
@@ -126,6 +126,8 @@ public final class SupervisorPanelStore {
     public internal(set) var isDoctor = false
     /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
     public internal(set) var dockFits = true
+    /// The hook tests this client sent (`runHookTest`): their cards say so and never send again.
+    public internal(set) var hookTestsSent: Set<UUID> = []
     /// This client asked the host for the thread (`openSupervisor`) and has not closed it.
     @ObservationIgnored var isSubscribed = false
     @ObservationIgnored var memory: SupervisorPanelMemory?

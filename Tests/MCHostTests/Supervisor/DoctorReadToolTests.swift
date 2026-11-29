@@ -203,7 +203,9 @@ import Testing
                     #expect(outcome == .refused("unknown tool or missing arguments"), "\(kind) \(name)")
                 }
             }
-            #expect(SupervisorTools.registry.offered(in: home.context(project: false)).map(\.name).suffix(6) == Self.names[...])
+            // The read tools come last but for the doctor's one proposal.
+            #expect(SupervisorTools.registry.offered(in: home.context(project: false)).map(\.name).suffix(7)
+                == (Self.names + [DoctorProposalTools.proposeHookTest])[...])
         }
     }
 
