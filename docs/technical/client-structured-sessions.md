@@ -946,6 +946,29 @@ its target moves, so a second change redirects the first instead of restarting i
 are `focusable(false)`, so a banner never takes the keyboard. A banner is a row above the
 list; the list's scroll position and follow state do not change.
 
+### Lingering sessions
+
+`LingeringBanner` (`Views/Health/LingeringBanner.swift`) sits under the recovery banner at the
+top of the window (`RootView`), in every area. It shows `AppModel.lingering`
+(`LingeringStore`, `Model/AppModel+Lingering.swift`): the host's last
+`lingeringSessions` list, cleared at every snapshot (the host sends it again after its
+snapshot when it is not empty). The title is `AppModel.lingeringTitle(terminals:agents:)`,
+"N terminal sessions from before the update are still running" when there are terminal rows.
+At most four rows, then "and N more".
+
+- A row's **End** (`endLingering`) sends `endLingeringSessions(ids: [id])` once; **End All**
+  (`endAllLingering`, shown with two or more rows) sends every row not already being ended.
+  Both go through `sendProven` with `PresenceStatement.endLingering(ids:)`: on a laptop with a
+  key, Touch ID first; declining sends nothing and frees the buttons.
+  A row of a kind this client does not know is shown and never ended.
+- An End's id stays in `LingeringStore.ending`, and its button disabled, until the host's next
+  list (its reply carries one). Nothing is sent while the link is down.
+- `lingeringCheckFailed(true)` sets `LingeringStore.checkFailed`: the banner shows
+  `LingeringCheckRow` ("Octopod can't check for terminal sessions from before the update (tmux
+  failed)") with **Retry** (`retryLingeringCheck`) and **Continue without checking**
+  (`skipLingeringCheck`, through `sendProven`). Both wait (`deciding`) for the host's answer; an error
+  answering either (or an older host's plain error) frees the buttons.
+
 ## Panels
 
 `SessionPanel` (`Model/Session/SessionPanel.swift`): `mcp`, `context`, `usage`, `rules`,
@@ -1055,18 +1078,27 @@ on the command backdrop. Nothing here asks the host anything until a row is open
     `status` (`working` running, `waitingOnMe` "Waiting for you", `idle` with background
     shells "Waiting on N shells", `errored` failed, `interrupted` stopped);
   - each subagent: a top-level call named `Task` or `Agent` (`TimelineStore.subagentTools`;
-    Codex's subagent calls are named `Agent` by the host) that `TimelineStore.agentCalls`
-    still holds. The store remembers when each was first seen (`noteAgentStart`, at most
+    the host names Codex's `spawnAgent` calls `Agent` and its other collab calls, such as
+    `wait`, `Agents`, which are not subagents) that `TimelineStore.agentCalls` still holds. The store remembers when each was first seen (`noteAgentStart`, at most
     `Limits.agentCalls`, 64) with the time of its first item (`TimelineItem.at`, set by
     the host), so a later update keeps its start. State from the call's
     status; steps are the calls nested under it, kept or only counted; elapsed is
-    `durationMs` when finished, else now minus the start;
+    `durationMs` when finished, else now minus the start; tokens are `ToolCall.tokens`;
   - each background task the session listed in `SessionInfo.backgroundTasks`, kept in
     `AgentsViewState.tasks` after it ends: `noteAgentTasks()` runs after every host event
-    and records a new task at the client's clock, marks one no longer listed as ended, and
-    runs one listed again. Ids must be 1–128 bytes, each once, at most
-    `BackgroundTaskInfo.maxTasks` (64) per session; past the cap the oldest finished one
-    goes. A session that goes takes its records, and the open view.
+    and records a new task at the client's clock (`AgentTaskRecord.firstSeen`), marks one no
+    longer listed as ended, and runs one listed again. Each listing refreshes the record's
+    `startedAt`, `toolUseId` and `tokens` from `BackgroundTaskInfo`; a field the host no
+    longer sends keeps its last value, and an ended task keeps them all. A task's start is
+    the host's `startedAt`, or `firstSeen` from an older host. Ids must be 1–128 bytes, each
+    once, at most `BackgroundTaskInfo.maxTasks` (64) per session; past the cap the oldest
+    finished one goes. A session that goes takes its records, and the open view.
+  - **One row per background subagent.** An agent task (`kind == .agent`) whose `toolUseId` is the id of a subagent
+    call (`AgentCall.call.id`) replaces that call's row: the task row shows the call's steps
+    and keeps the task's stop (`.task`), so that subagent stops alone. A call or task that
+    matches nothing (an older host names no call) stays its own row.
+- **Tokens.** `AgentRow.tokens` (`TokenCount.valid`) shows in the row's detail line as
+  `AgentRow.tokensText`: "850 tokens", "12.3k tokens", "1.2M tokens". No count, no text.
 - **Text.** Titles go through `CardText.plain` at `AgentRow.titleLimit` (120): ANSI,
   bidirectional overrides, control and hidden characters removed, one line.
 - **Open** (Return, a click; `openAgent`): a subagent shows its strip (`reveal(stripId:in:)`
@@ -1078,8 +1110,10 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   sends `runCommand(.stopTask(id:), requestId:)` (the driver's `stop_task` for Claude,
   `thread/backgroundTerminals/terminate` for Codex; no presence, as for ⌘.). It sends
   nothing while a stop of that task is awaited (the Now card's Stop pressed twice), nor for
-  a session in a terminal. A subagent or the main agent is stopped with
-  `interrupt(sessionId:)`, labelled "Interrupt turn".
+  a session in a terminal. A subagent run in the background is its task row, stopped the
+  same way ("Stop"). Any other subagent, and the main agent, is stopped with
+  `interrupt(sessionId:)`, labelled "Interrupt turn": a foreground Claude subagent has no
+  task the client can name, and Codex has no request that stops one subagent.
 - **Answers.** Two things are kept apart. `AgentsViewState.pending` is, per session, the
   stops sent and not answered (`PendingStop`: task id, request id and `sentAt`, oldest
   first, at most 64); only an answer removes one, or giving up on it: `failCommands` (a
@@ -1088,8 +1122,9 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   no-answer message, so its row can be stopped again. `stops` is what each task's row shows (stopping,
   stopped, refused). A `commandOutput(… .stopTask, .done, requestId:)` settles the stop
   with that id (an id never sent settles nothing); one without an id (an older host) settles
-  the oldest. A `failure` answering `runCommand` with item `stopTask` names no request id,
-  so it settles the oldest, refused with the host's text (sanitized, shown in red). An older
+  the oldest. A `failure` answering `runCommand` with item `stopTask` settles the stop its
+  `HostErrorSubject.requestId` names (an id never sent settles nothing), refused with the
+  host's text (sanitized, shown in red); from an older host, which names none, the oldest. An older
   host's `error` refuses every stop awaited. A list update that ends a task shows it
   stopped but leaves its awaited answer in the queue, so the next answer still lands on the
   right stop.
@@ -1119,11 +1154,10 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   replaces the view; the palette then returns focus where the view took it from.
 - **Strip.** `AgentsStrip` sits above the composer while `runningAgents(in:)` (running
   subagent calls, counted without building rows, plus live tasks) is above 0.
-- **Not shown.** Token use: no message on the wire carries a subagent's or a task's tokens.
-  A background task's start is when this client first saw it listed. A Claude agent run in
-  the background can appear twice, as the subagent call that launched it (done once
-  launched) and as a background agent. A subagent stops only with its turn. A `failure`
-  carries no request id, so it settles the oldest awaited stop of its session.
+- **Older hosts.** Without `startedAt`, `toolUseId` and `tokens`, the view is as before:
+  a task's start is when this client first saw it listed, a Claude agent run in the
+  background can appear twice (its launching call, done once launched, and its task), no
+  row shows tokens, and a `failure` without a request id settles the oldest awaited stop.
 
 ## Plan mode at start
 

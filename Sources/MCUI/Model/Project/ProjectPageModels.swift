@@ -87,7 +87,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)
         cleanup = action.flatMap(CleanupProposalModel.init)
-        actions = ActionProposals(action, projectPath: message.projectPath)
+        actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         started = proposal == nil ? nil : message.started
     }
 }

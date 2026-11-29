@@ -18,9 +18,11 @@ extension SupervisorService {
         return InitiativeState(runner: runner, schedule: runner.schedule(startedAt: now, lastRuns: saved))
     }
 
-    /// Ends the loop and kills every check process still running (at quit).
+    /// Ends the loop and kills every check process still running, and cancels the board's
+    /// review counts (at quit).
     public nonisolated func stopInitiative() {
         initiativeLoop.stop()
+        Task { await self.cancelReviewCounts() }
     }
 
     /// One tick: the check due next (if the Studio's state allows it), then, when the Studio
@@ -164,7 +166,7 @@ extension SupervisorService {
     /// The subscribers' key of the whole feed (`openSuggestions`): no project path holds NUL.
     static let suggestionsKey = "\u{0}suggestions"
     /// Keys of `subscribers` that are not projects.
-    static let feedKeys: Set<String> = [globalKey, suggestionsKey]
+    static let feedKeys: Set<String> = [globalKey, suggestionsKey, boardKey]
     static let snoozeRefusal = "snooze is 1 day or 1 week"
     static let unknownSuggestion = "unknown suggestion"
     /// A longer id names no suggestion: an id is a kind and a subject of at most 256 bytes.

@@ -47,12 +47,15 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `addSupervisorNote(projectPath:text:)` | Saves a note for the project ([Notes](#notes)). A text over 500 bytes is refused with "a note is at most 500 bytes" before the store is asked (`SupervisorService.longNoteRefusal`) |
-| `deleteSupervisorNote(projectPath:id:)` | Deletes one of the project's notes ([Notes](#notes)) |
-| `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
+| `deleteSupervisorNote(projectPath:id:)` | Deletes one of the project's notes, or with an empty path a global note ([Notes](#notes)) |
+| `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget, then the shown messages' proposal records and the global notes ([Global notes](#global-notes-edits-and-confirmations)) |
+| `openBoard`, `closeBoard`, `saveGoal`, `setStep`, `removeGoal`, `followGoal` | The board ([The board on the wire](#the-board-on-the-wire)) |
+| `actOnProposal(id:selection:proof:)`, `dismissProposalRecord(id:)` | A proposal record ([Proposal records](#proposal-records)) |
+| `editNote(id:text:)`, `confirmNote(id:)` | A note's new text, or the user vouching for it ([Global notes](#global-notes-edits-and-confirmations)) |
 | `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
 | `openSuggestions`, `closeSuggestions`, `dismissSuggestion(id:)`, `snoozeSuggestion(id:days:)`, `muteSuggestions(kind:subject:muted:)`, `runSuggestedUpdate(id:facts:proof:)`, `openSoftwareUpdate(proof:)` | The suggestions feed: see [Acting on a suggestion](#acting-on-a-suggestion) |
 
-Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
+`openProject` is answered with `projectState`, the budget, and a `proposalUpdated` for each shown message that has a proposal record. Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`, `proposalUpdated`.
 
 `projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`), 192 KiB of thread (`maxStateThreadBytes`) and 50 suggestions ([The feed](#the-feed)). A thread message is at most 16 KiB.
 
@@ -208,7 +211,11 @@ The last four groups are the assistant's: `plan`, `delegation`, `memory` and `fo
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
-The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind.
+The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat), 12 KiB (doctor). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind, and `DelegationToolsTests` checks the chat runs with the delegation tools switched on. Measured with every chat group offered and the delegation tools switched on, the chat definitions come to 19,445 bytes, leaving 1,035 bytes of the 20 KiB for the next tools. A definition says only what the model needs to call the tool well:
+- `SupervisorTool.schema` leaves out `required` when nothing is required.
+- Every session id field is `SupervisorTool.sessionIdField` ("From list_sessions").
+- A field the group's guidance already explains (a brief's title, model and effort) has no description of its own.
+- A proposing tool's description does not repeat the proposals paragraph of the system prompt (`SupervisorPrompts.proposals`: the user sees a card and decides, propose only what they asked for). It keeps what is its own: which request starts it, what the card shows, and what the host checks again.
 
 ### The run's allowance
 
@@ -688,7 +695,20 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Session control tools
 
-`Tools/SessionControlTools.swift`, group `sessionControl`. No tools in this group yet.
+`Tools/SessionControlTools.swift`, group `sessionControl`: `propose_session_control` (chat, `worksInPanel`, needs no project, costs nothing). It proposes one control of a session: interrupt, compact, a model or effort change, stopping a background task, or resume (spec §8.4). The tool only validates, against the session's live state (`SupervisorAppAccess.sessionState`, the same read as `session_state`), and returns `ThreadAction.sessionControl(sessionId:control:reason:)`. It sends nothing to the session; the user's click on the card does.
+
+- Input: `sessionId`, `control` (`interrupt`, `compact`, `set_model`, `stop_task`, `resume`, matched exactly) and `reason` (all required); `instructions` (compact), `model` and `effort` (set_model) and `taskId` (stop_task) are optional. A field another control does not use is ignored.
+- **The session.** 1–128 bytes, exactly the id of one of `readableSessions` (a project's own run: only its project's), with a live state whose session has that id. Else "refused: no session of this project has that id".
+- **The reason.** As for decision review (`DecisionReviewTools.reason`): terminal sequences removed, cleaned, trimmed, 1–300 bytes, else "refused: give a reason of at most 300 bytes".
+- **Terminal.** A session whose `drive` is `.terminal` is refused for every control: "refused: that session is open in a terminal".
+- **Per control** (refusals verbatim):
+  - `interrupt`: status `working` or `waitingOnMe`, else "refused: that session is not working".
+  - `resume`: status `interrupted`, else "refused: that session was not interrupted".
+  - `compact`: `drive == .structured`, else "refused: that session cannot be compacted". The instructions (at most 16 KiB looked at, else "refused: instructions are text of at most 500 bytes") lose whole terminal sequences, are cleaned with `SupervisorText.clean`, trimmed and cut to 500 bytes (`maxInstructionsBytes`, ending in "…"). Empty becomes none.
+  - `set_model`: a model, an effort or both ("refused: give a model, an effort or both"; a non-string or empty value counts as neither). The model must be one of `SupervisorSessionState.models` ("refused: that model is not in the session's list (see session_state)"). The effort is 1–32 ASCII letters, digits, `-` or `_` ("refused: an effort is one word such as low, medium or high"). The pair, with an absent part kept, must differ from the session's model and recorded effort ("refused: the session already uses that model and effort").
+  - `stop_task`: a `taskId` among the session's `backgroundTasks`, else "refused: that session has no such background task".
+- Guidance: "Propose an interrupt, a compact, a model change, stopping a task or a resume only when the user asks for it. Look at session_state first."
+- None of the five widens what a session may do (spec R13). Ending a session and changing its permission mode are not proposals.
 
 ### Decision review tools
 
@@ -953,7 +973,7 @@ The gate guards these buttons:
 - `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
 - `StartSessionPicker` lays its mode pills out on one row where they fit, and on two (`StartSessionPicker.rows`) in a narrower column, through `ViewThatFits`.
 - A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
-- `NoteCard` draws through it too; compact's instructions in `SessionControlCard` do, ready for its button.
+- `NoteCard` draws through it too, and `SessionControlCard` for compact's instructions: its button is disabled until the gate allows the action.
 
 ### The v2 cards
 
@@ -964,7 +984,28 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`SessionControlCard` is inert in this build (spec §8.6). It shows a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
+#### Session control
+
+`Views/Supervisor/Cards/SessionControlCard.swift` and `Model/Supervisor/AppModel+SupervisorControl.swift` (spec §8.4). Drawn in a project's thread and in the panel.
+
+- The card shows a chip naming the control ("Proposed: interrupt", "… compact", "… change model", "… stop a task", "… resume"), the session ("Session “name” · status", or "Session ended"), a fact line from the client's own state (`SessionControlCard.detail`), compact's instructions through `ExpandableText` and the gate, and the reason as `SupervisorOpinion`.
+- `AppModel.controlAvailability(_:)` returns `ControlAvailability`: `.ready`, `.done(String)` or `.unavailable(String)`. It needs `connection == .connected` ("Not connected to the Studio."), the session listed ("The session has ended.") and not in a terminal ("The session is open in a terminal."), then:
+
+| Control | Card facts | Ready while | Click sends (the intent) |
+|---|---|---|---|
+| `interrupt` | name, status (time working: not shown, see below) | status is `working` or `waitingOnMe`, else "The session is not working any more." | `interrupt(sessionId:)` (`AppModel.interrupt(sessionId:)`, with its toast) |
+| `compact` | name, status, "Context N% used" when known, the instructions in full | `drive == .structured`, else "This session can't be compacted." (not-already-compacting: not checked, see below) | `runCommand(sessionId:command: .compact(instructions:))` through `sendCommand` |
+| `set_model` | name, status, "Model <current> → <proposed> · effort <current> → <proposed>" (current from the lifecycle, else `SessionInfo.model`) | the pair differs from the session's (else `.done`: "Already on this model." or "Already on this model and effort."), the model is in the session's list ("That model is not offered for this session."), the effort is one the target model lists ("That effort is not offered for this model."), and `canChooseModel` ("The session can't change its model now.") | `setSessionModel(sessionId:model:effort:)` through `AppModel.changeModel(sessionId:_:)`, which the composer's menus use too (marks the session switching) |
+| `stop_task` | name, status, "Background <kind> task · <summary>" from `SessionInfo.backgroundTasks` | the task id is still listed ("That task has finished."); `.done("Stopping…")` while a stop of it is awaited | `runCommand(... .stopTask(id:))` through `stopBackgroundTask` (the Agents view shows it stopping) |
+| `resume` | name, status, "Last active <duration> ago" from `SessionInfo.lastActivity` | status is `interrupted`, else "The session is not interrupted any more." | `resumeSession(sessionId:)` (`AppModel.resume(sessionId:)`) |
+
+- The model's list and current pair are `menuChoices(for:)`'s lifecycle: the session's catalog when it lists models, else the agent's.
+- The task's kind and summary come from the host's `BackgroundTaskInfo`, cleaned with `CardText.plain`; the supervisor's words never name the task. A task no longer listed reads "Background task <id>".
+- **The click.** The button (titled "Interrupt session", "Compact", "Change model", "Stop task", "Resume session") calls `SessionControlCard.run()`. It checks `canRun` (ready, `intact`, and for compact the gate's `allowsAction`) and that the message's live proposal (`AppModel.controlProposal(_:)`, in the open project's thread or the panel's) is still the one drawn, then `AppModel.runProposedControl(messageId:)`. That re-checks the live proposal, `intact` and `controlAvailability`, records the message in `AppModel.controlledProposals`, and sends through the same intent as the session's own control. So the host's checks (`driveRefusal`, presence for a command that needs it) apply as they do there.
+- **Once, on every client: the host's claim gates the control.** To a host that announces `HostFeature.runsProposedControls`, the click sends only `ClientMessage.recordProposalControl(messageId:projectPath:proof:requestId:)` (`projectPath` is the open project's, or `ThreadMessage.globalThread` for the panel). `HostEngine.runProposedControl` (`Sources/MCHost/Engine/HostEngine+ProposedControls.swift`) asks `SupervisorService.claimControl` (`Sources/MCHost/Supervisor/SupervisorService+Controls.swift`) to claim the message. The claim accepts only a supervisor's `sessionControl` message of that thread, and checks and writes the record (`supervisor_proposal_starts`, kind `control`, with the control's session) without a suspension inside the supervisor actor; then it pushes the message with its `started`. Only the claiming request runs the control: the engine builds the control's own client request from what the host stored with the message (`ClaimedControl.request`: `interrupt`, `runCommand(.compact)`, `setSessionModel`, `runCommand(.stopTask)`, `resumeSession`) and passes it to `handle`, so the presence check, `driveRefusal` and every other check apply as for that request. The claim carries what the control's own request would (`ClaimedControl.Carried`): the presence proof, which goes into the request that has a proof field (`runCommand` for compact and stop), and a stop's request id, which the host echoes in its `commandOutput`. The client signs the statement the control's own intent signs (`AppModel.controlStatement`: `.command` for a compact or stop that needs presence, as `sendCommand` does) through `sendProven` (`Model/Supervisor/AppModel+SupervisorControlClaim.swift`); declined, nothing is sent. From a laptop, a control whose request needs a proof is refused without one, and its claim is given back. Of two clients pressing at once, one claims and runs the control; the other is refused ("that session control was already sent") and runs nothing. A control that `handle` refuses (an `error` or `failure` reply) gives its claim back (`releaseControl`: the record is removed and the message pushed without it), so the card can be pressed again. Any other message is refused with "unknown session control".
+- **On the client.** When the claim goes, the client shows what the control's own intent shows: a model change as switching (`AgentStore.markSwitching`), a stop as stopping in the Agents view, with the claim's request id. An error answering the claim undoes both (`controlClaimFailed`). `ActionProposals` passes `started != nil` as `SessionControlProposalModel.sent`, in the panel (`SupervisorBubbleModel`) and in a project's thread (`ThreadBubbleModel`), so the card reads "Sent" after a relaunch, on another client and after a reconnect, and `runProposedControl` sends nothing for it. Until the host's push arrives, `AppModel.controlledProposals` holds the messages this client pressed in this run; an error answering its `recordProposalControl` removes the message from it (`AppModel+HostErrors`), and the card follows the host's record again. With a host that does not announce `runsProposedControls`, the client sends the control's own request through the session's intent, as before, and the card is "Sent" only on that client, for its run.
+- **Deviations from spec §8.4.** The interrupt card does not show how long the session has been working: `SessionInfo` has no turn start, only `lastActivity`. The compact card does not check "not already compacting": the client has no compacting state.
+- While not ready, the card shows the reason as a chip in place of the button.
 
 #### Decision review
 
@@ -1024,11 +1065,11 @@ The gate guards these buttons:
 - Each fact goes through `InertActionModel.fact`: `TextSanitizer.plain` on a bounded prefix, cut to `BoardLimits.titleBytes` bytes. A fact that is empty once cleaned is left out.
 - The card draws a chip, the facts as `CardFact` lines and "Open this in a newer Octopod". It has no control.
 
-No thread draws this card yet: the host has no tool that proposes these actions.
+No thread draws this card yet. The host proposes `savePlan` and `retireNote` and records them ([Proposal records](#proposal-records)); the cards that act on them by id are a later task (A6).
 
 ## Sessions started from proposals
 
-A session started from a proposal carries a `StartOrigin` in `startSession`: `messageId`, `ideaId` and `proposalId`. The host does not read `proposalId` yet.
+A session started from a proposal carries a `StartOrigin` in `startSession`: `messageId`, `ideaId`, and for a brief `proposalId` and `briefIndex`. A start with `proposalId` is checked and recorded as [Briefs acted on by id](#briefs-acted-on-by-id) says, before the v1 checks below.
 
 - `HostEngine+Proposals.swift` refuses a second start of the same proposal with "that proposal already started a session".
 - `SupervisorStore+Starts.swift` records the start in `supervisor_proposal_starts`.
@@ -1059,6 +1100,16 @@ Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCH
 - **The field clears on send.** `NoteField` empties as soon as `addNote` sends; a refused note's text is not kept (the error shows as a toast).
 - **`NoteCard`** (`Views/Supervisor/Cards/NoteCard.swift`) shows "Proposed note", the text through `ExpandableText` and the full-text gate, and **Save note**. Save is enabled only while the gate allows it and `AppModel.canSaveNote` holds; the click checks that the page's live proposal still has this text. When `noteBlock` blocks the text, the card shows its label as a chip instead of the button. A note proposed with `scope: global` shows a "Global" chip and "Open this in a newer Octopod": this build saves project notes only. `NoteProposalModel.isGlobal` says which.
 - **`ProjectNotes`** (`Views/Project/ProjectNotes.swift`) sits at the top of `ProjectSupervisorColumn`, above Ideas: "Notes" with "n of 20", each note with a Delete button (`ProjectNoteRow`), and `NoteField`, "Add a note…" with **Add** (Return adds too; the field empties once the note is sent). The field reports `TextInput.noteText` while it has the keyboard. With 20 notes the field gives way to "20 notes is the limit".
+
+### Global notes, edits and confirmations
+
+`SupervisorService+Memory.swift`. Editing and confirming a note are the user's own requests and need no proposal (spec §9).
+
+- `editNote(id:text:)` refuses a text over 500 bytes first ("a note is at most 500 bytes"), then calls `SupervisorNotesStore.replace`: the text is cleaned and checked like a new note's ("empty note", "that looks like a secret", "that note is already saved"), the kind, reason and scope stay, and the note counts as confirmed. An unknown id is "unknown note".
+- `confirmNote(id:)` sets the note's `confirmed_at` (`SupervisorNotesStore.confirm`), so it is no longer "unconfirmed since …".
+- Both work on any note by id, project or global (`SupervisorNotesStore.scope(of:)` finds its scope). After a change the scope's notes are pushed (`pushNotes(of:)`): a project's `projectState` to its page, or `globalNotes` to the panel's clients.
+- `openSupervisor` answers the global notes as `globalNotes` after the thread when there are any (`globalNotesReply`).
+- `deleteSupervisorNote` with an empty `projectPath` (`SupervisorNotesStore.globalScope`) deletes a global note and pushes `globalNotes`; any other path must still be a listed project.
 
 ## The global thread
 
@@ -1156,7 +1207,7 @@ The hook that runs is the one `resolve` found: its real command, from the config
 
 ## The assistant's contracts
 
-`Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift` hold the types of the supervisor as a development assistant (spec `docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md`). The board has a store and tools on the host; no client view uses these types yet. The sections below say what each area has today.
+`Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift` hold the types of the supervisor as a development assistant (spec `docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md`). The board has a store, tools and messages on the host ([The board on the wire](#the-board-on-the-wire)), and proposals are records acted on by id ([Proposal records](#proposal-records)); no client view uses these types yet, and the client ignores the assistant's messages (`AppModel.apply`). The sections below say what each area has today.
 
 These rules hold for all of them:
 
@@ -1224,7 +1275,18 @@ Why the model cannot set a status (AR14): a board the model could mark "done" dr
 - `read_board(project?)` (read): the board as lines the host makes, at most 8 KiB (`PlanTools.maxBoardBytes`). Without `project` it reads the thread's project, or every goal in the panel. A project's thread may name its own project only. A goal line carries its id, project name (never a path; "(not listed)" or "(none)"), status, "following", revision, done count and next step. Each step line carries its position, id, workflow, manual status, derived status, session and dependencies (as positions), and ends with its title; a note follows on its own line, cut to 128 bytes. What does not fit is left out and `PlanTools.cutNotice` ends the text. Titles are stored as one line, so they cannot start a line of their own, and the run's fence defangs a fence tag in them.
 - `propose_plan(goalId?, goalTitle, project?, steps)` (propose; the panel too, `worksInPanel`): returns `ThreadAction.savePlan(PlanDraft)` and writes nothing. It refuses a field it does not name ("unknown field: status"), no steps, more than 40, an unknown workflow, a dependency that is not a whole number, a cycle and an empty title. With `goalId` (exactly a UUID of a goal the call may see) the draft takes the goal's project and its current revision as `baseRevision`; each `stepId` must be one of that goal's steps, named once. Without it the draft is a new goal in the named project, the thread's project, or none in the panel.
 
-`SupervisorSelfReads.board` feeds both tools. Nothing wires it to `BoardStore` yet, so they read an empty board, and no click saves a plan yet.
+`SupervisorSelfReads.board` feeds both tools. `withHostReads` wires it to `SupervisorService.boardGoals(projectPath:)`: the derived board ([The board on the wire](#the-board-on-the-wire)), one project's goals or (nil) every goal; none when it cannot be read (logged). "Save plan" is `actOnProposal` on the plan's record ([Proposal records](#proposal-records)).
+
+### The board on the wire
+
+`SupervisorService+Board.swift`. The user's own edits need no proposal; each is answered with nothing, or one error.
+
+- `openBoard` reads the derived board, then, with no wait between, subscribes the client under `SupervisorService.boardKey` and sends it through the client's own channel: one `boardState` line of at most 64 KiB (`BoardWire.maxStateBytes`), then each goal that did not fit as its own `goalUpdated` (`Sources/MCProtocol/AssistantMessages.swift`). So the client gets its `boardState` before any later `goalUpdated`. The answer itself is empty. A goal at the limits is far under the 1 MiB line cap. `closeBoard`, a closed connection and a channel that cannot take the lines unsubscribe. `boardKey` is one of `feedKeys`: a client that opened only the board gets no `projectState` from the feed and no `supervisorBudget`.
+- **Deriving** (`SupervisorService+Review.swift`) runs in two phases. `reviewState(for:)` may wait: for each finished session linked to the plans, it reads when the session's review was last opened. `derive(_:review:)` does not wait: it reads the board, the sessions and the open records again and fills each step's `derived` with `StepStatus.derived` (its session, its unreviewed changes, and `proposed` while an open brief record names it). `derivedBoard(where:)` takes only the goals it is asked for before deriving; `goalChanged` derives its one goal, then stales and pushes with no wait after the last read, so pushes go out in the order of the changes.
+- **Unreviewed changes** count only for a `done` or `errored` session. None once the review was opened after the session's last activity (`SupervisorAppAccess.reviewOpenedAt`, the engine's `ReviewOpenedStore`: a client asked for one of its file diffs). Otherwise the count kept for that session and last activity (`ReviewCounts`, `Sources/MCHost/Supervisor/Board/ReviewCounts.swift`: one per step the board can hold, 1 200, dropping the least recently used one when full). Git never runs on the reply path: with no count kept, the session counts as one, a placeholder, so for a moment the step reads `needsYou` even when nothing is left to review; `startReviewCount` queues a background count, once per session, and at most 3 run at a time (`maxReviewCountsInFlight`), the rest waiting their turn. The queued and running counts are cancelled (`cancelReviewCounts`; a count started before is not kept) when the last board client leaves and no run is in flight (`cancelUnwatchedReviewCounts`, from `closeBoard`, `clientGone` and the end of every run), and at quit (`stopInitiative`). Only open goals' sessions are counted: in a `done` or `dropped` goal a finished session counts none and no git runs for it. A count is the `totalFiles` of its change list against the session's start (`SupervisorAppAccess.changes`, base `sessionStart`), none when that list has an error (a folder that is not a git repository), one when the host gives no list. When the count arrives with nothing to review, the goals that hold the session's steps are pushed again (`reviewCountArrived`). So a finished session with changes nobody reviewed derives `needsYou`, and `finished` only once they are reviewed or there are none.
+- `saveGoal(Goal)`: a goal of a listed project, or of none ("unknown project" otherwise; a title out of bounds is "a goal's title is 1 to 120 bytes"). With a new id it is a new goal with no steps (`BoardStore.save` of an empty draft), then its status and Follow when they are not the defaults. With a known id: a different project is "unknown goal"; a new title saves the plan again with every step kept (`SupervisorService.retitled`), made against the `revision` the client sent, so a stale view gets "the goal changed since you last saw it"; a new status or Follow is `setGoal`.
+- `setStep(id:status:)` is `setManual`, `followGoal(id:on:)` is `setGoal(follows:)`, `removeGoal(id:)` is `remove(goal:)`. A new status (closing or reopening a goal) raises the goal's revision, so plan drafts made before it go stale. Board errors read "unknown goal", "unknown step", "the goal changed since you last saw it", "the board is full: 30 open goals, 40 steps a plan", "a path or a session id is out of bounds", "a step depends on itself", "a title is empty" (`SupervisorService.message(for: BoardStore.Failure)`), or "store failure".
+- After each change, `goalChanged` sends the goal's `goalUpdated` to every board client and turns every open plan draft for that goal made against another revision stale (`staleOpenPlans`). A removed goal sends `goalRemoved` and turns all of its open drafts stale. Linking a step to a session started from a brief is such a change too.
 
 ## Delegation
 
@@ -1253,6 +1315,11 @@ Why the model cannot set a status (AR14): a board the model could mark "done" dr
 | `effort` | needs a `model` | `an effort needs a model` |
 | `effort` | offered by the chosen model | `unknown effort for this model` |
 | `stepId` | a UUID of a step in one of this project's plans | `unknown step` |
+| `stepId` | its goal is not `done` or `dropped` | `that step's goal is done or dropped` |
+| `stepId` | it has no session yet | `that step already has a session` |
+| `stepId` | it is still `todo` | `that step is marked done or skipped` |
+
+`SessionBriefCheck.freeStep` holds the last four rules; the check at the click and at the start uses it too ([Briefs acted on by id](#briefs-acted-on-by-id)).
 
 A brief that still fails `SessionBrief.init` (a catalog that lists an empty model) is refused with `not a brief a session may have`.
 
@@ -1276,12 +1343,12 @@ A brief that still fails `SessionBrief.init` (a catalog that lists an empty mode
 
 `Tools/DelegationTools.swift`, group `delegation`. Chat runs only, a project thread only (`needsProject`, proposals allowed).
 
-The chat registry does not offer them: `DelegationTools.isOffered` is `false`, so `SupervisorToolGroup.delegation` is `group(enabled: false)`, with no tools and no guidance. The `propose_session` the chat calls is v1's ([Proposal tools](#proposal-tools)), whose card starts a session. The switch stays off until the brief and batch cards and the board and catalog reads are wired; turning it on also removes v1's `propose_session` from `ProposalTools.all`, which has the same name. `DelegationToolsTests` tests the tools through a registry with the switch on.
+The chat registry does not offer them: `DelegationTools.isOffered` is `false`, so `SupervisorToolGroup.delegation` is `group(enabled: false)`, with no tools and no guidance. The `propose_session` the chat calls is v1's ([Proposal tools](#proposal-tools)), whose card starts a session. The board and catalog reads are wired (`withHostReads`; the catalog is `SupervisorAppAccess.catalog`, see [Briefs acted on by id](#briefs-acted-on-by-id)), and a brief can be acted on by id. The switch stays off until the brief and batch cards are drawn (A6); turning it on also removes v1's `propose_session` from `ProposalTools.all`, which has the same name. `DelegationToolsTests` tests the tools through a registry with the switch on.
 
 - `propose_session` → `ThreadAction.startBrief`. Without `workflow` the brief is `free`; without `mode` it is `plan` for `brainstorm`, `plan`, `review` and `research`, and `rules` for the rest. A field that is not a string is left out. The v1 forms still work: a bare `prompt` is a `free` brief; `ideaId` (alone or with `prompt`) is checked by `SessionProposal.validate` and gives `startSession(ideaId:prompt:)`. `ideaId` with any other brief field is refused (`give either an ideaId or a brief, not both`); neither gives `refused: give an ideaId or a prompt`.
 - `propose_sessions` → `ThreadAction.startBriefs`. `briefs` holds two to four briefs (`a batch is two to four sessions`, `at most 4 sessions at once`, counted before any is read). Each is an object (`session n: not a brief`), needs a `stepId` (`each session of a batch carries a step of the plan`) and passes the check (a refusal is named `session n: …`). The steps are of one plan (`the steps are of more than one plan`), each once (`a step appears twice`), and none reaches another through `dependsOn`, directly or further down (`these steps depend on each other`). At most one brief may change the project's own checkout: a brief with `isolation` `sameCheckout` counts unless it is a reading workflow (`brainstorm`, `plan`, `review`, `research`) in `plan` mode (`at most one session of a batch may change the project's checkout`).
 
-The tools read the board through `SupervisorSelfReads.board` and the catalogs through `SupervisorSelfReads.catalog`. Neither starts anything: the card and the user's click do. Until the host wires those two reads, a brief with a `stepId`, `model` or `effort` is refused.
+The tools read the board through `SupervisorSelfReads.board` and the catalogs through `SupervisorSelfReads.catalog`. Neither starts anything: the card and the user's click do.
 
 ## Memory
 
@@ -1318,7 +1385,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 ## Follow
 
-- `SupervisorSelfReads.board` (a project's goals with their plans, or every goal's) feeds the [plan tools](#plan-tools) and `attention`; `SupervisorSelfReads.catalog` (an agent's last known `SessionCatalog`) exists for the tools to come. Nothing fills them yet: they give no goals and no catalog.
+- `SupervisorSelfReads.board` (a project's goals with their plans, or every goal's) feeds the [plan tools](#plan-tools), the [delegation tools](#delegation-tools) and `attention`; `SupervisorSelfReads.catalog` (an agent's last known `SessionCatalog`) feeds the delegation tools. `withHostReads` fills both.
 
 ### Follow tools
 
@@ -1358,7 +1425,7 @@ No check runs: the tools only read what sessions ran. Nothing here pushes, merge
 **`attention`** (cost `.none`):
 
 - One ranked list: pending decisions of the run that the store still holds as pending (oldest first; `SupervisorContext.shownHeadline`, and the tool name alone when `touchesSecrets` flags it), sessions waiting on the user or needing the terminal (not again when a decision of theirs is listed), errored or interrupted sessions, steps ready for review, then sessions that may be stuck.
-- A step is ready for review when it is `todo`, derived `needsYou`, of an active or paused goal, and its session is `done` or `idle` or is gone. `SupervisorSelfReads.board` is not filled yet, so no step is listed until the board is wired.
+- A step is ready for review when it is `todo`, derived `needsYou`, of an active or paused goal, and its session is `done` or `idle` or is gone. `SupervisorSelfReads.board` is the derived board ([The board on the wire](#the-board-on-the-wire)).
 - Possibly stuck: working, its span started 30 minutes ago or more, and nothing new for 10 minutes or more.
 - A project's thread lists its own sessions, decisions and goals only; the panel lists every project.
 - Rows read `decision · "…" · "Login fix" in "demo" · waiting 12m`, `waiting on you · …`, `errored · …`, `ready for review · step "…" of "…" · …`, `possibly stuck · … · working 42m, nothing new for 12m`. At most 30 lines: over 30 rows, the first 29 and `… N more`. At most 6 KiB. Empty: `Nothing needs you.`
@@ -1434,7 +1501,46 @@ No check runs: the tools only read what sessions ran. Nothing here pushes, merge
 
 - `with(state:doneBy:)` returns a copy in another state.
 - A record whose action is `.unknown` is always `stale`, whatever state it is given. Decoding reads an action that is unknown, malformed or missing as `.unknown`, so the record arrives, stale. Such a record cannot be encoded again.
-- Nothing stores one yet; a proposal still lives on its `ThreadMessage`.
+- The proposal also stays on its `ThreadMessage`, which the thread shows as before.
+
+### The store
+
+`ProposalStore` (`Sources/MCHost/Supervisor/ProposalStore.swift`) keeps `supervisor_proposals` and `supervisor_brief_starts` ([store.md](store.md#supervisor)). Not a numbered migration: every method first runs `ProposalStore.schema`.
+
+- `insert(_:thread:at:)` stores an open record of a known action; an `.unknown` action, a record that is not open, or an action over `maxActionBytes` (128 KiB of JSON) is a store error.
+- `record(_:)`, `latest(thread:limit:)` (oldest first), `records(messages:)` (only the records of the messages a client is shown, so a push reads no others) and `open()` read at most 512 records, newest first. A row whose ids are not UUIDs, whose thread is over 4 096 bytes, whose action or actor does not decode, or whose action is over the cap is left out. An unknown state reads as `stale`, and so does an action this version cannot read.
+- `settle(_:to:doneBy:at:)` moves a record from `open` only (`WHERE state = 'open'`), so a state is settled once; it returns nil otherwise.
+- `recordStart(_:brief:sessionId:at:)` keeps the first session each brief started (the key is the proposal and the brief's position); `starts(_:)` lists the positions that started.
+
+### Making records
+
+`SupervisorService+Proposals.swift`. When a run stores a supervisor reply whose action is `saveNote`, `savePlan`, `startBrief`, `startBriefs`, `retireNote` or `giveGrant` (`isRecorded`), `recordProposal(of:thread:)` stores an open record for it and pushes `proposalUpdated` after the `threadMessage`, in a project thread (`SupervisorService+Runs.swift`) and in the global thread (`SupervisorService+Global.swift`). A record that cannot be stored is logged; the card then has nothing to act on. v1 and v2 actions (a session, a logo, a reply, a clean-up, a git action, a session control, a decision review) get no record and keep their own click paths.
+
+### Acting by id
+
+`actOnProposal(_:selection:proof:client:)` reads the record and refuses one that is unknown ("unknown proposal"), done ("that proposal was already carried out"), dismissed ("that proposal was dismissed") or stale ("that proposal is out of date; ask the Supervisor again"). The client never sends the action back: the host carries out what it stored, after checking it again against the state at the click. A plan and a note are read again after the last wait, so two acts at once carry it out once. `proof` is not checked yet: no action here needs presence. `dismissProposalRecord(id:)` moves an open record to `dismissed`. A record whose message its thread no longer holds (`SupervisorStore.message(id:projectPath:)` reads the thread's latest 200 messages) turns `stale` when it is acted on or dismissed. A brief is read again after the waits of its click too.
+
+| Action | Checked at the click | Carried out |
+|---|---|---|
+| `savePlan(draft)` | the draft's project is listed; `BoardStore.save` checks the goal, its project and `baseRevision` in its transaction | the plan is saved; the record is `done` by the user and the goal is pushed. A goal that changed since the draft, or is gone, turns the record `stale` and answers "the plan changed since this was drafted; ask the Supervisor to draft it again"; a full board answers its error and the record stays open |
+| `startBrief`, `startBriefs` | [Briefs acted on by id](#briefs-acted-on-by-id) | one `newSessionDraft` per chosen brief |
+| `saveNote` | a project note's project is listed | `SupervisorNotesStore.add` with the proposal's kind (none is `fact`), reason and scope, `source` the proposal's message; the scope's notes are pushed. A refusal (duplicate, full, secret, a decision without its reason) answers its error and the record stays open |
+| `retireNote(noteId, reason, replacement)` | the note is still saved, in the proposal's project or the global notes; otherwise the record is `stale` and the answer is "unknown note" | `replace` with the replacement, else `delete`; the scope's notes are pushed |
+| `giveGrant` | | refused: "grants are not available yet" (A16) |
+
+Each state change is pushed to the record's thread as `proposalUpdated`. Every change of a goal turns that goal's open plan drafts made against another revision stale (`staleOpenPlans`, [The board on the wire](#the-board-on-the-wire)).
+
+### Briefs acted on by id
+
+`SupervisorService+Briefs.swift` and `Delegation/SessionBriefRecheck.swift`.
+
+- **At the click.** `selection` holds positions in the proposal's briefs, each once (nil: all; empty, repeated or out of range: "choose which sessions to start"). The record's thread must be a listed project (a panel record has none: "unknown project"). Rows whose brief already started a session are left out; when none is left: "those sessions were already started". Each remaining brief passes `SessionBriefCheck.recheck` against the board and the agents' catalogs now (`agentCatalogs`, from `SupervisorAppAccess.catalog`): a model the named agent's catalog no longer lists, an effort the model no longer offers, a prompt that opens with a command other than the one `DelegationTemplates.opening` would give now (the command left the catalog), or a step that is no longer free (`freeStep`). One that fails turns the record `stale` and answers "that proposal is out of date; ask the Supervisor again (reason)". A brief that names a model or opens with a command while the host holds no catalog of its agent is only refused ("the agent's catalog is not known now; open one of its sessions and try again"); the record stays open. Otherwise the answer is one `newSessionDraft(projectPath:prompt:brief:origin:)` per row, with `StartOrigin(proposal:brief:)`. The record stays open.
+- **The catalog.** `SupervisorAppAccess.catalog(agent)` is `HostEngine.supervisorCatalog(agent:)` (`Sources/MCHost/Engine/HostEngine+SupervisorTools.swift`): the checked catalog of the agent's listed session with the latest activity whose catalog the engine holds; nil when none, or the sessions cannot be read.
+- **At the start: a claim.** For a start whose origin has a `proposalId`, `startRefusal` runs the v1 checks, then `claimBriefStart` last: the record must exist with a brief at `briefIndex` (absent is 0), be open, belong to the start's project ("that proposal is for another project"), and its step must still be free. Then it claims the start: `ProposalStore.claim` inserts a row with no session into `supervisor_brief_starts`, whose key is (proposal, brief), in a transaction, before the engine launches anything. When the row exists already (another start of the brief, even one arriving at the same moment, or one that ran), the start is refused with "that proposal already started a session". A store that cannot be read refuses with "store failure".
+- **A failed launch.** `HostEngine.startSession` (`Sources/MCHost/Engine/HostEngine+Sessions.swift`) gives the claim back (`releaseProposalStart` → `SupervisorService.releaseStart` → `ProposalStore.release`, which deletes only a row with no session) when the session cannot be stored, or when the launch fails before the agent is asked to start (`begin` sets `agentStarting` just before `ensureRunning`). Once an agent may have started, the claim stays, the brief counts as started, and the record turns `stale` (`abandonProposalStart` → `SupervisorService.abandonStart`, logged): the user asks for a new brief.
+- **Once it runs.** `recordStart` calls `recordBriefStart`: the claim gets the session's id (`ProposalStore.recordStart`, only for a claim with no session yet); its step is linked to the session (`BoardStore.link`) only while it is a free step of a goal of the session's project, and the goal is pushed. Once every brief of the record has a session (`ProposalStore.started`), the record is `done` by the user. A start of another project, of an unknown record or without a claim records nothing.
+- At the click, a claimed brief counts as started (`ProposalStore.starts`), so the draft is not offered again while its start runs.
+- **What the start carries is the user's.** Against spec §4.3 ("the client cannot alter what is carried out"): the start sheet a brief's draft opens is editable, and the `startSession` that carries the brief's origin is checked like any start (its mode through the presence rules, its model and effort against the agent's list), not compared with the stored brief. The host checks that the origin's brief may start and links its step; it does not reconcile what the user changed in the sheet.
 
 ## Suggestions
 
@@ -1585,7 +1691,7 @@ Two checks read what the host already knows; neither runs a process.
   - While the Studio is not quiet only `disk` and `agents` run (`busyChecks`: they run no process), plus a check forced after waiting 12 hours (`longestWait`), as housekeeping does.
   - The 12 hours count from the later of its due time and the launch (`CheckSchedule.startedAt`): after the app was off for 36 hours, nothing is forced at launch, only 12 hours later.
   - While other heavy work runs (`heavyWork`: a scheduled housekeeping run, `HostEngine.supervisorHeavyWork()`), the Studio counts as busy and no check is forced.
-  - A forced check runs in a `.background` task, its result returned through a continuation so the caller's priority does not raise it, with `CheckPriority.isBackground` set: its process gets nice 10 and the Darwin background band.
+  - A forced check runs in a `.background` task, its result returned through a continuation so the caller's priority does not raise it, with `CheckPriority.isBackground` set: its process gets nice 10 (or the host's own nice, when that is higher) and the Darwin background band. `CheckProcessRunner` passes the flag to `Spawn.process(_:background:)` (`Sources/MCHost/Drive/Transport/Spawn.swift`), which starts the leader with `POSIX_SPAWN_START_SUSPENDED`, sets both priorities (`Spawn.lowerPriority`), then sends `SIGCONT`. Darwin's spawn attributes have no nice value, so this is how the leader runs its first instruction already lowered, and everything it forks inherits the nice value. A leader whose priority cannot be set is killed and collected while still suspended, and the check fails to start.
   - A clock that is not finite runs nothing.
 - **Quiet.** `HostEngine.supervisorIsQuiet()` (`Sources/MCHost/Engine/HostEngine+SupervisorTools.swift`) is housekeeping's quiet moment (spec §16.1): no session `working`, a 1-minute load per core under `HousekeepingSchedule.quietLoadPerCore` (0.7) and a nominal or fair thermal state, from `housekeeping.probe`. Sessions that cannot be read, a load that is not a number, or no engine all read as busy.
 - **Results.**
@@ -1656,7 +1762,7 @@ Every action is one message the user's click sends; the host never acts on an it
 | `snoozeSuggestion(id:days:)` | `SuggestionStore.snooze` until now plus `days`. An idea gets a row of its own in `supervisor_suggestions` (kind `idea`, `reported` 0, `snoozed_until`), which the feed and `ideasPaused` read; it is never an item by itself, and the store forgets it 7 days after. Snoozing one idea also pauses the scheduled ideas of its whole project while the snooze lasts (`ideasPaused`, as G4 designed): the pause is per project, not per idea | `suggestion id too long`; `snooze is 1 day or 1 week` for any `days` but 1 or 7; `unknown suggestion` |
 | `muteSuggestions(kind:subject:muted:)` | `mute` or `unmute`; a nil subject is the whole kind. At most 200 mutes exist (`maxMutesSent`), so every one can be listed | `unknown kind` for `unknown`; `invalid subject` for an empty one, one over 512 bytes (`maxMuteSubjectBytes`), or one with a line break or a hidden character; `unmute something first` for a new mute past 200 |
 | `runSuggestedUpdate(id:facts:proof:)` | Starts the update; answered with `updateProgress(running)`. `facts` are the item's facts as its card showed them | see below |
-| `openSoftwareUpdate(proof:)` | Runs `/usr/bin/open` with exactly `x-apple.systempreferences:com.apple.Software-Update-Settings.extension` (`UpdateRunner.softwareUpdateURL`) on the Studio, through the checks' runner. Nothing is installed | `Software Update could not be opened` when `open` fails |
+| `openSoftwareUpdate(proof:)` | Runs `/usr/bin/open` with exactly `x-apple.systempreferences:com.apple.Software-Update-Settings.extension` (`UpdateRunner.softwareUpdateURL`) on the Studio, through the checks' runner. Nothing is installed | `Software Update could not be opened` (code `failed`) when `open` fails |
 
 After a dismissal, snooze or mute, `pushChangedFeeds()` sends every feed that changed: `suggestions` to the clients that opened the whole feed, `projectState` to each open project's. A store that cannot be read or written is answered with the store failure and logged. A host that runs no checks (no `initiativeFolder`) answers both update messages with `updates are not available on this host`. Any other message routed to `handleSuggestions` is answered `not a suggestions message`.
 

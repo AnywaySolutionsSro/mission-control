@@ -96,6 +96,7 @@ extension HostErrorCode {
         HandoffRefusal.stillRunning.reason: .failed,
         HandoffRefusal.launch.reason: .storeFailure,
         "update already running": .busy,
+        "Software Update could not be opened": .failed,
         "the supervisor is still answering": .busy,
         ControlServer.unsupportedMessage: .unsupported,
         HostEngine.unsupportedCommand: .unsupported,
@@ -115,6 +116,11 @@ extension HostErrorCode {
         HostEngine.onceOnlyNotice: .unsupported,
         HostEngine.noTerminalSignIn: .invalid,
         "tmux failed": .failed,
+        HostEngine.lingeringUnknown: .unknownItem,
+        HostEngine.lingeringChanged: .failed,
+        HostEngine.lingeringNotEnded: .failed,
+        HostEngine.lingeringNotStopped: .failed,
+        HostEngine.lingeringChecking: .busy,
         "could not resume the conversation": .failed,
     ]
 
@@ -123,5 +129,7 @@ extension HostErrorCode {
         ("supervisor: ", .failed),
         ("could not start session", .failed),
         ("logo: ", .failed),
+        // A conversation a terminal session from before the update holds (`lingeringText`).
+        (HostEngine.lingeringTextPrefix, .busy),
     ]
 }

@@ -181,7 +181,7 @@ private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Voi
             + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
             + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
             + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
-            + ["propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools + [MemoryTools.proposeNote, MemoryTools.proposeRetire] + JSONValue.followTools)
+            + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools + [MemoryTools.proposeNote, MemoryTools.proposeRetire] + JSONValue.followTools)
         // A3's delegation tools stay off until their cards land (`DelegationTools.isOffered`):
         // its group gives the registry nothing, so `propose_session` is v1's, once.
         #expect(!DelegationTools.isOffered && SupervisorToolGroup.delegation.tools.isEmpty)

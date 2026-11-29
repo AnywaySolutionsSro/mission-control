@@ -19,6 +19,8 @@ import MCProtocol
 extension CodexSession {
     /// What a session in a folder Codex does not trust is told when it asks for more.
     static let untrustedFolder = "Codex does not trust this folder"
+    /// A thread loaded with another sandbox than this session asks for (`threadLoaded`).
+    static let unexpectedSandbox = "unexpected sandbox"
     /// `AgentNotice.warning` code: the spec said "trusted" and Codex did not confirm it.
     static let untrustedFolderWarning = "codex-folder-untrusted"
     static let unknownVersion = "unknown"
@@ -161,7 +163,7 @@ extension CodexSession {
         let asked = CodexLaunch.policy(mode: mode, folderTrusted: trusted).sandbox.json["type"]
         let reported = opened["sandbox"]?["type"]
         let restorable = restoring.folding && trusted && Self.restorableSandboxes.contains(reported)
-        guard reported == asked || restorable else { return threadFailure = .handshakeFailed("unexpected sandbox") }
+        guard reported == asked || restorable else { return threadFailure = .handshakeFailed(Self.unexpectedSandbox) }
         thread = loaded
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")

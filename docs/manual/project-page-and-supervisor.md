@@ -125,6 +125,7 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
 | **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
+| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | One button that does that to the session, once. See [Interrupt, compact, model, stop a task, resume](#interrupt-compact-model-stop-a-task-resume). |
 | **Review request** | The approval card from the Inbox, with the supervisor's suggestion beside it. **Approve** or **Deny** there, as in the Inbox. See [Reviewing a request](#reviewing-a-request). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
@@ -148,6 +149,27 @@ It never shows a command. To go ahead:
 
 ![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
+### Interrupt, compact, model, stop a task, resume
+
+Ask the supervisor to stop a session, to compact it, to switch its model or effort, to stop one of its background tasks, or to resume a session the Studio's restart interrupted, and it proposes it as a card, in a project's Thread or in the supervisor panel. It proposes these only when you ask, and only after looking at what the session is doing now.
+
+| Card | What it shows | The button | Ready while |
+|---|---|---|---|
+| **Proposed: interrupt** | The session and its status (not yet how long it has been working) | **Interrupt session** | the session is working or waiting on you |
+| **Proposed: compact** | The session, how full its context is, and the instructions for the summary in full | **Compact** | the session runs in Octopod (not in a terminal) |
+| **Proposed: change model** | The session, and its model and effort now → proposed | **Change model** | the session lists that model and effort and can change now |
+| **Proposed: stop a task** | The session, and the task's kind and summary as the session reports them | **Stop task** | the session still lists that task |
+| **Proposed: resume** | The session, "Interrupted", and when it was last active | **Resume session** | the session is still interrupted |
+
+- **The button does what the session's own control does.** Interrupt is the session's Interrupt, Compact is the palette's compact, Change model is the composer's model menu, Stop task is Stop in its background work, and Resume session is Resume. Every check applies as there. None of these asks for Touch ID.
+- **Each card works once.** After you press it, the card reads **Sent** and its button is gone, on every Mac connected to the Studio and after Octopod restarts.
+- **It checks again when you press it.** When the session is no longer in that state, the card says why instead of showing its button, and nothing is sent. For example: "The session is not working any more.", "That task has finished.", "The session is open in a terminal.", "The session has ended." When the session already runs the proposed model, it reads "Already on this model."
+- **Long instructions open first.** Compact's instructions longer than 8 lines or 600 bytes show **Show all**; **Compact** stays disabled until you used it.
+- **What you read is Octopod's.** The session's name, status, model and task come from what the Studio reports, not from the supervisor. "The supervisor says: …" is its reason, an opinion.
+- The supervisor can't propose to end a session or to change its permission mode, and a session open in a terminal gets no proposal.
+
+![Session control cards](../../Tests/MCUITests/__Snapshots__/SessionControlCardTests/theCardInEachState.session-control-light.png)
+
 ### Reviewing a request
 
 Ask the supervisor about a request that waits for you ("is this safe to approve?", "what is waiting for me?") and it can put that request in front of you as a **Review request** card, in a project's Thread or in the supervisor panel.
@@ -170,7 +192,7 @@ Ask the supervisor about a request that waits for you ("is this safe to approve?
 
 Every proposal card shows the whole text it would send before its button does anything.
 
-- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
+- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session**, **Start session**, **Save note** and **Compact** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
 - **Altered text can't be sent.** When the supervisor's text holds characters that could not be shown faithfully (a character too long to wrap, a stack of too many letters), the card shows the text with "Some characters were removed from this text, so it can't be sent." and its button stays disabled.
 - **Each text is checked first.** For a moment after a card appears it says "Checking…" and its button is disabled, while Octopod checks that the whole text fits on the card.
 - **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled. After 30 seconds, a text that was too slow is checked again the next time its card is drawn or its button is used, so it can become sendable once the Mac is less busy.
@@ -179,15 +201,9 @@ Every proposal card shows the whole text it would send before its button does an
 - **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
-Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
+The supervisor panel shows the session control and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
 
-| Card | What it shows |
-|---|---|
-| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
-
-The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
-
-![A proposed note with Save note, the session control cards, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
+![A proposed note with Save note, the session control cards with their buttons, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
 ### The start picker
 
@@ -330,7 +346,7 @@ What it can look at today:
 | **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, a control of a session (interrupt, compact, model, stop a task, resume), and a waiting request to review (the panel can propose a clean-up, a control of a session and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 

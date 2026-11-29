@@ -62,13 +62,18 @@ struct ActionCardViewTests {
         #expect(SessionControlCard.title(.setModel(model: nil, effort: nil)) == "Proposed: change model")
         #expect(SessionControlCard.title(.stopTask(id: "t")) == "Proposed: stop a task")
         #expect(SessionControlCard.title(.resume) == "Proposed: resume")
-        #expect(SessionControlCard.detail(.setModel(model: "opus", effort: "high")) == "Model → opus · effort → high")
-        #expect(SessionControlCard.detail(.setModel(model: nil, effort: "low")) == "Effort → low")
-        #expect(SessionControlCard.detail(.setModel(model: "sonnet", effort: nil)) == "Model → sonnet")
-        #expect(SessionControlCard.detail(.stopTask(id: "task-7")) == "Background task task-7")
-        #expect(SessionControlCard.detail(.interrupt) == nil)
-        #expect(SessionControlCard.detail(.resume) == nil)
-        #expect(SessionControlCard.detail(.compact(instructions: "x")) == nil)
+        func detail(_ control: SessionControl, _ id: String = "ghost") -> String? {
+            SessionControlProposalModel(.sessionControl(sessionId: id, control: control, reason: "")).flatMap {
+                SessionControlCard.detail($0, in: model)
+            }
+        }
+        #expect(detail(.setModel(model: "opus", effort: "high")) == "Model → opus · effort → high")
+        #expect(detail(.setModel(model: nil, effort: "low")) == "Effort → low")
+        #expect(detail(.setModel(model: "sonnet", effort: nil)) == "Model → sonnet")
+        #expect(detail(.stopTask(id: "task-7")) == "Background task task-7")
+        #expect(detail(.interrupt, session.id) == nil)
+        #expect(detail(.resume, session.id)?.hasPrefix("Last active ") == true)
+        #expect(detail(.compact(instructions: "x"), session.id) == nil)
         #expect(SessionControlCard.session("ghost", in: model) == "Session ended")
         #expect(SessionControlCard.session(session.id, in: model).hasPrefix("Session “"))
         #expect(DecisionReviewCard.suggestion(.allow) == "Supervisor suggests: approve")
@@ -95,7 +100,7 @@ struct ActionCardViewTests {
         NoteCard(model: model, messageId: Fixtures.id(3), proposal: try #require(NoteProposalModel(.saveNote(projectPath: F.path, text: long), projectPath: F.path))).expand()
         for control in [SessionControl.compact(instructions: long), .interrupt] {
             let proposal = try #require(SessionControlProposalModel(.sessionControl(sessionId: "s", control: control, reason: "")))
-            SessionControlCard(model: model, proposal: proposal).expand()
+            SessionControlCard(model: model, messageId: Fixtures.id(4), proposal: proposal).expand()
         }
         #expect(sent.all.isEmpty)
     }

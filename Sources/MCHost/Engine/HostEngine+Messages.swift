@@ -59,10 +59,15 @@ extension HostEngine {
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage, .addSupervisorNote,
              .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
-             .runSuggestedUpdate, .openSoftwareUpdate:
+             .runSuggestedUpdate, .openSoftwareUpdate,
+             .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .actOnProposal, .dismissProposalRecord,
+             .editNote, .confirmNote:
             guard let supervisor else { return [.error("supervisor not available")] }
             let replies = await supervisor.handle(message, client: client)
             return replies + configChangeStates(in: replies)
+        case .recordProposalControl(let messageId, let projectPath, let proof, let requestId):
+            let carried = ClaimedControl.Carried(proof: proof, requestId: requestId)
+            return await runProposedControl(messageId, projectPath: projectPath, carrying: carried, client: client)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
@@ -128,6 +133,12 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
+        case .endLingeringSessions(let ids, _):
+            return await endLingeringSessions(ids)
+        case .retryLingeringCheck:
+            return await retryLingeringCheck()
+        case .skipLingeringCheck:
+            return await skipLingeringCheck()
         case .applyConfigChange, .undoConfigChange:
             return await handleConfigChange(message)
         }

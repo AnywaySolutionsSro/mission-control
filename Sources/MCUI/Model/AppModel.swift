@@ -93,6 +93,9 @@ public final class AppModel {
     /// The supervisor's latest budget (its spend this billing period), once the host
     /// reports it. Settings shows it, and every project page starts from it.
     public internal(set) var supervisorBudget: SupervisorBudget?
+    /// Supervisor messages whose session control the user clicked in this run, until (and
+    /// after) the host records them as sent: each sends once (see `AppModel+SupervisorControl`).
+    public internal(set) var controlledProposals: Set<UUID> = []
     /// The "Needs you" queue: approvals plus every other kind of attention.
     public let attention = AttentionQueue()
     /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).
@@ -101,6 +104,9 @@ public final class AppModel {
     public let supervisorPanel = SupervisorPanelStore()
     /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
     public let housekeeping = HousekeepingStore()
+    /// Agents that run on the Studio without Octopod, and the Ends sent for them
+    /// (`AppModel+Lingering`).
+    public internal(set) var lingering = LingeringStore()
     /// The Studio's project sources and Settings' add flow (`AppModel+ProjectSources`).
     public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
@@ -484,8 +490,14 @@ public final class AppModel {
         case .supervisorBudget(let budget):
             applySupervisor(budget: budget)
             dashboardData.budget = budget
-        case .newSessionDraft(let path, let prompt):
+        case .newSessionDraft(let path, let prompt, _, _):
+            // A brief's draft (`brief`, `origin`) is drawn by the assistant's cards; until then
+            // it opens like any other draft, without them.
             applyDraft(projectPath: path, prompt: prompt)
+        case .boardState, .goalUpdated, .goalRemoved, .proposalUpdated, .globalNotes:
+            // The assistant's board, proposal records and global notes: drawn by its views, which
+            // this client does not have yet. It sends no request that asks for them.
+            return
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
         case .suggestions(let items, let more, let mutes):
@@ -531,6 +543,10 @@ public final class AppModel {
             applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
+        case .lingeringSessions(let list):
+            applyLingering(list)
+        case .lingeringCheckFailed(let failed):
+            applyLingeringCheck(failed: failed)
         case .configChangeState(let messageId, let state):
             supervisorPanel.configChanges[messageId] = state
         }
@@ -551,6 +567,8 @@ public final class AppModel {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
             linkReset()
+            // The host lists them again after its snapshot when there are any.
+            lingering = LingeringStore()
             let listed = Set(newSessions.map(\.id))
             noteGone(sessions.map(\.id).filter { !listed.contains($0) })
             listed.forEach(noteBack)
