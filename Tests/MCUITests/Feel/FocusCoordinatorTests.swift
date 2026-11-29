@@ -192,6 +192,24 @@ struct FocusCoordinatorTests {
         #expect(underPalette.approvalResolved(id, exists: { _ in true }).current == .composer(sessionId: "a"))
     }
 
+    /// A coordinator that starts on a card has nothing the card took focus from: resolving it
+    /// gives the keyboard to the session's composer, or to the lists with no session shown.
+    @Test func aCardWithNoOriginResolvesToTheFallback() {
+        let inSession = FocusCoordinator(current: .approval(id), sessionId: "a")
+        #expect(inSession.approvalResolved(id, exists: { _ in true }).current == .composer(sessionId: "a"))
+        #expect(FocusCoordinator(current: .approval(id)).approvalResolved(id, exists: { _ in true }).current == .sidebar)
+    }
+
+    /// A card that resolves under two transients re-points only the one opened from it: the
+    /// upper one still returns focus to the lower, which then returns it to the composer.
+    @Test func aCardResolvingUnderTwoTransientsKeepsTheUpperOnesOrigin() {
+        let resolved = onCard.opening(.sheet("field")).opening(.palette).approvalResolved(id, exists: { _ in true })
+        #expect(resolved.current == .transient(.palette))
+        let lower = resolved.closing(.palette, exists: { _ in true })
+        #expect(lower.current == .transient(.sheet("field")))
+        #expect(lower.closing(.sheet("field"), exists: { _ in true }).current == .composer(sessionId: "a"))
+    }
+
     @Test func targetsNameTheirSession() {
         #expect(FocusTarget.composer(sessionId: "a").sessionId == "a")
         #expect(FocusTarget.conversation(sessionId: "a").sessionId == "a")
@@ -201,5 +219,7 @@ struct FocusCoordinatorTests {
         #expect(FocusTarget.transient(.palette).sessionId == nil)
         #expect(FocusTarget.transient(.palette).isTransient)
         #expect(!FocusTarget.sidebar.isTransient)
+        #expect(FocusTarget.approval(id).isApprovalCard)
+        #expect(!FocusTarget.composer(sessionId: "a").isApprovalCard)
     }
 }
