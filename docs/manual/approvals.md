@@ -122,7 +122,7 @@ With the approval key set up (see [Connecting the laptop](connecting-the-laptop.
 
 ## Asking the supervisor about a request
 
-The supervisor never approves or denies anything. Ask it about a waiting request and it can show you that request as a **Review request** card, with its suggestion and reason. The card holds this page's own approval card, so everything here applies to it, Touch ID included, and you click **Approve** or **Deny** yourself. It is never allowed to suggest approving a request the rules always send to you, one that touches secrets, one too long to show, or a question, plan or form. See [Reviewing a request](project-page-and-supervisor.md#reviewing-a-request).
+The supervisor never approves or denies anything. Ask it about a waiting request and it can show you that request as a **Review request** card, with its suggestion and reason. The card holds this page's own approval card, so everything here applies to it, Touch ID included, and you click **Approve** or **Deny** yourself. Approving there is always for this time only. It is never allowed to suggest approving a request the rules always send to you, one that touches secrets, one too long to show, or a question, plan or form. See [Reviewing a request](project-page-and-supervisor.md#reviewing-a-request).
 
 ## Trusting a folder
 

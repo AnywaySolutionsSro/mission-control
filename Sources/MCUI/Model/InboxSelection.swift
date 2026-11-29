@@ -39,6 +39,9 @@ public struct InboxSelection: Equatable, Sendable {
     public var sessionId: String?
     /// The project whose page covers the area (see `AppModel+ProjectPage`).
     public var projectPath: String?
+    /// The decision the user picked on a supervisor's review card (spec §8.5): while it is
+    /// the selected one, it is approved once only, by click or by key. Nil otherwise.
+    public var onceOnlyDecisionId: UUID?
 
     public init(area: AppArea = .inbox, decisionId: UUID? = nil, sessionId: String? = nil, projectPath: String? = nil) {
         self.area = area

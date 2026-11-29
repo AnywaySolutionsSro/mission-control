@@ -208,8 +208,11 @@ extension AppModel {
         selection.projectPath = nil
     }
 
-    public func select(decision id: UUID) {
+    /// `onceOnly`: picked on a supervisor's review card, so "for this session" is not
+    /// offered for it while it stays selected (`offersSessionScope(_:)`).
+    public func select(decision id: UUID, onceOnly: Bool = false) {
         selection.decisionId = id
+        selection.onceOnlyDecisionId = onceOnly ? id : nil
         settleUntil = nil
     }
 

@@ -21,6 +21,11 @@ enum DecisionReviewFixtures {
     static let ordinary = record(1)
     static let escalated = record(2, detail: "rm -rf ~/Library/Caches/build", ruleReason: "deletes outside the project")
     static let truncated = record(3, detail: "make all", truncated: true)
+    /// A request whose agent offered "for this session".
+    static let scoped = DecisionRecord(
+        id: Fixtures.id(6), sessionId: session, requestId: "r-6", toolName: "Bash", headline: "atelier · Bash: npm test",
+        detail: "npm test", status: .pending, decidedBy: nil, reason: nil, createdAt: Fixtures.ago(60), decidedAt: nil,
+        ruleReason: "not covered by rules", offersSessionScope: true, notes: ["for the session: Bash(npm test:*)"])
 
     @MainActor static func model(_ pending: [DecisionRecord], sent: SentMessages) -> AppModel {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
@@ -78,6 +83,52 @@ struct DecisionReviewCardTests {
         #expect(card(model, F.ordinary).state == .sending)
         card(model, F.ordinary).approve()
         #expect(sent.all.count == 2)
+    }
+
+    /// Spec §8.5: scope is always once. The inner card draws plain Approve, never the scope
+    /// control, though the Inbox offers it for the same request.
+    @Test func theSessionChoiceIsNeverOffered() throws {
+        let model = F.model([F.scoped], sent: sent)
+        let inbox = try #require(model.pendingCards.first)
+        #expect(model.offersSessionScope(F.scoped.id))
+        let inner = card(model, F.scoped).inner(inbox)
+        #expect(!inner.allowsSessionScope && !inner.offersSessionScope)
+        #expect(DecisionCard(model: model, card: inbox, isSelected: false, isReplying: false, canDecide: true).offersSessionScope)
+        card(model, F.scoped, .allow).approve()
+        #expect(sent.all == [.decide(id: F.scoped.id, verdict: .allow, message: nil)])
+    }
+
+    /// A tap on the review card selects the request once only: `a` gives nothing, Return
+    /// gives nothing, `y` approves once. Picking it in the Inbox again offers the session.
+    @Test func aSelectedReviewCardIsApprovedOnceByItsKeysToo() throws {
+        let model = F.model([F.scoped], sent: sent)
+        let inner = card(model, F.scoped).inner(try #require(model.pendingCards.first))
+        inner.select()
+        #expect(model.selection.decisionId == F.scoped.id && model.selection.onceOnlyDecisionId == F.scoped.id)
+        #expect(model.decidableCard?.id == F.scoped.id)
+        #expect(!model.offersSessionScope(F.scoped.id))
+        #expect(model.performFocusIntent(.approvalAllowForSession) == false)
+        model.approveForSession(id: F.scoped.id)
+        #expect(model.performFocusIntent(.confirm) != true)
+        #expect(sent.all.isEmpty)
+        // The Inbox's own pick lifts it.
+        model.select(decision: F.scoped.id)
+        #expect(model.offersSessionScope(F.scoped.id) && model.selection.onceOnlyDecisionId == nil)
+        inner.select()
+        #expect(model.performFocusIntent(.approvalAllow) == true)
+        #expect(sent.all == [.decide(id: F.scoped.id, verdict: .allow, message: nil)])
+    }
+
+    /// Opening the full command or replying from the review card selects it once only too.
+    @Test func everyPickOnTheReviewCardIsOnceOnly() throws {
+        let model = F.model([F.scoped], sent: sent)
+        let inner = card(model, F.scoped).inner(try #require(model.pendingCards.first))
+        inner.openFullCommand()
+        #expect(model.selection.onceOnlyDecisionId == F.scoped.id)
+        model.select(decision: F.scoped.id)
+        inner.reply()
+        #expect(model.selection.onceOnlyDecisionId == F.scoped.id)
+        #expect(!model.offersSessionScope(F.scoped.id))
     }
 
     @Test func aQueuedAnswerIsOnItsWay() {
@@ -198,14 +249,14 @@ struct DecisionReviewCardTests {
     }
 }
 
-/// The card pending (with the Inbox's own card inside), deny-only, decided, on its way and gone.
+/// The card pending (with the Inbox's own card inside), deny-only, decided, on its way, gone, and once only where the agent offered the session.
 @MainActor
 @Suite(.serialized, .snapshots(record: .missing))
 struct DecisionReviewCardSnapshotTests {
     typealias F = DecisionReviewFixtures
 
     @Test func theCardInEachState() {
-        let model = F.model([F.escalated, F.truncated, F.ordinary, F.record(5)], sent: SentMessages())
+        let model = F.model([F.escalated, F.truncated, F.ordinary, F.record(5), F.scoped], sent: SentMessages())
         model.decide(id: F.record(5).id, verdict: .deny)
         let decided = DecisionRecord(
             id: F.ordinary.id, sessionId: F.session, requestId: "r-1", toolName: "Bash", headline: F.ordinary.headline,
@@ -220,9 +271,10 @@ struct DecisionReviewCardSnapshotTests {
                 DecisionReviewCard(model: model, proposal: F.proposal(F.ordinary.id, .allow))
                 DecisionReviewCard(model: model, proposal: F.proposal(F.record(5).id, .deny, reason: "Not needed."))
                 DecisionReviewCard(model: model, proposal: F.proposal(Fixtures.id(999), reason: ""))
+                DecisionReviewCard(model: model, proposal: F.proposal(F.scoped.id, .allow))
             }
             .frame(width: 560)
         }
-        assertAppearances(of: view, size: CGSize(width: 620, height: 1_000), named: "decision-review")
+        assertAppearances(of: view, size: CGSize(width: 620, height: 1_300), named: "decision-review")
     }
 }

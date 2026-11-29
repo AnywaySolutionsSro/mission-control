@@ -139,7 +139,9 @@ It never shows a command. To go ahead:
 Ask the supervisor about a request that waits for you ("is this safe to approve?", "what is waiting for me?") and it can put that request in front of you as a **Review request** card, in a project's Thread or in the supervisor panel.
 
 - **It shows the request.** Below the supervisor's words is the same approval card the Inbox shows, built from the request as the Studio recorded it: the session, the whole command, why the rules asked you, and the same warnings. The supervisor cannot change what the card says.
-- **You decide.** **Approve** and **Deny** are the Inbox's own buttons. Touch ID, App Lock and every rule of the Inbox apply. A request too long to show in full can only be denied, and a plan or a form is reviewed in its session. Nothing is preselected, and no key acts on this card: click the button you mean.
+- **You decide.** **Approve** and **Deny** are the Inbox's own buttons. Touch ID, App Lock and every rule of the Inbox apply. A request too long to show in full can only be denied, and a plan or a form is reviewed in its session.
+- **Once only.** **Approve** here approves this one request. There is no "for this session" on this card, even when the agent offered it; to approve for the session, use the request's card in the Inbox or the session.
+- **Nothing is preselected.** No button is chosen for you and no key acts on the card until you click it. Clicking the card selects the request, as in the Inbox; then `y` approves it once, `n` starts a deny with a reply, and `a` does nothing.
 - **The suggestion is only an opinion.** "Supervisor suggests: approve" or "Supervisor suggests: deny" is a label, and "The supervisor says: …" is its reason. Neither does anything.
 - **When it will not suggest approving.** The supervisor can suggest deny, or nothing, for any waiting request. It is never allowed to suggest approving a request that:
   - the rules always send to you (a push, an edit outside the project, a request that turns the sandbox off, more permissions);

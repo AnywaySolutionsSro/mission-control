@@ -61,9 +61,12 @@ struct DecisionReviewCard: View {
         }
     }
 
-    /// The Inbox's card for `card`: never selected (so no key acts on it) and never replying.
+    /// The Inbox's card for `card`: never drawn selected and never replying, and once only:
+    /// no "for this session", and a tap selects it as once only for the keys too.
     func inner(_ card: DecisionCardModel) -> DecisionCard {
-        DecisionCard(model: model, card: card, isSelected: false, isReplying: false, canDecide: model.canDecide)
+        DecisionCard(
+            model: model, card: card, isSelected: false, isReplying: false, canDecide: model.canDecide,
+            allowsSessionScope: false)
     }
 
     /// The Inbox's Approve, while the request is pending; `decide` refuses what the Inbox would.
