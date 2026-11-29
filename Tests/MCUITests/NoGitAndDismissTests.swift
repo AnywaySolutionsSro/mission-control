@@ -77,13 +77,13 @@ struct NoGitAndDismissTests {
         let sent = sent
         model.onSend = { sent.record($0) }
         let target = StartTarget.message(Fixtures.id(203))
-        StartSessionButton(model: model, target: target, help: "").dismiss()
-        StartSessionButton(model: model, target: .idea(Fixtures.id(103)), help: "").dismiss() // ideas have their own
+        StartSessionButton(model: model, target: target, help: "", canStart: true).dismiss()
+        StartSessionButton(model: model, target: .idea(Fixtures.id(103)), help: "", canStart: true).dismiss() // ideas have their own
         #expect(sent.all == [.dismissProposal(messageId: Fixtures.id(203), projectPath: F.path)])
         model.apply(.threadMessage(F.proposal(3, prompt: "Write the weekly digest.", idea: nil, age: 200)
             .with(started: .dismissal(at: Fixtures.ago(5)))))
         #expect(model.startState(target) == .dismissed)
-        model.startFromSupervisor(target, mode: .rules)
+        model.startShown(target, mode: .rules)
         #expect(!sent.all.contains { if case .startSession = $0 { true } else { false } })
         assertAppearances(of: ProjectPageSnapshotTests.window(model), size: SnapshotSize.window, named: "project-thread-dismissed")
         model.apply(ConnectionState.reconnecting(attempt: 1))

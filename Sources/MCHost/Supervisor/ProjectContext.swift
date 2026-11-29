@@ -17,23 +17,16 @@ struct ProjectContext: Equatable, Sendable {
     var timeline: [String] = []
 }
 
-/// Gathers `ProjectContext`: git runs with an argument array (never a shell), through `env`
-/// with the whole `GitHardening` (the repository's own config cannot start a hook, fsmonitor,
-/// signature program, pager or lazy fetch).
+/// Gathers `ProjectContext`: git runs through `HardenedGit` (an argument array, never a
+/// shell, and no program the repository's own config or attributes name).
 struct ProjectContextGatherer: Sendable {
-    static let git = URL(fileURLWithPath: "/usr/bin/git")
-
     let runner: any ProcessRunning
-
-    static func gitArguments(repo: URL, _ command: [String]) -> [String] {
-        GitHardening.arguments(git: git, ["-C", repo.path, "--no-pager", "-c", "core.pager=cat"] + command)
-    }
 
     func gather(repo: URL, sessions: [SessionInfo], timeline: [String]) async -> ProjectContext {
         var context = ProjectContext()
-        context.branch = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).first
+        context.branch = await git(repo, ["rev-parse", "--verify", "--abbrev-ref", "HEAD"]).first
             .map { SupervisorText.line($0, maxBytes: 100) }
-        context.headSha = await git(repo, ["rev-parse", "HEAD"]).first.flatMap(Self.sha)
+        context.headSha = await git(repo, ["rev-parse", "--verify", "HEAD"]).first.flatMap(Self.sha)
         context.commits = await git(repo, [
             "log", "-n", String(ProjectContext.maxCommits), "--no-color", "--date=short", "--format=%h %ad %s",
         ]).prefix(ProjectContext.maxCommits).map { SupervisorText.line($0, maxBytes: ProjectContext.maxLineBytes) }
@@ -49,9 +42,8 @@ struct ProjectContextGatherer: Sendable {
 
     /// The output lines of a successful git command; none on any failure.
     private func git(_ repo: URL, _ command: [String]) async -> [String] {
-        guard let result = try? await runner.run(GitHardening.env, Self.gitArguments(repo: repo, command), stdin: nil),
-              result.status == 0
-        else { return [] }
+        let git = HardenedGit(runner: runner, git: GitTools.located.git)
+        guard let result = try? await git.run(command, in: repo.path), result.status == 0 else { return [] }
         return String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 

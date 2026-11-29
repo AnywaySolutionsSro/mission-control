@@ -171,7 +171,7 @@ To change a view on purpose, delete its reference images, run the tests to recor
 
 `scripts/e2e.sh` tests the built bundle. It needs `build/Octopod.app`, tmux, jq, nc and python3.
 
-- It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root and `MC_TMUX_SERVER` set to a private tmux server. `LaunchOptions` accepts those two variables only with `--host-only`.
+- It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root, `MC_TMUX_SERVER` set to a private tmux server and `MC_INITIATIVE=off`, so the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) never run. `LaunchOptions` accepts those three variables only with `--host-only`; `MC_INITIATIVE` must be `on` or `off`.
 - A fake `claude` asks permission through the real `mc-hook`.
 - The script drives the control socket with `nc -U` and JSON lines.
 

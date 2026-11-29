@@ -22,12 +22,13 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let status: SupervisorIdea.Status
     public let title: String
     public let rationale: String
-    /// The start of the proposed prompt (the New session panel shows all of it).
-    public let promptPreview: String?
     public let businessLogic: Bool
     public let createdAt: Date
     /// What "Start session" starts with: the proposed prompt, else the title and rationale.
     public let startPrompt: String
+    /// No sanitizer limit changed `startPrompt` (`SupervisorText.multilineResult`); else it
+    /// is never started.
+    public let startPromptIntact: Bool
     /// The session the host recorded as started from this idea: never startable again.
     public let started: ProposalStart?
 
@@ -37,15 +38,16 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
         status = idea.status
         title = SupervisorText.line(idea.title, maxLength: SupervisorText.Limits.title)
         rationale = SupervisorText.multiline(idea.rationale, maxLength: SupervisorText.Limits.rationale)
-        promptPreview = idea.proposedPrompt
-            .map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.promptPreview) }
-            .flatMap { $0.isEmpty ? nil : $0 }
         businessLogic = idea.businessLogic
         createdAt = idea.createdAt
         started = idea.started
-        let proposed = idea.proposedPrompt.map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.prompt) }
-        startPrompt = proposed.flatMap { $0.isEmpty ? nil : $0 }
-            ?? SupervisorText.multiline(idea.title + "\n\n" + idea.rationale, maxLength: SupervisorText.Limits.prompt)
+        let limit = SupervisorText.Limits.prompt
+        let proposed = idea.proposedPrompt
+            .map { SupervisorText.multilineResult($0, maxLength: limit) }
+            .flatMap { $0.text.isEmpty ? nil : $0 }
+        let start = proposed ?? SupervisorText.multilineResult(idea.title + "\n\n" + idea.rationale, maxLength: limit)
+        startPrompt = start.text
+        startPromptIntact = !start.capped
     }
 
     /// Newest first; equal times keep a stable order.
@@ -69,6 +71,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let replyProposal: ReplyProposalModel?
     /// Leftovers it proposes to remove from the Studio's disk, for the user to confirm.
     public let cleanup: CleanupProposalModel?
+    /// A git action, note, session control or request review it proposes (v2 cards).
+    public let actions: ActionProposals
     /// The session the host recorded as started from its proposal: never startable again.
     public let started: ProposalStart?
 
@@ -83,6 +87,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)
         cleanup = action.flatMap(CleanupProposalModel.init)
+        actions = ActionProposals(action, projectPath: message.projectPath)
         started = proposal == nil ? nil : message.started
     }
 }
@@ -105,14 +110,17 @@ public struct LogoProposalModel: Equatable, Sendable {
 public struct ReplyProposalModel: Equatable, Sendable {
     public let sessionId: String
     public let text: String
+    /// No sanitizer limit changed `text` (`SupervisorText.multilineResult`); else never sent.
+    public let intact: Bool
 
     /// Nil for another action, or one with nothing to send.
     init?(_ action: ThreadAction) {
         guard case .replyToSession(let sessionId, let raw) = action else { return nil }
-        let text = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
-        guard !text.isEmpty else { return nil }
+        let result = SupervisorText.multilineResult(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !result.text.isEmpty else { return nil }
         self.sessionId = sessionId
-        self.text = text
+        text = result.text
+        intact = !result.capped
     }
 }
 
@@ -121,17 +129,17 @@ public struct ReplyProposalModel: Equatable, Sendable {
 public struct SessionProposalModel: Equatable, Sendable {
     public let ideaId: UUID?
     public let prompt: String
-    /// The start of the prompt, for the card.
-    public let preview: String
+    /// No sanitizer limit changed `prompt` (`SupervisorText.multilineResult`); else never started.
+    public let intact: Bool
 
     /// Nil for an action that is not a session, or one with nothing to start.
     init?(_ action: ThreadAction) {
         guard case .startSession(let ideaId, let raw) = action else { return nil }
-        let prompt = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
-        guard !prompt.isEmpty else { return nil }
+        let result = SupervisorText.multilineResult(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !result.text.isEmpty else { return nil }
         self.ideaId = ideaId
-        self.prompt = prompt
-        preview = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.promptPreview)
+        prompt = result.text
+        intact = !result.capped
     }
 }
 

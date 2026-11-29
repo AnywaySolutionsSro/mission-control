@@ -104,6 +104,31 @@ A proposed session starts once only. After starting it shows **Session started**
 
 ![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
 
+### Cards
+
+Every proposal card shows the whole text it would send before its button does anything.
+
+- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
+- **Altered text can't be sent.** When the supervisor's text holds characters that could not be shown faithfully (a character too long to wrap, a stack of too many letters), the card shows the text with "Some characters were removed from this text, so it can't be sent." and its button stays disabled.
+- **Each text is checked first.** For a moment after a card appears it says "Checking…" and its button is disabled, while Octopod checks that the whole text fits on the card.
+- **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled.
+- **An idea card shows the prompt Start uses.** For an idea without its own prompt, that is its title and rationale.
+- **A changed prompt is not started.** If a proposal changes while its picker is open, picking a mode starts nothing and says "This prompt changed after you read it. Read it again, then start."
+- **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
+
+Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
+
+| Card | What it shows |
+|---|---|
+| **Proposed git action** | The action (push, draft pull request, remove worktree) and its project or session. Never a command. |
+| **Proposed note** | The whole note for this project. |
+| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
+| **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
+
+The supervisor panel shows the session and review cards only; the git and note cards appear in a project's Thread.
+
+![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
+
 ### The start picker
 
 **Start session** on an idea or proposal opens a picker in place:
@@ -133,8 +158,8 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -196,7 +221,7 @@ In a project's Thread the supervisor sees and can look only at the sessions of t
 
 All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
 
-### Requests, ideas, summaries and its budget
+### Requests, ideas, summaries, its budget and suggestions
 
 In the Thread and the supervisor panel the supervisor can also look at its own records:
 
@@ -204,6 +229,23 @@ In the Thread and the supervisor panel the supervisor can also look at its own r
 - **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
 - **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
 - **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.
+
+### Suggestions it finds by itself
+
+The Studio checks a few things on its own, at quiet moments: when no session is working and the Mac is not busy or hot. It runs one check at a time, at most one every 5 minutes. These checks use no model, need no API key and cost nothing.
+
+| Check | How often | What it finds |
+|---|---|---|
+| Homebrew, npm, pnpm and pip (`--user`) | daily | Outdated packages |
+| macOS | daily | Updates in **Software Update**; a security update is urgent |
+| Disk | hourly, even while sessions work | Free space under the low-disk threshold (urgent under half of it) |
+| Clean-up | hourly | Leftovers housekeeping does not remove by itself, 100 MB or more |
+
+The project's new ideas are suggestions too. A check that waits more than 12 hours for a quiet moment runs anyway; the wait counts from when Octopod started at the earliest, so after a long time off no check is pushed through at once. A check that fails tries again after 6 hours at the earliest; it never shows a suggestion about itself.
+
+Checking never installs, upgrades or changes anything, and nothing runs with an administrator password. Homebrew is not asked to update itself first, so its list is as fresh as Homebrew's last update. A check runs in a private folder of the app with a fixed set of environment variables (only your proxy settings are passed on), so your shell's settings do not change what it finds. When you quit Octopod, any check still running is stopped. A check that runs anyway after 12 hours runs at low priority, and never while housekeeping is working.
+
+To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas, for now); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
 ## The project logo
 

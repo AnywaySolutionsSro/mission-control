@@ -20,7 +20,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
-| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `HardenedGit`, sandboxed, with the repository's programs switched off |
 | `SupervisorGit`, `GitRef` | `SupervisorGit.swift`, `SupervisorGit+Text.swift`, `GitRef.swift` | The git tools' reads: which requests they make, what they refuse, how the output is cut. See [Git read tools](#git-read-tools) |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift`, `ProjectFiles+Tree.swift` | What a run may read of a project |
@@ -47,7 +47,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 
 Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
 
-`projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`) and 192 KiB of thread (`maxStateThreadBytes`). A thread message is at most 16 KiB.
+`projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`), 192 KiB of thread (`maxStateThreadBytes`) and 50 suggestions ([The feed](#the-feed)). A thread message is at most 16 KiB.
 
 ## Run kinds
 
@@ -194,13 +194,13 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
   What remains: this is a scoping check, not the security boundary, which is that nothing runs. Two ways past it are left: symlinks deeper inside `objects` or `refs` (a fan-out folder, a pack file, `refs/heads`) can make git read another repository's objects or refs, and whoever can write the project's `.git` while a read runs can change which repository git reads. Either way, git only reads; nothing runs.
 - **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
 - **No author renamed.** Only a `.mailmap` in the work tree could still reach author names. `log` and `show` get `--no-mailmap`, and a format that applies a mailmap (`%aN`, `%aE`, `%aL`, `%cN`, `%cE`, `%cL`, `mailmap`) is refused, so no content of the working tree reaches the output.
-- **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
+- **No repository program.** Every git goes through `HardenedGit.run` as a read of history alone ([git-and-review.md](git-and-review.md#hardening)): in the sandbox that lets git start only its own programs, with the whole `GitHardening`. `log`, `show` and `diff` also get:
   - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
   - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
-  - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
+  - every filter the configs name emptied (`clean`, `smudge` and `process` set to nothing, `required` off), the names, from included files too, found with `git config --list --show-scope --null --includes` and passed back through the environment, where any name is safe;
   - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
 
-  `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
+  `.git/info/attributes` may still name a driver or a filter; none of their programs can start. A config that cannot be listed or answered in full refuses the read. The host also overrides `diff.srcPrefix` and `diff.dstPrefix`, so a repository cannot reshape the headers the git tools read.
 - **Bounded answer.** A read returns at most 4 MiB (`HardenedSupervisorGit.maxOutputBytes`). A larger answer, or one past the runner's own output limit (`SystemProcessRunner.outputLimit`, which bounds what is held while git runs), is refused as too large.
 - **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff`, `merge-base` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
 
@@ -556,6 +556,62 @@ Input rules, checked before the engine is asked:
 `Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
 
 
+## Cards
+
+The client draws a supervisor message's proposal as a card under it (spec §8). A card only offers: the click sends a request the app already sends elsewhere.
+
+### Card models
+
+`Sources/MCUI/Model/Supervisor/ActionCardModels.swift` turns the v2 actions into models, once, when a message arrives. `ThreadBubbleModel.actions` (the project thread) and `SupervisorBubbleModel.actions` (the panel) hold them as `ActionProposals`. A user's message has none.
+
+- `GitActionProposalModel`: the `GitTarget` and `GitAction`. Nil when the session id or project path is empty, over its bound (128 or 4 096 bytes), or would be changed by `TextSanitizer.plain`.
+- `NoteProposalModel`: the text, through `SupervisorText.multiline`, cut to `SupervisorNoteLimits.maxBytes` UTF-8 bytes on a Character boundary, ending in `…` when cut. Nil for another project's note or an empty one.
+- `SessionControlProposalModel`: the session id and the control. Compact's instructions are sanitized like a prompt; empty ones become none. A task id, model or effort that sanitizing would change is refused, not rewritten, and a model change with neither value is nil.
+- `DecisionReviewProposalModel`: the decision id and the suggestion.
+- The reasons of the last two go through `SupervisorText.multiline` and are cut to 300 bytes (`ActionCardLimits.reasonBytes`).
+
+"Would be changed by sanitizing" compares the value with an uncut `TextSanitizer.plain(value, maxLength: value.utf8.count + 1)`, so a cut never passes for a match.
+
+### The full-text gate
+
+`Sources/MCUI/Model/Supervisor/FullTextGate.swift` decides whether a card has drawn all of what its button sends (spec §8.1).
+
+- A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
+- Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
+- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen`, `intact` and `fitsLayout`: an allow-list.
+- `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- `layout` is the verdict of `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it, every line's typographic width and ink stay within the width (1 point of tolerance), and no line's ink reaches more than a quarter of its height above or below its own line box, where it would overprint a neighbour.
+- `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). A text that is not intact is never measured.
+- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict and refuses with "This prompt can't be started: it can't be shown whole on a card."
+- No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
+- Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
+- `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
+
+`Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
+
+What is guaranteed: when a gated button is enabled, CoreText laid all of the text out within the narrowest card's width, no line wider than it, and the card draws that text verbatim at that width or wider. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads (glue, viramas after Latin letters, native stacks, escapes, huge clusters, wide glyphs) through `ExpandableText` with `ImageRenderer` and compares the ink in the well with the text drawn unwrapped. What is not guaranteed: that the user reads it, that a glyph looks unlike another (look-alike letters stay), or that SwiftUI shapes a script exactly as CoreText does where that test has no payload for it.
+
+The gate guards these buttons:
+
+- `ReplyProposalCard` (`Views/Project/ConfirmationCards.swift`). `canSend` needs the gate open. `send()` checks it again, and checks that the page's live proposal is still the one drawn.
+- `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
+- A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
+- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+
+### The v2 cards
+
+`Views/Supervisor/Cards/ThreadActionCards.swift` draws a message's `ActionProposals` for a `CardSurface`. `ThreadActionCards.kinds` lists what is drawn:
+
+- On `.project` (`ProjectThread.swift`): git action, note, session control and decision review.
+- On `.panel` (`SupervisorPanel.swift`): session control and decision review only. The panel draws v1's clean-up card itself.
+
+`CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
+
+`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+
+- the session's name and status (`SessionRowModel`), or "Session ended";
+- the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
 ## Sessions started from proposals
 
 A session started from a proposal carries a `StartOrigin` in `startSession`.
@@ -593,13 +649,13 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Before a run: project context
 
-`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
+`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the checks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The messages that open the whole feed or act on an item (G6), the UI (G7) and the environment and agent-CLI checks (G8) come in later tasks.
 
 ### Model
 
@@ -665,7 +721,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
 | `BrewCheck` | `brew` | `brew outdated --json=v2` | formula: `runUpdate` of `<brew> upgrade --formula <name>`; cask: `copyCommand` of `brew upgrade --cask <name>` |
 | `NpmCheck` | `npm` | `npm outdated -g --json` | `runUpdate` of `<npm> install -g <name>@<latest>` |
 | `PnpmCheck` | `pnpm` | `pnpm outdated -g --format json` | `runUpdate` of `<pnpm> add -g <name>@<latest>` |
-| `PipCheck` | `pip` | `python3 -m pip list --user --outdated --format=json` | `runUpdate` of `<python3> -m pip install --user --upgrade <name>==<latest>` |
+| `PipCheck` | `pip` | `python3 -E -m pip list --user --outdated --format=json` | `runUpdate` of `<python3> -E -m pip install --user --upgrade <name>==<latest>` |
 
 - **Where the tools come from.** `ToolLocator` (`Sources/MCHost/Initiative/ToolLocator.swift`) takes the first executable of fixed paths: `/opt/homebrew/bin`, then `/usr/local/bin`. For pip it then tries `/Library/Developer/CommandLineTools/usr/bin/python3`, which is found only when the Command Line Tools are installed. It never uses `/usr/bin/python3`, a stub that opens an install dialog without them. It never uses `PATH` or a search a repository could influence.
 - **How they run.** `PackageCheckRun` (`Sources/MCHost/Initiative/PackageCheckRun.swift`, with `OutdatedPackage` and `PackageEntry`) runs the fixed argument array through `ProcessRunning`, with no shell and no stdin. The runner is built with `CheckLimits`: a 60 s timeout and 1 MiB of output.
@@ -695,7 +751,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
 
 ### Checks: macOS, disk and clean-up
 
-Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop (G5) runs the command, measures the disk or takes the housekeeping report, and hands the result in. Tests use fixtures and never run `softwareupdate`.
+Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop runs them through adapters (see [Initiative loop](#initiative-loop)) that run the command, measure the disk or take the housekeeping report, and hand the result in. Tests use fixtures and never run `softwareupdate`.
 
 - **macOS updates** (`MacOSUpdateCheck`). The command is `/usr/sbin/softwareupdate --list` (`executable`, `arguments`), with a 180 s timeout, every 24 h (`interval`). It only lists: Octopod never installs, downloads or runs anything with `sudo` (ruling R36). `parse(_:)` reads the `* Label:` line and the `Title: …, Version: …` line under it.
   - Each update becomes one fact of kind `macOSUpdate`. Its subject is the label, its facts the version, and its action `openSoftwareUpdate`. The title is "<title> <version> is available"; the version is left out when the title already holds it.
@@ -709,3 +765,60 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
   - The result is one `info` fact with subject `leftovers` and action `reviewCleanup`, for example "2 GB of leftovers are worth a look".
   - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
   - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.
+
+### Initiative loop
+
+`SupervisorService` runs the checks on a loop of its own (ruling R42; `Sources/MCHost/Supervisor/SupervisorService+Initiative.swift`). They need no API key and spend nothing: no check reaches the Anthropic API, and the budget does not apply to them.
+
+- **Who runs them.** Only a service given an `initiativeFolder` runs checks. `HostRuntime` passes `<host folder>/initiative` when `runsInitiative` is set: the windowed app (`HostRuntime.standard`) always, a `--host-only` run unless `MC_INITIATIVE=off` (`LaunchOptions.runsInitiative`; `scripts/e2e.sh` sets it, so e2e never runs brew, npm, pnpm, pip or softwareupdate). Every other `HostRuntime`, and every test, runs none.
+- **Setup.** `InitiativeSetup` (`Sources/MCHost/Initiative/InitiativeSetup.swift`) holds the checks, the runner, the `ToolLocator`, the loop's `sleep` and the checks' `ProcessGroups`. `InitiativeSetup.standard(app:folder:…)` makes the folder ready (`CheckEnvironment.prepare`) and lists `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative` and `CleanupReviewInitiative` (`standardChecks`). A folder that cannot be made ready is logged and no check runs. The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
+- **The loop.** It starts in `init` (`InitiativeLoop`, a task held outside the actor) and calls `initiativeTick()` after each `sleep`: 5 minutes in the app (`InitiativeSetup.tickInterval`). The task holds the service weakly. `deinit` and `stopInitiative()` (called by `HostRuntime.stop()`) cancel it and kill every check process still running. Tests call `initiativeTick()` directly.
+- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then pushes the feeds that changed. G4's scheduled ideas run is not wired in yet.
+- **Which check.** `InitiativeRunner` (`Sources/MCHost/Initiative/InitiativeRunner.swift`) takes the longest-waiting due check (`CheckSchedule.due(at:)`), one per call.
+  - While the Studio is not quiet only `disk` runs (`busyChecks`), plus a check forced after waiting 12 hours (`longestWait`), as housekeeping does.
+  - The 12 hours count from the later of its due time and the launch (`CheckSchedule.startedAt`): after the app was off for 36 hours, nothing is forced at launch, only 12 hours later.
+  - While other heavy work runs (`heavyWork`: a scheduled housekeeping run, `HostEngine.supervisorHeavyWork()`), the Studio counts as busy and no check is forced.
+  - A forced check runs in a `.background` task, its result returned through a continuation so the caller's priority does not raise it, with `CheckPriority.isBackground` set: its process gets nice 10 and the Darwin background band.
+  - A clock that is not finite runs nothing.
+- **Quiet.** `HostEngine.supervisorIsQuiet()` (`Sources/MCHost/Engine/HostEngine+SupervisorTools.swift`) is housekeeping's quiet moment (spec §16.1): no session `working`, a 1-minute load per core under `HousekeepingSchedule.quietLoadPerCore` (0.7) and a nominal or fair thermal state, from `housekeeping.probe`. Sessions that cannot be read, a load that is not a number, or no engine all read as busy.
+- **Results.**
+  - `facts`: each of the check's kinds is replaced with its facts of that kind (`SuggestionStore.replace`). Entries dropped by validation are logged as a count: `initiative: brew dropped 3 entries that failed validation`.
+  - `notInstalled`: the check's kinds are replaced with nothing, except for `cleanup` (`keepsWithoutResult`): with no housekeeping scan yet, its item stays.
+  - `failed`: the store is not touched, so the last items stay. One line is logged with the host's own reason, for example `initiative: brew failed: brew timed out`. The schedule then holds the check off for at least 6 hours.
+  - `runDue` returns true when the whole feed (every project) differs from before.
+- **Persistence.** The schedule's `lastRuns` are saved in `supervisor_initiative_runs` (`InitiativeRuns`), a table created in place on every access, not a numbered migration. Each save replaces the table, so a check that no longer exists is forgotten. At start the runs are read back in id order (at most 64 rows); a row whose time is not finite is dropped. An unreadable or unwritable table is logged and the checks run anyway. `SuggestionStore.replace` refuses a time that is not finite.
+- **Adapters.**
+  - `MacOSUpdateInitiative` (`macOS`) runs `/usr/sbin/softwareupdate --list` on its own runner, built with `MacOSUpdateCheck.timeout` (180 s) and 1 MiB of output. It is `notInstalled` when that path is not executable. A non-zero exit, a timeout or too much output fails the run; the count of dropped updates is `skipped`.
+  - `DiskPressureInitiative` (`disk`, hourly) reads `SupervisorAppAccess.volume` and uses `HousekeepingSchedule.lowDiskThreshold(totalBytes:)`. Free space the system does not give fails the run.
+  - `CleanupReviewInitiative` (`cleanup`, hourly, `every`) reads housekeeping's last scan (`SupervisorAppAccess.housekeepingReport`, `HostEngine.lastReport()`); with no scan it is `notInstalled`.
+- **Runners.** Every check command runs through `CheckProcessRunner` (`Sources/MCHost/Initiative/CheckProcessRunner.swift`), with `CheckLimits` (60 s, 1 MiB per pipe; `softwareupdate` 180 s).
+  - It starts the command with `Spawn.process`: `posix_spawn`, never a shell, as the leader of a new process group, with no descriptor but stdin, stdout and stderr. Stdin is closed at once.
+  - **Folder.** The working folder is `<host folder>/initiative`, made by `CheckEnvironment.prepare`: created with mode 0700 and refused unless it is a real folder (not a link) of this user. It holds the marker file `.octopod-initiative`. At each start a folder with the marker is emptied but for it, and an empty folder gets the marker. A folder holding anything else without the marker is refused and left untouched, and no check runs. A project's `.npmrc` or `pip.conf` is never in reach.
+  - **Environment.** Nothing is inherited from the app but the proxy settings. The environment is exactly `CheckEnvironment.fixed`: `HOME`, `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`, so npm and pnpm, which are Node scripts, find `node`), `LANG` (`en_US.UTF-8`), `USER`, `TMPDIR`, and `HOMEBREW_NO_AUTO_UPDATE=1`, `HOMEBREW_NO_ANALYTICS=1`, `HOMEBREW_NO_ENV_HINTS=1`. The only variables taken from the host are the proxy settings, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` in either case (`CheckEnvironment.proxies`), each at most 4 KiB with no NUL, so checks work behind a proxy. So `PYTHONPATH`, `NODE_OPTIONS`, `NPM_CONFIG_*` and `PIP_*` never reach a check. The Homebrew variables go to every check; they matter only to brew, which then does not update itself first: `brew outdated` reflects Homebrew's last update.
+  - pip runs as `python3 -E -m pip`: `PYTHON*` variables are ignored. Not `-I`, which would also drop the user site, so `--user` would list nothing and `install --user` would fail.
+  - **Ending.** On a timeout, too much output or cancellation the whole group gets SIGTERM, then SIGKILL after 1 s. When the command exits, anything it left in its group is killed. The leader is collected only after that, so a signal never reaches a reused id. `ProcessGroups` lists the live groups; a group leaves it before its leader is collected. Quitting (`stopInitiative`) closes it and kills every group in it: after that no check starts (`CancellationError`), and one that was starting is killed at once. When waiting for the leader fails, nothing is signalled.
+  - An exit by a signal reads as status 128 plus the signal.
+- **App access.** `SupervisorAppAccess` gains four reads: `quiet` (default: never quiet), `heavyWork` (default: none), `volume` (`HostEngine.supervisorVolume()`, nil before housekeeping knows the home folder) and `housekeepingReport` (default: none). `SupervisorAppAccess.reading` wires them to the engine.
+
+### The feed
+
+`SupervisorService.suggestions(projectPath:)` is the feed: a project's items when a path is given, everything otherwise.
+
+- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or every project's. At most the 50 newest are read; the rest are counted. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (by UUID) or all of them.
+- Every title and detail is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters) and cut to 200 and 1000 bytes. The order is urgent, then soon, then the oldest, ties by id; at most 50 (`SuggestionStore.maxShown`), with the count of the rest.
+- An unreadable store, mutes included, gives an empty feed and logs `supervisor: cannot read the suggestions: …`.
+- `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
+- After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
+- Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
+
+### Suggestion tools
+
+`Tools/SuggestionTools.swift`, group `suggestions`. One read tool for chat runs.
+
+| Tool | Input | Answers | Limits |
+|---|---|---|---|
+| `list_suggestions` | `scope?` (`all`, `project`) | One line per item: `urgency · kind · title`, then `… and N more` | 6 KiB (`maxBytes`); title 200 bytes |
+
+- The panel's default scope is `all`; `project` is refused there. A project thread's only scope is `project`; `all` is refused (S5). An item of another project is filtered out again before it is shown.
+- It never shows an item's command or action. The card carries that, built from validated facts.
+- It reads the feed through `SupervisorSelfReads.suggestions`, which `withHostReads` wires to `SupervisorService.suggestions(projectPath:)`.

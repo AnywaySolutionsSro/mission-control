@@ -89,16 +89,18 @@ struct GitSafetyTests {
 
     @Test func everyGitTheHostRunsCarriesTheHardening() {
         let expected = [
-            "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=ssh", "log.showSignature=false",
+            "core.fsmonitor=false", "core.hooksPath=/dev/null", "log.showSignature=false",
             "push.gpgSign=false", "gpg.program=/usr/bin/false", "gpg.ssh.program=/usr/bin/false",
             "gpg.x509.program=/usr/bin/false", "protocol.ext.allow=never",
         ]
-        #expect(GitHardening.options == expected.flatMap { ["-c", $0] })
-        #expect(GitRunner.gitOptions == GitHardening.options + ["--no-pager"])
-        #expect(GitRunner.gitEnvironment.contains("GIT_NO_LAZY_FETCH=1") && GitRunner.gitEnvironment.contains("GIT_TERMINAL_PROMPT=0"))
-        let review = ChangeReview.globalOptions(root: URL(fileURLWithPath: "/p"))
-        for option in expected { #expect(review.contains(option), "\(option)") }
-        #expect(Array(review.suffix(2)) == ["-C", "/p"])
+        for subcommand in ["status", "push", "check-ignore", nil] {
+            let options = GitHardening.options(for: subcommand, network: subcommand == "push")
+            for option in expected { #expect(options.contains(option), "\(option)") }
+            #expect(options.contains("core.sshCommand=" + (subcommand == "push" ? "ssh" : "false")))
+            // check-ignore takes plain names, and git refuses it literal pathspecs.
+            #expect(options.contains("--no-pager") && options.contains("--literal-pathspecs") == (subcommand != "check-ignore"))
+        }
+        #expect(GitHardening.environment.contains("GIT_NO_LAZY_FETCH=1") && GitHardening.environment.contains("GIT_TERMINAL_PROMPT=0"))
     }
 
     // MARK: G9-4 the default branch
@@ -241,7 +243,7 @@ struct GitSafetyTests {
             let service = f.service()
             let preview = try await service.preview(.createDraftPR, target: target(f), place: place(f)).get()
             #expect(preview.destination == "upstream/widely-read on GitHub (public: anyone can read it)")
-            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "upstream/widely-read"])
+            #expect(preview.command == ["gh", "pr", "create", "--fill", "--draft", "--repo", "upstream/widely-read", "--head", "mc/work"])
             // gh would now choose another repository: nothing is created.
             try f.setGh("repo-view.json", #"{"nameWithOwner":"someone/else","visibility":"PUBLIC"}"#)
             #expect(await service.execute(try await service.redeem(preview.token).get(), place: place(f))

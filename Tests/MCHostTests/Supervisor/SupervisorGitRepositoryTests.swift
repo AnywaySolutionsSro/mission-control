@@ -341,7 +341,9 @@ import Testing
             if case .failure(let failure) = result { #expect(failure == .unavailable(SupervisorGit.notOneFile)) }
             #expect((try? result.get())?.contains("changed in the work tree") != true)
         }
-        #expect(await git.show(commit: "HEAD", path: "a.txt") == .failure(.unavailable(SupervisorGit.notOneFile)))
+        // GH1: the host overrides `diff.srcPrefix` and `diff.dstPrefix`, so the header reads as
+        // asked and the file is shown (before, the read was refused as not one file).
+        #expect((try? await git.show(commit: "HEAD", path: "a.txt").get()) != nil)
         #expect(!lab.ran)
         try await Hostile.unguarded(lab.root, ["diff"])
         #expect(lab.ran)

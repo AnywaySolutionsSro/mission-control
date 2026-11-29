@@ -78,7 +78,8 @@ struct SupervisorPanel: View {
             }
         }
         .padding(Metrics.lg)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Never narrower than the cards' text is measured at (`CardTextLayout`).
+        .frame(minWidth: CardTextLayout.minPanelWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // Floating, opaque: the content must not show through. Docked, a flat layer like Home's cards.
         .flatLayer(
             RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous),
@@ -225,6 +226,9 @@ struct SupervisorPanelThread: View {
                     SupervisorBubble(message: message)
                     if let proposal = message.cleanup {
                         CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
+                    }
+                    if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
+                        ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .panel)
                     }
                 }
                 if panel.isAwaitingReply {
