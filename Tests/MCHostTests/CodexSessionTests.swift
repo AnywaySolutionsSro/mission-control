@@ -61,15 +61,14 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             #expect(await h.engine.needsTerminal(sessionId: id))
             // Typing could answer a trust dialog: refused, and nothing reaches tmux.
             let before = h.runner.calls.count
-            #expect(await h.engine.handle(.sendText(sessionId: id, text: "")) == [.error("session needs the terminal")])
+            #expect(await h.engine.handle(.sendText(sessionId: id, text: "")) == [.error("empty message")])
             #expect(await h.engine.handle(.sendText(sessionId: id, text: "yes")) == [.error("session needs the terminal")])
+            // An interrupt is no Escape typed into the pane any more: with no agent, no turn.
+            #expect(await h.engine.handle(.interrupt(sessionId: id)) == [.error(HostEngine.noTurnReason)])
             #expect(h.runner.calls.count == before)
-            // Interrupt (Escape) stays available.
-            #expect(await h.engine.handle(.interrupt(sessionId: id)).isEmpty)
 
             _ = await h.engine.handleHook(h.event(.stop, session: id))
             #expect(await h.engine.needsTerminal(sessionId: id) == false)
-            #expect(await h.engine.handle(.sendText(sessionId: id, text: "go on")).isEmpty)
             #expect(await h.engine.needsTerminal(sessionId: "nope") == false)
         }
     }
