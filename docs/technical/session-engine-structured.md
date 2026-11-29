@@ -524,12 +524,13 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 - A form is an object schema (`"type": "object"`) with at most 12 properties. No schema, or no
   `properties`, is a form without fields.
 - The schema itself must not have `oneOf`, `anyOf`, `allOf`, `not`, `$ref`, `if`, `then`,
-  `else`, `patternProperties`, `dependentSchemas` or `dependentRequired`, and
+  `else`, `patternProperties`, `dependentSchemas`, `dependentRequired`, `dependencies` or
+  `default`, and
   `additionalProperties` must be absent or `false`.
 - A property is `string` (text), `number` or `integer` (number), `boolean`, or an `enum` of up
   to 50 distinct strings (choice). Anything else is not a form: a nested object, an array, a
   missing or list-valued `type`, or one of `oneOf`, `anyOf`, `allOf`, `not`, `const`, `$ref`,
-  `items`, `properties`, `pattern`, `default`. A `default` is refused because the server may
+  `items`, `properties`, `pattern`, `default`, `dependencies`. A `default` is refused because the server may
   fill it in for a field the user left empty and never saw.
 - Limits on a value that the form does not show (`format`, `minimum`, `maximum`, `minLength`,
   `maxLength`) are accepted and left to the server to enforce. What is sent is
@@ -537,7 +538,8 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
   wire's `FormField.Kind` has no integer kind, so a fraction is not refused here.
 - Keys and choices must be non-empty, within their length limits, and unchanged by
   `TextSanitizer.plain`, because they are sent back exactly as shown. A `title` becomes the
-  label, cleaned; without one the key is the label.
+  label, cleaned; without one the key is the label. A title that would have to be cut (over
+  120 characters or 480 bytes after cleaning) makes the schema not a form.
 - `required` must be a list of names of these properties.
 - Fields come in key order.
 - A `url` must be an `http` or `https` address with a host and no user part, at most 2048
@@ -553,7 +555,9 @@ user saw, even when all are optional and none is filled in (`[:]`).
 most 1000 characters, at most 12 fields, plain and distinct keys, plain labels of at most 120
 characters, no field of an unknown kind, valid choices, and a page that is a web address.
 `carries(_:message:url:)` is true when the form's message and page are those of the request
-(an elicitation names both twice) and the message was not cut to fit. A form that fails either
+(an elicitation names both twice) and the message was not cut to fit. `TextSanitizer.plain`
+cuts at the character limit and also at four times as many UTF-8 bytes; `carries` compares
+with the message cleaned and not cut at all, so either cut shows. A form that fails either
 is deny-only and is never accepted.
 
 `plainText(_:)` is the form as lines of text, used as the `detail` of the decision.

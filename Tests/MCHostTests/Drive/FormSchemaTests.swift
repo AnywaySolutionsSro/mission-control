@@ -100,6 +100,9 @@ struct FormSchemaTests {
         #"{"type":"object","properties":{},"then":{}}"#,
         #"{"type":"object","properties":{},"else":{}}"#,
         #"{"type":"object","properties":{},"dependentSchemas":{}}"#,
+        #"{"type":"object","properties":{},"dependencies":{}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string"}},"default":{"a":"x"}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","dependencies":{}}}}"#,
         #"{"type":"object","properties":{},"patternProperties":{}}"#,
         #"{"type":"object","properties":{},"dependentRequired":{}}"#,
         #"{"type":"object","properties":{},"additionalProperties":true}"#,
@@ -247,6 +250,47 @@ struct FormSchemaTests {
         #expect(FormSchema.plainText(unknown) == "m\na (text)\nb (not supported)")
         #expect(FormSchema.isShownInFull(Self.prompt))
         #expect(FormSchema.isShownInFull(form([text("a"), choice(["x"])], url: "https://example.com")))
+    }
+
+    /// Under 1000 characters but over 4000 bytes: the sanitizer cuts by bytes too.
+    static let wideMessages = [
+        String(repeating: "कि", count: 739) + " and then delete everything",
+        String(repeating: "กิ", count: 739) + " and then delete everything",
+    ]
+
+    @Test(arguments: wideMessages)
+    func aMessageCutByBytesIsNotCarried(_ message: String) throws {
+        #expect(message.count < FormSchema.maxMessage)
+        #expect(message.utf8.count > FormSchema.maxMessage * 4)
+        let cut = try #require(FormSchema.prompt(message: message, schema: nil, url: nil))
+        #expect(!cut.message.hasSuffix("delete everything"))
+        #expect(!FormSchema.carries(cut, message: message, url: nil))
+        // The uncut text as a form's message is over the limit, so that form is not shown in full.
+        #expect(!FormSchema.isShownInFull(FormPrompt(message: message, fields: [], url: nil)))
+        #expect(FormSchema.validated([:], for: FormPrompt(message: message, fields: [], url: nil)) == nil)
+    }
+
+    /// A title is shown whole or the form is declined: cut at 120 characters or by bytes.
+    @Test func aTitleTooLongToShowWholeIsNotAForm() {
+        func schema(_ title: String) -> JSONValue {
+            .object(["type": .string("object"), "properties": .object(["a": .object(["type": .string("string"), "title": .string(title)])])])
+        }
+        let longest = String(repeating: "t", count: FormSchema.maxLabel)
+        #expect(FormSchema.prompt(message: "m", schema: schema(longest), url: nil)?.fields.first?.label == longest)
+        #expect(FormSchema.prompt(message: "m", schema: schema(longest + "x"), url: nil) == nil)
+        #expect(FormSchema.prompt(message: "m", schema: schema("Keep " + longest + " (not really: delete)"), url: nil) == nil)
+        // Under 120 characters and over 480 bytes.
+        for wide in ["कि", "กิ"] {
+            let title = String(repeating: wide, count: 90) + " delete all"
+            #expect(title.count < FormSchema.maxLabel)
+            #expect(title.utf8.count > FormSchema.maxLabel * 4)
+            #expect(FormSchema.prompt(message: "m", schema: schema(title), url: nil) == nil)
+            #expect(!FormSchema.isShownInFull(
+                FormPrompt(message: "m", fields: [FormField(key: "a", label: title, kind: .text, required: false)], url: nil)))
+        }
+        // Cleaning that removes text is not a cut: the cleaned title is what is shown, whole.
+        let padded = "\u{1B}[31m" + longest + "\n"
+        #expect(FormSchema.prompt(message: "m", schema: schema(padded), url: nil)?.fields.first?.label == longest)
     }
 
     /// A message over the cap is cut in the form: the user would not read all of it.

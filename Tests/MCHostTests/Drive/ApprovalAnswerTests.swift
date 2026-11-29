@@ -264,6 +264,13 @@ struct ApprovalAnswerTests {
         let cut = Self.request(.elicitation(
             server: "zoo", message: long, form: FormSchema.prompt(message: long, schema: nil, url: nil), url: nil))
         #expect(Self.answer(Self.record(), request: cut, form: [:]) == nil)
+        // Cut by bytes, under the character limit.
+        for wide in FormSchemaTests.wideMessages {
+            let request = Self.request(.elicitation(
+                server: "zoo", message: wide, form: FormSchema.prompt(message: wide, schema: nil, url: nil), url: nil))
+            #expect(Self.answer(Self.record(), request: request, form: [:]) == nil)
+            #expect(Self.answer(Self.record(.denied), request: request) == .form(accepted: false, values: [:]))
+        }
         #expect(Self.answer(Self.record(), request: Self.form, form: ["name": .number(1)]) == nil)
         #expect(Self.answer(Self.record(), request: Self.form, form: ["name": .string("a"), "x": .null]) == nil)
         #expect(Self.answer(Self.record(by: .phone), request: Self.form, form: ["name": .string("a")]) == nil)

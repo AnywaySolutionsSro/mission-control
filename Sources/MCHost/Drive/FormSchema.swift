@@ -13,7 +13,8 @@ import MCProtocol
 /// What is sent back is always exactly what the user typed or picked under the names shown.
 /// Limits a property puts on a value that the form does not show (`format`, `minimum`,
 /// `maximum`, `minLength`, `maxLength`) are accepted and left to the server to enforce.
-/// Two keywords the form cannot show make it not a form: `pattern`, which a person cannot be
+/// A `title` too long to show whole makes it not a form, as a label must say all the server
+/// said. Two keywords the form cannot show make it not a form: `pattern`, which a person cannot be
 /// expected to satisfy unseen, and `default`, a value the server may fill in for a field the
 /// user left empty and so never saw.
 public enum FormSchema {
@@ -29,12 +30,12 @@ public enum FormSchema {
 
     /// Property keywords that change the kind of value in ways the form cannot show.
     static let unsupportedKeywords = [
-        "oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties", "pattern", "default",
+        "oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties", "pattern", "default", "dependencies",
     ]
     /// Schema keywords that add to or change the fields beyond `properties`.
     static let unsupportedRootKeywords = [
         "oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "patternProperties", "dependentSchemas",
-        "dependentRequired",
+        "dependentRequired", "dependencies", "default",
     ]
     static let webSchemes: Set<String> = ["http", "https"]
 
@@ -64,7 +65,9 @@ public enum FormSchema {
         var fields: [FormField] = []
         for key in properties.keys.sorted() {
             guard isPlain(key, maxLength: maxKey), let property = properties[key], let kind = kind(of: property) else { return nil }
-            let title = property["title"]?.stringValue.map { TextSanitizer.plain($0, maxLength: maxLabel) } ?? ""
+            // A title that would have to be cut is not shown at all: the form is declined.
+            let title = property["title"]?.stringValue.map(cleaned) ?? ""
+            guard fitsWhole(title, maxLength: maxLabel) else { return nil }
             fields.append(FormField(key: key, label: title.isEmpty ? key : title, kind: kind, required: required.contains(key)))
         }
         return fields
@@ -108,6 +111,17 @@ public enum FormSchema {
         return .choice(choices)
     }
 
+    /// `text` made plain and not cut at all, however long: what it would say in full.
+    private static func cleaned(_ text: String) -> String {
+        TextSanitizer.plain(text, maxLength: text.utf8.count + 1)
+    }
+
+    /// `text`, already plain, is shown whole within `maxLength`: `TextSanitizer` cuts at
+    /// that many characters and also at four times as many bytes, and neither cut happens.
+    private static func fitsWhole(_ text: String, maxLength: Int) -> Bool {
+        TextSanitizer.plain(text, maxLength: maxLength) == text
+    }
+
     /// Not empty, and unchanged by cleaning: what the user reads is what is sent.
     private static func isPlain(_ text: String, maxLength: Int) -> Bool {
         !text.isEmpty && text.count <= maxLength && TextSanitizer.plain(text, maxLength: maxLength) == text
@@ -148,10 +162,11 @@ public enum FormSchema {
     /// `prompt` is the form of this `message` and `url`, with the whole message: an
     /// elicitation names both twice, and a form that says something else than its request is
     /// not what the server asked. A message longer than `maxMessage` is cut in the form, so
-    /// the user would not read all of it: that is not carried either.
+    /// the user would not read all of it: that is not carried either. The form's message is
+    /// compared with the request's cleaned and not cut at all, so a cut by characters and a
+    /// cut by bytes both show.
     public static func carries(_ prompt: FormPrompt, message: String, url: String?) -> Bool {
-        let whole = TextSanitizer.plain(message, maxLength: maxMessage + 1)
-        return prompt.url == url && whole.count <= maxMessage && prompt.message == whole
+        prompt.url == url && prompt.message == cleaned(message)
     }
 
     /// `values` when they fit `prompt`'s fields: no name the form did not show, every

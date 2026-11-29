@@ -268,6 +268,14 @@ struct ApprovalBrokerTests {
         #expect(cut != nil)
         #expect(unread?.denyOnly == true)
         #expect(unread?.ruleReason == ApprovalBroker.unreadableReason)
+        // Cut by the sanitizer's byte limit, under the character limit: deny-only all the same.
+        for wide in FormSchemaTests.wideMessages {
+            let cut = FormSchema.prompt(message: wide, schema: nil, url: nil)
+            let draft = box.asked(.elicitation(server: "zoo", message: wide, form: cut, url: nil))
+            #expect(cut != nil)
+            #expect(draft?.denyOnly == true)
+            #expect(draft?.form == nil)
+        }
         let bare = FormPrompt(message: "", fields: [], url: nil)
         #expect(box.asked(.elicitation(server: " ", message: "", form: bare, url: nil))?.headline == "proj · An MCP server asks")
     }
