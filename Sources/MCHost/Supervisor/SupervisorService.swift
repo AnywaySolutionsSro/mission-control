@@ -19,6 +19,8 @@ public actor SupervisorService {
     public static let maxThreadMessageBytes = 16 << 10
     public static let maxSummaryBytes = 16 << 10
     static let maxDismissReasonBytes = 500
+    /// The answer to an `addSupervisorNote` whose text is over `SupervisorNoteLimits.maxBytes`.
+    static let longNoteRefusal = "a note is at most \(SupervisorNoteLimits.maxBytes) bytes"
     static let maxStateThreadBytes = 192 << 10
     static let maxStateIdeas = 24
     static let minBackoff: TimeInterval = 60
@@ -166,6 +168,12 @@ public actor SupervisorService {
             return dismissProposal(id, projectPath: path)
         case .sendThreadMessage(let path, let text, let ideaId):
             return await send(text, path: path, ideaId: ideaId, client: client)
+        case .addSupervisorNote(let path, let text):
+            // The user's own words: bounded here, cleaned by the store (`SupervisorNotesStore`).
+            guard text.utf8.count <= SupervisorNoteLimits.maxBytes else { return [.error(Self.longNoteRefusal)] }
+            return await addNote(text, projectPath: path)
+        case .deleteSupervisorNote(let path, let id):
+            return await deleteNote(id, projectPath: path)
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
