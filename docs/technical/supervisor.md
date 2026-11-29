@@ -20,6 +20,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
 | `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
+| `SupervisorGit`, `GitRef` | `SupervisorGit.swift`, `SupervisorGit+Text.swift`, `GitRef.swift` | The git tools' reads: which requests they make, what they refuse, how the output is cut. See [Git read tools](#git-read-tools) |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift` | What a run may read of a project |
 
@@ -152,7 +153,7 @@ The definitions offered to one run may total at most `SupervisorTools.definition
 | Git processes (`subprocesses`) | 24 | 24 | 24 |
 | GitHub-backed reads (`external`) | 2 | 2 | 2 |
 
-A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`; each git read tool costs `.subprocess`: one per call, however many git processes the call starts. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
 
 1. refuses a tool that is unknown or not offered to the run;
 2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
@@ -290,7 +291,48 @@ The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No M
 
 ### Git read tools
 
-`Tools/GitReadTools.swift`, group `git`. No tools in this group yet.
+`Tools/GitReadTools.swift`, group `git`. Offered only when the run has a project. Each handler builds a `SupervisorGit` (`SupervisorGit.swift`, `SupervisorGit+Text.swift`) over the run's `ToolContext.git` and the project root. `SupervisorGit` starts no process: every read is a `SupervisorGitRequest` given to the facade, so everything under [The git the tools can reach](#the-git-the-tools-can-reach) holds. Without a project or without `git`, a tool refuses. An argument of the wrong type refuses too ("unknown tool or missing arguments"); `null` reads as absent.
+
+| Tool | Runs | Cost | Input | Output |
+|---|---|---|---|---|
+| `git_log` | all kinds | subprocess | `ref?` (default `HEAD`), `since?`, `path?`, `limit?` (default 20, at most 50), `skip?` (at most 1000) | One line per commit, newest first: short id, date, author, subject. At most 8 KiB |
+| `git_show` | ideas, chat | subprocess | `commit`, `path?` | Without `path`: id, author, date, the message (at most 4 KiB) and the files touched with line counts (at most 200 files); at most 8 KiB. With `path`: the commit's patch of that file, at most 24 KiB |
+| `git_diff` | ideas, chat | subprocess | `base`, `path?` | What `HEAD` changed since it left `base`. Without `path`: files with line counts (at most 200 files, 8 KiB). With `path`: the patch of that file, at most 24 KiB |
+| `git_branches` | ideas, chat | subprocess | none | Local branches, newest commit first: name, upstream with ahead and behind, date, subject. At most 60 |
+| `git_worktrees` | chat | subprocess | none | Worktrees with a branch checked out: path (the home folder as `~`), branch, head, and the session whose id is the folder's name. At most 40. The session is matched by the folder's name alone, and the path is what the repository's own records say |
+
+The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `maxSkip`, `maxStatFiles`, `maxListBytes`, `maxPatchBytes`, `maxMessageBytes`, `maxBranches`, `maxWorktrees`, `maxBaseCommits`). An output that was cut ends in "(cut)".
+
+**Requests.** These are the only ones made (`logRequest`, `showRequest`, `aheadRequest`, `diffRequest`, `branchesRequest`, `worktreesRequest`); the facade adds its own guards.
+
+- `git_log`: `log --no-color --max-count=<limit + skip> --format=%h%x1f%as%x1f%an%x1f%s --end-of-options <ref | since..ref> -- [path]`. The facade has no `--skip`, so the skipped commits are read and dropped.
+- `git_show`: `show --no-color --numstat --format=%H%x1f%aI%x1f%an%x1f%B%x1e --end-of-options <commit> --`, or with a path `show --no-color --format=%h --end-of-options <commit> -- <path>`.
+- `git_diff`: first `log --no-color --max-count=500 --format=%H%x1f%P --end-of-options <base>..HEAD --`, then `diff-tree -r --no-color --numstat --end-of-options <from> HEAD --`, or with a path `diff-tree -r -p --no-color --end-of-options <from> HEAD -- <path>`.
+- `git_branches`: `for-each-ref --format=%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:short)%1f%(committerdate:unix)%1f%(subject) --end-of-options refs/heads`. The facade has no `--sort` or `--count`, so the lines are sorted and capped here.
+- `git_worktrees`: `for-each-ref --format=%(refname:short)%1f%(objectname:short)%1f%(worktreepath) --end-of-options refs/heads`. There is no `worktree list` in the facade, so a worktree on a detached HEAD is not listed.
+
+**Where a diff starts.** The facade has no `merge-base`. `git_diff` reads the commits `HEAD` has and `base` lacks, with their parents (`aheadRequest`, at most 500):
+
+- no such commit: the answer is "(no changes: HEAD has no commit that <base> lacks)" and no diff runs;
+- exactly one commit outside that list is a parent of a commit in it (`forkPoint`): that commit is the merge base, and the diff runs from it. The output starts with "changes on HEAD since it left <base> (at <id>)";
+- several, none, 500 commits or more, or a parent that is not an object id: the diff runs from `base` itself, and the output starts with `directNote`: "compared with <base> itself: changes made only on <base> show reversed".
+
+**Revisions.** `GitRef.parse` (`GitRef.swift`) is the only form a revision takes: 1–200 bytes of `A-Z a-z 0-9 . _ / -`, optionally followed by `~` and one to three digits. It does not start with `-`, `.` or `/`, holds no `..` or `//`, and does not end in `/` or `.lock`. So it is never an option, a range, `@{…}`, `^@`, `^!`, `:path` or `rev:path`. The two ranges (`since..ref`, `base..HEAD`) are built by the host from parsed names. A value that fails is refused as "refused: not a branch, tag or commit name" before any git starts.
+
+**Paths.** `SupervisorGit.checked(path:)`: the path passes `ReviewFileReader.isValid`, is one line of at most 1 KiB, does not start with `-` or `:` (pathspec magic) and holds no `*`, `?`, `[` or `\`, so git takes it literally. Otherwise "refused: not a path of one file in the project". A path `ReviewFileReader.isSensitive` names is refused at any revision ("refused: the path may hold secrets").
+
+**What is never shown.**
+
+- Uncommitted, staged or untracked work. `git_diff` without a base refuses ("refused: uncommitted work is not readable; name a base branch, tag or commit"). Changed-file counts stay on `git_status`.
+- File content of a whole commit or a whole diff: those give names and line counts (`--numstat`), and names include those of secret files.
+- A patch that is not exactly the asked file's. A pathspec that names a folder matches every file under it, so `SupervisorGit.patch` requires the output to hold exactly one `diff --…` header line, and that line to equal, byte for byte, one git writes for that path (`patchHeaders`: with `a/` and `b/`, with no prefix, as `--cc` or `--combined`, plain or in git's quoted form). Anything else is "refused: that path is not one file changed there", and no line of it is returned. A repository that sets `diff.srcPrefix` gets this refusal from `git_show`.
+- Text git wrote to stderr. A failure is the facade's fixed reason.
+
+**Cleaning.** Every field goes through `SupervisorText.line` and every message and patch through `SupervisorText.clean`, so no control, bidi or zero-width scalar is returned. Lines are split at LF bytes, never at Characters (CR LF is one Character). A file name git quoted stays quoted in a file list.
+
+**Cost in processes.** One call spends one of the run's 24 `subprocesses`. It starts more than one git: the facade's own checks and resolutions for each request, and two requests for `git_diff`.
+
+Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTests`, and `SupervisorGitRepositoryTests`, which runs the tools' reads in real temporary repositories: a moved base, a secret file, a folder path, a tag of a blob, uncommitted, staged and untracked work with `status.showUntrackedFiles=no`, and the hostile repositories of `SupervisorGitHostileRepoTests` (each program-running config, an included config, every plant at once with `diff.srcPrefix`, a hostile submodule).
 
 ### Project navigation tools
 
