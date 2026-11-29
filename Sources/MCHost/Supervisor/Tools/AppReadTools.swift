@@ -23,7 +23,7 @@ enum AppReadTools {
             + "dashboard. Take session ids from \(listSessions).")
 
     static let all: [SupervisorTool] = [
-        tool(listProjects, "List the user's projects: name, live sessions and whether it has a logo.", kinds: [.chat, .doctor]) {
+        tool(listProjects, "The user's projects: name, live sessions, whether it has a logo.", kinds: [.chat, .doctor]) {
             _, context in
             let lines = context.projects.prefix(maxListed).map { project in
                 let live = context.sessions.filter { $0.projectPath == project.path }.count
@@ -32,7 +32,7 @@ enum AppReadTools {
             return .success(listing(lines))
         },
         tool(
-            listSessions, "List the sessions the app runs (in a project's thread: that project's): id, name, project, status, agent and task.",
+            listSessions, "The sessions the app runs (in a project's thread: that project's): id, name, project, status, agent and task.",
             ["project": SupervisorTool.string("Only sessions of the project with this name")], kinds: [.chat, .doctor]
         ) { input, context in
             let wanted = input["project"]?.stringValue?.lowercased()
@@ -64,7 +64,7 @@ enum AppReadTools {
             return .success(listing(lines))
         },
         tool(
-            sessionTimeline, "Read the latest messages of a session's conversation (what the user asked, what the agent answered).",
+            sessionTimeline, "The latest messages of a session's conversation: what the user asked, what the agent answered.",
             ["sessionId": SupervisorTool.sessionIdField], required: ["sessionId"]
         ) { input, context in
             guard let session = session(input, context) else { return .failure(unknownSession) }

@@ -64,7 +64,7 @@ enum SelfReadTools {
             }
         },
         tool(
-            readSummary, "Read the latest summary of a listed project, with when it was made and the commit it saw.",
+            readSummary, "The latest summary of a listed project, when it was made and the commit it saw.",
             ["project": SupervisorTool.string("From list_projects")], required: ["project"]
         ) { input, context in
             let name = input["project"]?.stringValue ?? ""
