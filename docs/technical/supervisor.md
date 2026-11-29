@@ -1,0 +1,292 @@
+# Supervisor
+
+The supervisor writes project summaries, proposes ideas and answers in discussion threads. It calls the Anthropic Messages API with its own API key, under a monthly budget. It reads and proposes. It never edits a file, runs a command, starts a session or sends text to one.
+
+- Host code: `Sources/MCHost/Supervisor/`.
+- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
+- Client code: `Sources/MCUI/Model/Supervisor/`, `Sources/MCUI/Model/Project/`, `Sources/MCUI/Views/Supervisor/`, `Sources/MCUI/Views/Project/`.
+
+Work sessions never use the API key. They run on the user's agent subscriptions.
+
+## Parts
+
+| Type | File | Role |
+|---|---|---|
+| `SupervisorService` | `SupervisorService.swift`, `+Runs`, `+Global`, `+Starts` | The actor. Handles client messages, admits runs, stores and pushes results |
+| `SupervisorAgent` | `SupervisorAgent.swift` | The model loop: a request, the tools it asks for, and again |
+| `AnthropicClient` | `AnthropicClient.swift` | `POST https://api.anthropic.com/v1/messages`, the key in `x-api-key` only |
+| `SupervisorStore` | `SupervisorStore.swift`, `+Global`, `+Starts` | Ledger, summaries, ideas, messages. See [store.md](store.md) |
+| `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
+| `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
+| `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
+| `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift` | What a run may read of a project |
+
+`HostRuntime.makeEngine` (`Sources/MCUI/App/HostRuntime.swift`) builds the service. The engine and the supervisor refer to each other through `EngineLink`: the supervisor opens only projects the engine lists, and the engine hands it the clients' messages.
+
+## Client messages
+
+`HostEngine.handle` passes these to `SupervisorService.handle`. Without a supervisor the answer is `error("supervisor not available")`.
+
+| Message | Effect |
+|---|---|
+| `openProject(projectPath:)` | Subscribes the client. Answered with `projectState` |
+| `closeProject(projectPath:)` | Unsubscribes |
+| `refreshProjectSummary(projectPath:)` | Starts a summary run |
+| `requestIdeas(projectPath:)` | Starts an ideas run |
+| `acceptIdea(id:startsSession:)` | Marks the idea accepted. Answers with `newSessionDraft` unless `startsSession` is true |
+| `dismissIdea(id:reason:)` | Marks the idea dismissed |
+| `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
+| `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
+| `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
+| `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
+
+Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
+
+`projectState` is bounded so it fits one protocol line: at most 24 ideas (`SupervisorService.maxStateIdeas`) and 192 KiB of thread (`maxStateThreadBytes`). A thread message is at most 16 KiB.
+
+## Run kinds
+
+`SupervisorRunKind` (`SupervisorRunKind.swift`) fixes the limits of each kind.
+
+| Kind | Model | `max_tokens` per request | Run cap |
+|---|---|---|---|
+| `summary` | `claude-haiku-5-5` | 2 048 | $0.25 |
+| `ideas` | `claude-sonnet-5-5` | 4 096 | $1.00 |
+| `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
+
+- `SupervisorRunKind.allowedModels` holds exactly these two models.
+- A run makes at most 8 requests (`SupervisorRunKind.maxRequests`), tool rounds included. The last request may call no tool.
+- No request starts that could take the run past its cap.
+- One run per project at a time. One global run at a time.
+- `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. A hook point for a scheduled daily summary exists in `SupervisorService`. Nothing calls it.
+
+An ideas run must answer through the `submit_ideas` tool. `IdeaSchema` validates the answer: at most 3 ideas, each with a `kind`, `title`, `rationale`, optional `proposedPrompt` and `businessLogic`.
+
+## Budget
+
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`.
+
+- The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
+- Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
+- The billing period runs from `billingDay` at midnight to the next one. A day the month does not have means the month's last day (`BudgetPolicy.period`).
+
+### States
+
+`SupervisorBudget.State` is what clients see in `supervisorBudget`.
+
+| State | Meaning |
+|---|---|
+| `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
+| `active` | Runs are admitted |
+| `limited` | Past the warning. Only on-demand runs are admitted |
+| `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
+
+### How spending is counted
+
+Costs are estimates from token counts and list prices, not the bill.
+
+- `ModelPrice` (`SupervisorPricing.swift`) holds USD per million tokens: Haiku 1 in and 5 out, Sonnet 3 in and 15 out. Cache reads cost 0.1 times input. Cache writes cost 1.25 times input. An unknown model is priced at the highest rate.
+- Every request is charged 5% above its estimate (`BudgetPolicy.costMargin`).
+- Before a request is sent, `SupervisorSpendGate` reserves its worst case in the ledger (`supervisor_runs.reserved_usd`). After the answer the reservation is settled to `charged_usd`.
+- `BudgetPolicy.admit` refuses a request that could take the period's spending past the hard stop, however many are in flight.
+
+The ledger rows are never deleted. A trigger enforces it.
+
+### Errors from the API
+
+`SupervisorService` records what an error says about the key, the rate limit or billing.
+
+- A 401 or 403 marks the stored key as rejected, and the state becomes `notConfigured`. A different key clears the mark.
+- A credit or billing refusal stops the supervisor until the period ends. New budget settings clear the stop.
+- A rate limit backs off. The wait doubles each time, from 60 s up to 900 s (`minBackoff`, `maxBackoff`).
+
+## The API key
+
+- `APIKeyProvider` (`APIKeyProvider.swift`) is where a run reads the key. The key is read for each run. It is sent only as a request header.
+- `KeychainAPIKeyStore` (`KeychainAPIKeyStore.swift`) keeps it as a generic password item in the user's Keychain. It is readable after the first unlock on this device only and is never synchronised.
+- `AnthropicAPIKey` checks a key's shape before it is stored. Only its last four characters are ever shown.
+- `NoAPIKey` is the default of `HostRuntime`. The headless host of tests and e2e never reads the Keychain.
+
+The key is never in an argument, a file, a log line or a message to a client.
+
+## Untrusted content
+
+Everything a run reads was written by a repository, a session or a model.
+
+- `SupervisorText.clean` turns it into inert, bounded text.
+- `UntrustedFence` wraps it in a block whose delimiters carry a random nonce. The text can neither close the block nor open a new one. The prompt tells the model to treat the inside as data.
+- Tool results are fenced the same way.
+- `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision the rules flag as touching secrets is described by the host's own tool name and headline only.
+
+## Tools
+
+`SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema and a handler (`Tools/SupervisorTool.swift`).
+
+The handler's type is the safety property:
+
+- a `read` handler returns text;
+- a `propose` handler returns a `ThreadAction`, which reaches the user as a confirmation card and does nothing until they click.
+
+No handler is given anything that can change the app. `SupervisorAppAccess` holds only reading closures.
+
+Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 KiB of tool output per run (`maxRunBytes`).
+
+### Project read tools
+
+`Tools/ProjectReadTools.swift`. Offered only when the run has a project.
+
+| Tool | Runs | Does |
+|---|---|---|
+| `read_file` | all kinds | Reads lines of a text file in the project |
+| `list_dir` | all kinds | Lists a directory in the project |
+| `search` | all kinds | Finds lines holding a literal text, case-insensitive |
+| `git_status` | chat | Branch, head, upstream, changed files, recent commits |
+| `find_project_logos` | chat | Paths of images that could be the project's logo |
+
+`ProjectFiles` confines the three file tools to the project root.
+
+- Every path is resolved with `realpath` and checked to lie inside the root.
+- `PathGuard` refuses a symlink that leads out before anything is resolved.
+- A component that looks like a secret (`SensitiveNames`) or git's own data is refused.
+- Files are opened without following a final symlink.
+- Limits: 32 KiB or 400 lines per read, 1 MiB per file, 300 directory entries, 50 matches, 2 000 scanned files and 16 MiB read per search.
+
+### App read tools
+
+`Tools/AppReadTools.swift`. Chat runs only.
+
+| Tool | Does |
+|---|---|
+| `list_projects` | The projects: name, live sessions, whether it has a logo |
+| `list_sessions` | The sessions: id, name, project, status, agent, task |
+| `list_decisions` | Approval requests: waiting first, then the latest decided. A request that touches secrets is listed without its command |
+| `get_usage` | The subscription's limits and each session's context use and cost estimate |
+| `list_artifacts` | The files a session produced |
+| `read_session_timeline` | The latest messages of a session's conversation |
+
+`HostEngine+SupervisorTools.swift` serves these reads.
+
+### Housekeeping tools
+
+`Tools/HousekeepingTools.swift`. Chat runs only.
+
+| Tool | Does |
+|---|---|
+| `disk_overview` | The disk's size, what is free, what leftovers could give back |
+| `disk_usage` | Names and sizes in a folder that `DiskScope` allows |
+| `ai_leftovers` | Worktrees, build folders and scratchpads, each with size and whether it may be removed |
+| `propose_cleanup` | Proposes removing leftovers the host's scan calls safe |
+
+### Proposal tools
+
+`Tools/ProposalTools.swift`, `SessionProposal.swift`. Chat runs only. Each needs a project.
+
+| Tool | `ThreadAction` | The user's click sends |
+|---|---|---|
+| `propose_session` | `startSession(ideaId:prompt:)` | `ClientMessage.startSession` |
+| `propose_project_logo` | `chooseProjectLogo(projectPath:candidates:)` | `ClientMessage.setProjectLogo` |
+| `propose_session_reply` | `replyToSession(sessionId:text:)` | `ClientMessage.sendText` |
+| `propose_cleanup` | `cleanUp(items:)` | `ClientMessage.cleanUpLeftovers` |
+
+A proposal travels on the `ThreadMessage.action` of the supervisor's reply.
+
+### The ideas tool
+
+`submit_ideas` is added to an ideas run only. Its input is the structured answer.
+
+### Not exposed to sessions
+
+The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No MCP server is built. `SupervisorToolRegistry.isExposedToSessions` is `false`.
+
+## Sessions started from proposals
+
+A session started from a proposal carries a `StartOrigin` in `startSession`.
+
+- `HostEngine+Proposals.swift` refuses a second start of the same proposal with "that proposal already started a session".
+- `SupervisorStore+Starts.swift` records the start in `supervisor_proposal_starts`.
+- The idea or message then comes back with `started` set, on every client.
+
+## The global thread
+
+The supervisor panel is a thread tied to no project (`SupervisorService+Global.swift`).
+
+- Its messages are stored under `ThreadMessage.globalThread`.
+- A message may carry a `SupervisorContext`: the area (`inbox`, `sessions`, `decided`, `dashboard`, `project`), a project, a session, a decision, an item and an excerpt. It is at most 16 KiB.
+- It runs as a chat run: the same model, cap and refusals.
+- The context decides which project the run may read, after `SupervisorContextCheck`.
+
+## Before a run: project context
+
+`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
+
+`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+
+## Suggestions
+
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store and the schedule.
+
+### Model
+
+`Suggestion` (`Sources/MCProtocol/Suggestions.swift`) is one item.
+
+- Its id is `"<kind>:<subject>"`, for example `brewFormula:ripgrep` (`Suggestion.id(kind:subject:)`).
+- `facts` is what a dismissal is tied to, for example `14.1.0->14.1.1`.
+- `Urgency` is ordered `info < soon < urgent`.
+- `Action` is what the card's button does: `runUpdate(command:)`, `copyCommand`, `updateAgent`, `openSoftwareUpdate`, `reviewCleanup`, `openDoctor(prompt:)`, `openIdea` or `none`. On the wire it is a flat object with a `type`, for example `{"type":"runUpdate","command":[…]}`.
+- Decoding is lenient, so a newer host never breaks a client:
+  - an unknown kind reads as `unknown`;
+  - an unknown urgency reads as `info`;
+  - an unknown action type, or a known type with a malformed payload, reads as `none`. An action is never guessed.
+
+### Store
+
+A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/MCHost/Initiative/SuggestionFact.swift`). `SuggestionStore` (`Sources/MCHost/Initiative/SuggestionStore.swift`, `SuggestionStore+Mutes.swift`) keeps them in two tables of the host store, created by migration 17 (`Migrations.all`):
+
+- `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed, a snooze time and, for an item no check reports any more, `unreported_since`.
+- `supervisor_suggestion_mutes`: the mutes. The kind is stored as its raw text, so a newer host's mute can still be listed (`rawMutes()`) and removed (`unmute(rawKind:subject:)`). An empty subject mutes the whole kind.
+
+`replace(kind:with:now:)` takes a check's whole result for one kind.
+
+- **Bounds.** It drops:
+  - facts of another kind;
+  - a repeated id (the first is kept);
+  - a subject over 256 bytes (`maxSubjectBytes`);
+  - everything past 200 facts (`maxPerKind`).
+  It also cuts the title to 200 bytes, the detail to 1000 and the facts to 256 (`Headline.truncate`).
+- **A fact already reported** keeps its first-seen date.
+- **When the facts change**, any dismissal of the item ends.
+- **When the urgency rises**, any snooze ends.
+- **An item the check no longer reports** is removed. It is kept, hidden, only while it carries a dismissal or an unexpired snooze, so an item that drops out of one check and comes back does not nag again. That memory lasts 7 days (`unreportedRetention`): an item that returns later is new, and is shown.
+
+The other methods:
+
+- `visible(now:projectPath:)` shows reported items that are not dismissed for their current facts, not snoozed and not muted. When a project is given, it shows only that project's items. The order is urgent, then soon, then the oldest, at most `maxShown` (50), with a count of the rest.
+- `dismiss` and `snooze(_:until:)` return false for an item no check reports.
+- `mute` and `unmute` take a kind and a subject; a nil or empty subject means the whole kind. `mutes()` lists them for Settings.
+
+### Schedule
+
+`CheckSchedule` (`Sources/MCHost/Initiative/CheckSchedule.swift`) works out when each check is next due from its last run.
+
+- A check that never ran is due at the start, then after its own interval.
+- `due(at:)` lists the checks that have waited longest first.
+- A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
+- An interval that is not a positive, finite number is dropped.
+- `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.
+
+### Checks: macOS, disk and clean-up
+
+Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop (G5) runs the command, measures the disk or takes the housekeeping report, and hands the result in. Tests use fixtures and never run `softwareupdate`.
+
+- **macOS updates** (`MacOSUpdateCheck`). The command is `/usr/sbin/softwareupdate --list` (`executable`, `arguments`), with a 180 s timeout, every 24 h (`interval`). It only lists: Octopod never installs, downloads or runs anything with `sudo` (ruling R36). `parse(_:)` reads the `* Label:` line and the `Title: …, Version: …` line under it.
+  - Each update becomes one fact of kind `macOSUpdate`. Its subject is the label, its facts the version, and its action `openSoftwareUpdate`. The title is "<title> <version> is available"; the version is left out when the title already holds it.
+  - The label is the subject, and labels change with every build, so muting one update would not hold: the feed (G7) offers only the kind mute for `macOSUpdate`.
+  - A title or label holding "Security" or "Rapid" is `urgent`. The label is checked too, because a Rapid Security Response says so in its label (`macOS Security Response 26.1 (a)-…`) while its title may not; spec §17.1 names the title only. Another recommended update is `soon`; one that is not recommended is `info`. "The Studio restarts." is added when the tool says the update restarts the Mac.
+  - The output is untrusted. Runs of spaces are collapsed. A label or title must match `^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$`; a version must match `^[0-9A-Za-z][0-9A-Za-z ._()+-]{0,63}$`. An update that fails either pattern, or has no version, is dropped. So is a repeated label, and a title line with no label before it. Every other line is ignored, and reading stops once 20 updates are kept (`maxUpdates`). `parseCounting(_:)` also returns how many listed updates were dropped, for the service's log line; what follows the cap is not counted.
+- **Disk pressure** (`DiskPressureCheck.fact(free:total:threshold:)`). It runs every hour (`interval`) and takes the free and total bytes of the home folder's volume and the low-disk threshold.
+  - Under the threshold the fact is `soon`; under half of it, `urgent`. At or over the threshold, or with a threshold that is not positive, there is no fact.
+  - Its subject is `home` and its action `reviewCleanup`. The title and detail give whole decimal gigabytes, rounded down. Its facts are the urgency band alone (`"soon"` or `"urgent"`), so a dismissal returns only when things get materially worse: when the disk drops under half the threshold.
+- **Clean-up to review** (`CleanupReviewCheck.fact(needsReviewBytes:)`). After each housekeeping scan it takes the total of the leftovers housekeeping does not remove by itself.
+  - The result is one `info` fact with subject `leftovers` and action `reviewCleanup`, for example "2 GB of leftovers are worth a look".
+  - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
+  - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.

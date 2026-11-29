@@ -13,6 +13,10 @@ struct PermissionModeStyle: Equatable {
     /// Shown under the picker when the mode is chosen.
     let warning: String?
 
+    /// The modes a new session can be started in, in the pickers' order (keys 1, 2, 3). Plan
+    /// mode is not among them yet: only a structured session can keep it.
+    static let startModes: [PermissionMode] = [.rules, .acceptEdits, .bypass]
+
     static func of(_ mode: PermissionMode) -> PermissionModeStyle {
         switch mode {
         case .rules:
@@ -25,6 +29,11 @@ struct PermissionModeStyle: Equatable {
                 title: "Accept edits", symbol: "pencil",
                 explanation: "File edits go through; commands still follow the rules.",
                 tone: .accent, badge: "edits", warning: nil)
+        case .plan:
+            PermissionModeStyle(
+                title: "Plan", symbol: "list.bullet.clipboard",
+                explanation: "The agent plans first and asks before it changes anything.",
+                tone: .accent, badge: "plan", warning: nil)
         case .bypass:
             PermissionModeStyle(
                 title: "Allow everything", symbol: "exclamationmark.shield",
@@ -43,7 +52,7 @@ struct PermissionModePicker: View {
         let selected = PermissionModeStyle.of(model.newSessionPermissionMode)
         VStack(alignment: .leading, spacing: Metrics.sm) {
             HStack(spacing: Metrics.xs) {
-                ForEach(PermissionMode.allCases, id: \.self) { mode in
+                ForEach(PermissionModeStyle.startModes, id: \.self) { mode in
                     PermissionModeSegment(model: model, mode: mode, isSelected: mode == model.newSessionPermissionMode)
                 }
             }

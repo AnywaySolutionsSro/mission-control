@@ -6,9 +6,14 @@ import Foundation
 public enum HostFeature: String, Sendable, CaseIterable {
     /// Answers `ClientMessage.ping` with `ServerMessage.pong`.
     case ping
+    /// Drives sessions through the agents' structured protocols: answers the session
+    /// commands, modes, catalog and input states of protocol version 3. Not in `current` yet.
+    case structuredSessions
 
-    /// What a host built from this code announces.
-    public static let current: Set<HostFeature> = Set(allCases)
+    /// What a host built from this code announces. Listed by hand: a feature is announced
+    /// only once the host serves it. `structuredSessions` is not announced yet; the task that
+    /// makes `HostEngine` drive sessions through the structured drivers adds it here.
+    public static let current: Set<HostFeature> = [.ping]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.

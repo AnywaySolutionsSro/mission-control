@@ -1,0 +1,203 @@
+# The host engine
+
+`HostEngine` (`Sources/MCHost/Engine/HostEngine.swift`) is the host's one actor. It turns hooks and client messages into sessions, decisions and events. Everything that needs a consistent view of sessions and decisions runs on it.
+
+It is split over many extension files. Each file owns one responsibility. This page maps them.
+
+## What the engine owns
+
+| State | Meaning |
+|---|---|
+| `store` | The SQLite `Store`. See [store.md](store.md) |
+| `rules` | The `RuleEngine` |
+| `tmux` | The `TmuxController` of the app's tmux server |
+| `waiters` | `DecisionWaiters`: hook connections waiting on pending decisions |
+| `subscribers`, `lastSeq` | The event stream |
+| `remoteSubscribers` | Subscribers that came through `mc-relay` |
+| `config` | The `HostConfig` in use |
+| `usage` | The subscription limits the status line last reported |
+| `needsTerminal`, `lastSeen`, `dialogState`, `codexHooksSeen`, `endedSessions` | In-memory facts about sessions, rebuilt after a restart |
+| `backgroundTasks` | Each Claude session's background work as last read |
+| `presence` | `PresenceGate` |
+| `newDevices` | `NewDeviceLimiter` |
+| `pushGate` | Coalesces phone pushes that are not approvals |
+| `hooksInProject` | Pending decisions whose hook ran inside the session's checkout |
+| `housekeeping`, `lifecycleRuntime` | State of those features |
+
+The engine also holds the services it delegates to. Each is its own actor or value: `timeline` (`TimelineService`), `supervisor` (`SupervisorService`), `lifecycle` (`AgentLifecycle`), `git` (`GitService`), `review` (`ChangeReview`), `artifacts` (`ArtifactService`), `attachments` (`AttachmentService`), `background` (`BackgroundTaskWatch`), `dialogs` (`DialogWatcher`), `notifier` (`NtfyNotifier`), `phone` (`PhoneApprovals`) and `logos` (`ProjectLogoStore`).
+
+`timeline`, `supervisor`, `lifecycle` and `background` are optional. Tests build an engine without them, and the requests they serve are then answered with an error.
+
+## Limits the engine sets
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `defaultGracePeriod` | 10 s | How long a decision waits for its hook to come back |
+| `defaultEventsKept` | 10 000 | Events kept in the log |
+| `maxSnapshotPending` | 200 | Pending decisions in a snapshot |
+| `maxSnapshotResolved` | 50 | Resolved decisions in a snapshot |
+| `subscriberBuffer` | 1 024 | Messages buffered per subscriber |
+| `snapshotInterval` | 60 s | How often a snapshot is stored |
+| `maxTextBytes` | 10 240 | A prompt, or text sent to a session |
+| `maxMessageLength` | 500 | A user's message on a decision |
+| `maxTaskLength` | 200 | `SessionInfo.task` |
+| `reconcileInterval` | 5 s | The maintenance tick |
+| `sessionStartGrace` | 30 s | A new session is not reconciled away sooner |
+| `decisionRetention` | 30 days | Resolved decisions kept |
+| `pruneInterval` | 24 h | How often decisions are pruned |
+| `worktreeSweepInterval` | 10 min | How often ended sessions' worktrees are settled |
+
+## Entry points
+
+Four things call into the engine.
+
+| Caller | Method | Purpose |
+|---|---|---|
+| `ControlServer` | `subscribe(from:remote:)` | A client's event stream, a snapshot first |
+| `ControlServer` | `handle(_:client:)` | Every other `ClientMessage`. Returns the replies for that client |
+| `HookIntake` | `handleHook(_:)` | One `HookEnvelope`. Returns the `HookReply` |
+| `HostRuntime` | `start(after:)`, `maintain()`, `reconfigure(_:notifier:)`, `setPhone(_:)` | Lifecycle of the host itself |
+
+`handle` checks presence first (`presenceRefusal`), then switches over the message. `Sources/MCHost/Engine/HostEngine+Messages.swift` holds that one `switch`. It is the index of what each message does.
+
+## Extensions by responsibility
+
+### Core
+
+| File | Responsibility |
+|---|---|
+| `Engine/HostEngine.swift` | State, constants, `start(after:)`, `reconfigure` |
+| `Engine/HostEngine+Messages.swift` | Dispatch of every `ClientMessage`; `decide` and `announceResolution` |
+| `Engine/HostEngine+Events.swift` | `subscribe`, the snapshot, `emit`, `broadcast` |
+| `Engine/HostEngine+Cleanup.swift` | `maintain`, `reconcileSessions`, `expirePending`, pruning, orphaned settings files |
+| `Logging/HostEngine+Logging.swift` | What the host log records of hooks and subscribers |
+
+### Sessions
+
+| File | Responsibility |
+|---|---|
+| `Engine/HostEngine+Sessions.swift` | `startSession`, `retire`, `remove`, status changes |
+| `Engine/HostEngine+Send.swift` | `sendText` and `sendNow` |
+| `Engine/HostEngine+Text.swift` | Checks on prompts and typed text |
+| `Engine/HostEngine+Titles.swift` | `renameSession` |
+| `Engine/HostEngine+Interrupt.swift` | The user's interrupt and the turn's end after it |
+| `Engine/HostEngine+Timeline.swift` | `watchTimeline`, `unwatchTimeline`, excerpts for the supervisor |
+| `Engine/HostEngine+Background.swift` | `SessionInfo.backgroundTasks` |
+| `Engine/HostEngine+ProjectSources.swift` | Project sources: list, browse, preview, add, remove |
+| `Engine/HostEngine+Logos.swift` | Projects and their logos |
+
+Text a client sends is checked in `HostEngine+Text.swift`:
+
+- `\r\n` and a lone `\r` become `\n`.
+- Control characters other than newline and tab are refused.
+- A prompt may not start with `-`, and it must be more than one word. Claude dispatches a lone subcommand name even after `--`.
+
+A session name is checked by `SessionTitle.check`: at most 60 characters, no control characters, at least one visible character.
+
+### Decisions
+
+| File | Responsibility |
+|---|---|
+| `Engine/HostEngine+Hooks.swift` | `handleHook`, `permission`, waiting, the grace period, pushes |
+| `Engine/HostEngine+Questions.swift` | `AskUserQuestion`: `ask`, `answerQuestion`, `decideChecked` |
+| `Engine/HostEngine+Trust.swift` | Trust questions and `answerTrustPrompt` |
+| `Engine/HostEngine+Presence.swift` | Which messages need a presence proof |
+| `Engine/HostEngine+Phone.swift` | When the phone is asked, and `decideFromPhone` |
+| `Engine/HostEngine+Clients.swift` | Devices that connect through `mc-relay` |
+| `Engine/HostEngine+Proposals.swift` | Sessions started from supervisor proposals |
+
+See [rules-and-decisions.md](rules-and-decisions.md) and [presence-and-phone.md](presence-and-phone.md).
+
+### The tmux session engine
+
+These files exist because sessions are terminal UIs in tmux. They are being replaced. See [session-engine-tmux.md](session-engine-tmux.md).
+
+| File | Responsibility |
+|---|---|
+| `Engine/HostEngine+Lifecycle.swift` | The session state machine driven by lifecycle hooks |
+| `Engine/HostEngine+CodexHook.swift` | Starting Codex sessions and the hooks only they report |
+| `Engine/HostEngine+Dialogs.swift` | Looking at panes for dialogs no hook covers |
+| `Engine/HostEngine+StatusLine.swift` | Claude Code's status line |
+| `Resilience/HostEngine+TurnReconcile.swift` | Turns that ended while the host was down |
+
+### Features
+
+| File | Responsibility | Page |
+|---|---|---|
+| `Engine/HostEngine+Git.swift` | Git panel requests, worktree lifecycle | [git-and-review.md](git-and-review.md) |
+| `Review/HostEngine+Review.swift` | `listChanges`, `fileDiff`, `readFile` | [git-and-review.md](git-and-review.md) |
+| `Artifacts/HostEngine+Artifacts.swift` | Artifact requests | [artifacts-attachments-ports.md](artifacts-attachments-ports.md) |
+| `Attachments/HostEngine+Attachments.swift` | Attachment uploads | [artifacts-attachments-ports.md](artifacts-attachments-ports.md) |
+| `Ports/HostEngine+Ports.swift`, `Ports/HostEngine+SignIn.swift` | The port watcher's view of sessions; sign-in links | [artifacts-attachments-ports.md](artifacts-attachments-ports.md) |
+| `Health/HostEngine+Health.swift` | The sessions the health sampler measures | [health-and-housekeeping.md](health-and-housekeeping.md) |
+| `Housekeeping/HostEngine+Housekeeping.swift` | Leftover scans and clean-up | [health-and-housekeeping.md](health-and-housekeeping.md) |
+| `Engine/HostEngine+SupervisorTools.swift` | What the supervisor's read tools may ask | [supervisor.md](supervisor.md) |
+| `Lifecycle/HostEngine+AgentLifecycle.swift`, `+Relaunch`, `+Login`, `+Update` | Agents, restart, sign-in, update | [agents-and-lifecycle.md](agents-and-lifecycle.md) |
+| `Resilience/HostEngine+Recovery.swift` | Interrupted sessions and resume | [resilience.md](resilience.md) |
+
+## Session status
+
+`SessionStatus` is `working`, `waitingOnMe`, `idle`, `done`, `errored` or `interrupted`.
+
+- A new session starts as `working`.
+- A pending decision or an attention notification sets `waitingOnMe`.
+- When a session's last pending decision is resolved, `settle(sessionId:)` puts the status back.
+- A stop sets `idle`. A stop failure sets `errored`.
+- A session whose agent is gone after a restart is `interrupted`.
+
+`flagged(_:)` adds the in-memory facts to a session before clients see it: `needsTerminal`, `trustPrompt` and `backgroundTasks`. `emit` applies it to every `sessionUpdated`, and the snapshot applies it to every session.
+
+## Starting a session
+
+`startSession` (`Engine/HostEngine+Sessions.swift`) checks, in order:
+
+1. The agent is installed and usable (`agentLauncher`).
+2. The model and effort are in the agent's list (`launchChoice`).
+3. The prompt passes `checkPrompt`.
+4. The title passes `SessionTitle.check`.
+5. The project is a scanned project, matched exactly. An arbitrary path is refused with `unknown project`.
+6. A worktree is asked for only in a git repository.
+7. The proposal it starts, if any, has not started a session before.
+
+Then it writes the per-session settings, stores the session, emits `sessionUpdated`, makes the worktree if asked, saves the `LaunchRecord`, and starts the agent. If the agent fails to start, everything is rolled back and `sessionRemoved` is emitted.
+
+Errors come back as `error("could not start session")`, with the worktree failure's message appended when there is one.
+
+## Removing a session
+
+Three paths end in `remove(_:)`:
+
+- `retire` from a client: the tmux session is killed, then removed.
+- `reconcileSessions`: tmux no longer has it.
+- `sessionEnd` from the agent, followed by the next reconcile.
+
+`remove` clears the in-memory facts, deletes the session's row, timeline, settings file, review start and attachments, and emits `sessionRemoved`. `GitService.sessionEnded` then settles its worktree.
+
+## The maintenance loop
+
+`maintain(every:)` runs until its task is cancelled. Every 5 s it:
+
+1. reconciles sessions with tmux;
+2. checks stalled sessions (`checkStalledSessions`);
+3. refreshes background tasks;
+4. runs the lifecycle tick (agent inventory, sign-in scan);
+5. sweeps attachments if due;
+6. runs housekeeping if due;
+7. sweeps worktrees every 10 minutes;
+8. prunes decisions once a day.
+
+A failure is logged and retried on the next tick.
+
+## Concurrency rules
+
+- The engine is an actor. Its state is only touched on it.
+- Nothing slow runs on it. File reads for the review go through `BlockingReads`. Packing an artifact is answered in a background task. Image conversion has its own queue.
+- A waiting permission request is a suspended continuation, not a blocked thread.
+- Slow clients cannot hold the engine. `broadcast` yields into bounded buffers and drops a subscriber whose buffer is full.
+- `Store` is synchronous and serialises on its own queue.
+
+## How the engine is built
+
+`HostRuntime.makeEngine` (`Sources/MCUI/App/HostRuntime.swift`) wires the real engine: the store at `mission-control.sqlite`, `RuleEngine()` with the default policy, the tmux controller with the locked configuration, the ntfy notifier, the timeline service for both agents, the supervisor, the lifecycle and the background-task watch.
+
+Tests build engines with fakes through `Tests/MCHostTests/Support/EngineHarness.swift`. See [testing.md](testing.md).

@@ -1,0 +1,13 @@
+not json at all
+{"no_type":true}
+{"type":"hologram","x":1}
+{"type":"assistant"}
+{"type":"user","message":"not an object"}
+{"type":"control_request","request_id":"x; rm -rf ~","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}
+{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","input":{}}}
+{"type":"result"}
+[1,2,3]
+{"type":42}
+
+{"type":"command_lifecycle","command_uuid":"not-a-uuid","state":"queued"}
+ÿþ{"type":"system"}

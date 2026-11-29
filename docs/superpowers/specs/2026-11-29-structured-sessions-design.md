@@ -1038,3 +1038,17 @@ Decisions made while designing. Each: what, why, cost if wrong.
     did. Twenty sessions are twenty processes. A follow-up may park long-idle agents.
 12. **The journal holds sensitive text on disk** (§7.1). It is private to the user, capped and
     deleted with the session, but it exists where the old engine kept nothing but tmux memory.
+
+## 13. Amendments from the P0 probes (2026-11-29)
+
+Source: `docs/research/2026-11-29-structured-sessions/probes.md`. These override the sections they name.
+
+- **R2 confirmed.** `--permission-mode default` is accepted (`manual` is an alias).
+- **R3 changed.** `--allow-dangerously-skip-permissions` is **never** passed. A bypass session launches with `--permission-mode bypassPermissions` alone (probed: it starts in bypass without the flag). Switching a running session into bypass is refused by the CLI (`bypass_not_launched`), so it restarts with `--resume` and `--permission-mode bypassPermissions`. A test asserts that no launch line ever contains the allow flag.
+- **R4/R6 changed (Codex history).** `thread/turns/list` returns an empty page for a thread that isn't loaded. History is read only after `thread/resume`, which loads it completely (6/6 turns, 23/23 items probed).
+- **§7.3 changed.** Case (d) is dropped: a `config` override does not stop the trust write. Case (c), a read-only start and then `thread/settings/update` to workspaceWrite, wrote nothing at start, but the turn level is unproven, so untrusted folders stay read-only + on-request with the banner. `CodexTrust.level` uses `config/read` (it exposes `projects[<path>].trust_level`), and the file scan is the fallback only.
+- **Effort confirmed.** `apply_flag_settings {settings:{effortLevel}}` works (checked with `get_settings`). No relaunch fallback is needed.
+- **Fork at a message.** `--resume-session-at <id> --fork-session` is accepted, and an unknown id is rejected. Whether it truncates is unproven without a turn, so the live smoke in Z1 must prove it before the parity row is marked native. Until then it is "terminal".
+- **R14 refined.** Claude sign-in runs `claude auth login` (subscription). Octopod never offers `--console`, which is API billing.
+- **Hooks (owner ruling, 2026-11-29).** The owner's Codex hooks now return valid output (a Codex-only adapter in `~/.codex/hooks/`). For parity with the terminal, Octopod Codex sessions **run the user's hooks by default**: no `--disable hooks` and no `features.hooks=false`. A launch option `hooksEnabled` (default true) turns them off. `hook/started` and `hook/completed` map to quiet notices and never to conversation text. This overrides §4.3 and the plan's "hooks disabled" wording.
+- **`CLAUDE_CONFIG_DIR` is kept** in the child environment (parity). Every other `CLAUDE*`/`ANTHROPIC*` variable is stripped.

@@ -9,6 +9,7 @@ import Testing
     @Test(arguments: [
         (PermissionMode.rules, "default"),
         (.acceptEdits, "acceptEdits"),
+        (.plan, "plan"),
         (.bypass, "bypassPermissions"),
     ])
     func eachModeMapsToClaudesFlag(_ mode: PermissionMode, _ value: String) {
