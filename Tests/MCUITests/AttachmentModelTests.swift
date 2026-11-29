@@ -388,3 +388,42 @@ struct ComposerAttachmentsModelTests {
         #expect(ComposerAttachmentsModel.defaultFolder.lastPathComponent.hasPrefix("mc-attachments-"))
     }
 }
+
+/// Fix round 3: an attachment message that could not go keeps everything, and Send says why.
+@MainActor
+struct RefusedAttachmentSendTests {
+    let base = ComposerAttachmentsModelTests()
+
+    @Test func aFailedLinkKeepsTheDraftAndTheAttachments() async throws {
+        let bench = AttachmentBench()
+        let (model, sent) = base.model(bench)
+        model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
+        model.composerDraft = "look"
+        model.apply(.failed("gone"))
+        model.finishAttachmentSend("s-9b10", draft: "look", paths: ["/studio/att/a.txt"])
+        #expect(model.composerDraft == "look")
+        #expect(model.composerAttachments.count == 1)
+        #expect(!sent.all.contains { $0.sentClientId != nil })
+    }
+
+    @Test func aRefusedSendKeepsTheUploadsAndSendWhileReconnectingSaysWhy() async throws {
+        let bench = AttachmentBench()
+        let (model, _) = base.model(bench)
+        model.addComposerAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
+        await model.attachments.intakeFinished("s-9b10")
+        model.composerDraft = "look"
+        model.sendComposer()
+        // The link drops while it uploads, and the offline queue is already full.
+        model.apply(.reconnecting(attempt: 1))
+        for n in 0..<OfflineQueue.capacity {
+            model.sendText(sessionId: "s-c04e", text: "m\(n)")
+        }
+        #expect(await until { !model.isUploadingAttachments })
+        #expect(model.composerDraft == "look")
+        #expect(model.composerAttachments.allSatisfy { $0.hostPath != nil } && model.composerAttachments.count == 1)
+        model.dismissToast()
+        model.sendComposer()
+        #expect(model.toast?.message == AppModel.attachmentsOfflineReason)
+    }
+}

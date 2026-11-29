@@ -92,10 +92,10 @@ extension AppModel {
     }
 
     /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
-    /// when nothing went: a blank text, a gone session, or a full offline queue.
+    /// when nothing went: a failed link, a blank text, a gone session, or a full offline queue.
     @discardableResult
     func submit(_ text: String, to sessionId: String, clientId: UUID) -> Bool {
-        guard let session = sessions.first(where: { $0.id == sessionId }),
+        guard canWriteToSession, let session = sessions.first(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         // While the link is coming back, the message waits (`AppModel+Offline`).
         guard !isQueueing else {
@@ -141,6 +141,8 @@ extension AppModel {
     /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
     /// that the host dropped comes back into the composer, after what is there.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
+        // Only the live link's answers count: one arriving as the link drops is not trusted.
+        guard connection == .connected else { return }
         hostConfirmsInputs = true
         guard let input = sentInputs.input(clientId, in: sessionId) else { return }
         guard input.isTakingBack, state == .dropped else {

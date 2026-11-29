@@ -208,7 +208,8 @@ extension AppModel {
 
 
     /// Sends `text` to the session, or queues it while the link comes back. False when
-    /// nothing went (blank, a gone session, a full offline queue): the caller keeps the text.
+    /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
+    /// caller keeps the text.
     @discardableResult
     public func sendText(sessionId: String, text: String) -> Bool {
         submit(text, to: sessionId, clientId: UUID())

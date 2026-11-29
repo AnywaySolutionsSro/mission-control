@@ -47,6 +47,10 @@ extension AppModel {
         guard !attachments.isBlocked(sessionId) else { return }
         guard connection == .connected else {
             attachments.failAll(sessionId, reason: Self.attachmentsOfflineReason)
+            // Attachments already uploaded (a send refused earlier) show no failure: say why here.
+            if attachments.attachments(for: sessionId).allSatisfy({ $0.hostPath != nil }) {
+                showToast(.error, Self.attachmentsOfflineReason)
+            }
             return
         }
         let draft = composerDrafts[sessionId] ?? ""

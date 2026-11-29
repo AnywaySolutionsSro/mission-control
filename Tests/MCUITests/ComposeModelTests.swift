@@ -128,8 +128,6 @@ struct ComposeModelTests {
         #expect(sent.all.count == count)
     }
 
-    /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed" with "Send
-    /// again", which resends under the same `clientId` (the host takes it once).
     /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed". A host that
     /// has confirmed a message on this link gets "Send again" under the same `clientId`
     /// (it takes a repeated id once).
@@ -185,6 +183,27 @@ struct ComposeModelTests {
         model.apply(.connected)
         model.apply(.inputState(sessionId: Self.working, clientId: Fixtures.id(77), state: .queued))
         #expect(model.hostConfirmsInputs)
+    }
+
+    @Test func aDroppedChipStillOffersSendAgainAfterALinkReset() throws {
+        let model = makeModel()
+        let id = try send("again", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        model.apply(.reconnecting(attempt: 1))
+        model.apply(.connected)
+        model.apply(.event(seq: 2, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        #expect(!model.hostConfirmsInputs)
+        #expect(model.pendingChips(for: Self.working).first?.offersSendAgain == true)
+    }
+
+    /// An answer arriving while the link is not live is not trusted.
+    @Test func anInputStateOffTheLiveLinkIsIgnored() throws {
+        let model = makeModel()
+        let id = try send("x", on: model)
+        model.apply(.reconnecting(attempt: 1))
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        #expect(!model.hostConfirmsInputs)
+        #expect(model.pendingInputs(for: Self.working).first?.state == nil)
     }
 
     @Test func aFailedLinkHidesSendAgain() throws {
@@ -425,6 +444,17 @@ struct RefusedSendTests {
         model.sendReviewAsk()
         #expect(model.review != nil)
         #expect(review.askDraft == "rename this")
+    }
+
+    @Test func aFailedLinkKeepsTheReviewAskOpenWithItsText() throws {
+        let model = ReviewFixtures.openModel(sent: SentMessages())
+        let review = try #require(model.review)
+        model.apply(.failed("gone"))
+        review.askDraft = "rename this"
+        model.sendReviewAsk()
+        #expect(model.review != nil)
+        #expect(review.askDraft == "rename this")
+        #expect(!model.sendText(sessionId: ReviewFixtures.session, text: "x"))
     }
 
     @Test func anAttachmentMessageKeepsItsDraft() {

@@ -130,6 +130,20 @@ struct ModeCycleTests {
         #expect(model.permissionMode(for: Self.id) == .acceptEdits)
     }
 
+    /// A confirmation that arrives after the backstop reverted the chip still wins: the
+    /// chip shows what the host reports.
+    @Test func aLateConfirmationAfterTheBackstopShowsTheNewMode() {
+        let clock = TestClock()
+        let model = makeModel(clock: clock)
+        model.cycleMode(sessionId: Self.id)
+        clock.advance(AppModel.modeConfirmWindow)
+        model.tick()
+        #expect(model.permissionMode(for: Self.id) == .rules)
+        model.apply(.event(seq: 3, .sessionUpdated(Self.session(.acceptEdits))))
+        #expect(model.permissionMode(for: Self.id) == .acceptEdits)
+        #expect(model.modeChanges.isEmpty)
+    }
+
     @Test func aSwitchLostWithTheLinkShowsTheHostsModeAgain() {
         let model = makeModel()
         model.cycleMode(sessionId: Self.id)

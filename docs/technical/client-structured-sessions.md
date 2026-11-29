@@ -53,9 +53,12 @@ while some chip has no answer yet.
     message twice.
   - The old chip goes only when the message was sent or queued; a full offline queue keeps
     it.
-- **Refused sends keep their text.** `sendText` returns false when nothing went (blank, a
-  gone session, a full offline queue). `sendComposer`, `sendReviewAsk` and
-  `finishAttachmentSend` then keep the draft (and the uploaded attachments).
+- **Refused sends keep their text.** `sendText` (through `submit`) returns false when
+  nothing went: a failed link, a blank text, a gone session, a full offline queue.
+  `sendComposer`, `sendReviewAsk` and `finishAttachmentSend` then keep the draft (and the
+  uploaded attachments). Pressing Send while the link comes back with only uploaded
+  attachments shows a toast with `attachmentsOfflineReason`.
+- **`inputState` counts only on a live link** (`connection == .connected`).
 - **`linkReset()`** runs on link loss and on every snapshot:
   - unconfirmed mode switches go;
   - take-backs are forgotten (`SentInputs.withoutTakeBacks`), so Take back can be asked

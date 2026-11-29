@@ -36,7 +36,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
 
-**Send again** is hidden while the connection has failed. When too many actions are already waiting for the connection, a message is not taken, and its text stays where you typed it: in the composer or the review's ask bar.
+**Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 
 ### Permission mode
 

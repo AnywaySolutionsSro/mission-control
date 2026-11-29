@@ -199,9 +199,10 @@ struct OfflineModelTests {
         model.apply(.failed("update"))
         #expect(!model.isQueueing)
         #expect(!model.canDecide)
-        model.sendText(sessionId: session, text: "x")
+        // Nothing is queued or sent, and the caller is told so (it keeps the text).
+        #expect(!model.sendText(sessionId: session, text: "x"))
         #expect(model.queuedActions.isEmpty)
-        #expect(sent.all.map(\.withoutClientId) == [.sendText(sessionId: session, text: "x")])
+        #expect(sent.all.isEmpty)
     }
 
     @Test func offlineSinceMarksStateThatIsNoLongerLive() {
