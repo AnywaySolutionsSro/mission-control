@@ -142,3 +142,30 @@ import Testing
         }
     }
 }
+
+/// The services compute a run's prompt parts from a reduced context before the task exists;
+/// it offers exactly what the full task's context offers.
+@Suite struct SupervisorPromptContextTests {
+    @Test func theReducedContextOffersWhatTheTaskOffers() async throws {
+        try await withService { h in
+            let files = ProjectFiles(root: h.project.root)
+            let session = SessionInfo(id: "s-1", name: "demo", projectPath: h.path, status: .working, lastActivity: Date(), task: nil)
+            for kind in SupervisorRunKind.allCases {
+                for (proposals, panel) in [(true, false), (false, true), (false, false)] {
+                    for files in [files, nil] {
+                        let full = SupervisorTask(
+                            kind: kind, system: "s", user: "u", files: files, fence: UntrustedFence(), projectPath: h.path,
+                            allowsProposals: proposals, allowsPanelProposals: panel, projects: [h.project.info],
+                            sessions: [session])
+                        let task = await h.service.withHostReads(full, projects: [h.project.info])
+                        let reduced = ToolContext(
+                            kind: kind, files: files, allowsProposals: proposals, allowsPanelProposals: panel)
+                        let parts = SupervisorTools.registry.promptParts(in: reduced)
+                        let expected = SupervisorTools.registry.promptParts(in: task.toolContext)
+                        #expect(parts.tools == expected.tools && parts.guidance == expected.guidance)
+                    }
+                }
+            }
+        }
+    }
+}

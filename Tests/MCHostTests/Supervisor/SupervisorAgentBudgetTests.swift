@@ -48,8 +48,8 @@ import Testing
 
     /// The first reply is charged just enough that the second request, however small, must
     /// be the last: `cap - 2 × (the output part of the worst case) + $0.001`. The second
-    /// request then still fits the cap while its body stays under about 24 KB (a chat body is
-    /// about 8 KB now; tool definitions are bounded at 20 KiB). Checked below.
+    /// request then still fits the cap while its body stays under `maxBody` (about 24 KB; a
+    /// chat body is about 8 KB now, and tool definitions are bounded at 20 KiB). Checked below.
     @Test func aRunThatCannotAffordAnotherRoundAnswersInstead() async throws {
         let project = try TempProject()
         defer { project.cleanup() }
@@ -69,8 +69,12 @@ import Testing
         #expect(http.requests.count == 2)
         #expect(http.requests[0].json["tool_choice"] == .object(["type": .string("auto")]))
         #expect(http.requests[1].json["tool_choice"] == .object(["type": .string("none")]))
-        // The body the derivation holds for.
-        #expect(http.requests[1].body.count < 24_000)
+        // The body the derivation holds for: its worst case must still fit what the cap leaves.
+        let left = kind.runCapUSD - Double(tokens) * price.inputPerMTok / 1_000_000 * BudgetPolicy.costMargin
+        let maxBody = (left / BudgetPolicy.costMargin - minimumWorst / BudgetPolicy.costMargin)
+            / price.cacheWritePerMTok * 1_000_000 * 3
+        #expect(maxBody > 20_000 && maxBody < 26_000)
+        #expect(Double(http.requests[1].body.count) < maxBody)
     }
 
     /// Eight 16 KiB reads in one reply: the summary's 64 KiB allowance covers the first ones,
@@ -129,6 +133,11 @@ import Testing
             #expect(Self.count(of: "cache_control", in: json) == 0)
             #expect(json["messages"] == .array(first))
         }
+        // A projectless ideas run is offered only submit_ideas: one request, nothing cached.
+        let ideas = SupervisorTask(kind: .ideas, system: "s", user: "u", files: nil, fence: Self.fence)
+        let json = try Self.decode(SupervisorAgent.body(ideas, messages: first, last: false))
+        #expect(json.toolNames == [SupervisorTools.submitIdeas])
+        #expect(Self.count(of: "cache_control", in: json) == 0)
     }
 
     @Test func theLastRequestCachesOnlyTheDefinitions() throws {

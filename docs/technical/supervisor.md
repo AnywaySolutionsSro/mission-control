@@ -19,7 +19,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
-| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift` | The only git the tools can reach: read-only subcommands through `GitHardening` |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift` | What a run may read of a project |
 
@@ -165,12 +165,30 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
 
 `ToolContext` is everything one run's tools may see: the run's project (`files`), its ideas, the listed projects, sessions and decisions, `SupervisorAppAccess`, and:
 
-- `git` (`SupervisorGitReading`, `SupervisorGitReading.swift`): read-only git, never a raw process runner. A `SupervisorGitRequest` names one of a closed set of subcommands (`log`, `show`, `diff`, `status`, `rev-parse`, `ls-tree`, `for-each-ref`) and of output-only flags; the model's values go only after `--end-of-options` (revisions, none starting with `-`) or after `--` (paths), each non-empty, one line and at most 1 KiB, at most 16 of them. Anything else is refused before a process starts. `HardenedSupervisorGit` runs it as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening`, over the context gatherer's runner;
+- `git` (`SupervisorGitReading`): read-only git, never a raw process runner. See [The git the tools can reach](#the-git-the-tools-can-reach);
 - `project`: a listed project by name. `ProjectLookup.match` matches the name exactly, ignoring case, against the projects the host lists. Two matches are `.ambiguous`; no match, or a folder that cannot be opened, is `.unknown`. A path is never a name;
 - `reads` (`SupervisorSelfReads`): the supervisor's own ideas, latest summary and budget, read from the ledger;
 - `home`: the user's home folder, shown as `~` in paths a tool returns.
 
 `SupervisorService.withHostReads` (`SupervisorService+Runs.swift`) fills these for project runs and for the global thread.
+
+### The git the tools can reach
+
+`SupervisorGitRequest` (`SupervisorGitReading.swift`) is the only form a git read can take; `HardenedSupervisorGit` (`HardenedSupervisorGit.swift`) runs it. What is guaranteed:
+
+- **Subcommands.** Only `log`, `show`, `diff`, `rev-parse`, `ls-tree` and `for-each-ref`. Nothing reads the working tree or the index: there is no `status`, `diff` takes exactly two revisions, and `ls-tree` exactly one.
+- **Options.** Each subcommand takes only its own output-only flags (`--unified` only for `show` and `diff`, `--format` only for `log`, `show` and `for-each-ref`). Nothing else can be passed.
+- **Values.** Revisions go after `--end-of-options`, paths after them. Every value is non-empty, one line without control characters and at most 1 KiB, with at most 16 in all. None starts with `-`, `/` or `~`, and none has a `..` component (also after a `rev:` prefix). A request that breaks any of this is refused before a process starts.
+- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`, so git never takes two values for files to compare without an index. Every command gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`.
+- **No repository program.** Every command runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening`. `log`, `show` and `diff` also get:
+  - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
+  - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names found with a hardened `git config -z --get-regexp`;
+  - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
+
+  `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
+- **Cost.** A read through `log`, `show` or `diff` starts two git processes (the config query and the read); the others start one.
+
+`SupervisorGitHostileRepoTests` plants a program that writes a marker under each of `diff.external`, a driver's `command` and `textconv`, a filter's `clean`, `smudge` and `process`, `core.worktree`, `.git/info/attributes` and the pagers, plus an outside mailmap. It checks that an unguarded read does run the program, that no accepted request does, and that the no-index forms fail. Status and changed files stay on `SupervisorAppAccess.git`, the Git panel's own path.
 
 ### The last request
 
@@ -181,7 +199,9 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
 A request carries at most two cache breakpoints (`SupervisorAgent.cacheBreakpoint`, `{"type": "ephemeral"}`):
 
 - on the last tool definition, so requests 2 to 8 of a run read the definitions at the cache price;
-- on the last content block of the newest message (a non-empty first user text becomes one text block for it), so the next request reads the conversation so far at the cache price too. It is left off the last request, since no request follows to read it, and off a run without tools, which makes one request.
+- on the last content block of the newest message (a non-empty first user text becomes one text block for it), so the next request reads the conversation so far at the cache price too. It is left off the last request, since no request follows to read it.
+
+A run offered no tool of its own (a run without a project: no tools, or an ideas run with only `submit_ideas`) makes one request and gets no breakpoint at all.
 
 `SupervisorAgent.cachesPrompt` is the one switch that turns all breakpoints off (spec R3).
 

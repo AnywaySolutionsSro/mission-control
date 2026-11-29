@@ -1,34 +1,87 @@
 import Foundation
 
-/// The only git the supervisor's tools can reach: a closed set of read-only subcommands and
-/// flags, run through the hardened git environment (`GitHardening`, `/usr/bin/git`, no
-/// shell). There is no way to name another subcommand (no push, commit, checkout or fetch),
-/// to pass a flag outside `Option`, or to give an argument list of one's own: the model's
-/// values go only after `--end-of-options` (revisions) or after `--` (paths).
+/// The only git the supervisor's tools can reach: a closed set of read-only subcommands over
+/// commits and refs, run through the hardened git environment (`GitHardening`,
+/// `/usr/bin/git`, no shell). There is no way to name another subcommand (no push, commit,
+/// checkout, fetch or status), to pass a flag the subcommand does not take, or to give an
+/// argument list of one's own: the model's values go only after `--end-of-options`
+/// (revisions) or as relative paths after the revisions.
+///
+/// Nothing reads the working tree or the index, and no program the repository configures
+/// runs (`HardenedSupervisorGit`).
 protocol SupervisorGitReading: Sendable {
-    /// What `git <subcommand> <options> --end-of-options <revisions> -- <paths>` printed in
-    /// `repo`, or why it was refused or failed.
+    /// What the request printed in `repo`, or why it was refused or failed.
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal>
 }
 
 /// One read-only git command, built from fixed parts.
 struct SupervisorGitRequest: Equatable, Sendable {
-    /// Subcommands that only read the repository, whatever values follow them.
+    /// Subcommands that only read commits, trees and refs, whatever values follow them.
     enum Subcommand: String, CaseIterable, Sendable {
-        case log, show, diff, status
+        case log, show
+        /// Between two commits only: never the working tree or the index.
+        case diff
         case revParse = "rev-parse"
+        /// Exactly one tree.
         case lsTree = "ls-tree"
         case forEachRef = "for-each-ref"
+
+        /// Whether it may read file contents, so the repository's diff and filter programs matter.
+        var readsBlobs: Bool { [.log, .show, .diff].contains(self) }
+
+        /// The options it takes. None writes a file, runs a program or reaches a remote.
+        var options: Set<Option.Kind> {
+            switch self {
+            case .log: [.noColor, .oneline, .stat, .numstat, .nameOnly, .nameStatus, .noPatch, .noRenames, .maxCount, .format]
+            case .show: [.noColor, .oneline, .stat, .numstat, .nameOnly, .nameStatus, .noPatch, .noRenames, .unified, .format]
+            case .diff: [.noColor, .stat, .numstat, .nameOnly, .nameStatus, .noRenames, .unified]
+            case .revParse: [.verify, .abbrevRef]
+            case .lsTree: [.recursive, .nameOnly]
+            case .forEachRef: [.format]
+            }
+        }
+
+        /// How many revisions it takes.
+        var revisionCount: ClosedRange<Int> {
+            switch self {
+            case .diff: 2...2
+            case .lsTree: 1...1
+            case .log, .show, .revParse, .forEachRef: 0...SupervisorGitRequest.maxValues
+            }
+        }
     }
 
-    /// Flags that only shape output. None writes a file, runs a program or reaches a remote.
+    /// Flags that only shape output.
     enum Option: Equatable, Sendable {
-        case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, porcelain, branch, abbrevRef
-        case verify, recursive
+        enum Kind: Sendable {
+            case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, verify, recursive
+            case maxCount, unified, format
+        }
+
+        case noColor, oneline, stat, numstat, nameOnly, nameStatus, noPatch, noRenames, abbrevRef, verify, recursive
         case maxCount(Int)
         case unified(Int)
-        /// A `--format=` placeholder string (for log, show and for-each-ref).
+        /// A `--format=` placeholder string.
         case format(String)
+
+        var kind: Kind {
+            switch self {
+            case .noColor: .noColor
+            case .oneline: .oneline
+            case .stat: .stat
+            case .numstat: .numstat
+            case .nameOnly: .nameOnly
+            case .nameStatus: .nameStatus
+            case .noPatch: .noPatch
+            case .noRenames: .noRenames
+            case .abbrevRef: .abbrevRef
+            case .verify: .verify
+            case .recursive: .recursive
+            case .maxCount: .maxCount
+            case .unified: .unified
+            case .format: .format
+            }
+        }
 
         var argument: String {
             switch self {
@@ -40,8 +93,6 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .nameStatus: "--name-status"
             case .noPatch: "--no-patch"
             case .noRenames: "--no-renames"
-            case .porcelain: "--porcelain=v1"
-            case .branch: "--branch"
             case .abbrevRef: "--abbrev-ref"
             case .verify: "--verify"
             case .recursive: "-r"
@@ -61,19 +112,30 @@ struct SupervisorGitRequest: Equatable, Sendable {
     var options: [Option] = []
     /// Revisions, refs or patterns; placed after `--end-of-options`.
     var revisions: [String] = []
-    /// Paths; placed after `--`.
+    /// Paths relative to the repository; placed after the revisions (after `--` for a blob reader).
     var paths: [String] = []
 
-    /// The argument list after `git`, or nil when a value is not plain enough to pass.
+    /// The argument list from the subcommand on, or nil when the request is not allowed.
+    /// A blob reader always gets `--no-ext-diff --no-textconv`, and `--` always ends its
+    /// revisions, so no value is ever taken for a file (`diff` would otherwise compare two
+    /// files outside any repository).
     var arguments: [String]? {
-        let values = revisions + paths + options.compactMap { if case .format(let text) = $0 { text } else { nil } }
-        guard values.count <= Self.maxValues, values.allSatisfy(Self.isPlain),
-              !revisions.contains(where: { $0.hasPrefix("-") })
-        else { return nil }
-        var arguments = [subcommand.rawValue] + options.map(\.argument)
+        guard isAllowed else { return nil }
+        let guards = subcommand.readsBlobs ? ["--no-ext-diff", "--no-textconv"] : []
+        var arguments = [subcommand.rawValue] + guards + options.map(\.argument)
         if !revisions.isEmpty { arguments += ["--end-of-options"] + revisions }
-        if !paths.isEmpty { arguments += ["--"] + paths }
-        return arguments
+        if subcommand.readsBlobs { arguments.append("--") }
+        return arguments + paths
+    }
+
+    private var isAllowed: Bool {
+        let formats = options.compactMap { if case .format(let text) = $0 { text } else { nil } }
+        let values = revisions + paths + formats
+        return values.count <= Self.maxValues && values.allSatisfy(Self.isPlain)
+            && options.allSatisfy { subcommand.options.contains($0.kind) }
+            && subcommand.revisionCount.contains(revisions.count)
+            && (revisions + paths).allSatisfy(Self.staysInside)
+            && (subcommand != .revParse && subcommand != .forEachRef || paths.isEmpty)
     }
 
     /// Non-empty, bounded, one line, no control characters.
@@ -81,19 +143,11 @@ struct SupervisorGitRequest: Equatable, Sendable {
         !value.isEmpty && value.utf8.count <= maxValueBytes
             && !value.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
-}
 
-/// `SupervisorGitReading` over a process runner, with the whole `GitHardening` (the
-/// repository's own config cannot start a hook, fsmonitor, pager or lazy fetch).
-struct HardenedSupervisorGit: SupervisorGitReading {
-    let runner: any ProcessRunning
-
-    func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal> {
-        guard let arguments = request.arguments else { return .failure(SupervisorGitRequest.invalid) }
-        let argv = ProjectContextGatherer.gitArguments(repo: repo, arguments)
-        guard let result = try? await runner.run(GitHardening.env, argv, stdin: nil), result.status == 0 else {
-            return .failure(SupervisorGitRequest.failed)
-        }
-        return .success(String(decoding: result.stdout, as: UTF8.self))
+    /// Not an option, not absolute, not from home, and no `..` component (also after a
+    /// `rev:` prefix): a value never names a file outside the repository.
+    static func staysInside(_ value: String) -> Bool {
+        !value.hasPrefix("-") && !value.hasPrefix("/") && !value.hasPrefix("~")
+            && !value.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == ":" }).contains("..")
     }
 }

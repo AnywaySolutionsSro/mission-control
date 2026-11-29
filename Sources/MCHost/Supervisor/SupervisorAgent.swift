@@ -246,12 +246,13 @@ struct SupervisorAgent: Sendable {
         ]
         // A run with nothing to call (an ideas run without a project aside) is sent without tools.
         let tools = SupervisorTools.registry.definitions(in: task.toolContext)
-        // Writing the conversation to the cache costs more than reading it; it pays only when a
-        // later request reads it. None follows the last request, and a run without tools makes one.
-        let cachesMessages = caching && !last && !tools.isEmpty
-        fields["messages"] = .array(cachesMessages ? cached(messages) : messages)
+        // Writing to the cache costs more than reading it; it pays only when a later request
+        // reads it. A run offered no tool of its own (at most `submit_ideas`) makes one request,
+        // and none follows the last request, so neither caches the conversation.
+        let cachesRun = caching && !SupervisorTools.registry.offered(in: task.toolContext).isEmpty
+        fields["messages"] = .array(cachesRun && !last ? cached(messages) : messages)
         if let lastTool = tools.last {
-            fields["tools"] = .array(caching ? tools.dropLast() + [withBreakpoint(lastTool)] : tools)
+            fields["tools"] = .array(cachesRun ? tools.dropLast() + [withBreakpoint(lastTool)] : tools)
             fields["tool_choice"] = choice
         }
         let body: JSONValue = .object(fields)
