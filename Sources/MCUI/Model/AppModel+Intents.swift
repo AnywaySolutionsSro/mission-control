@@ -328,7 +328,9 @@ extension AppModel {
             return typeIntoComposer(input)
         }
         let armed = focusState.armedPlan
+        focusClock.isPerformingKey = true
         let handled = perform(intent, isCommandChord: input.modifiers.contains(.command))
+        focusClock.isPerformingKey = false
         // Any key but the one that put the keyboard on a plan's Approve button takes it off.
         if armed != nil, focusState.armedPlan == armed {
             focusState.armedPlan = nil

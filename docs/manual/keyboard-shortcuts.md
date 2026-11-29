@@ -42,6 +42,8 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | `p` | Open the project page of the selected card or session |
 | `?` | Keyboard shortcuts |
 
+After `y`, `a` or `n` decides a card and the selection moves to the next one, those keys wait a little over half a second before they act again.
+
 ## Approval card in a session
 
 These work while the card has the keyboard (it shows the focus ring and the keys on its buttons). ⌘Return moves the keyboard to it. Opening a session never does: the composer has the keyboard and the card shows **⌘↩ to review**.
@@ -92,7 +94,7 @@ On the conversation, `j` and `k` move through the turns and `o` or Return opens 
 | Escape, Escape | Within half a second, idle and with an empty composer: ask to rewind to your last message. ↑ ↓ pick a message, Return confirms, Escape cancels. Typing closes the question. Holding Escape down counts once |
 | ↑ / ↓ | With the caret on the first / last line: the previous / next prompt you sent in this session |
 | ⇧Tab | Next permission mode |
-| Tab | Accept the highlighted completion. While **Switch to Allow everything?** asks, Tab moves the keyboard to that bar: Return confirms, Escape keeps the mode, Tab goes back. Otherwise Tab does nothing; it never leaves the composer |
+| Tab | Accept the highlighted completion. While **Switch to Allow everything?** asks, Tab moves the keyboard to that bar: Return confirms (only with an empty composer), Escape keeps the mode, Tab or typing goes back. Otherwise Tab does nothing; it never leaves the composer |
 | → | With the caret at the end: accept the highlighted completion |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
 | `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |

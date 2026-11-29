@@ -52,7 +52,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 ### Permission mode
 
 - Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why. Only a refusal of that session's mode change moves the chip back: an error about something else leaves it alone.
-- **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it. From the keyboard: Tab moves to the bar, then Return switches and Escape keeps the mode; Tab again goes back to the composer. Escape in the composer also keeps the mode.
+- **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it. From the keyboard: Tab moves to the bar, then Return switches and Escape keeps the mode; Tab again goes back to the composer. Return switches only while the composer is empty: with text in it, Return on the bar does nothing, and typing moves the keyboard back to the composer. Escape in the composer also keeps the mode.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.

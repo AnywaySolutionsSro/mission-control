@@ -295,6 +295,55 @@ struct ComposerKeyTests {
         #expect(!model.isBypassBarFocused)
     }
 
+    /// Typing after Tab takes the keyboard back to the composer: the Return that follows is
+    /// the draft's, never a yes.
+    @Test func typingAfterTabLeavesTheBarAndReturnConfirmsNothing() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        model.typed("r", in: ModeCycleTests.id)
+        #expect(!model.focusState.bypassFocused)
+        #expect(!model.isBypassBarFocused)
+        #expect(model.focus.current == .composer(sessionId: ModeCycleTests.id))
+        // Return is the editor's again (it sends the draft); the question still asks.
+        #expect(!model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(sent.all.allSatisfy { if case .setSessionMode = $0 { false } else { true } })
+        // Typing in another session's composer leaves a focused bar alone.
+        model.setComposerDraft("", for: ModeCycleTests.id)
+        #expect(model.composerKey(.next))
+        model.typed("x", in: Self.idle)
+        #expect(model.isBypassBarFocused)
+    }
+
+    /// A draft already in the composer before Tab: Return on the bar sends nothing and
+    /// confirms nothing.
+    @Test func returnOnTheBarWithADraftSendsAndConfirmsNothing() {
+        let model = makeModel(showing: ModeCycleTests.id)
+        model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))
+        model.setComposerDraft("rm -rf build", for: ModeCycleTests.id)
+        #expect(model.composerKey(.previous))
+        #expect(model.composerKey(.next))
+        #expect(model.isBypassBarFocused)
+        // Taken (so the editor does not send), and no mode is switched.
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == ModeCycleTests.id)
+        #expect(model.composerDraft == "rm -rf build")
+        #expect(sent.all.allSatisfy { message in
+            switch message {
+            case .setSessionMode, .sendText: false
+            default: true
+            }
+        })
+        // With the draft gone, Return on the still-focused bar confirms.
+        model.setComposerDraft("", for: ModeCycleTests.id)
+        #expect(model.composerKey(.submit))
+        #expect(model.pendingBypassConfirmation == nil)
+        #expect(sent.all.contains { if case .setSessionMode(_, .bypass, _) = $0 { true } else { false } })
+    }
+
     @Test func escapeOrShiftTabOnTheFocusedBarKeepsOrMovesPastTheMode() {
         let model = makeModel(showing: ModeCycleTests.id)
         model.apply(.sessionCatalog(ModeCycleTests.catalog([.rules, .bypass])))

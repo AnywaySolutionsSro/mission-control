@@ -76,7 +76,7 @@ The keys act on the card that has the keyboard:
 - **You are not typing** (the composer is empty and has not changed for 1.5 seconds) when a card arrives: the card takes the keyboard. `y`, `n` and `a` work at once.
 - **You are typing, or the composer holds unsent text**: the keyboard stays in the composer and nothing you type reaches the card. The card shows **⌘↩ to review** above it. Press ⌘Return to move the keyboard to the card.
 - After you decide, the keyboard goes back where it was. If another approval waits behind, it takes the keyboard next, and its keys wait a little over half a second, so a second press of the same key decides nothing.
-- When the window comes to the front, a focused card's keys wait the same way.
+- When the window comes to the front, a focused card's keys wait the same way. So do the keys in the Inbox and on Home after a key decided a card and the selection moved to the next.
 - A letter typed on a focused card that is not one of its keys goes into the composer.
 - Escape on a focused card moves the keyboard back to the composer. It never interrupts the agent.
 - ⌘Return from any other area opens the next session that needs you, with the keyboard on its card.

@@ -120,7 +120,7 @@ extension AppModel {
     }
 
     /// Return on what asks: the armed plan is approved (in the mode the session has),
-    /// "Allow everything?" is confirmed, Esc Esc's rewind is sent. Each is checked again by
+    /// "Allow everything?" is confirmed (with an empty composer), Esc Esc's rewind is sent. Each is checked again by
     /// the action it calls. False when nothing asks.
     private func confirmByKey() -> Bool {
         if let plan = focusState.armedPlan, decidableCard?.id == plan, focus.current == .approval(plan) {
@@ -128,8 +128,12 @@ extension AppModel {
             approvePlan(id: plan, acceptingEdits: false)
             return true
         }
-        if focusState.bypassFocused, pendingBypassConfirmation != nil {
-            confirmBypass()
+        if focusState.bypassFocused, let sessionId = pendingBypassConfirmation {
+            // Only with the bar really focused and nothing in the composer: a Return that
+            // follows text is never a yes. It is taken either way, so it sends nothing.
+            if isBypassBarFocused, composerDraft(for: sessionId).allSatisfy(\.isWhitespace) {
+                confirmBypass()
+            }
             return true
         }
         return confirmRewindByKeys()

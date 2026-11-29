@@ -416,7 +416,9 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   - When a focused card goes and another already waits, that one takes focus and
     `settleUntil` is set: `y`, `a` and `n` do nothing for `settleDuration` (0.6 s).
     `windowBecameKey(_:)` (from `RootView`, on `NSWindow.didBecomeKeyNotification`) sets the
-    same pause for a focused card.
+    same pause for a focused card. In the Inbox and on Home `adoptObserved` sets it when a
+    key's own decision (`focusClock.isPerformingKey`, the card in `inFlight`) moved the
+    selection to the next card; a click on a card's button sets none.
   - `setEditing(_:_:)` clears `isComposerFocused` when a field takes the keyboard, and
     reconciles: the field is the transient `.sheet(FocusSheet.field)`, so leaving search, a
     rename, a note or a form field returns focus where it was.
@@ -425,7 +427,9 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   - The composer's menus and an unfocused "Allow everything?" bar are not transients. They
     are entries of `AppModel.cancellable`, the ordered list of what Escape closes. Tab in the
     composer while the bar asks sets `bypassFocused` (`.sheet(FocusSheet.bypass)`): Return is
-    `.confirm`, Tab `.focusComposer`, ⇧⇥ `.cycleMode`.
+    `.confirm`, Tab `.focusComposer`, ⇧⇥ `.cycleMode`. `confirmByKey` confirms only with the
+    bar focused and an empty draft, and takes the Return either way; `typed(_:in:)` clears
+    `bypassFocused` and returns focus to the composer.
   - `FocusClock.announce(_:polite:)` builds the announcement (`message(_:polite:)`) and hands
     it to `announcer`; tests replace `announcer`.
 - **`ShortcutCatalog`** (`ShortcutCatalog.swift`) is the table: `Shortcut` rows with `id`,

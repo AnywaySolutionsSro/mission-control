@@ -34,6 +34,8 @@ struct FocusClock {
     /// The edge the editor says the caret is on, while its ↑ or ↓ is routed (`recallByKey`).
     var caretEdge: PromptRecall?
     var isReconciling = false
+    /// A key's intent is being performed (`AppModel.handle`).
+    var isPerformingKey = false
     /// Hands a VoiceOver announcement to the system (tests take it instead).
     var announcer: @MainActor (AttributedString) -> Void = FocusClock.post
 
@@ -195,7 +197,15 @@ extension AppModel {
         let current = state.coordinator.current
         guard !current.isTransient else { return }
         guard let shown = state.coordinator.sessionId else {
-            state.coordinator = state.coordinator.moving(to: listCard.map(FocusTarget.approval) ?? .sidebar)
+            let card = listCard
+            // A key decided the selected card and the selection moved to the next one: its keys
+            // settle, so a second press of the same key decides nothing (as in a session's
+            // queue). A click on a card's button settles nothing.
+            if focusClock.isPerformingKey, case .approval(let decided) = current, let card, card != decided,
+               inFlight[decided] != nil {
+                settleUntil = clock().addingTimeInterval(Self.settleDuration)
+            }
+            state.coordinator = state.coordinator.moving(to: card.map(FocusTarget.approval) ?? .sidebar)
             return
         }
         if isComposerFocused, current != .terminal(sessionId: shown) {
@@ -401,10 +411,15 @@ extension AppModel {
 
 extension AppModel {
     /// The composer of `sessionId` now holds `text`, typed by the user.
-    /// Typing closes a rewind question Esc Esc opened: its Return must never land on a draft.
+    /// Typing closes a rewind question Esc Esc opened, and takes the keyboard back from a
+    /// focused "Allow everything?" bar: a Return that follows text must never confirm either.
     public func typed(_ text: String, in sessionId: String) {
         noteTyped(in: sessionId)
         setComposerDraft(text, for: sessionId)
+        if focusState.bypassFocused, pendingBypassConfirmation == sessionId {
+            focusState.bypassFocused = false
+            moveFocus(to: .composer(sessionId: sessionId))
+        }
         if focusState.rewindByKeys, rewind?.sessionId == sessionId {
             cancelRewind()
             reconcileFocus()
