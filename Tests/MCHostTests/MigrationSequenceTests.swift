@@ -9,16 +9,17 @@ import Testing
 /// 11 `session_launch` (lifecycle and crash recovery share it), 12 `clients`, 13 every
 /// table since 8 once more, 14 `decision_questions` (Claude's questions and answers),
 /// 15 `supervisor_proposal_starts` (sessions started from supervisor proposals), 16
-/// `session_titles` (the names users give sessions).
+/// `session_titles` (the names users give sessions), 17 `supervisor_suggestions` and
+/// `supervisor_suggestion_mutes` (the suggestions feed).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 16
+    static let last: Int64 = 17
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "session_launch", "clients", "decision_questions",
-        "supervisor_proposal_starts", "session_titles",
+        "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
     ]
 
     @Test func theSequenceOnlyEverGrows() {
@@ -39,6 +40,7 @@ struct MigrationSequenceTests {
         #expect(Migrations.all[13] == Store.questionsMigration)
         #expect(Migrations.all[14] == SupervisorStore.startsMigration)
         #expect(Migrations.all[15] == Store.titlesMigration)
+        #expect(Migrations.all[16] == SuggestionStore.schema)
         // Everything from 8 on only creates what is missing, so it is safe on any of them.
         for migration in Migrations.all[7...] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })

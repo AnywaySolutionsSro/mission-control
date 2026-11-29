@@ -1,0 +1,83 @@
+# The app-server schema definitions Octopod's hand-written wire types follow (codex-cli 0.172).
+# Sources/MCHost/Agents/Codex/AppServer/. scripts/codex-schema.sh prints these, so two runs on
+# two Codex versions can be diffed. One name per line; # starts a comment.
+
+# Handshake
+InitializeParams
+ClientInfo
+InitializeCapabilities
+InitializeResponse
+
+# Requests Octopod sends (CodexMethod)
+ThreadStartParams
+ThreadResumeParams
+ThreadForkParams
+ThreadRevertParams
+ThreadSetNameParams
+ThreadCompactStartParams
+ThreadTurnsListParams
+ThreadReadParams
+TurnStartParams
+TurnSteerParams
+TurnInterruptParams
+ReviewStartParams
+ReviewTarget
+ReviewDelivery
+SkillsListParams
+HooksListParams
+McpServerOauthLoginParams
+GetAccountParams
+LoginAccountParams
+CancelLoginAccountParams
+ConfigReadParams
+FuzzyFileSearchParams
+ThreadQueueAddParams
+ThreadQueueListParams
+ThreadQueueDeleteParams
+ThreadBackgroundTerminalsListParams
+ThreadBackgroundTerminalsTerminateParams
+ThreadBackgroundTerminalsCleanParams
+ThreadGoalSetParams
+ThreadGoalGetParams
+ThreadGoalClearParams
+ThreadMemoryModeSetParams
+ThreadMemoryMode
+SandboxMode
+SandboxPolicy
+AskForApproval
+CollaborationMode
+Settings
+ModeKind
+UserInput
+SortDirection
+TurnItemsView
+
+# Items (CodexThreadItem)
+ThreadItem
+CommandExecutionStatus
+PatchApplyStatus
+FileUpdateChange
+PatchChangeKind
+McpToolCallStatus
+McpToolCallError
+WebSearchAction
+CollabAgentToolCallStatus
+
+# Server requests (CodexServerRequest)
+CommandExecutionRequestApprovalParams
+CommandExecutionApprovalDecision
+FileChangeRequestApprovalParams
+FileChangeApprovalDecision
+McpServerElicitationRequestParams
+ToolRequestUserInputParams
+ToolRequestUserInputQuestion
+ToolRequestUserInputOption
+PermissionsRequestApprovalParams
+
+# JSON-RPC
+JSONRPCRequest
+JSONRPCNotification
+JSONRPCResponse
+JSONRPCError
+JSONRPCErrorError
+RequestId
