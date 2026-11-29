@@ -62,3 +62,23 @@ import Testing
         #expect(schedule.due(at: at(1)) == ["disk"])
     }
 }
+
+/// The checks' last runs, kept in the database across restarts.
+@Suite struct InitiativeRunsTests {
+    @Test func savedRunsComeBackAndARepeatedIdIsReadOnce() throws {
+        let store = try Store(path: ":memory:")
+        let first = CheckSchedule.Run(at: Date(timeIntervalSince1970: 100), failed: true)
+        let second = CheckSchedule.Run(at: Date(timeIntervalSince1970: 200), failed: false)
+        try InitiativeRuns.save(["brew": first, "disk": second], to: store)
+        #expect(try InitiativeRuns.load(store) == ["brew": first, "disk": second])
+        // A table made without its key (an older or damaged one) may repeat an id: one row counts.
+        let loose = try Store(path: ":memory:")
+        try loose.withDatabase { db in
+            try db.execute("CREATE TABLE supervisor_initiative_runs (id TEXT NOT NULL, at REAL NOT NULL, failed INTEGER NOT NULL) STRICT")
+            try db.execute("INSERT INTO supervisor_initiative_runs (id, at, failed) VALUES ('brew', 100, 1), ('brew', 200, 0)")
+        }
+        let loaded = try InitiativeRuns.load(loose)
+        #expect(loaded.count == 1)
+        #expect([first, second].contains(try #require(loaded["brew"])))
+    }
+}

@@ -324,12 +324,17 @@ struct AppModelTests {
         #expect(model.replyDraft.isEmpty)
     }
 
-    @Test func emptyReplyIsNotSent() {
+    /// Return in an empty note field denies without a note (`n`, Return); with no reply
+    /// open it sends nothing.
+    @Test func anEmptyReplyDeniesWithoutANote() {
         let model = makeModel()
-        model.beginReply()
         model.submitReply()
         #expect(sent.all.isEmpty)
-        #expect(model.isReplying)
+        model.beginReply()
+        model.replyDraft = "  \n "
+        model.submitReply()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+        #expect(!model.isReplying)
         model.cancelReply()
         #expect(!model.isReplying)
     }
@@ -385,6 +390,7 @@ struct AppModelTests {
         model.select(session: "s-9b10")
         // The conversation pane is the app's: plain keys work, no terminal is live.
         #expect(!model.showsLiveTerminal)
+        model.isComposerFocused = false
         #expect(model.handle(KeyInput(key: "o", modifiers: [])))
         model.handToTerminal()
         #expect(model.showsLiveTerminal)

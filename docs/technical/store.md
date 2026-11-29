@@ -79,6 +79,7 @@ All tables are `STRICT`.
 | `supervisor_message_actions` | What a message proposes (`ThreadAction` as JSON) |
 | `supervisor_suggestions` | The suggestions feed: one row per item, with its dismissal and snooze (`SuggestionStore`, `Sources/MCHost/Initiative/`) |
 | `supervisor_suggestion_mutes` | Mutes per kind and subject; an empty subject mutes the whole kind |
+| `supervisor_ideas_heads` | Per project, the HEAD its last successful ideas run saw (`SupervisorStore.recordIdeasHead`) |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
 | `supervisor_notes` | The notes the user saved per project, and the global ones (`project_path` empty) (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes). The memory columns `kind`, `scope`, `reason`, `source_message` and `confirmed_at` are added on first use by `ALTER TABLE … ADD COLUMN` when `PRAGMA table_info` lacks them, see [supervisor.md](supervisor.md#kinds-scopes-and-dates-in-the-store) |
@@ -146,6 +147,7 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 | 15 | `supervisor_proposal_starts` (`SupervisorStore.startsMigration`) |
 | 16 | `session_titles` (`Store.titlesMigration`) |
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
+| 18 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). When the structured-sessions migration (`Store.driveMigration`) is merged it takes 18 and this one becomes 19; it creates its table only if missing, so either order is safe |
 
 ### Why version 13 exists
 

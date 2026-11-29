@@ -29,7 +29,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
-            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions", "memory",
+            "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions", "doctor",
+            "memory",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
@@ -49,7 +50,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.definitionBudget(.doctor) == 12 << 10)
         for kind in SupervisorRunKind.allCases {
             let tools = SupervisorTools.registry.offered(in: fullContext(kind))
-            #expect(!tools.isEmpty)
+            // A briefing is offered no tool until its task gives it some.
+            #expect(tools.isEmpty == (kind == .briefing))
             #expect(encodedBytes(tools.map(\.apiDefinition)) <= SupervisorTools.definitionBudget(kind))
             #expect(tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
         }

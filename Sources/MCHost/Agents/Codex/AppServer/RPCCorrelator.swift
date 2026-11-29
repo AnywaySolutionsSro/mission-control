@@ -20,7 +20,7 @@ struct RPCCorrelator {
     private struct Pending {
         /// The request's method, for `timedOut` and the log: never its params.
         let name: String
-        let deadline: Date
+        var deadline: Date
         var waiter: Waiter?
         /// An answer that came before the caller waited.
         var reply: Reply?
@@ -38,11 +38,25 @@ struct RPCCorrelator {
         return counter
     }
 
+    /// The highest id `reserve` moves the counter to: a journal's numbers end there (2^53).
+    static let maxReserved: Int64 = 1 << 53
+
+    /// Ids up to `id` are taken (an earlier host of the same process used them, or may
+    /// have): `next()` returns none of them. The counter only moves forward.
+    mutating func reserve(through id: Int64) {
+        counter = max(counter, min(id, Self.maxReserved))
+    }
+
     /// Opens request `id`. False when `maxPending` are open already: nothing is kept.
     mutating func open(_ id: Int64, name: String, deadline: Date) -> Bool {
         guard pending.count < Self.maxPending else { return false }
         pending[id] = Pending(name: name, deadline: deadline)
         return true
+    }
+
+    /// Moves the deadline of an open request: for one whose line took its time to be written.
+    mutating func setDeadline(_ id: Int64, _ deadline: Date) {
+        pending[id]?.deadline = deadline
     }
 
     /// Waits for the answer to an open request. It resumes at once when the answer is

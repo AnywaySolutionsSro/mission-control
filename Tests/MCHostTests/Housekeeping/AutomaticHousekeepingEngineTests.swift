@@ -182,13 +182,22 @@ extension StreamRecorder {
         let review = try #require(report.items.first { $0.path == reviewOnlyWorktree })
         #expect(review.cleanupClass == "needsReview" && review.bytes > 0 && report.needsReviewBytes == review.bytes)
         #expect(report.items.first { $0.path == open }?.note == "its session has not ended")
-        #expect(report.recentCleanups == cleanups && report.lastCleanup?.cleaned.count == 4)
+        #expect(report.recentCleanups == cleanups.map { $0.shown(home: r.h.base.path) } && report.lastCleanup?.cleaned.count == 4)
+        // The host shows its own home as "~"; the log itself keeps only the whole path.
+        #expect(report.recentCleanups[3].displayPath == "~" + r.userBuild.dropFirst(r.h.base.path.count))
+        #expect(cleanups.allSatisfy { $0.displayPath == nil })
+        // Where a worktree's commits are, and what a restore could take back, come as fields.
+        #expect(cleanups.map(\.mergedInto) == ["main", nil, nil, nil])
+        #expect(cleanups.map(\.restorable) == [false, false, true, true])
+        #expect(report.cleanupCount == 4)
         // One result is announced, after the fresh report.
         #expect(await eventually { stream.results.count == 1 })
         let result = try #require(stream.results.first)
         #expect(result.automatic && result.failed.isEmpty && result.cleaned == [r.userBuild, r.scratchpad, appBuild, appWorktree])
         #expect(result.freedBytes == cleanups.reduce(0) { $0 + $1.bytes })
         #expect(result.trashedBytes == cleanups[2].bytes + cleanups[3].bytes)
+        #expect(result.mode == .scheduled)
+        #expect(result.classCounts == ["appWorktree": 1, "appBuildFolder": 1, "scratchpad": 1, "buildFolder": 1])
         #expect(try FileManager.default.attributesOfItem(atPath: r.h.paths.root.path + "/cleanup-log.json")[.posixPermissions] as? Int == 0o600)
     }
 
@@ -242,6 +251,7 @@ extension StreamRecorder {
         #expect(await eventually { stream.results.count == 1 })
         let result = try #require(stream.results.first)
         #expect(result.trashedBytes > 0 && result.trashedBytes == result.freedBytes && result.cleaned == [r.userBuild])
+        #expect(result.mode == .lowDisk && result.classCounts == ["buildFolder": 1])
         #expect(stream.reports.last?.volumeFreeBytes == 49_000_000_000)
     }
 
@@ -377,7 +387,8 @@ extension StreamRecorder {
         #expect(stream.reports.allSatisfy { report in !report.items.contains { $0.path.hasPrefix(previews) } })
         try r.folder(previews + "/gone")
         let replies = await r.h.engine.handle(.cleanUpLeftovers(ids: ["unknown:" + previews + "/gone"]))
-        #expect(replies.first == .housekeepingResult(HousekeepingResult(at: r.h.clock.now, automatic: false, freedBytes: 0, cleaned: [], failed: [])))
+        #expect(replies.first == .housekeepingResult(HousekeepingResult(
+            at: r.h.clock.now, automatic: false, freedBytes: 0, cleaned: [], failed: [], mode: .click, classCounts: [:])))
         #expect(r.exists(previews + "/gone/blob"))
     }
 

@@ -145,6 +145,23 @@ struct CodexHarness {
     static let thread = AgentScript.defaultVariables["SESSION"] ?? ""
     static let cwd = AgentScript.defaultVariables["CWD"] ?? ""
     static let executable = "/opt/codex/bin/codex"
+    /// The lists a session reads again by itself: after a turn that ran a command, when an
+    /// MCP sign-in completed, and after a restore.
+    static let listRereads: Set = ["thread/backgroundTerminals/list", "mcpServerStatus/list"]
+
+    static func isListReread(_ line: JSONValue) -> Bool {
+        line["method"]?.stringValue.map(listRereads.contains) ?? false
+    }
+    /// The scripted folder does not exist on disk: mentions are named under it without a
+    /// look at the file. `CodexAttachmentsTests` checks the real reader against a real folder.
+    static let namedOnly = CodexFiles(mentions: { mentions, folder in
+        .success(mentions.map { folder + "/" + ($0.path ?? "") })
+    })
+    /// How many lines a start writes, in a folder Codex trusts and in one it does not:
+    /// `initialize`, `initialized`, `account/read`, (`config/read`,) the thread, four reads.
+    static let trustedStartLines = 9
+    static let untrustedStartLines = 8
+
     /// The fixtures of a whole start in a folder Codex trusts, and in one it does not.
     static let trustedStart = ["codex/handshake-trusted", "codex/handshake-reads"]
     static let untrustedStart = ["codex/handshake", "codex/handshake-reads"]
@@ -156,17 +173,24 @@ struct CodexHarness {
     let events: CodexEvents
 
     var written: [JSONValue] { transport.inner.written }
+    /// The last line written, not counting the lists the session reads again by itself
+    /// (`CodexHarness.isListReread`). A test that checks what an action wrote reads this:
+    /// such a read can be written right after the action, in a task of its own.
+    var lastAsked: JSONValue? { written.last { !Self.isListReread($0) } }
     var methods: [String?] { written.map { $0["method"]?.stringValue } }
+    /// True while the session wrote nothing but its (trusted) start.
+    var wroteOnlyTheStart: Bool { written.count == Self.trustedStartLines }
 
     static func spec(
         folderTrusted: Bool = true, mode: PermissionMode = .rules, conversation: AgentLaunchSpec.Conversation? = nil,
         model: String? = nil, effort: String? = nil, environment: [String: String] = ["PATH": "/usr/bin:/bin"],
-        extraDirectories: [String] = []
+        extraDirectories: [String] = [], lastAppliedPolicy: CodexPolicy? = nil
     ) -> AgentLaunchSpec {
         let spec = AgentLaunchSpec(
             sessionId: "s1", agent: .codex, executable: URL(fileURLWithPath: executable),
             workingDirectory: URL(fileURLWithPath: cwd), conversation: conversation ?? .new(id: thread), mode: mode,
-            model: model, effort: effort, extraDirectories: extraDirectories, folderTrusted: folderTrusted, environment: environment)
+            model: model, effort: effort, extraDirectories: extraDirectories, folderTrusted: folderTrusted, environment: environment,
+            lastAppliedPolicy: lastAppliedPolicy)
         HomeGuard.assertIsolated(spec)
         return spec
     }
@@ -196,14 +220,14 @@ struct CodexHarness {
         _ fixtures: [String], then more: [AgentScript.Step] = [], folderTrusted: Bool = true, mode: PermissionMode = .rules,
         conversation: AgentLaunchSpec.Conversation? = nil, model: String? = nil, effort: String? = nil,
         clock: CodexClock = CodexClock(), requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
-        stopWait: Duration = .seconds(5), hooksEnabled: Bool = true
+        stopWait: Duration = .seconds(5), hooksEnabled: Bool = true, files: CodexFiles = namedOnly
     ) -> CodexHarness {
         let transport = CodexRefusingTransport(script(fixtures, then: more))
         let log = CodexLog()
         let session = CodexSession(
             spec: spec(folderTrusted: folderTrusted, mode: mode, conversation: conversation, model: model, effort: effort),
             transport: transport, clock: { clock.read() }, requestTimeout: requestTimeout, writeTimeout: writeTimeout,
-            stopWait: stopWait, hooksEnabled: hooksEnabled, log: { log.add($0) })
+            stopWait: stopWait, hooksEnabled: hooksEnabled, files: files, log: { log.add($0) })
         return CodexHarness(session: session, transport: transport, clock: clock, log: log, events: CodexEvents(session.events))
     }
 
@@ -211,11 +235,11 @@ struct CodexHarness {
     static func started(
         _ fixtures: [String] = [], then more: [AgentScript.Step] = [], folderTrusted: Bool = true, mode: PermissionMode = .rules,
         model: String? = nil, effort: String? = nil, clock: CodexClock = CodexClock(), writeTimeout: Duration = .seconds(10),
-        stopWait: Duration = .seconds(5)
+        stopWait: Duration = .seconds(5), files: CodexFiles = namedOnly
     ) async throws -> CodexHarness {
         let harness = make(
             (folderTrusted ? trustedStart : untrustedStart) + fixtures, then: more, folderTrusted: folderTrusted, mode: mode,
-            model: model, effort: effort, clock: clock, writeTimeout: writeTimeout, stopWait: stopWait)
+            model: model, effort: effort, clock: clock, writeTimeout: writeTimeout, stopWait: stopWait, files: files)
         try await harness.session.start()
         return harness
     }
@@ -302,6 +326,8 @@ final class CodexHandTransport: AgentTransport, @unchecked Sendable {
     }
 
     var written: [JSONValue] { lock.withLock { lines } }
+    /// The last line written that is not a list the session reads again by itself.
+    var lastAsked: JSONValue? { written.last { !CodexHarness.isListReread($0) } }
     var stopCalls: Int { lock.withLock { stops } }
 
     /// Runs before a line is written; a failure it returns fails that write.

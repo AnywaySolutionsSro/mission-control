@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The command palette (⌘K) over the open session: a field, then the session's commands in
 /// sections (Octopod, Commands, Skills, Agents). ↑/↓ move, Return chooses, Escape, a click
-/// outside or the field losing the keyboard closes it; Tab stays in it. Each row says what
+/// outside or the field losing the keyboard closes it; Tab stays in it. No row is highlighted
+/// until the user types or moves. Each row says what
 /// it does; a row that changes the user's settings says so, and one that needs a terminal
 /// is marked. When more rows match than are shown, the list says how many.
 struct CommandPaletteView: View {
@@ -60,7 +61,9 @@ struct CommandPaletteView: View {
                             if Self.startsSection(at: index, in: state.rows) {
                                 PaletteSectionHeader(title: row.section)
                             }
-                            PaletteRowView(row: row, index: index, isHighlighted: index == state.selection, onChoose: actions.choose)
+                            PaletteRowView(
+                                row: row, index: index, isHighlighted: state.showsHighlight && index == state.selection,
+                                onChoose: actions.choose)
                                 .id(row.id)
                         }
                     }
@@ -68,7 +71,7 @@ struct CommandPaletteView: View {
                 }
                 .frame(maxHeight: Self.listHeight)
                 .onChange(of: state.selection) { _, selection in
-                    proxy.scrollTo(state.rows[min(selection, state.rows.count - 1)].id)
+                    proxy.scrollTo(Self.scrollTarget(state.rows, selection: selection))
                 }
             }
         }
@@ -98,7 +101,9 @@ struct PaletteActions {
         move = model.movePaletteSelection
         choose = { model.choosePaletteRow(at: $0) }
         chooseHighlighted = { model.choosePaletteRow() }
-        close = model.closePalette
+        // Closing by the field (Escape, or losing the keyboard) closes this opening only.
+        let opening = model.palette?.opening
+        close = { model.closePalette(opening: opening) }
     }
 }
 
@@ -183,15 +188,27 @@ struct PaletteRowView: View {
     }
 }
 
+extension CommandPaletteView {
+    /// The row the list scrolls to for `selection`: the highlighted one, or the last.
+    static func scrollTarget(_ rows: [PaletteRow], selection: Int) -> PaletteRow.ID {
+        rows[min(selection, rows.count - 1)].id
+    }
+}
+
 /// Behind the palette or the argument sheet, over the whole session: a click on it closes
 /// them. It stays (clear) through their exit, swallowing the rest of a double-click.
 struct CommandBackdropView: View {
     let backdrop: CommandBackdrop
     let onTap: () -> Void
 
+    /// Dimmed while the palette or sheet shows; clear (yet still hit) while it lingers.
+    static func opacity(_ backdrop: CommandBackdrop) -> Double {
+        backdrop.lingering ? 0.001 : 0.12
+    }
+
     var body: some View {
         Rectangle()
-            .fill(Color.black.opacity(backdrop.lingering ? 0.001 : 0.12))
+            .fill(Color.black.opacity(Self.opacity(backdrop)))
             .contentShape(Rectangle())
             .onTapGesture(perform: tap)
             .accessibilityHidden(true)
@@ -204,15 +221,16 @@ struct CommandBackdropView: View {
     }
 }
 
-/// The palette's and the sheet's motion (spec §8a.5): a short spring with a slight scale,
-/// or under Reduce Motion a fade of 0.1 s.
+/// The palette's and the sheet's motion (spec §8a.5): `Motion.Token.paletteOpen`, a short
+/// spring with a slight scale, or under Reduce Motion a fade of 0.1 s. The field takes the
+/// keyboard as it is inserted, so keys typed while it opens are kept.
 enum CommandMotion {
-    static func animation(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.1) : Motion.quick
+    static func animation(reduceMotion: Bool) -> Animation? {
+        Motion.animation(.paletteOpen, reduceMotion: reduceMotion)
     }
 
     @MainActor
     static func transition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .opacity : .scale(scale: 0.98, anchor: .top).combined(with: .opacity)
+        Motion.transition(.paletteOpen, reduceMotion: reduceMotion)
     }
 }

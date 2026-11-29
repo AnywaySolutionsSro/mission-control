@@ -56,6 +56,7 @@ struct HardenedGitTests {
         #expect(callers == [
             "MCHost/Git/GitTools.swift", "MCHost/Review/ChangeReview.swift", "MCHost/Artifacts/ArtifactLister.swift",
             "MCHost/Supervisor/ProjectContext.swift", "MCHost/Supervisor/HardenedSupervisorGit.swift",
+            "MCHost/Supervisor/SupervisorService+Scheduled.swift",
         ])
     }
 

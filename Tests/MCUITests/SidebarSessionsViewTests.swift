@@ -151,12 +151,29 @@ struct SidebarSessionsViewTests {
         let model = S.model()
         let shell = AppShell(environment: rig.environment(), model: model)
         let actions = CommandActions(shell: shell)
-        actions.nextNeedingYou()
+        actions.jumpToApproval()
         #expect(model.isShowingSession)
         let first = model.selection.sessionId
         actions.nextSession()
         actions.previousSession()
         #expect(model.selection.sessionId == first)
+        // ⌥⌘1…9 from the menu, so they work while the composer has the keyboard.
+        actions.session(1)()
+        #expect(model.selection.sessionId == model.sidebarSessionIds[1])
+        actions.focusConversation()
+        #expect(model.focus.current == .conversation(sessionId: model.sidebarSessionIds[1]))
+        actions.focusComposer()
+        #expect(model.isComposerFocused)
+        actions.showShortcuts()
+        #expect(model.isShowingShortcuts)
+        actions.showShortcuts()
+        // While the New session panel is up ⌘↩ is the panel's key: no approval is jumped to.
+        let shown = model.selection.sessionId
+        model.beginNewSession()
+        actions.jumpToApproval()
+        #expect(model.selection.sessionId == shown)
+        #expect(!model.focus.current.isApprovalCard)
+        model.cancelNewSession()
         _ = AppCommands(shell: shell).body
         await shell.shutdown()
     }

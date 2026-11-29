@@ -175,7 +175,7 @@ extension AppModel {
             return true
         case .cancel:
             return handle(KeyInput(key: KeyEquivalent.escape.character, modifiers: []))
-        case .previous, .newline:
+        case .previous, .newline, .right:
             return false
         }
     }
