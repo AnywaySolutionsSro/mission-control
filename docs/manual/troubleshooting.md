@@ -1,0 +1,74 @@
+# Troubleshooting
+
+> **Being rebuilt.** Parts of this page cover how sessions run today, which is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md).
+
+## The laptop doesn't connect
+
+The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
+
+- In Terminal on the laptop, check that `ssh you@studio true` works with no prompt. Octopod never types a password or accepts a new host key for you.
+- Check that the Studio is awake and on the same Tailscale network, and that **Remote Login** is on. **Settings › General › Remote access readiness** on the Studio checks this.
+- With **Use only the app’s key** on: the key or the pinned host key may be missing, or the Studio's host key changed. Go through [Connecting the laptop](connecting-the-laptop.md) again.
+- With **Allowed networks** set: the laptop's address must be in one of them. On Wi-Fi without Tailscale, add your home network.
+- **Update Octopod on this Mac**: the Studio runs a newer Octopod. Update the laptop.
+
+## The Studio doesn't start the host
+
+- **Octopod is already hosting on this Mac.** Another copy runs. Quit it, or use that one.
+- **Octopod can’t start**, with a reason. For example, the host's folder must be a private folder owned by you. Details are in Console, under Octopod › host.
+
+## A request didn't show up, or the agent asks in its terminal
+
+When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session's **Terminal** (⌘T) and answer there.
+
+## A card has no Approve button
+
+The command is cut, spans lines or has hidden characters. Press **Open full command**, read it, then Approve. A request marked **too long to review here · answer in the terminal** can only be denied in Octopod; approve it in the terminal if you want it.
+
+## "Not done: …" or "Not approved: …" from the laptop
+
+Some requests need a Touch ID confirmation from the laptop (see [Touch ID confirmations](connecting-the-laptop.md#touch-id-confirmations)).
+
+- "Not done: this laptop has no approval key on the Studio." Make the key again in Settings › Security and authorize it on the Studio.
+- "Not done: the confirmation expired. Try again." Confirmations last two minutes.
+- "Not approved: wait for the Studio to reconnect, then approve." Signed approvals aren't queued offline.
+
+## The session is stuck
+
+- **This session is waiting in its terminal**: open the terminal and answer the screen there.
+- A message shows **May not have been received**: open the terminal to see what the agent got.
+- A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
+- The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
+
+## The terminal view doesn't open
+
+**Can’t open this session** says why:
+
+- "tmux isn’t installed on this Mac": install it with `brew install tmux`.
+- "The app’s SSH key or the Studio’s pinned host key is missing": set them up again in Settings › Security.
+- The session's name isn't safe to pass to tmux, so the view stays closed. The conversation still works.
+
+On the laptop, the terminal also needs **Live terminal view** on the laptop's line on the Studio.
+
+## A port doesn't open on the laptop
+
+- "The app’s SSH key isn’t set up — finish Settings › Security first."
+- "At most 8 ports can be forwarded at once — stop one first."
+- "Port N can’t be forwarded.": no live session listens on it now.
+
+## No phone pushes
+
+- Check **Push to my phone** is on and saved on the Studio, and that the phone subscribes to the same topic on the same server.
+- **Approve from phone**: **Send Test Push** checks the whole round trip. "Phone approvals aren’t running. See Console (Octopod › host)." means the Studio couldn't start them.
+
+## The supervisor does nothing
+
+Its chip or Settings › Supervisor shows why: **Not configured** (no key, no cap or no billing day), or **Stopped** (past the hard stop until the next billing day).
+
+## Updates don't arrive
+
+A build made from source never updates itself ("Updates are off in this build."). Install a release.
+
+## Logs
+
+The Studio's host logs go to the macOS Console, under the subsystem Octopod, category host.
