@@ -128,6 +128,50 @@ struct AppCoordinatorTests {
         #expect(center.delegate != nil)
     }
 
+    @Test func quittingWritesAHeldRemovalBeforeTeardown() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.removeProjectSource("~/old")
+        #expect(model.toast?.canUndo == true)
+        #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        // Committed and written; until the host answers, settling waits (here, to its limit).
+        model.flushHeldAction()
+        #expect(await !coordinator.settle(within: .milliseconds(100)))
+        #expect(await eventually { channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)) })
+        #expect(await !coordinator.settle(within: .milliseconds(50)))
+        #expect(model.awaitsHostAnswer)
+        // The host's new list answers it.
+        channel.push(.projectSources([]))
+        #expect(await coordinator.settle(within: .seconds(2)))
+        coordinator.stopHost()
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func drainingGivesUpAtItsLimit() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
+            host: nil, notifications: router(model)
+        )
+        // Not connected: nothing can be written or answered, so nothing is waited for.
+        coordinator.enqueue(.listAgents)
+        #expect(await coordinator.settle(within: .seconds(2)))
+        model.apply(.connected) // never started: never written
+        #expect(await !coordinator.settle(within: .milliseconds(20)))
+        #expect(coordinator.unsent == 1)
+        // Stopped: nothing will be written, so nothing is waited for.
+        await coordinator.stop()
+        #expect(coordinator.unsent == 0)
+        #expect(await coordinator.settle(within: .seconds(2)))
+    }
+
     @Test func sendingWhileOfflineShowsAToast() async throws {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         let channel = ScriptedChannel(greeting: nil)

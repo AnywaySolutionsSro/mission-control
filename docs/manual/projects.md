@@ -72,7 +72,9 @@ To add your home folder itself, turn on **Use my whole home folder**. The Studio
 
 ### Remove a source
 
-Press the minus button on its row (**Remove this source**). Its suggestions go away. The projects you added from it stay.
+Press the minus button on its row (**Remove this source**). On the laptop, Touch ID confirms it first. The source leaves the list at once and a toast says "Removed PATH from project sources" with **Undo**. **Undo** keeps the source and nothing is sent (so does ⌘Z, unless a text field has the keyboard). The removal goes to the Studio when the toast closes: after about 8 seconds (longer while the pointer is on it, 30 seconds at most), when you close it, when another toast replaces it, or when you close the window or quit. If the Studio can't be reached then, or refuses, the source comes back with the reason.
+
+Once removed, its suggestions go away. The projects you added from it stay.
 
 ## After the update to explicit projects
 
