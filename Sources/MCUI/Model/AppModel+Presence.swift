@@ -9,10 +9,12 @@ extension AppModel {
     static let presenceRefusedMessage = "Not sent: confirming it with Touch ID is required."
     static let startReason = "start a session that does not ask before acting"
 
-    /// Whether an approval of `record` is signed (and so replaces the app lock's prompt).
-    func signsApproval(of record: DecisionRecord) -> Bool {
+    /// Whether an approval of `record` is signed (and so replaces the app lock's prompt):
+    /// a dangerous one, and any allow "for this session", which the host never takes from a
+    /// laptop without a proof.
+    func signsApproval(of record: DecisionRecord, scope: DecisionScope? = nil) -> Bool {
         guard let signer = presenceSigner, signer.hasKey else { return false }
-        return record.question == nil && AppLock.isDangerous(record)
+        return record.question == nil && (AppLock.isDangerous(record) || scope == .session)
     }
 
     /// Sends `make(proof)`, signed when this Mac has a key; nothing when the person declined,

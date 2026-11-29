@@ -8,8 +8,8 @@ import Foundation
 /// `authorized_keys` line next to the app's SSH key (`mc-relay --presence …`), so only
 /// someone who could already edit that file can enroll one. The host then refuses, from a
 /// connection that came in with such a line, an approval of a dangerous request, a session
-/// that edits or runs without asking, and trusting a folder, unless the message carries a
-/// fresh signature over exactly that request. A copied SSH key, or a process riding the
+/// that edits or runs without asking (started so, or switched to it), and trusting a folder,
+/// unless the message carries a fresh signature over exactly that request. A copied SSH key, or a process riding the
 /// laptop's connection, cannot make one.
 public struct PresenceProof: Codable, Sendable, Hashable {
     /// When the laptop signed, by its clock (the host allows a little skew).
@@ -42,14 +42,46 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Returning session `sessionId` from its terminal while the agent there still runs
     /// ("Return to Octopod"): the return ends that agent.
     case returnFromTerminal(sessionId: String)
+    /// Switching session `sessionId` to `mode`. Asked for the one mode that stops asking
+    /// (`bypass`); a proof for one session or mode never fits another.
+    case setMode(sessionId: String, mode: PermissionMode)
 
     static let version = "mc-presence-1"
 
     /// The approve statement for a decision record: bound to its id, its whole detail and
-    /// its notes. Each note follows the detail after a NUL (a byte neither is shown with), as
-    /// in the phone's command hash, so a detail with notes never signs like one without.
-    public static func approve(_ record: DecisionRecord) -> PresenceStatement {
-        .approve(id: record.id, detailHash: hash(record.notes.reduce(record.detail) { $0 + "\u{0}" + $1 }))
+    /// its notes, and to what the approval asks beyond a plain "allow once": the scope, the
+    /// mode to continue in and a form's values. Each note follows the detail after a NUL (a
+    /// byte neither is shown with), as in the phone's command hash, so a detail with notes
+    /// never signs like one without.
+    ///
+    /// A plain approval (`scope` nil or `.once`, no mode, no values) signs exactly as it did
+    /// before these fields existed. Any other signs its extras after `extrasMark`, which no
+    /// detail or note can hold, so a proof for "once" never fits "for this session", a proof
+    /// for one mode never fits another, and a proof for one set of values never fits another.
+    public static func approve(
+        _ record: DecisionRecord, scope: DecisionScope? = nil, form: [String: JSONValue]? = nil,
+        switchMode: PermissionMode? = nil
+    ) -> PresenceStatement {
+        var signed = record.notes.reduce(record.detail) { $0 + "\u{0}" + $1 }
+        if scope == .session || form != nil || switchMode != nil {
+            let wide = scope == .session ? "session" : "once"
+            signed += [extrasMark, wide, switchMode?.rawValue ?? "", form.map(formHash) ?? ""].joined(separator: "\u{0}")
+        }
+        return .approve(id: record.id, detailHash: hash(signed))
+    }
+
+    /// Starts the extras of an approval: two control bytes no detail or note is shown with.
+    static let extrasMark = "\u{0}\u{1}extras"
+    /// What values that cannot be written as JSON hash as: nothing a host computes.
+    static let unreadableForm = "unreadable"
+
+    /// A form's values as one hash: their JSON with sorted keys, so the laptop and the
+    /// Studio hash the same bytes whatever order the values were filled in.
+    static func formHash(_ values: [String: JSONValue]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(values) else { return unreadableForm }
+        return hash(String(decoding: data, as: UTF8.self))
     }
 
     /// The exact bytes signed: one line, fields separated by `|`, the free-text field hashed.
@@ -65,6 +97,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .openInTerminal(let sessionId, let interrupt):
             ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
+        case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

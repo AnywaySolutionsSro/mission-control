@@ -130,6 +130,20 @@ struct ConversationListActionTests {
         view.phaseChanged(.idle, .interacting)
     }
 
+    /// Rows that grew below the viewport while following take the list down to them; the
+    /// move is reported once, as crossing the follow line, and never as the user's.
+    @Test func growthBelowWhileFollowingScrollsToTheBottom() {
+        let reports = Reports()
+        let view = list(following: true, reports: reports)
+        let (old, grown) = (
+            ListMetrics(contentHeight: 1_000, distanceFromBottom: 0), ListMetrics(contentHeight: 1_400, distanceFromBottom: 400)
+        )
+        #expect(TailFollowLogic.react(old: old, new: grown, follower: TailFollower(), userScrolling: false).scroll == .followToBottom)
+        view.geometryChanged(old, grown)
+        #expect(reports.scrolls == [ScrollReport(distance: 400, byUser: false)])
+        #expect(reports.jumps == 0)
+    }
+
     /// A fresh list starts at its bottom: a reading follower is told so, a following one
     /// is left alone.
     @Test func aFreshListAtItsBottomFollows() {

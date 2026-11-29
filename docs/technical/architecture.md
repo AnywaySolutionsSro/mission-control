@@ -157,18 +157,16 @@ Both helpers ship inside the app bundle next to the main executable. At start th
 
 ## A permission request, end to end
 
-This is the path with the current session engine.
-
-1. The agent in a tmux pane wants to run a tool. It runs `mc-hook permissionRequest`.
-2. `mc-hook` sends a `HookEnvelope` to `hook.sock` and waits.
-3. `HostEngine.permission` asks `RuleEngine`. A safe request is allowed at once.
-4. Otherwise the engine stores a pending `DecisionRecord`, emits `decisionCreated` to every client and tells the phone.
+1. The agent wants to run a tool. It asks through its own protocol: Claude Code writes a `can_use_tool` control request, Codex a JSON-RPC server request.
+2. The session's driver maps it to an `ApprovalRequest` and emits `AgentEvent.approval`. The session's pump hands it to `HostEngine.approvalArrived`.
+3. `ApprovalBroker.dispose` asks `RuleEngine`. A safe request is recorded and answered at once.
+4. Otherwise the engine holds the request (`PendingApprovals`), stores a pending `DecisionRecord`, emits `decisionCreated` to every client and tells the phone.
 5. The window shows a card. The user approves or denies. The window sends `ClientMessage.decide`.
-6. From a laptop, an approval of an escalated request carries a `PresenceProof`.
-7. The engine resolves the record, emits `decisionResolved`, and answers the waiting hook.
-8. `mc-hook` prints the decision. The agent goes on, or stops.
+6. From a laptop, an approval of an escalated request carries a `PresenceProof` for exactly that approval.
+7. The engine checks that the held request still reads as the record shows it, stores the resolution, emits `decisionResolved`, and writes the one answer with `AgentSession.answer`.
+8. The agent goes on, or stops.
 
-If anything fails on the way, the hook gets no decision and the agent shows its own prompt. See [rules-and-decisions.md](rules-and-decisions.md).
+If anything fails on the way, nothing is allowed: the request stays unanswered, is denied, or expires. See [rules-and-decisions.md](rules-and-decisions.md).
 
 ## Design rules that hold everywhere
 

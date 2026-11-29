@@ -97,7 +97,7 @@ extension HostEngine {
         do throws(AgentFailure) {
             return .success(try await spawn(session))
         } catch {
-            log("host: starting the agent of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            log("host: starting the agent of session \(session.id) failed (\(error.logWord))")
             return .failure(error)
         }
     }
@@ -139,13 +139,16 @@ extension HostEngine {
                 drive.unreachable.insert(session.id)
                 log("host: the agent of a failed launch of session \(session.id) was not seen to exit; it may still run")
             }
-            if error == .refused(Self.alreadyRunningCode) {
-                // Another agent runs for the session: its process is the recorded one.
-                try? await recordProcess(of: session.id, transport: registry.transport(session.id))
-            } else if gone {
-                forgetProcess(of: session.id)
+            // Not seen to exit: whatever is recorded for the session stays as it is, so the
+            // reaper can find the agent of this launch if this launch recorded it.
+            if gone {
+                if error == .refused(Self.alreadyRunningCode) {
+                    // Another agent runs for the session: its process is the recorded one.
+                    try? await recordProcess(of: session.id, transport: registry.transport(session.id))
+                } else {
+                    forgetProcess(of: session.id)
+                }
             }
-            // Not seen to exit: its recorded process stays, for the reaper to find.
             throw error
         }
         log("host: the agent of session \(session.id) runs (\(conversation.isNew ? "new conversation" : "resumed"))")
@@ -309,7 +312,7 @@ extension HostEngine {
             let history = try await driver.history()
             await timeline.seed(sessionId: session.id, history: history)
         } catch {
-            log("host: no history for session \(session.id) (\(ClaudeSession.code(of: error)))")
+            log("host: no history for session \(session.id) (\(error.logWord))")
         }
     }
 

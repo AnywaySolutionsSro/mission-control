@@ -37,7 +37,8 @@ public enum PhoneScope {
             && record.ruleReason == HostEngine.undecidedReason
             && !record.detailTruncated
             // In the background, with a timeout or outside the sandbox: not a plain test run.
-            && record.notes.isEmpty
+            // What "for this session" would add does not count: the phone only allows once.
+            && record.notes.allSatisfy { $0.hasPrefix(ApprovalBroker.sessionNotePrefix) }
             && command.count <= maxCommandLength
             // Shown exactly as it will run: sanitising changes nothing and the headline ends with it.
             && TextSanitizer.plain(command, maxLength: maxCommandLength) == command

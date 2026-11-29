@@ -36,7 +36,8 @@ import Testing
         #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "hello there")) == refusal)
         #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "")) == refusal)
         // The interrupt's Escape, and the look at the screen and the cleared input after it.
-        #expect(await h.engine.handle(.interrupt(sessionId: session.id)) == refusal)
+        // A driven session with no agent has no turn: nothing is done, and nothing is typed.
+        #expect(await h.engine.handle(.interrupt(sessionId: session.id)) == (drive == .terminal ? refusal : []))
         // Restart and model changes: typed commands, the effort slider, a respawned pane.
         #expect(await h.engine.handle(.restartSession(sessionId: session.id)) == refusal)
         #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")) == refusal)

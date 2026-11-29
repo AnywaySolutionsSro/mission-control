@@ -132,7 +132,14 @@ extension SupervisorService {
         let readable = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
         let files = turn.kind == .doctor ? readable?.hidingAgentConfig : readable
         let listed = await listedProjects()
-        let prompt = await userPrompt(turn, readable: files != nil, projects: listed, fence: fence)
+        // Every thread gets the global notes; one about a project gets that project's too.
+        let notes: String?
+        do {
+            notes = try await memoryPart(thread: turn.project?.path, fence: fence)
+        } catch {
+            return HostErrorText.storeFailure
+        }
+        let prompt = Self.withMemory(await userPrompt(turn, readable: files != nil, projects: listed, fence: fence), notes)
         // The panel shows only the cards made for it (`worksInPanel`): nothing else may be proposed from it.
         let parts = SupervisorTools.registry.promptParts(
             in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))

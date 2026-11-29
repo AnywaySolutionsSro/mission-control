@@ -59,7 +59,7 @@ final class HandoffAgent: DurableSession, @unchecked Sendable {
 
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
     func interrupt() async throws(AgentFailure) {}
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {}
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {}
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }

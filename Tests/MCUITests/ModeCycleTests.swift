@@ -172,6 +172,41 @@ struct ModeCycleTests {
         #expect(model.permissionMode(for: Self.id) == .bypass)
     }
 
+    /// From a laptop "Allow everything" is signed (one Touch ID) and carries the proof; a
+    /// declined prompt sends nothing and the chip goes back.
+    @Test func allowEverythingIsProvenWhenThisMacHasAnApprovalKey() async {
+        let signer = FakePresenceSigner()
+        let model = makeModel(modes: [.rules, .bypass, .plan])
+        model.presenceSigner = signer
+        model.setMode(.bypass, sessionId: Self.id)
+        model.confirmBypass()
+        #expect(model.permissionMode(for: Self.id) == .bypass)
+        #expect(await until { !modeMessages.isEmpty })
+        guard case .setSessionMode(Self.id, .bypass, let proof?) = modeMessages.first else {
+            Issue.record("not a proven switch: \(modeMessages)")
+            return
+        }
+        #expect(!proof.signature.isEmpty)
+        #expect(signer.signed == [.setMode(sessionId: Self.id, mode: .bypass)])
+        // Any other mode needs no proof.
+        model.apply(.event(seq: 3, .sessionUpdated(Self.session(.bypass))))
+        model.setMode(.plan, sessionId: Self.id)
+        #expect(modeMessages.last == .setSessionMode(sessionId: Self.id, mode: .plan, proof: nil))
+        #expect(signer.signed.count == 1)
+    }
+
+    @Test func aDeclinedProofSendsNoSwitchAndPutsTheChipBack() async {
+        let signer = FakePresenceSigner()
+        signer.declines = true
+        let model = makeModel(modes: [.rules, .bypass])
+        model.presenceSigner = signer
+        model.setMode(.bypass, sessionId: Self.id)
+        model.confirmBypass()
+        #expect(await until { model.modeChanges.isEmpty && signer.signed.count == 1 })
+        #expect(modeMessages.isEmpty)
+        #expect(model.permissionMode(for: Self.id) == .rules)
+    }
+
     @Test func shiftTabAgainSkipsBypassAndCancelKeepsTheMode() {
         let model = makeModel(modes: [.rules, .bypass, .plan])
         model.cycleMode(sessionId: Self.id)

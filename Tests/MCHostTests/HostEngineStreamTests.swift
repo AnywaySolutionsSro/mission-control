@@ -147,25 +147,6 @@ import Testing
 // MARK: - Store failures fail safe
 
 @Suite struct HostEngineFailureTests {
-    @Test func aDecisionThatCannotBeRecordedGetsNoDecision() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            try h.breakTable("decisions")
-            #expect(await h.engine.handleHook(h.permission(tool: "Read", input: .object([:]))).verdict == nil)
-            #expect(await h.engine.handleHook(h.permission()).verdict == nil)
-        }
-    }
-
-    @Test func aDecisionThatCannotBeAnnouncedGetsNoDecisionAndIsExpired() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            let envelope = h.permission()
-            try h.breakTable("events")
-            #expect(await h.engine.handleHook(envelope).verdict == nil)
-            #expect(try h.store.decision(requestId: envelope.requestId.uuidString)?.status == .expired)
-        }
-    }
-
     @Test func storeFailuresInSessionsAreReported() async throws {
         try await withHarness { h in
             try h.addSession()
@@ -188,7 +169,7 @@ import Testing
             try h.breakTable("events")
             #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)).isEmpty)
             #expect(try h.store.decision(requestId: record.requestId)?.status == .allowed)
-            // The waiting hook still gets the recorded decision.
+            // The agent still gets the recorded decision.
             #expect(await task.value.verdict == .allow)
         }
     }
@@ -199,7 +180,9 @@ import Testing
             let recorder = await h.subscribe()
             let (task, record) = try await pendingRequest(h, recorder)
             try h.breakUpdates("decisions")
-            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil)) == [.error("store failure")])
+            // Refused, and still pending: the record goes back to the client that asked.
+            #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
+                == [.error("store failure"), .event(seq: await h.engine.lastSeq, .decisionResolved(record))])
             task.cancel()
             _ = await task.value
         }
@@ -223,24 +206,11 @@ import Testing
         }
     }
 
-    @Test func graceExpiryToleratesAStoreFailure() async throws {
-        try await withHarness(gracePeriod: .milliseconds(30)) { h in
-            try h.addSession()
-            let recorder = await h.subscribe()
-            let (task, _) = try await pendingRequest(h, recorder)
-            try h.breakUpdates("decisions")
-            task.cancel()
-            _ = await task.value
-            try await Task.sleep(for: .milliseconds(150))
-            #expect(try h.store.pendingDecisions().count == 1)
-        }
-    }
-
     @Test func listingSessionsFailingGivesNoDecision() async throws {
         try await withHarness { h in
             try h.addSession()
             try h.store.rawDatabase.execute("DROP TABLE sessions")
-            #expect(await h.engine.handleHook(h.permission()).verdict == nil)
+            #expect(await h.engine.handleHook(h.event(.stop)).verdict == nil)
             #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "x")) == [.error("store failure")])
         }
     }

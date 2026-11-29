@@ -1258,8 +1258,8 @@ agent then waits until its turn ends).
 | A tool the rules allow (`RuleEngine.evaluate`) | `.answer(.allow(scope: .once, switchMode: nil), rule:)` with the engine's own rule name, for example `read-only-tool` |
 | A tool the rules escalate | `.ask`, `ruleReason` is the escalate rule (`git push`) |
 | A tool no rule covers | `.ask`, `ruleReason` is `HostEngine.undecidedReason` |
-| A tool named `mcp__â€¦` in a Codex session in `bypass` | `.answer(.allow(.once), rule: "bypass-mode")` |
-| A request with `alwaysEscalate` (Codex asking for more permissions) | `.ask`, `ruleReason` is `ApprovalBroker.escalationReason`. Neither the rules nor bypass are consulted |
+| A request with `alwaysEscalate` (Codex asking for more permissions, every Codex MCP tool call) | `.ask`, `ruleReason` is `ApprovalBroker.escalationReason`. The rules are not consulted, in any mode |
+| A request the user already decided, asked again because the answer was lost (`mustAsk`) | `.ask` even where a rule would now allow it, `ruleReason` is `ApprovalBroker.reaskedReason` |
 | A question | `.ask` with `question` set, in every mode |
 | A plan | `.ask` with `plan` set, in every mode |
 | A form (`elicitation` with a `FormPrompt`) | `.ask` with `form` set, in every mode |
@@ -1268,12 +1268,12 @@ agent then waits until its turn ends).
 
 Details that matter:
 
-- **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
-  the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
-  and only for a tool whose name starts with `mcp__`.
+- **The mode never widens the rules.** `acceptEdits`, `plan` and `bypass` change what the
+  agent asks, not what Octopod allows. The broker reads no mode. A Codex session in `bypass`
+  still asks about each MCP tool call, and that call reaches the user.
 - **Order of the tool checks:** unreadable, then a Bash call that asks to run outside the
   sandbox (`Headline.disablesSandbox`, reason "asks to run outside the sandbox"), then
-  `alwaysEscalate`, then Codex bypass, then the rules. The sandbox comes first so its card
+  `alwaysEscalate`, then the rules. The sandbox comes first so its card
   says so even when the driver also marked the request always-escalate. Each of the first three is asked even when a
   rule would allow it.
 - **What a Bash card shows.** `Headline.detail` gives the command as its text and, apart
@@ -1294,10 +1294,28 @@ Details that matter:
     and the card in the session). The menu bar does not draw them, so it offers no Approve
     for such a card. Notes the client cannot show exactly as sent (more than 8, longer than
     64 characters, changed by cleaning) make the card unapprovable.
-  - **Not stored yet.** `Store` has no column for `notes` (nor for `plan`, `form` and
-    `offersSessionScope`). A record read back from the store has none, and the broker then
-    allows nothing for a request that has notes. Whoever stores structured decisions must
-    add the column.
+  - They are stored with the record (`decision_cards`, [store.md](store.md)).
+- **"For this session".** The drivers say what an allow for the session would add
+  (`ApprovalRequest.sessionRule`): Claude's session-scoped `addRules` suggestions as
+  `Tool(content)` (`ClaudeOutbound.sessionRule`), Codex's `acceptForSession` as "this exact
+  command, without asking again". `ApprovalBroker.sessionNote` turns it into one more note,
+  `for the session: <rule>`, so the card shows the exact rule text and the record, the
+  phone's hash and the presence statement cover it.
+  - It is offered only for a request no rule of Octopod's covers (`undecided`). A request the
+    rules escalate, one that asks for more permissions and one that is deny-only never offer it.
+  - It is not offered when the rule text is missing, hides something (`hidesText`), is
+    changed by cleaning, or is longer than a card draws (`maxSessionRule`, 47 characters).
+    Claude's is also not offered when a suggestion that would go back cannot be said
+    exactly: it does not allow, has no rules or more than 8, or has a member besides
+    `type`, `destination`, `behavior` and `rules` (`toolName`, `ruleContent`).
+  - `ApprovalBroker.matches` holds a record to it: a record that offered the session must
+    carry exactly the note the live request reads as.
+  - From a laptop it needs a presence proof ([presence-and-phone.md](presence-and-phone.md)).
+- **Hidden text.** `ApprovalBroker.hidesText` is true for a text with a control character
+  other than a line break or a tab. Cleaning drops a complete escape sequence together with
+  the text inside it and does not report a cut. A plan, a question (any string of its raw
+  input) and an MCP server's name or message with one are deny-only: both drivers mark them
+  unreadable, and `shown` checks again.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only
@@ -1575,7 +1593,7 @@ push API.
 10. `admit` runs again, and the session must still exist.
 11. `register` creates the pump and registers the driver with its launch number and its conversation, in one step. The pump handles the greeting first. A registry that refuses fails the launch, and the pump handles nothing.
 
-Any failure after step 6 stops the driver before `ensureRunning` throws. That driver has no pump, so `stopUnregistered` (`HostEngine+Handoff.swift`) reads its exit: the stop counts only when the driver's own `exited` was read (by `greeting`, or from its events within 5 s after the stop) and, for a `DurableSession`, `brokerFailure()` is nil. Otherwise the session joins `DriveState.unreachable` and its recorded process is kept for the reaper; nothing is started for it, here or in a terminal.
+Any failure after step 6 stops the driver before `ensureRunning` throws. That driver has no pump, so `stopUnregistered` (`HostEngine+Handoff.swift`) reads its exit: the stop counts only when the driver's own `exited` was read (by `greeting`, or from its events within 5 s after the stop) and, for a `DurableSession`, `brokerFailure()` is nil. Otherwise the session joins `DriveState.unreachable` and nothing is started for it, here or in a terminal. The process record is then left as it is: the launch's own process when the launch got as far as recording it, and nothing of this launch when the handshake or `recordProcess` itself failed (the reaper then has no record of that agent).
 
 `launchSpec` always passes `folderTrusted: true`. That only lets the Codex driver ask Codex: it loads a folder writable only when Codex's own user config records the folder as trusted. Octopod's project list is never a statement of trust.
 
@@ -1613,7 +1631,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 | `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |
-| `approval` | Declined (`approvalArrived`): approvals are not wired yet. Never allowed, never left to a rule |
+| `approval` | `approvalArrived` (`HostEngine+Approvals.swift`): a rule answers it at once, with a record, or it becomes a pending decision held in `PendingApprovals`. See [rules-and-decisions.md](rules-and-decisions.md#the-decision-flow) |
 | `approvalCancelled` | The held decision is removed from `PendingApprovals` and expired, before the reducer runs, so the session goes back to `working` |
 | `metrics`, `background` | Stored in the session (`model`, `contextUsedPercent`, `costUSD`) or kept in memory (`backgroundTasks`), and announced |
 | `limits` | Kept per agent in `HostEngine.limits` |
@@ -1681,7 +1699,7 @@ A session is driven by its structured agent or by a terminal, never both (spec Â
 1. The session id is bounded (1 to 128 bytes). From a laptop the request needs a presence proof for `PresenceStatement.openInTerminal(sessionId:interrupt:)`, checked by `PresenceGate` ([presence-and-phone.md](presence-and-phone.md)).
 2. `handOff` first waits for a launch of the session that is under way (`DriveState.starting`), so no flight begins beside one. Then it reads the session and gives it a flight, with no suspension in between. A session that is being ended (`DriveState.ending`) is refused. A repeat while the same flight is under way, or for a session already in a terminal, answers nothing and changes nothing. Any other request during a flight, and every request during the tick's `tidy`, is refused as busy. A session without a `drive` is refused.
 3. Checks that need no stop come first: a `working` or `waitingOnMe` session needs `interrupt: true`; the session must have a stored conversation that only it holds; `launchSpec` must give a folder; the agent's executable must exist; tmux must have no window. These checks wait, so the turn and the conversation are read from the store again right before the stop.
-4. `stopForTerminal` stops the agent with `stop()`, never `detach()`, and waits for its pump to end. Before the stop it notes the driver's launch number (`SessionRegistry.generation`) in `HandoffState.exitWatch`. `agentExited` calls `noteExitHandled`, which marks the watch only for that launch. The stop counts as seen only with that mark, when `DriveState.unreachable` does not name the session and, for a `DurableSession`, `brokerFailure()` is nil. What `stop()` returns is not used. A driver that is draining (`DriveState.draining`) is awaited first. When the registry has no driver for the session, the session has no agent unless `DriveState.unreachable` names it: a driver leaves the registry only through `agentExited`, through `stopAgent` (whose pump is then awaited as draining), or it was never registered, and a launch that failed after `start()` marks the session unreachable unless its driver's exit was read (`stopUnregistered`).
+4. `stopForTerminal` stops the agent with `stop()`, never `detach()`, and waits for its pump to end. Before the stop it notes the driver's launch number (`SessionRegistry.generation`) in `HandoffState.exitWatch`. `agentExited` calls `noteExitHandled`, which marks the watch only for that launch. The stop counts as seen only with that mark, when `DriveState.unreachable` does not name the session and, for a `DurableSession`, `brokerFailure()` is nil. What `stop()` returns is not used. A driver that is draining (`DriveState.draining`) is awaited first. When the registry has no driver for the session, the session has no agent unless `DriveState.unreachable` names it: a driver leaves the registry only through `agentExited`; through `stopAgent` or `dropAgent` (whose pump is then awaited as draining); through `lostContact`, which marks the session unreachable; or it was never registered, and a launch that failed after `start()` marks the session unreachable unless its driver's exit was read (`stopUnregistered`).
 5. An agent not seen to exit opens no window. The session becomes `interrupted` and unreachable, as in `lostContact`.
 6. The session becomes `idle`. A turn that was interrupted closes with the notice "The turn was interrupted to open the conversation in a terminal."
 7. `drive: terminal` is stored, not yet announced. From here `refuseWhileInTerminal` refuses every launch, also after a host that dies now.

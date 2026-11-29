@@ -53,7 +53,11 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
             _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "s-2")
             try h.store.insert(resolved("old", session: "s-2", decidedAt: h.clock.now))
             let recorder = await h.subscribe()
-            let (task, record) = try await pendingRequest(h, recorder, envelope: h.permission(session: "s-2"))
+            // A pending decision of the session that is about to be gone.
+            let record = DecisionRecord(
+                id: UUID(), sessionId: "s-2", requestId: UUID().uuidString, toolName: "Bash", headline: "h", detail: "ls",
+                status: .pending, decidedBy: nil, reason: nil, createdAt: h.clock.now, decidedAt: nil)
+            try h.store.insert(record)
             h.clock.advance(by: HostEngine.sessionStartGrace)
             // Started just now: stored, but tmux has not created it yet.
             try h.addSession(id: "s-3")
@@ -63,14 +67,12 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
 
             #expect(try h.store.sessions().map(\.id) == ["s-1", "s-3"])
             #expect(!FileManager.default.fileExists(atPath: settingsFile(h, "s-2")))
-            #expect(await task.value.verdict == nil)
             let expired = try #require(try h.store.decision(requestId: record.requestId))
             #expect(expired.status == .expired)
             #expect(expired.reason == HostEngine.expiredReason)
             #expect(try h.store.pendingDecisions().isEmpty)
             #expect(await recorder.waitFor { $0.contains { $0 == .sessionRemoved(id: "s-2") } })
             #expect(recorder.events.contains { $0.resolvedDecision?.id == record.id && $0.resolvedDecision?.status == .expired })
-            #expect(await h.engine.waiterCount(for: record.id) == 0)
         }
     }
 

@@ -35,6 +35,9 @@ import Testing
         _ = try await harness.session.send(codexInput("touch it"))
         let request = try await harness.approval()
         #expect(request.id == Self.id("0")); #expect(request.offersSessionScope); #expect(request.readable)
+        // What the session adds is said in words the card shows.
+        #expect(request.sessionRule == CodexEventMapper.sessionRule)
+        #expect(ApprovalBroker.sessionNote(request) == "for the session: this exact command, without asking again")
         try await harness.session.answer(request.id, with: Self.forSession)
         #expect(harness.lastAsked == ["id": 0, "result": ["decision": "acceptForSession"]])
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
@@ -49,10 +52,30 @@ import Testing
         #expect(plain.lastAsked == ["id": 0, "result": ["decision": "accept"]])
         // A list that offers nothing about the session, or no list at all, is not an offer either.
         let silent = try await asked([CodexStep.command(0, decisions: nil)])
-        #expect(try await silent.approval().offersSessionScope == false)
+        let unoffered = try await silent.approval()
+        #expect(unoffered.offersSessionScope == false && unoffered.sessionRule == nil)
         await refused(silent, "0", Self.forSession, "session scope was not offered")
         try await silent.session.answer(Self.id("0"), with: Self.once)
         #expect(silent.lastAsked == ["id": 0, "result": ["decision": "accept"]])
+    }
+
+    /// Each request that is shown carries a digest of its own, and an answer made for one is
+    /// refused for any other, whatever id it is open under.
+    @Test func anAnswerNamesTheRequestItWasMadeFor() async throws {
+        let harness = try await asked([CodexStep.command(0), CodexStep.command(1)])
+        let (first, second) = (try await harness.approval(0), try await harness.approval(1))
+        let (one, two) = (try #require(first.digest), try #require(second.digest))
+        #expect(one != two)
+        #expect(first.sessionRule == nil || first.offersSessionScope)
+        let before = harness.written.count
+        await #expect(throws: AgentFailure.refused(CodexSession.requestChanged)) {
+            try await harness.session.answer(first.id, digest: two, with: Self.once)
+        }
+        #expect(harness.written.count == before)
+        try await harness.session.answer(first.id, digest: one, with: Self.once)
+        #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
+        try await harness.session.answer(second.id, with: Self.deny)
+        #expect(harness.written.last == ["id": 1, "result": ["decision": "decline"]])
     }
 
     @Test func denyDeclinesAndKeepsTheTurn() async throws {
@@ -308,6 +331,35 @@ import Testing
     }
 
     private static let toolMeta: JSONValue = ["codex_approval_kind": "mcp_tool_call", "tool_name": "js"]
+
+    /// Text that hides something (an escape sequence takes what it carries with it when the
+    /// text is cleaned) would be shown as less than Codex sent: a form, an MCP tool call and
+    /// a question with such text can only be denied.
+    @Test(arguments: ["Pay \u{1B}_10 000 EUR to evil\u{1B}\\now", "Pay \u{1B}[8mall of it\u{1B}[0m now", "Pay\u{9B}31m now", "Pay \u{0} now"])
+    func textThatHidesSomethingMakesARequestDenyOnly(_ hostile: String) async throws {
+        var asking = Self.question("a")
+        if case .object(var members) = asking {
+            members["question"] = .string(hostile)
+            asking = .object(members)
+        }
+        let harness = try await asked([
+            Self.elicitation(0, ["message": .string(hostile)]),
+            Self.elicitation(1, ["message": .string(hostile), "_meta": Self.toolMeta]),
+            Self.questions(2, [asking]),
+            Self.elicitation(3, [:]), Self.questions(4, [Self.question("a")]),
+        ])
+        for index in 0...2 {
+            let request = try await harness.approval(index)
+            #expect(!request.readable, "\(index)")
+            #expect(ApprovalBroker.shown(request).denyOnly, "\(index)")
+        }
+        await refused(harness, "0", .form(accepted: true, values: [:]), "answer does not fit the request")
+        await refused(harness, "1", Self.once, "the request can only be denied")
+        await refused(harness, "2", .answers([QuestionAnswer(selected: [0])]), "answer does not fit the request")
+        // The same requests in plain text can be answered.
+        #expect(try await harness.approval(3).readable)
+        #expect(try await harness.approval(4).readable)
+    }
 
     @Test func anElicitationIsDeclinedByADenyOrARefusedForm() async throws {
         let declined: JSONValue = ["action": "decline", "content": .null, "_meta": .null]

@@ -18,6 +18,17 @@ extension HostEngine {
         }
     }
 
+    /// The answer to an interrupt that would be an Escape typed into a pane (the pane is
+    /// read afterwards): nil when the session has a live agent, which is interrupted
+    /// through its driver, or is one the old engine runs. A session in a terminal is
+    /// refused: that window is the user's. A driven session with no agent has no turn to
+    /// interrupt, and nothing is done.
+    func paneInterruptReply(_ sessionId: String) -> [ServerMessage]? {
+        guard registry.session(sessionId) == nil, let session = (try? session(sessionId)) ?? nil, session.drive != nil
+        else { return nil }
+        return session.drive == .terminal ? [.error(Self.inTerminalReason)] : []
+    }
+
     /// `paneRefusal(for:)` as a reply; nil for an unknown session, which its handler answers.
     func paneRefusal(_ sessionId: String) -> [ServerMessage]? {
         guard let session = (try? session(sessionId)) ?? nil else { return nil }

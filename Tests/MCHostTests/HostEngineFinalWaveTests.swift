@@ -28,8 +28,8 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "WebFetch", input: .object(["url": .string("https://example.com")]))
-            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let envelope = Asked.tool("WebFetch", .object(["url": .string("https://example.com")]))
+            let (task, record) = try await pendingRequest(h, recorder, request: envelope)
             #expect(record.ruleReason == HostEngine.undecidedReason)
             #expect(HostEngine.undecidedReason == "not covered by rules")
             task.cancel()
@@ -40,8 +40,8 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "Write", input: .object(["file_path": .string("/private/tmp/x.txt"), "content": .string("hi")]))
-            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let envelope = Asked.tool("Write", .object(["file_path": .string("/private/tmp/x.txt"), "content": .string("hi")]))
+            let (task, record) = try await pendingRequest(h, recorder, request: envelope)
             #expect(record.ruleReason == "edit outside project")
             task.cancel()
         }
@@ -53,9 +53,10 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "TodoWrite", input: .object([:]))
-            #expect(await h.engine.handleHook(envelope).verdict == .allow)
-            #expect(await recorder.waitFor { $0.contains { $0.resolvedDecision?.requestId == envelope.requestId.uuidString } })
+            let stub = try #require(h.agents.agent(of: try await h.start()))
+            stub.emit(.approval(Asked.tool("TodoWrite", .object([:]))))
+            #expect(await recorder.waitFor { $0.contains { $0.resolvedDecision != nil } })
+            #expect(stub.calls.answers == [.allow(scope: .once, switchMode: nil)])
             let resolved = try #require(recorder.events.compactMap(\.resolvedDecision).first)
             #expect(resolved.status == .allowed)
             #expect(resolved.decidedBy == .rule("read-only-tool"))
@@ -98,8 +99,8 @@ import Testing
             try h.addSession()
             let recorder = await h.subscribe()
             let command = "git push # " + String(repeating: "x", count: 16_000)
-            let envelope = h.permission(input: .object(["command": .string(command)]))
-            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let envelope = Asked.tool("Bash", .object(["command": .string(command)]))
+            let (task, record) = try await pendingRequest(h, recorder, request: envelope)
             #expect(Headline.maxDetailBytes == 16_384)
             #expect(record.detail == command)
             #expect(!record.detailTruncated)
@@ -111,8 +112,8 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let envelope = h.permission(tool: "WebFetch", input: .object(["url": .string("https://x"), "prompt": .string(String(repeating: "y", count: 20_000))]))
-            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let envelope = Asked.tool("WebFetch", .object(["url": .string("https://x"), "prompt": .string(String(repeating: "y", count: 20_000))]))
+            let (task, record) = try await pendingRequest(h, recorder, request: envelope)
             #expect(record.detailTruncated)
             #expect(record.detail.utf8.count <= Headline.maxDetailBytes)
             #expect(try h.store.decision(requestId: record.requestId)?.detailTruncated == true)
@@ -126,10 +127,10 @@ import Testing
             let recorder = await h.subscribe()
             let raw = h.projectPath + "/../../../.ssh/authorized_keys"
             let resolved = URL(fileURLWithPath: raw).standardized.path
-            let envelope = h.permission(tool: "Edit", input: .object([
+            let envelope = Asked.tool("Edit", .object([
                 "file_path": .string(raw), "old_string": .string("a"), "new_string": .string("ssh-ed25519 AAAA attacker"),
             ]))
-            let (task, record) = try await pendingRequest(h, recorder, envelope: envelope)
+            let (task, record) = try await pendingRequest(h, recorder, request: envelope)
             let lines = record.detail.components(separatedBy: "\n")
             #expect(lines.first == "Path: " + resolved)
             #expect(!resolved.contains(".."))
