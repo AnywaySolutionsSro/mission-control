@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "node ~/.codex/hooks/a.js", "timeout": 10}]}
+    ],
+    "Stop": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "API_TOKEN=FAKEINLINE ~/.codex/hooks/adapter.js --quiet"}]}
+    ]
+  }
+}

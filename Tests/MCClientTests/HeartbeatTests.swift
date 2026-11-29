@@ -419,6 +419,20 @@ actor LinkScript {
         #expect(await features.next() == nil)
     }
 
+    /// A snapshot whose `features` is not a list announces nothing, and the link is never pinged.
+    @Test func aMalformedFeatureListAnnouncesNothing() async throws {
+        let channel = PingChannel(host: .malformed)
+        let connection = connection(LinkScript([channel]))
+        var features = connection.features.makeAsyncIterator()
+        var messages = connection.messages.makeAsyncIterator()
+        await connection.start()
+        #expect(await messages.next() == PingChannel.snapshot)
+        #expect(await features.next() == [])
+        clock.advance(.seconds(60))
+        #expect(channel.pings.isEmpty)
+        await connection.stop()
+    }
+
     /// Review round 1, finding 3: a host from before `linkAck` answers a ping in turn,
     /// behind a slow request. It is pinged every 15 s with plain nonces, never at once,
     /// and is not declared dead before 30 s of silence.

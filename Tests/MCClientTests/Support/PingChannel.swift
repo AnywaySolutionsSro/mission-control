@@ -16,10 +16,13 @@ final class PingChannel: ByteChannel {
     static let pingOnlySnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[],"features":["ping"]}}}}"#.utf8)
     /// An older host's snapshot: no `features`.
     static let olderSnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[]}}}}"#.utf8)
+    /// A snapshot whose `features` is not a list of names.
+    static let malformedSnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[],"features":"ping"}}}}"#.utf8)
 
     private struct State {
         var written: [ClientMessage] = []
         var closed = false
+        var closes = 0
         var pongs: Pongs
         var failWrites = false
         var received: Int64 = 0
@@ -40,6 +43,8 @@ final class PingChannel: ByteChannel {
         case pingOnly
         /// Announces nothing.
         case older
+        /// Announces something that is not a list of features.
+        case malformed
     }
 
     /// With `greets` false the host stays quiet after hello until `greet()`.
@@ -51,6 +56,7 @@ final class PingChannel: ByteChannel {
         case .current: try! LineCodec.encode(Self.snapshot).dropLast()
         case .pingOnly: Self.pingOnlySnapshot
         case .older: Self.olderSnapshot
+        case .malformed: Self.malformedSnapshot
         }
     }
 
@@ -94,12 +100,21 @@ final class PingChannel: ByteChannel {
     func close() async {
         let stalled = state.withLock { state in
             state.closed = true
+            state.closes += 1
             defer { state.stalledWrites = [] }
             return state.stalledWrites
         }
         stalled.forEach { $0.resume(throwing: ChannelError.closed) }
         continuation.finish()
     }
+
+    /// The host ends the link: no more lines, while the channel is still open.
+    func hangUp() {
+        continuation.finish()
+    }
+
+    /// How many times the channel was closed.
+    var closes: Int { state.withLock { $0.closes } }
 
     /// From now on a write hangs, the way a write to a full ssh pipe does.
     func stallWrites() {

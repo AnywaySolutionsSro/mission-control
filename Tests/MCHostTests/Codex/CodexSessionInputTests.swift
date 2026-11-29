@@ -12,7 +12,7 @@ import Testing
     static let skillPath = "/tmp/octopod-scripted/codex-home/skills/example-skill/SKILL.md"
 
     private func input(_ harness: H) -> JSONValue? {
-        harness.written.last?["params"]?["input"]
+        harness.lastAsked?["params"]?["input"]
     }
 
     // MARK: Text that is a command
@@ -170,13 +170,13 @@ import Testing
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
         let id = UUID()
         #expect(try await harness.session.send(codexInput("later", queue: true, id: id)) == .queued)
-        #expect(harness.written.last?["method"] == "thread/queue/add")
-        #expect(harness.written.last?["params"]?["clientUserMessageId"] == .string(id.uuidString.lowercased()))
+        #expect(harness.lastAsked?["method"] == "thread/queue/add")
+        #expect(harness.lastAsked?["params"]?["clientUserMessageId"] == .string(id.uuidString.lowercased()))
         #expect(await harness.events.wait { $0.contains(.inputState(clientId: id, .queued)) })
         #expect(try await harness.session.perform(.queueList) == .table(title: "Queued messages", rows: [["queued-1", "later"]]))
         // Taking it back deletes the entry and says the message was dropped.
         try await harness.session.cancelInput(id)
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "queuedSubmissionId": "queued-1"])
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "queuedSubmissionId": "queued-1"])
         #expect(await harness.events.wait { $0.contains(.inputState(clientId: id, .dropped)) })
         await #expect(throws: AgentFailure.unsupported("cancel input")) { try await harness.session.cancelInput(id) }
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
@@ -246,8 +246,8 @@ import Testing
         try await harness.session.apply(.mode(.acceptEdits))
         #expect(harness.methods.last == "thread/queue/add")
         try await harness.session.apply(.mode(.plan))
-        #expect(harness.written.last?["method"] == "thread/queue/delete")
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "queuedSubmissionId": "queued-7"])
+        #expect(harness.lastAsked?["method"] == "thread/queue/delete")
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "queuedSubmissionId": "queued-7"])
         #expect(await harness.events.wait { $0.contains(.inputState(clientId: id, .dropped)) })
         #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 1 })
         // Nothing is left to take back or to cancel, and no second turn was started.
@@ -277,7 +277,7 @@ import Testing
             ])
             try await harness.session.apply(.mode(.bypass))
             #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 2 })
-            #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
+            #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
             #expect(harness.methods.filter { $0 == "turn/interrupt" }.count == 1)
             #expect(await harness.events.wait { $0.contains(.notice(.warning("Stopped: this message was queued under the previous mode"))) })
             #expect(!harness.events.all.contains(.inputState(clientId: id, .dropped)))
@@ -312,8 +312,8 @@ import Testing
             "item": ["type": "userMessage", "id": "item-9", "clientId": .string(id.uuidString.lowercased()), "content": [["type": "text", "text": "later"]]],
             "threadId": .string(H.thread), "turnId": "turn-2",
         ]])
-        #expect(await codexEventually { transport.written.last?["method"] == "turn/interrupt" })
-        #expect(transport.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
+        #expect(await codexEventually { transport.lastAsked?["method"] == "turn/interrupt" })
+        #expect(transport.lastAsked?["params"] == ["threadId": .string(H.thread), "turnId": "turn-2"])
         #expect(await events.wait { $0.contains(.notice(.warning("Stopped: this message was queued under the previous mode"))) })
         #expect(!events.all.contains(.inputState(clientId: id, .dropped)))
         _ = await session.stop()
@@ -331,7 +331,7 @@ import Testing
         // Any line the session writes lets the script go on to the agent's turn.
         _ = try await narrowed.session.perform(.status)
         #expect(await narrowed.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty })
-        #expect(narrowed.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-9"])
+        #expect(narrowed.lastAsked?["params"] == ["threadId": .string(H.thread), "turnId": "turn-9"])
         #expect(narrowed.events.turnEnds == [TurnEnd(outcome: .interrupted, startedByAgent: true)])
         #expect(await narrowed.events.wait { $0.contains(.notice(.warning("Stopped: this turn began under the previous mode"))) })
         _ = await narrowed.session.stop()
@@ -374,7 +374,7 @@ import Testing
         #expect(await events.wait { $0.contains(.inputState(clientId: id, .dropped)) })
         let states = events.all.filter { if case .inputState = $0 { true } else { false } }
         #expect(states.suffix(2) == [.inputState(clientId: id, .queued), .inputState(clientId: id, .dropped)])
-        #expect(transport.written.last?["params"]?["queuedSubmissionId"] == "queued-1")
+        #expect(transport.lastAsked?["params"]?["queuedSubmissionId"] == "queued-1")
         _ = await session.stop()
     }
 
@@ -454,7 +454,7 @@ import Testing
     @Test func fileSearchIsRootedAtTheWorkingDirectory() async throws {
         let harness = try await H.started(["codex/file-search"])
         let found = try await harness.session.searchFiles("Host")
-        #expect(harness.written.last?["params"] == ["query": "Host", "roots": [.string(H.cwd)]])
+        #expect(harness.lastAsked?["params"] == ["query": "Host", "roots": [.string(H.cwd)]])
         // The match under another root and the one that climbs out of the folder are left out.
         #expect(found == [
             FileMatch(path: "Sources/MCHost", isDirectory: true),
@@ -540,7 +540,7 @@ import Testing
         transport.feed(["method": "skills/changed", "params": [:]])
         try await session.start()
         #expect(await codexEventually { transport.written.filter { $0["method"] == "skills/list" }.count == 2 })
-        #expect(transport.written.last?["method"] == "skills/list")
+        #expect(transport.lastAsked?["method"] == "skills/list")
         _ = await session.stop()
     }
 }

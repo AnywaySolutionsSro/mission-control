@@ -78,8 +78,13 @@ public final class AppModel {
             syncWatch()
             healthAreaChanged(from: oldValue.area)
             supervisorDockChanged()
+            reconcileFocus()
         }
     }
+    /// Where the keyboard is, and the shortcut overlay (`AppModel+Focus`).
+    public internal(set) var focusState = KeyboardFocus()
+    /// Focus bookkeeping no view draws.
+    @ObservationIgnored var focusClock = FocusClock()
     /// The open project page's supervisor state (see `AppModel+ProjectPage`).
     public internal(set) var projectPage: ProjectPageStore?
     /// The supervisor's latest budget (its spend this billing period), once the host
@@ -142,6 +147,7 @@ public final class AppModel {
             if isComposerFocused { cardFocusRequest = nil }
             // The composer lost the keyboard: its `@` picker goes.
             if !isComposerFocused { closeMentionPicker() }
+            if isComposerFocused != oldValue { reconcileFocus() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -566,6 +572,7 @@ public final class AppModel {
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
+        reconcileFocus()
     }
 
     public func apply(_ state: ConnectionState) {
@@ -597,6 +604,7 @@ public final class AppModel {
         inFlight[record.id] = InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
+        reconcileFocus()
     }
 
     private func resolve(_ record: DecisionRecord) {
