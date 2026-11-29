@@ -52,7 +52,7 @@ public enum NewSessionStep: String, CaseIterable, Sendable {
         switch self {
         case .project: "↑↓ choose · type to jump · ↩ next"
         case .agent: "←→ or 1–2 choose · ↩ next"
-        case .permissions: "←→ or 1–3 choose · ↩ next"
+        case .permissions: "←→ or 1–4 choose · ↩ next"
         case .prompt: "↩ start · ⇧↩ new line"
         case .name: "optional · ↩ next · ⌘↩ start"
         case .conversation: "↑↓ choose · ↩ resume"
@@ -73,7 +73,7 @@ public enum NewSessionKey: Equatable, Sendable {
 /// The New session panel's keys. Return confirms a step, Tab and Shift-Tab move between
 /// steps, ⌘↩ starts from any step and Escape cancels. The project step moves with ↑↓ (or
 /// `j`/`k` unless a name is being typed) and jumps to a typed name; the permission step
-/// moves with the arrows and picks with 1–3. In the prompt step the text editor has the keys.
+/// moves with the arrows and picks with 1–4. In the prompt step the text editor has the keys.
 public enum NewSessionKeyMap {
     static let backtab: Character = "\u{19}"
 

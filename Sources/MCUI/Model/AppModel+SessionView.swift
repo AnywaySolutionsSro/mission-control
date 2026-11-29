@@ -9,7 +9,7 @@ extension AppModel {
     /// The open session's conversation is on screen (beside the list or not),
     /// so `j`/`k` move through its turns instead of through the sessions.
     var drivesConversation: Bool {
-        isShowingSession && shownSession != nil && sessionPane == .conversation
+        isShowingSession && shownSession != nil && !showsLiveTerminal
     }
 
     /// The Sessions area is on screen: selected, and not covered by a project page. Only
@@ -29,9 +29,9 @@ extension AppModel {
     }
 
     /// A different area, session or project page drops the composer's focus, a card's request
-    /// for the keyboard, the turn cursor, an open composer menu and any pending "End this
-    /// session?". Leaving the area
-    /// (another area or a project page) brings a hidden sessions list back to its default.
+    /// for the keyboard, the turn cursor, an open composer menu, any pending "End this
+    /// session?" and "Interrupt and open in a terminal?". Leaving the area (another area or a
+    /// project page) brings a hidden sessions list back to its default.
     func selectionChanged(from old: InboxSelection) {
         if old.area != selection.area || old.projectPath != selection.projectPath {
             isSessionListShown = true
@@ -43,6 +43,7 @@ extension AppModel {
         turnCursorId = nil
         composerMenu = nil
         endingSessionId = nil
+        terminalAsk = nil
         if renamingSessionId != nil, renamingSessionId != selection.sessionId {
             cancelRename()
         }
@@ -80,12 +81,12 @@ extension AppModel {
     // MARK: Composer
 
     /// Gives the shown, live session's composer the keyboard (`r` with nothing to decide,
-    /// `⌘L`), switching back from the terminal if needed. Refused while disconnected or with
-    /// no live session, where the composer takes no text.
+    /// `⌘L`). Refused while disconnected, with no live session, or while the conversation is
+    /// in a terminal: there is no composer then (⌘T returns).
     @discardableResult
     public func focusComposer() -> Bool {
-        guard isShowingSession, selectedSession != nil, canWriteToSession else { return false }
-        sessionPane = .conversation
+        guard isShowingSession, let session = selectedSession, canWriteToSession, !isInTerminal(session.id)
+        else { return false }
         isComposerFocused = true
         return true
     }
@@ -206,26 +207,10 @@ extension AppModel {
         }
     }
 
-    /// Switches the open, live session between its conversation and its terminal.
-    func toggleTerminal() -> Bool {
-        guard isShowingSession, selectedSession != nil else { return false }
-        toggleSessionPane()
-        return true
-    }
-
     /// Interrupts the open session when it has something to interrupt.
     func interruptShown() -> Bool {
         guard isShowingSession, let session = selectedSession, session.canInterrupt else { return false }
         interrupt(sessionId: session.id)
         return true
-    }
-
-    /// The unavailable state's "Open terminal".
-    public func openTerminalPane() {
-        sessionPane = .terminal
-    }
-
-    public func selectSessionPane(_ pane: SessionPane) {
-        sessionPane = pane
     }
 }

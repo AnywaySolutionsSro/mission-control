@@ -108,7 +108,7 @@ struct ViewSnapshotTests {
         model.apply(.event(seq: 2, .sessionUpdated(odd)))
         model.show(.sessions)
         model.select(session: "s-x")
-        model.sessionPane = .terminal
+        model.handToTerminal()
         assertAppearances(of: Self.pinned(model, nil), size: SnapshotSize.window, named: "sessions-unsafe")
     }
 

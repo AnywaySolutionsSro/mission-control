@@ -107,13 +107,9 @@ struct AttentionCard: View {
         .lineLimit(1)
     }
 
-    /// The card's button. Trusting a folder is done only here, by this click.
+    /// The card's button.
     func open() {
-        if item.action == .trustFolder {
-            model.trustFolder(of: item)
-        } else {
-            model.openAttention(item)
-        }
+        model.openAttention(item)
     }
 
     func dismiss() {

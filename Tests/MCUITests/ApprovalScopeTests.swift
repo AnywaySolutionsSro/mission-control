@@ -269,6 +269,20 @@ struct ApprovalScopeTests {
         #expect(model.toast?.message.contains("couldn’t send") == true)
     }
 
+    @Test func aSnapshotListingADecisionTwiceIsReadByItsFirstRecord() {
+        let record = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: ls", detail: "ls", age: 5)
+        let changed = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: rm", detail: "rm -rf ~", age: 5)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.apply(.reconnecting(attempt: 1))
+        model.decide(id: record.id, verdict: .allow)
+        model.apply(.connected)
+        // The first record the host lists is the one the verdict is checked against.
+        model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: [changed, record])))
+        #expect(sent.all.isEmpty)
+        #expect(model.queuedActions.isEmpty)
+        #expect(model.toast?.message.contains("couldn’t send") == true)
+    }
+
     @Test func aRefusedSendKeepsTheReplyAndTheSelection() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
         model.beginReply()

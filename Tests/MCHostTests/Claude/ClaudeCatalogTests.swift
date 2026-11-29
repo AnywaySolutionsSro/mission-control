@@ -152,6 +152,11 @@ struct ClaudeCatalogTests {
         ])
     }
 
+    @Test func aModelWithoutAUsableNameIsShownByItsId() throws {
+        let raw = #"{"commands":[],"agents":[],"models":[{"value":"sonnet"},{"value":"haiku","displayName":"\u001b[0m"}]}"#
+        #expect(ClaudeCatalog.make(sessionId: "s1", reply: try Self.reply(raw), mcp: []).models.map(\.label) == ["sonnet", "haiku"])
+    }
+
     @Test func listsAndTextAreBounded() throws {
         let long = String(repeating: "w ", count: 5_000)
         let many = (0..<600).map { #"{"name":"c\#($0)","description":"\#(long)","argumentHint":"\#(long)","aliases":["#

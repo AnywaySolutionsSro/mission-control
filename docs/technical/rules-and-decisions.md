@@ -204,6 +204,7 @@ An agent asks before it works in a folder it has not seen. Accepting lets that f
 - `ClientMessage.answerTrustPrompt` is the user's answer. From a laptop, a yes needs a presence proof.
 - For Claude Code the host presses the dialog's own answer, and only if that dialog is still on screen.
 - A Codex dialog is never given a key. Its card sends the user to the terminal.
+- The client has no trust card any more: a trust question is answered in a terminal only ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)). For Codex in an untrusted folder the session shows the `untrustedFolder` banner.
 
 ## What the user sees
 
