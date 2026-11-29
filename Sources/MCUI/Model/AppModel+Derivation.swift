@@ -94,9 +94,13 @@ extension AppModel {
         }
     }
 
-    /// Keeps the selected card valid: if it vanished, select the card now at its index.
+    /// Keeps the selected card valid: if its request is gone (decided, withdrawn), select the
+    /// card now at its index. A request still pending but not listed (a search hides it, or
+    /// it was picked on a supervisor's review card) stays selected, and the keys act on no
+    /// card (`selectedCard`): a rebuild never moves the selection to another request.
     private func clampSelection(previous: [UUID]) {
         guard let id = selection.decisionId, !cards.contains(where: { $0.id == id }) else { return }
+        guard !pendingCards.contains(where: { $0.id == id }) else { return }
         guard let oldIndex = previous.firstIndex(of: id), !cards.isEmpty else {
             selection.decisionId = nil
             return

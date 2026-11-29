@@ -169,6 +169,7 @@ extension AppModel {
     public func beginReply() {
         guard let card = decidableCard, card.question == nil else { return }
         selection.decisionId = card.id
+        selection.reviewReplyId = nil
         isReplying = true
     }
 
@@ -178,12 +179,13 @@ extension AppModel {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }), record.question == nil
         else { return }
         select(decision: id, onceOnly: true)
+        selection.reviewReplyId = id
         isReplying = true
     }
 
     /// The reply on a review card's request is in progress (`beginReply(onReviewOf:)`).
     public func isReplyingOnReview(of id: UUID) -> Bool {
-        isReplying && selection.decisionId == id && selection.onceOnlyDecisionId == id
+        isReplying && selection.reviewReplyId == id
     }
 
     public func cancelReply() {
@@ -192,6 +194,7 @@ extension AppModel {
 
     private func endReply() {
         isReplying = false
+        selection.reviewReplyId = nil
         editingFields.remove(.reply)
     }
 
@@ -220,9 +223,15 @@ extension AppModel {
         guard isReplying else { return }
         let note = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let message = note.isEmpty ? nil : note
-        // A reply begun on a review card denies that card's request, whatever the keys act on.
-        if let id = selection.decisionId, selection.onceOnlyDecisionId == id {
-            return decide(id: id, verdict: .deny, message: message)
+        // A reply begun on a review card denies the request it began on, whatever the
+        // selection or the keys' card is now. It ends once that request is no longer pending.
+        if let id = selection.reviewReplyId {
+            decide(id: id, verdict: .deny, message: message)
+            if !pending.contains(where: { $0.id == id }) {
+                endReply()
+                replyDraft = ""
+            }
+            return
         }
         denySelected(message: message)
     }

@@ -687,6 +687,7 @@ public final class AppModel {
         inFlight[entry.record.id] = nil
         guard let note = entry.message, !isReplying else { return }
         selection.decisionId = entry.record.id
+        selection.reviewReplyId = nil
         replyDraft = note
         isReplying = true
     }

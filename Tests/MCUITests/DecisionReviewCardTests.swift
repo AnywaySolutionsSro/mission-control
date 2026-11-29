@@ -139,6 +139,54 @@ struct DecisionReviewCardTests {
         #expect(model.decidableCard?.id == F.escalated.id)
     }
 
+    /// Re-review finding: a host event rebuilds the lists. A hidden pick stays selected, so
+    /// the keys still act on no card, and a reply begun on it still denies it.
+    @Test func aHostUpdateNeverMovesAHiddenPickToAnotherRequest() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        model.query = "rm -rf"
+        let inner = card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id }))
+        inner.reply()
+        model.replyDraft = "not now"
+        model.apply(.event(seq: 2, .sessionUpdated(Fixtures.sessions[0])))
+        model.apply(.event(seq: 3, .decisionCreated(F.record(8))))
+        #expect(model.selection.decisionId == F.scoped.id)
+        #expect(model.selectedCard == nil && model.decidableCard == nil)
+        // The selection moving does not move the reply's target either.
+        model.select(decision: F.escalated.id)
+        model.submitReply()
+        #expect(sent.all == [.decide(id: F.scoped.id, verdict: .deny, message: "not now")])
+        #expect(!model.isReplying && model.replyDraft.isEmpty)
+        // And a pick that is only hidden: y, a, n and Return still send nothing after an update.
+        let other = card(model, F.record(8)).inner(try #require(model.pendingCards.first { $0.id == F.record(8).id }))
+        other.select()
+        model.apply(.event(seq: 4, .sessionUpdated(Fixtures.sessions[1])))
+        #expect(model.selection.decisionId == F.record(8).id && model.decidableCard == nil)
+        for intent in [KeyIntent.approvalAllow, .approvalAllowForSession, .approvalDeny, .confirm] {
+            _ = model.performFocusIntent(intent)
+        }
+        #expect(sent.all.count == 1 && !model.isReplying)
+    }
+
+    /// When the hidden pick is decided elsewhere, the selection moves on as it always did.
+    @Test func aHiddenPickDecidedElsewhereLetsTheSelectionMoveOn() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        model.query = "rm -rf"
+        card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id })).select()
+        #expect(model.decidableCard == nil)
+        resolve(model, F.scoped, .allowed)
+        #expect(model.selection.decisionId == nil)
+        #expect(model.decidableCard?.id == F.escalated.id)
+    }
+
+    /// A reply whose request was decided elsewhere ends at Return and denies nothing else.
+    @Test func aReviewReplyWhoseRequestWentEndsAndSendsNothing() throws {
+        let model = F.model([F.escalated, F.scoped], sent: sent)
+        card(model, F.scoped).inner(try #require(model.pendingCards.first { $0.id == F.scoped.id })).reply()
+        resolve(model, F.scoped, .denied)
+        model.submitReply()
+        #expect(sent.all.isEmpty && !model.isReplying)
+    }
+
     /// In the Sessions area the keys act on the shown session's front card, never on it
     /// while the last pick was another request on a review card.
     @Test func aPickOnAReviewCardKeepsTheKeysOffTheSessionsFrontCard() throws {
