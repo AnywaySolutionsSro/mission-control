@@ -31,11 +31,15 @@ struct ScratchDirectory {
 
     @Test func standaloneOptionsAreTheClassicOnes() {
         #expect(SSHOptions.standalone.common == [
-            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3",
+            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
             "-o", "ConnectTimeout=10",
         ])
-        // ssh alone gives up on a dead connection in under 10 s.
-        #expect(SSHOptions.serverAliveInterval * SSHOptions.serverAliveCountMax < 10)
+        // Only the control channel's ssh gives up on a dead connection in under 10 s;
+        // terminals and forwards keep the patient values.
+        #expect(SSHOptions.standalone.forControlChannel.common.prefix(6) == [
+            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3",
+        ])
+        #expect(SSHOptions.controlAliveInterval * SSHOptions.controlAliveCountMax < 10)
         #expect(SSHOptions.standalone.control(.exit, host: host) == nil)
         #expect(SSHOptions.executable.path == "/usr/bin/ssh")
     }
@@ -307,9 +311,10 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         state.withLock { $0.launches.append(arguments) }
         if fails { throw FakeError() }
         var (input, output, errors): ([Int32], [Int32], [Int32]) = ([-1, -1], [-1, -1], [-1, -1])
-        _ = pipe(&input)
-        _ = pipe(&output)
-        _ = pipe(&errors)
+        guard pipe(&input) == 0, pipe(&output) == 0, pipe(&errors) == 0 else {
+            (input + output + errors).filter { $0 >= 0 }.forEach { _ = close($0) }
+            throw FakeError()
+        }
         // The far ends close once, when the process is terminated.
         let farEnds = Mutex<[Int32]>([input[0], output[1], errors[1]])
         return LaunchedProcess(readFD: output[0], writeFD: input[1], errorFD: errors[0], terminate: { [self] in
@@ -346,7 +351,8 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         ])
         #expect(launcher.launches.count == 2)
         #expect(launcher.terminations == 2)
-        // Asked from the control channel's own options, it is the same two.
+        // Asked from the control channel's own options, both commands are the same one: the
+        // control master is asked once.
         let again = MasterLauncher()
         await SSHMaster(host: host, options: options.forControlChannel, launcher: again, timeout: .milliseconds(50)).exit()
         #expect(again.launches.map(\.arguments) == [options.forControlChannel.control(.exit, host: host)!])

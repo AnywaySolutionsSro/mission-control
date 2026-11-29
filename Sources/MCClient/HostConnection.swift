@@ -21,9 +21,11 @@ public enum ConnectionError: Error, Equatable, Sendable {
 /// writes, so a full ssh pipe never holds up reading, the heartbeat or `checkNow()`.
 ///
 /// With a host that announces `HostFeature.ping`, a heartbeat pings every
-/// `Heartbeat.interval`; each ping also acknowledges the bytes received (`LinkAck`), and
-/// one more goes out whenever `LinkAck.ackEveryBytes` arrived. Any line from the host
-/// proves the link; after `Heartbeat.silenceLimit` of silence it is declared dead.
+/// `Heartbeat.interval`. Anything from the host proves the link, also bytes of a line still
+/// arriving; after `Heartbeat.silenceLimit` of silence it is declared dead. With a host that
+/// also announces `HostFeature.linkAck` the limits are the fast ones (`Heartbeat.default`),
+/// each ping acknowledges the bytes received (`LinkAck`), and one more goes out whenever
+/// `LinkAck.ackEveryBytes` arrived. An older host keeps `Heartbeat.legacy`.
 /// `checkNow()` probes at once (after wake or a network change). A dead link is closed,
 /// `resetTransport` runs (dropping a hung ssh master) and the next attempt starts without
 /// waiting for the backoff.
@@ -56,7 +58,11 @@ public actor HostConnection {
     private let makeChannel: ChannelFactory
     private let backoff: Backoff
     private let sleepFor: Sleep
+    /// The limits with a host that announces `HostFeature.linkAck`, and with an older one.
     let heartbeat: Heartbeat
+    let legacyHeartbeat: Heartbeat
+    /// The limits in use on the current link (set by its snapshot).
+    var timing: Heartbeat
     /// Waits between heartbeats and for a probe's answer (tests advance it by hand).
     let tick: Sleep
     let now: Now
@@ -93,6 +99,7 @@ public actor HostConnection {
         backoff: Backoff = .default,
         sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
         heartbeat: Heartbeat = .default,
+        legacyHeartbeat: Heartbeat = .legacy,
         tick: @escaping Sleep = { try await Task.sleep(for: $0) },
         now: @escaping Now = { ContinuousClock.now },
         sendLimitBytes: Int = HostConnection.defaultSendLimitBytes,
@@ -105,6 +112,8 @@ public actor HostConnection {
         self.backoff = backoff
         self.sleepFor = sleep
         self.heartbeat = heartbeat
+        self.legacyHeartbeat = legacyHeartbeat
+        timing = heartbeat
         self.tick = tick
         self.now = now
         self.sendLimitBytes = sendLimitBytes
@@ -137,8 +146,8 @@ public actor HostConnection {
     /// once on a fresh transport.
     public func checkNow() async {
         guard !stopped, runTask != nil else { return }
-        if liveChannel != nil, pinger.isEnabled {
-            probe()
+        if let channel = liveChannel, pinger.isEnabled {
+            probe(on: channel)
             return
         }
         skipBackoff = true
@@ -210,7 +219,7 @@ public actor HostConnection {
             let lines = channel.lines()
             try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current))
             startWriter(on: channel)
-            startHelloDeadline()
+            startHelloDeadline(on: channel)
             for try await line in lines {
                 if pinger.heard(lineBytes: line.count, at: now()), pinger.isEnabled {
                     sendPing()
@@ -242,7 +251,7 @@ public actor HostConnection {
                 }
                 deliver(message)
                 if case .event(_, .snapshot) = message {
-                    startHeartbeat(enabled: HostFeature.announced(in: line)?.contains(.ping) == true)
+                    startHeartbeat(features: HostFeature.announced(in: line), on: channel)
                 }
             }
         } catch {

@@ -40,6 +40,63 @@ import Testing
     }
 }
 
+@Suite struct PingerTests {
+    private let start = ContinuousClock.now
+
+    @Test func silenceIsMeasuredFromTheLastLineOrTheLastBytes() {
+        var pinger = Pinger()
+        #expect(!pinger.isSilent(for: .seconds(6), at: start + .seconds(100)))
+        let due = pinger.heard(lineBytes: 10, at: start)
+        #expect(!due)
+        #expect(pinger.linesHeard == 1)
+        #expect(pinger.lastHeard == start)
+        #expect(!pinger.isSilent(for: .seconds(6), at: start + .milliseconds(5_999)))
+        #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(6)))
+
+        // Bytes of a line still arriving count; a count that did not grow does not.
+        let grew = pinger.progress(bytes: 500, at: start + .seconds(5))
+        let same = pinger.progress(bytes: 500, at: start + .seconds(9))
+        let less = pinger.progress(bytes: 400, at: start + .seconds(9))
+        #expect([grew, same, less] == [true, false, false])
+        #expect(pinger.bytesSeen == 500)
+        #expect(pinger.lastHeard == start + .seconds(5))
+        #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(11)))
+        #expect(pinger.linesHeard == 1)
+    }
+
+    @Test func onlyTheNewestPingIsTimed() {
+        var pinger = Pinger()
+        let first = pinger.ping(at: start)
+        let second = pinger.ping(at: start + .seconds(1))
+        let late = pinger.answer(first, at: start + .seconds(2))
+        #expect(late == nil)
+        let roundTrip = pinger.answer(second, at: start + .milliseconds(1_040))
+        #expect(roundTrip == .milliseconds(40))
+        #expect(pinger.outstanding == nil)
+        let again = pinger.answer(second, at: start + .seconds(3))
+        #expect(again == nil)
+    }
+
+    /// The negotiation: plain counters for a host that did not announce `linkAck`, and no
+    /// acknowledgement is ever due; acknowledging nonces for one that did.
+    @Test func noncesAcknowledgeOnlyWhenTheHostAsked() {
+        var plain = Pinger()
+        let owedToAnOlderHost = plain.heard(lineBytes: 10 * LinkAck.ackEveryBytes, at: start)
+        #expect(!owedToAnOlderHost)
+        let counters = [plain.ping(at: start), plain.ping(at: start)]
+        #expect(counters == [1, 2])
+        #expect(counters.allSatisfy { LinkAck.received(in: $0) == nil })
+
+        var acking = Pinger()
+        acking.acknowledges = true
+        let small = acking.heard(lineBytes: 10, at: start)
+        let owed = acking.heard(lineBytes: LinkAck.ackEveryBytes, at: start)
+        #expect([small, owed] == [false, true])
+        let nonce = acking.ping(at: start)
+        #expect(LinkAck.received(in: nonce) == Int64(LinkAck.ackEveryBytes) + 12)
+    }
+}
+
 /// Why the control channel's ssh runs with compression (audit finding 5): the JSON lines
 /// repeat their keys, ids, paths and dates. If a format change ever makes the stream
 /// incompressible, this says so.

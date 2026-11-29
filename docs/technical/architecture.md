@@ -83,15 +83,15 @@ All text from the host is sanitised when the model takes it in (`TextSanitizer`)
 ssh -T <options> -- <host> "nc -U '<socket>'"
 ```
 
-`SSHOptions` (`Sources/MCClient/Network/SSHOptions.swift`) holds the options every connection uses: `BatchMode=yes`, a 10 s connect timeout, `ServerAliveInterval` 3 with a count of 3, and connection multiplexing (`ControlMaster`) with 60 s of `ControlPersist`. A multiplexed channel opens on an authenticated TCP connection without a new handshake. Each key has two masters: one for the control channel, with `Compression=yes`, and a shared one for live terminals. An `ssh -L` port forward (`PortForwardCommand`) sets `ControlMaster=no` and uses a connection of its own.
+`SSHOptions` (`Sources/MCClient/Network/SSHOptions.swift`) holds the options every connection uses: `BatchMode=yes`, a 10 s connect timeout, `ServerAliveInterval` 3 with a count of 3 for the control channel (15 and 2 for terminals and forwards), and connection multiplexing (`ControlMaster`) with 60 s of `ControlPersist`. A multiplexed channel opens on an authenticated TCP connection without a new handshake. Each key has two masters: one for the control channel, with `Compression=yes`, and a shared one for live terminals. An `ssh -L` port forward (`PortForwardCommand`) sets `ControlMaster=no` and uses a connection of its own.
 
 `SSHControlDirectory` holds the multiplexing sockets in a private (0700) directory. `SSHMaster.exit()` closes both masters of a key when the link died, so the next ssh opens a fresh connection.
 
 ### Staying connected
 
-- **Backoff.** `Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between attempts. The last delay repeats. `HostConnection` retries until `stop()`.
+- **Backoff.** `Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between attempts, and 20 s after 10 failures in a row. `HostConnection` retries until `stop()`.
 - **Connected.** A link counts as `.connected` only once the host has sent a valid line. Over ssh, writing `hello` succeeds as soon as ssh starts.
-- **Heartbeat.** With a host that announces `HostFeature.ping`, `Heartbeat.default` pings every 2 s. Any line from the host proves the link; after 6 s of silence it is dead. A channel that delivers nothing within 12 s of `hello` is dead too. A dead link is closed, the ssh masters are dropped and the next attempt starts without waiting for the backoff.
+- **Heartbeat.** With a host that announces `HostFeature.linkAck`, `Heartbeat.default` pings every 2 s. Anything from the host proves the link, also bytes of a line still arriving; after 6 s of silence it is dead. A host that announces only `ping` keeps `Heartbeat.legacy`: 15 s and 30 s. A channel that delivers nothing within 12 s of `hello` is dead too. A dead link is closed, the ssh masters are dropped and the next attempt starts without waiting for the backoff.
 - **Sending.** `HostConnection.send` queues and returns; one task per channel writes. A full ssh pipe never holds up reading or the heartbeat.
 - **Triggers.** `ReconnectTriggers` (`Sources/MCClient/Network/ReconnectTriggers.swift`) checks the link at once after wake, after a network change, and when the app becomes active after at least 60 s away.
 - **Version.** A snapshot with a higher `protocolVersion` stops the reconnecting. The user is asked to update.

@@ -5,21 +5,22 @@ import MCProtocol
 /// loop only hands a request over, so it keeps reading (pings above all) while a slow
 /// request is answered.
 ///
-/// The lane is bounded: `submit` waits while `capacity` requests are queued, which pushes
-/// back on a client that asks faster than it is answered.
+/// The lane is bounded and `submit` never waits: with `capacity` requests queued it refuses,
+/// and the connection ends (`ControlServer`). The read loop must never wait for a lane: the
+/// client's acknowledgements arrive on it, and without them the lane's own replies could
+/// never leave.
 actor RequestLane {
     typealias Handler = @Sendable (ClientMessage) async -> Void
 
-    /// Small: a queued request holds its whole line (up to 1 MiB), and a client rarely has
-    /// more than a few outstanding. A full lane only makes the read loop wait.
-    static let defaultCapacity = 8
+    /// More than a client has outstanding in any normal use (uploads and downloads go one
+    /// chunk at a time), and a bound on what a hostile one can make the host hold.
+    static let defaultCapacity = 32
 
     private let capacity: Int
     private let handle: Handler
     private var queue: [ClientMessage] = []
     private var running = false
     private var closed = false
-    private var waitingForRoom: [CheckedContinuation<Void, Never>] = []
     private var waitingForEnd: [CheckedContinuation<Void, Never>] = []
 
     init(capacity: Int = RequestLane.defaultCapacity, handle: @escaping Handler) {
@@ -30,23 +31,21 @@ actor RequestLane {
     /// Requests waiting their turn.
     var queued: Int { queue.count }
 
-    /// Queues `message`. A request submitted after `shutdown()` is dropped.
-    func submit(_ message: ClientMessage) async {
-        while !closed, queue.count >= capacity {
-            await withCheckedContinuation { waitingForRoom.append($0) }
-        }
-        guard !closed else { return }
+    /// Queues `message` and returns at once. False when the lane is full; a request
+    /// submitted after `shutdown()` is dropped (true: there is nothing to refuse).
+    func submit(_ message: ClientMessage) -> Bool {
+        guard !closed else { return true }
+        guard queue.count < capacity else { return false }
         queue.append(message)
-        guard !running else { return }
+        guard !running else { return true }
         running = true
         Task { await self.drain() }
+        return true
     }
 
     private func drain() async {
         while !closed, !queue.isEmpty {
             let message = queue.removeFirst()
-            waitingForRoom.forEach { $0.resume() }
-            waitingForRoom = []
             await handle(message)
         }
         running = false
@@ -64,8 +63,6 @@ actor RequestLane {
     func shutdown() async {
         closed = true
         queue = []
-        waitingForRoom.forEach { $0.resume() }
-        waitingForRoom = []
         guard running else { return }
         await withCheckedContinuation { waitingForEnd.append($0) }
     }
@@ -76,16 +73,24 @@ actor RequestLane {
 /// waiting on (deciding, interrupting, sending, watching) goes through `interactive` and
 /// never queues behind them. Each lane keeps its order, and messages that depend on each
 /// other's order share a lane.
+///
+/// The two differ in how they answer. A slow request's replies may wait for the client to
+/// take what is ahead of them. An interactive request's replies never wait
+/// (`ClientWriter.push`), so deciding or interrupting is never held up by output.
 struct RequestLanes: Sendable {
+    /// Handles one request and sends its replies through the given way.
+    typealias Handler = @Sendable (ClientMessage, _ isInteractive: Bool) async -> Void
+
     let interactive: RequestLane
     let slow: RequestLane
 
-    init(capacity: Int = RequestLane.defaultCapacity, handle: @escaping RequestLane.Handler) {
-        interactive = RequestLane(capacity: capacity, handle: handle)
-        slow = RequestLane(capacity: capacity, handle: handle)
+    init(capacity: Int = RequestLane.defaultCapacity, handle: @escaping Handler) {
+        interactive = RequestLane(capacity: capacity) { await handle($0, true) }
+        slow = RequestLane(capacity: capacity) { await handle($0, false) }
     }
 
-    func submit(_ message: ClientMessage) async {
+    /// False when the request's lane is full.
+    func submit(_ message: ClientMessage) async -> Bool {
         await (message.isSlowRequest ? slow : interactive).submit(message)
     }
 

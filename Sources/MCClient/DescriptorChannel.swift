@@ -25,6 +25,7 @@ final class DescriptorChannel: Sendable {
     private let interrupt: @Sendable () -> Void
     private let release: @Sendable () -> Void
     private let state = Mutex(State())
+    private let received = Atomic<Int64>(0)
     private let writeQueue = DispatchQueue(label: "octopod.channel.write")
 
     init(
@@ -59,13 +60,20 @@ final class DescriptorChannel: Sendable {
         }
         Thread { [self] in
             let error = LinePump.run(
-                read: { buffer in retryingOnInterrupt { read(readFD, buffer.baseAddress, buffer.count) } },
+                read: { buffer in
+                    let count = retryingOnInterrupt { read(readFD, buffer.baseAddress, buffer.count) }
+                    received.add(Int64(max(count, 0)), ordering: .relaxed)
+                    return count
+                },
                 yield: { continuation.yield($0) }
             )
             continuation.finish(throwing: error)
         }.start()
         return stream
     }
+
+    /// Bytes read so far, counted as they arrive (not per line).
+    var bytesReceived: Int64 { received.load(ordering: .relaxed) }
 
     /// Writes `data` in full, in the order of the calls.
     func write(_ data: Data) async throws {

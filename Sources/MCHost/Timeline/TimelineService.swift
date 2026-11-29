@@ -20,7 +20,8 @@ public struct TimelineClient: Sendable {
 /// A session is tailed while at least one client watches it; its store and read offset are
 /// kept when the last watcher leaves, so watching again resumes where reading stopped.
 /// Pushes are batched per watcher: at most one message per `interval` and session, at most
-/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items per message. The answer
+/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items per message (one item
+/// of up to `maxItemBytes` alone). The answer
 /// to a watch (and a reset) is paced the same way: its first message goes at once, the rest
 /// follow one per tick, so a large store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
@@ -30,8 +31,12 @@ public actor TimelineService {
         /// Items kept per session (the oldest go first, the newest plan stays).
         public var maxItems = 5_000
         public var maxItemsPerMessage = 256
-        /// Encoded items per message; a larger single item is dropped. Well within the line cap.
-        public var maxMessageBytes = 256 * 1_024
+        /// Encoded items per message. Small on purpose: a message is one line, and a line that
+        /// has started cannot be overtaken by an approval (`OutboundScheduler`). An item
+        /// larger than this travels alone.
+        public var maxMessageBytes = 64 * 1_024
+        /// The largest single item kept; a larger one is dropped. Well within the line cap.
+        public var maxItemBytes = 256 * 1_024
         public var maxLineBytes = TranscriptTailer.defaultMaxLineBytes
         public var readBudget = TranscriptTailer.defaultReadBudget
 
@@ -226,7 +231,7 @@ public actor TimelineService {
 
     private func store(_ item: TimelineItem, in timeline: SessionTimeline) {
         if case .unknown = item.kind { return }
-        guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxMessageBytes else {
+        guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxItemBytes else {
             log("timeline: dropped item \(item.id) of session \(timeline.session.id): too large")
             return
         }

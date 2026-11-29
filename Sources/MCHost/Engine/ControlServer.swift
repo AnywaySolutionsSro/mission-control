@@ -14,6 +14,8 @@ public final class ControlServer: Sendable {
     static let unsupportedMessage = "unsupported message"
     /// The answer to a relay hello from a process that is not `mc-relay`; the connection ends.
     static let relayRefused = "relay hello refused"
+    /// The last word to a client with more requests outstanding than a lane holds.
+    static let tooManyRequests = "too many requests"
 
     private let server: UnixSocketServer
 
@@ -22,13 +24,11 @@ public final class ControlServer: Sendable {
     /// connections may announce a device (`RelayPeerCheck`): by default none.
     public init(
         engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
-        relay: RelayPeerCheck = .nobody, silentClientTimeout: Duration = ControlServer.silentClientTimeout
+        relay: RelayPeerCheck = .nobody, limits: Limits = Limits()
     ) throws {
         let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(
-                connection, engine: engine, health: health, ports: watcher, relay: relay,
-                silentClientTimeout: silentClientTimeout)
+            await Self.serve(connection, engine: engine, health: health, ports: watcher, relay: relay, limits: limits)
         }
     }
 
@@ -40,10 +40,20 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
-    /// How long a client that pings may stay silent before its connection is dropped. A
-    /// client pings every few seconds (`Heartbeat`), so this much silence means it is gone
-    /// without closing: a laptop that slept or lost its network.
-    public static let silentClientTimeout: Duration = .seconds(30)
+    /// What bounds one connection.
+    public struct Limits: Sendable {
+        /// How long a laptop that has pinged may stay silent before its connection is
+        /// dropped. A client pings every few seconds (`Heartbeat`), so this much silence
+        /// means it is gone without closing: it slept or lost its network.
+        public var silentClient: Duration = .seconds(30)
+        /// How long a write to a laptop may make no progress. The same laptop, seen from
+        /// the other side: `mc-relay` stops taking bytes when sshd cannot deliver them.
+        public var stalledWrite: Duration = .seconds(30)
+        /// Requests one lane holds (`RequestLanes`).
+        public var requestsPerLane = RequestLane.defaultCapacity
+
+        public init() {}
+    }
 
     /// Serves one connection; its timeline, supervisor, health and port watches end with it.
     ///
@@ -52,7 +62,7 @@ public final class ControlServer: Sendable {
     /// decision or an interrupt is read and handled while a large reply is still going out.
     static func serve(
         _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
-        relay: RelayPeerCheck = .nobody, silentClientTimeout: Duration = ControlServer.silentClientTimeout
+        relay: RelayPeerCheck = .nobody, limits: Limits = Limits()
     ) async {
         let writer = ClientWriter(connection: connection)
         let writing = Task {
@@ -65,15 +75,17 @@ public final class ControlServer: Sendable {
         // connection everywhere else too: port watches, artifact downloads and rate limits.
         let outbox = ClientOutbox()
         let pushing = Task { await forward(outbox.messages, to: writer) }
-        let lanes = RequestLanes { message in
+        let lanes = RequestLanes(capacity: limits.requestsPerLane) { message, isInteractive in
             if let ports, await ports.intercept(message, client: outbox.id, writer: writer) { return }
             for reply in await engine.handle(message, client: outbox) {
-                guard await writer.send(reply) else { return }
+                // What a person waits for never waits for the client to take output.
+                let queued = isInteractive ? await writer.push(reply, lane: reply.pushLane(.interactive)) : await writer.send(reply)
+                guard queued else { return }
             }
         }
         var link = Link(
             connection: connection, engine: engine, relay: relay, writer: writer, outbox: outbox, lanes: lanes,
-            watch: HealthWatch(monitor: health, writer: writer), silentClientTimeout: silentClientTimeout)
+            watch: HealthWatch(monitor: health, writer: writer), limits: limits)
         while link.lastWord == nil, let line = try? await connection.readLine() {
             if let message = await decode(line, writer: writer, link: &link) {
                 await link.receive(message)
@@ -105,7 +117,7 @@ public final class ControlServer: Sendable {
         let outbox: ClientOutbox
         let lanes: RequestLanes
         let watch: HealthWatch
-        let silentClientTimeout: Duration
+        let limits: Limits
         /// Only a connection's first line may say who is connecting: `mc-relay` writes it
         /// before any byte from the client, so the client behind it cannot. And only
         /// `mc-relay` itself may write it: any other local process claiming to be a device
@@ -132,12 +144,15 @@ public final class ControlServer: Sendable {
                 // (a key that does not parse is no key: those requests are refused).
                 outbox.setPresence(.remote(key: presenceKey.flatMap(PresenceKeyText.decode)))
                 isRemote = true
+                // A laptop may stop taking bytes without closing: a write stuck that long ends it.
+                await connection.setSendTimeout(limits.stalledWrite)
             case .ping(let nonce):
                 await writer.answerPing(nonce)
-                // From its first ping on, a client that goes silent is gone.
-                if !pinged {
+                // From its first ping on, a laptop that goes silent is gone. The Studio's own
+                // window shares this Mac: its socket closes when it does.
+                if isRemote, !pinged {
                     pinged = true
-                    await connection.setReceiveTimeout(silentClientTimeout)
+                    await connection.setReceiveTimeout(limits.silentClient)
                 }
             case .watchHealth, .unwatchHealth:
                 await watch.handle(message)
@@ -153,9 +168,11 @@ public final class ControlServer: Sendable {
                 // Packing a bundle can take minutes: it must not hold up its lane.
                 if message.answersInBackground {
                     let lanes = lanes
-                    Task { await lanes.interactive.handleNow(message) }
-                } else {
-                    await lanes.submit(message)
+                    Task { await lanes.slow.handleNow(message) }
+                } else if await !lanes.submit(message) {
+                    // Never wait here: this loop is the only way the client's
+                    // acknowledgements arrive, and the lane's replies may need them to leave.
+                    lastWord = .error(ControlServer.tooManyRequests)
                 }
             }
         }
@@ -176,12 +193,13 @@ public final class ControlServer: Sendable {
         }
     }
 
-    /// Sends a stream to the client in order. When it ends (the client fell behind and was
-    /// cut off, or the connection is over) or a message cannot be queued, the connection is
-    /// closed, so the client reconnects and starts again from a snapshot.
+    /// Sends a stream to the client in order, without ever waiting for the client: the
+    /// stream is drained as it fills, and a client whose lane overflows is cut off at once
+    /// (`ClientWriter.push`), so it reconnects and starts again from a snapshot. The
+    /// connection also ends when the stream does.
     private static func forward(_ stream: AsyncStream<ServerMessage>, to writer: ClientWriter) async {
         var messages = stream.makeAsyncIterator()
-        while let message = await messages.next(), await writer.send(message) {}
+        while let message = await messages.next(), await writer.push(message, lane: message.pushLane(.push)) {}
         await writer.close()
     }
 

@@ -35,8 +35,10 @@ final class HealthWatch {
         let writer = writer
         task = Task {
             var samples = stream.makeAsyncIterator()
-            // Stops when the writer refuses too: the connection is going away.
-            while let health = await samples.next(), await writer.send(.health(health)) {}
+            // A sample that finds no room is dropped: the next one replaces it anyway.
+            while let health = await samples.next() {
+                await writer.offer(.health(health), lane: .push)
+            }
         }
     }
 

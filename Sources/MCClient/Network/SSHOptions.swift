@@ -25,11 +25,14 @@ public struct SSHOptions: Sendable, Equatable {
     }
 
     public static let executable = URL(fileURLWithPath: "/usr/bin/ssh")
-    /// Seconds between ssh's own keep-alives, and how many may go unanswered: ssh itself
-    /// gives up on a dead connection after about 9 s. The app's heartbeat (`Heartbeat`) is
-    /// the first to notice; this bounds every other ssh, and a write stuck in a dead one.
-    public static let serverAliveInterval = 3
-    public static let serverAliveCountMax = 3
+    /// Seconds between ssh's own keep-alives, and how many may go unanswered. A terminal
+    /// or a forward gives up on a dead connection after about 30 s.
+    public static let serverAliveInterval = 15
+    public static let serverAliveCountMax = 2
+    /// The control channel's: ssh gives up after about 9 s. The app's heartbeat
+    /// (`Heartbeat`) is the first to notice; this bounds a write stuck in a dead ssh.
+    public static let controlAliveInterval = 3
+    public static let controlAliveCountMax = 3
     public static let connectTimeout = 10
     /// How long an idle master stays up after its last channel closes, in seconds.
     public static let controlPersist = 60
@@ -70,13 +73,14 @@ public struct SSHOptions: Sendable, Equatable {
     /// `-o` options shared by every invocation: no prompts, fast failure, keep-alives,
     /// compression for the control channel, and the channel's master when multiplexing.
     public var common: [String] {
+        let isControl = channel == .control
         var options = [
             "BatchMode=yes",
-            "ServerAliveInterval=\(Self.serverAliveInterval)",
-            "ServerAliveCountMax=\(Self.serverAliveCountMax)",
+            "ServerAliveInterval=\(isControl ? Self.controlAliveInterval : Self.serverAliveInterval)",
+            "ServerAliveCountMax=\(isControl ? Self.controlAliveCountMax : Self.serverAliveCountMax)",
             "ConnectTimeout=\(Self.connectTimeout)",
         ]
-        if channel == .control {
+        if isControl {
             options.append("Compression=yes")
         }
         if let controlPath {

@@ -12,6 +12,8 @@ final class PingChannel: ByteChannel {
     }
 
     static let snapshot = ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: []))
+    /// A host from before `linkAck`: it answers pings, in turn, and knows no acknowledgements.
+    static let pingOnlySnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[],"features":["ping"]}}}}"#.utf8)
     /// An older host's snapshot: no `features`.
     static let olderSnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[]}}}}"#.utf8)
 
@@ -20,6 +22,7 @@ final class PingChannel: ByteChannel {
         var closed = false
         var pongs: Pongs
         var failWrites = false
+        var received: Int64 = 0
         var stalled = false
         var stalledWrites: [CheckedContinuation<Void, any Error>] = []
     }
@@ -28,11 +31,40 @@ final class PingChannel: ByteChannel {
     private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
     private let state: Mutex<State>
     private let greeting: Data
+    private let greets: Bool
 
-    init(pongs: Pongs = .answer, olderHost: Bool = false) {
+    enum Host: Sendable {
+        /// Announces what this code announces: pings and acknowledgements.
+        case current
+        /// Announces `ping` only.
+        case pingOnly
+        /// Announces nothing.
+        case older
+    }
+
+    /// With `greets` false the host stays quiet after hello until `greet()`.
+    init(pongs: Pongs = .answer, host: Host = .current, greets: Bool = true) {
         (stream, continuation) = AsyncThrowingStream.makeStream()
         state = Mutex(State(pongs: pongs))
-        greeting = olderHost ? Self.olderSnapshot : try! LineCodec.encode(Self.snapshot).dropLast()
+        self.greets = greets
+        greeting = switch host {
+        case .current: try! LineCodec.encode(Self.snapshot).dropLast()
+        case .pingOnly: Self.pingOnlySnapshot
+        case .older: Self.olderSnapshot
+        }
+    }
+
+    /// Bytes "read" so far: `trickle` adds to it without completing a line.
+    var bytesReceived: Int64 { state.withLock { $0.received } }
+
+    /// The snapshot arrives at last.
+    func greet() {
+        continuation.yield(greeting)
+    }
+
+    /// Part of a long line arrives: bytes, no line yet.
+    func trickle(_ bytes: Int64) {
+        state.withLock { $0.received += bytes }
     }
 
     func lines() -> AsyncThrowingStream<Data, any Error> { stream }
@@ -53,7 +85,7 @@ final class PingChannel: ByteChannel {
         }
         if fail { throw FakeError() }
         switch message {
-        case .hello: continuation.yield(greeting)
+        case .hello where greets: continuation.yield(greeting)
         case .ping(let nonce) where pongs == .answer: serve(.pong(nonce: nonce))
         default: break
         }

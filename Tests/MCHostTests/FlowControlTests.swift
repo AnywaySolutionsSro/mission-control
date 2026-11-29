@@ -9,7 +9,7 @@ import Testing
     @Test func startsAtTheMinimumWhichCoversSeveralAcknowledgements() {
         let window = FlowWindow(acknowledged: 0, at: start)
         #expect(window.bytes == FlowWindow.minimumBytes)
-        #expect(FlowWindow.minimumBytes == 4 * LinkAck.ackEveryBytes)
+        #expect(FlowWindow.minimumBytes == 2 * LinkAck.ackEveryBytes)
     }
 
     @Test func followsTheDeliveryRateBetweenItsLimits() {
@@ -17,7 +17,7 @@ import Testing
         // Too soon after the mark to be a sample.
         window.acknowledged(1_000_000, at: start + .milliseconds(100))
         #expect(window.bytes == FlowWindow.minimumBytes)
-        // 3 MB in 500 ms is 6 MB/s: a quarter second of it, capped at the maximum.
+        // 3 MB in 500 ms is 6 MB/s: a fifth of a second of it, capped at the maximum.
         window.acknowledged(3_000_000, at: start + .milliseconds(500))
         #expect(window.bytes == FlowWindow.maximumBytes)
         // 1 MB/s for a second: the best of the last samples still rules.
@@ -28,77 +28,93 @@ import Testing
     @Test func aSlowLinkKeepsTheMinimumAndAFastSampleAgesOut() {
         var window = FlowWindow(acknowledged: 0, at: start)
         window.acknowledged(400_000, at: start + .seconds(1))
-        #expect(window.bytes == 100_000)
+        #expect(window.bytes == 80_000)
         var total: Int64 = 400_000
         for second in 2...(1 + FlowWindow.samplesKept) {
             total += 100_000
             window.acknowledged(total, at: start + .seconds(second))
         }
-        // 100 KB/s: a quarter second of it is under the minimum.
+        // 100 KB/s: a fifth of a second of it.
+        #expect(window.bytes == 20_000)
+        for second in 10...15 { window.acknowledged(total + Int64(second) * 10_000, at: start + .seconds(second)) }
+        // 10 KB/s: under the minimum.
         #expect(window.bytes == FlowWindow.minimumBytes)
     }
 }
 
 @Suite struct OutboundSchedulerTests {
     private let start = ContinuousClock.now
+    typealias Lane = OutboundScheduler.Lane
 
     private func line(_ id: Int, bytes: Int = 100) -> Data {
         DegradedLink.line(id, bytes: bytes)
     }
 
-    @Test func urgentLinesAndPongsOvertakeEverythingQueued() {
+    @Test func theLanesGoInOrderAfterThePongs() {
         var scheduler = OutboundScheduler()
         for id in 1...20 { scheduler.enqueue(line(id, bytes: 700_000), in: .bulk) }
         scheduler.enqueue(line(30), in: .normal)
+        scheduler.enqueue(line(31), in: .push)
+        scheduler.enqueue(line(32), in: .interactive)
         scheduler.enqueue(line(40), in: .urgent)
         scheduler.enqueuePong(line(50))
         #expect(!scheduler.isEmpty)
-        #expect(scheduler.next() == line(50))
-        #expect(scheduler.next() == line(40))
-        #expect(scheduler.next() == line(30))
-        #expect(scheduler.next() == line(1, bytes: 700_000))
-        #expect(scheduler.written == Int64(300 + 700_000))
+        var order: [Data] = []
+        for _ in 1...6 { order.append(scheduler.next()!) }
+        #expect(order == [line(50), line(40), line(32), line(31), line(30), line(1, bytes: 700_000)])
+        #expect(scheduler.written == Int64(500 + 700_000))
     }
 
     @Test func eachLaneKeepsItsOrderAndItsBound() {
         var scheduler = OutboundScheduler()
         #expect(scheduler.isEmpty)
-        #expect(scheduler.next() == nil)
-        for id in 1...OutboundScheduler.laneCapacity {
-            #expect(scheduler.hasRoom(in: .normal))
-            scheduler.enqueue(line(id), in: .normal)
+        let nothing = scheduler.next()
+        #expect(nothing == nil)
+        #expect(Lane.allCases.map(\.capacity) == [1_024, 64, 256, 32, 32])
+        for lane in Lane.allCases {
+            for id in 1...lane.capacity {
+                #expect(scheduler.hasRoom(in: lane))
+                scheduler.enqueue(line(lane.rawValue * 10_000 + id), in: lane)
+            }
+            #expect(!scheduler.hasRoom(in: lane))
         }
-        #expect(!scheduler.hasRoom(in: .normal))
+        let first = (1...3).map { _ in scheduler.next() }
+        #expect(first == [line(1), line(2), line(3)])
         #expect(scheduler.hasRoom(in: .urgent))
-        #expect((1...3).map { _ in scheduler.next() } == [line(1), line(2), line(3)])
-        #expect(scheduler.hasRoom(in: .normal))
     }
 
     @Test func onlyTheNewestPongsAreKept() {
         var scheduler = OutboundScheduler()
         for id in 1...(OutboundScheduler.pongCapacity + 2) { scheduler.enqueuePong(line(id)) }
-        #expect(scheduler.next() == line(3))
+        let first = scheduler.next()
+        #expect(first == line(3))
     }
 
-    @Test func bulkIsNotStarvedByASteadyNormalLane() {
+    @Test func bulkIsNotStarvedByTheLanesAboveIt() {
         var scheduler = OutboundScheduler()
         scheduler.enqueue(line(900), in: .bulk)
         var order: [Data] = []
+        let lanes: [Lane] = [.normal, .push, .interactive]
         for id in 1...(OutboundScheduler.fairness + 2) {
-            scheduler.enqueue(line(id), in: .normal)
+            scheduler.enqueue(line(id), in: lanes[id % 3])
             order.append(scheduler.next()!)
         }
         #expect(order.firstIndex(of: line(900)) == OutboundScheduler.fairness)
-        // With nothing waiting in bulk the count starts over.
+        // Events do not count against bulk, and still go first when its turn has come.
         scheduler.enqueue(line(901), in: .bulk)
+        for id in 20..<(20 + OutboundScheduler.fairness) { scheduler.enqueue(line(id), in: .normal) }
+        for _ in 1...OutboundScheduler.fairness { _ = scheduler.next() }
         scheduler.enqueue(line(77), in: .normal)
-        #expect(scheduler.next() == line(OutboundScheduler.fairness + 2))
+        scheduler.enqueue(line(78), in: .urgent)
+        let turn = [scheduler.next(), scheduler.next(), scheduler.next()]
+        #expect(turn == [line(78), line(901), line(27)])
     }
 
     @Test func aClientThatNeverAcknowledgesIsNeverHeldBack() {
         var scheduler = OutboundScheduler()
         for id in 1...10 { scheduler.enqueue(line(id, bytes: 500_000), in: .bulk) }
-        #expect((1...10).allSatisfy { _ in scheduler.next() != nil })
+        let sent = (1...10).compactMap { _ in scheduler.next() }
+        #expect(sent.count == 10)
         #expect(scheduler.window == nil)
         #expect(scheduler.inFlight == 5_000_000)
     }
@@ -109,25 +125,29 @@ import Testing
         let size = FlowWindow.minimumBytes / 2
         for id in 1...4 { scheduler.enqueue(line(id, bytes: size), in: .normal) }
         // Two lines fill the window.
-        #expect(scheduler.next() == line(1, bytes: size))
-        #expect(scheduler.next() == line(2, bytes: size))
-        #expect(scheduler.next() == nil)
+        let filled = [scheduler.next(), scheduler.next(), scheduler.next()]
+        #expect(filled == [line(1, bytes: size), line(2, bytes: size), nil])
         #expect(scheduler.inFlight == Int64(FlowWindow.minimumBytes))
 
-        // An urgent line may still go, up to its reserve; a pong always.
+        // Urgent and interactive lines may still go, up to their reserve; a pong always.
+        let reserve = OutboundScheduler.urgentReserveBytes
         scheduler.enqueue(line(50), in: .urgent)
-        #expect(scheduler.next() == line(50))
-        scheduler.enqueue(line(51, bytes: OutboundScheduler.urgentReserveBytes - 200), in: .urgent)
-        scheduler.enqueue(line(52, bytes: 200), in: .urgent)
-        #expect(scheduler.next() == line(51, bytes: OutboundScheduler.urgentReserveBytes - 200))
-        #expect(scheduler.next() == nil)
+        scheduler.enqueue(line(51, bytes: reserve - 300), in: .interactive)
+        scheduler.enqueue(line(52, bytes: 300), in: .interactive)
+        let reserved = [scheduler.next(), scheduler.next(), scheduler.next()]
+        #expect(reserved == [line(50), line(51, bytes: reserve - 300), nil])
         scheduler.enqueuePong(line(60))
-        #expect(scheduler.next() == line(60))
+        let pong = scheduler.next()
+        #expect(pong == line(60))
+        // A push has no reserve, and what waits above it is not overtaken.
+        scheduler.enqueue(line(70), in: .push)
+        let held = scheduler.next()
+        #expect(held == nil)
 
         scheduler.acknowledge(scheduler.written, at: start + .milliseconds(10))
         #expect(scheduler.inFlight == 0)
-        #expect(scheduler.next() == line(52, bytes: 200))
-        #expect(scheduler.next() == line(3, bytes: size))
+        let released = [scheduler.next(), scheduler.next(), scheduler.next()]
+        #expect(released == [line(52, bytes: 300), line(70), line(3, bytes: size)])
     }
 
     @Test func aLineLargerThanTheWindowGoesAloneAndNeverDeadlocks() {
@@ -135,10 +155,13 @@ import Testing
         scheduler.acknowledge(0, at: start)
         scheduler.enqueue(line(1, bytes: 900_000), in: .bulk)
         scheduler.enqueue(line(2, bytes: 900_000), in: .bulk)
-        #expect(scheduler.next() == line(1, bytes: 900_000))
-        #expect(scheduler.next() == nil)
-        scheduler.acknowledge(900_000, at: start + .seconds(1))
-        #expect(scheduler.next() == line(2, bytes: 900_000))
+        let first = [scheduler.next(), scheduler.next()]
+        #expect(first == [line(1, bytes: 900_000), nil])
+        // Less than one acknowledgement step left on the way: the next line may start, so
+        // the host never waits for an acknowledgement the client does not owe.
+        scheduler.acknowledge(900_000 - Int64(LinkAck.ackEveryBytes) + 1, at: start + .seconds(1))
+        let second = scheduler.next()
+        #expect(second == line(2, bytes: 900_000))
     }
 
     /// The count comes from the other Mac: one that goes backwards or beyond what was
@@ -147,8 +170,8 @@ import Testing
         var scheduler = OutboundScheduler()
         scheduler.enqueue(line(1, bytes: 1_000), in: .normal)
         _ = scheduler.next()
-        let verdicts = [1_001, -1, 600, 599].map { scheduler.acknowledge($0, at: start) }
-        #expect(verdicts == [false, false, true, false])
+        let verdicts = [1_001, -1, Int64.max, Int64.min, 600, 599].map { scheduler.acknowledge($0, at: start) }
+        #expect(verdicts == [false, false, false, false, true, false])
         #expect(scheduler.acknowledged == 600)
         #expect(scheduler.inFlight == 400)
         var untouched = OutboundScheduler()
@@ -161,46 +184,61 @@ import Testing
         scheduler.acknowledge(0, at: start)
         scheduler.enqueue(line(1, bytes: FlowWindow.minimumBytes + OutboundScheduler.urgentReserveBytes), in: .normal)
         _ = scheduler.next()
-        for lane in OutboundScheduler.Lane.allCases { scheduler.enqueue(line(lane.rawValue + 10), in: lane) }
+        for lane in Lane.allCases { scheduler.enqueue(line(lane.rawValue + 10), in: lane) }
         scheduler.enqueuePong(line(5))
         scheduler.finish(with: line(99))
         // The last word goes whatever the window says: the connection is ending.
-        #expect(scheduler.next() == line(99))
-        #expect(scheduler.next() == nil)
+        let last = [scheduler.next(), scheduler.next()]
+        #expect(last == [line(99), nil])
         #expect(scheduler.isEmpty)
         scheduler.finish(with: nil)
-        #expect(scheduler.next() == nil)
+        let nothing = scheduler.next()
+        #expect(nothing == nil)
     }
 }
 
-/// Measured thresholds over `DegradedLink`, for the audit's findings 1 and 2: what the user
-/// waits for (an approval, a pong) while megabytes of history or a download are queued.
+/// Measured thresholds over `DegradedLink` (150 ms round trip, 1% loss, about 100 KB/s), for
+/// spec §8a.1's degraded column and the audit's findings 1 and 2: what the user waits for
+/// while megabytes of history or a download are queued. Each case runs over several seeds.
 @Suite struct DegradedLinkFlowTests {
-    /// Feeds 5 MB of timeline-sized lines as fast as the lane takes them, and a small urgent
-    /// line every 2 s; returns how long each urgent line took and the finished run.
-    private func approvalsUnderBulk(
-        _ link: DegradedLink, bulkLane: OutboundScheduler.Lane = .normal, lineBytes: Int = 64 * 1024, for limit: Duration
+    typealias Lane = OutboundScheduler.Lane
+    static let seeds: [UInt64] = [1, 2, 3, 4, 5]
+
+    struct Load {
+        var lane: Lane
+        var lineBytes: Int
+        var text: Bool
+    }
+
+    /// History as the host sends it now: timeline messages of at most 64 KiB of JSON.
+    static let history = Load(lane: .push, lineBytes: 64 * 1024, text: true)
+    /// A download: binary chunks of the size `ChunkPacer` settles on for this link.
+    static let download = Load(lane: .bulk, lineBytes: 20_000, text: false)
+
+    /// Feeds 5 MB of `load` as fast as its lane takes it, and a small line in `lane` every
+    /// second; returns how long each small line took, and the finished run.
+    private func latencies(
+        _ link: DegradedLink, of lane: Lane, under load: Load, for limit: Duration
     ) -> (latencies: [Duration], run: DegradedLink.Run) {
         var run = link.run()
-        var nextBulk = 0
-        let bulkLines = 5_000_000 / lineBytes
-        var approvals: [(line: Data, at: Duration)] = []
-        var nextApproval: Duration = .seconds(1)
+        var nextLoad = 0
+        let loadLines = 5_000_000 / load.lineBytes
+        var probes: [(line: Data, at: Duration)] = []
+        var nextProbe: Duration = .seconds(1)
         while run.elapsed < limit {
-            while nextBulk < bulkLines, run.scheduler.hasRoom(in: bulkLane) {
-                run.scheduler.enqueue(DegradedLink.line(nextBulk, bytes: lineBytes), in: bulkLane)
-                nextBulk += 1
+            while nextLoad < loadLines, run.scheduler.hasRoom(in: load.lane) {
+                run.scheduler.enqueue(DegradedLink.line(nextLoad, bytes: load.lineBytes, text: load.text), in: load.lane)
+                nextLoad += 1
             }
-            if run.elapsed >= nextApproval, run.scheduler.hasRoom(in: .urgent) {
-                let line = DegradedLink.line(1_000_000 + approvals.count, bytes: 600)
-                run.scheduler.enqueue(line, in: .urgent)
-                approvals.append((line, run.elapsed))
-                nextApproval += .seconds(2)
+            if run.elapsed >= nextProbe, run.elapsed < limit - .seconds(3) {
+                let line = DegradedLink.line(1_000_000 + probes.count, bytes: 600, text: true)
+                run.scheduler.enqueue(line, in: lane)
+                probes.append((line, run.elapsed))
+                nextProbe += .seconds(1)
             }
             run.step()
         }
-        let latencies = approvals.map { approval in run.arrivals[approval.line].map { $0 - approval.at } ?? limit }
-        return (latencies, run)
+        return (probes.map { probe in run.arrivals[probe.line].map { $0 - probe.at } ?? limit }, run)
     }
 
     private func percentile95(_ values: [Duration]) -> Duration {
@@ -208,28 +246,38 @@ import Testing
         return sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
     }
 
-    /// The budget: an approval within a second while megabytes of history stream. It holds
-    /// for lines up to 64 KiB; a line that has started cannot be overtaken.
-    @Test(arguments: [8, 16, 32, 64])
-    func anApprovalArrivesWithinASecondWhileHistoryStreamsOverADegradedLink(kibibytes: Int) {
-        let (latencies, run) = approvalsUnderBulk(.degraded, lineBytes: kibibytes * 1024, for: .seconds(40))
-        #expect(latencies.count == 20)
-        #expect(percentile95(latencies) <= .seconds(1))
-        // The bound holds because little is ever on the way, not because little was sent.
-        #expect(run.scheduler.inFlight <= Int64(FlowWindow.maximumBytes))
-        #expect(run.delivered > 40)
+    /// The 95th percentile over every seed's run of 30 s.
+    private func percentile95(of lane: Lane, under load: Load, link: DegradedLink = .degraded) -> Duration {
+        percentile95(Self.seeds.flatMap { seed -> [Duration] in
+            var link = link
+            link.seed = seed
+            return latencies(link, of: lane, under: load, for: .seconds(30)).latencies
+        })
     }
 
-    /// The largest lines the host sends today (a 256 KiB timeline chunk) cost more, and
-    /// still far less than without flow control.
-    @Test func evenQuarterMegabyteLinesKeepAnApprovalUnderFourSeconds() {
-        let (latencies, _) = approvalsUnderBulk(.degraded, lineBytes: 256 * 1024, for: .seconds(40))
-        #expect(percentile95(latencies) <= .seconds(4))
+    /// §8a.1: an approval card on screen within 500 ms of the host reading the request.
+    @Test func anApprovalCardArrivesWithinHalfASecondWhileHistoryStreams() {
+        let p95 = percentile95(of: .urgent, under: Self.history)
+        #expect(p95 <= .milliseconds(500), "\(p95)")
     }
 
-    @Test func anApprovalOvertakesADownloadOfLargeChunks() {
-        let (latencies, _) = approvalsUnderBulk(.degraded, bulkLane: .bulk, lineBytes: 64 * 1024, for: .seconds(40))
-        #expect(percentile95(latencies) <= .seconds(1))
+    @Test func anApprovalCardArrivesWithinHalfASecondDuringADownload() {
+        let p95 = percentile95(of: .urgent, under: Self.download)
+        #expect(p95 <= .milliseconds(500), "\(p95)")
+    }
+
+    /// §8a.1: the host's confirmation of a send or a decision within 600 ms.
+    @Test func aConfirmationArrivesWithinSixHundredMillisecondsUnderEitherLoad() {
+        let (history, download) = (percentile95(of: .interactive, under: Self.history), percentile95(of: .interactive, under: Self.download))
+        #expect(history <= .milliseconds(600), "\(history)")
+        #expect(download <= .milliseconds(600), "\(download)")
+    }
+
+    /// What the cap on timeline messages buys: at the old 256 KiB a card waits longer than
+    /// the budget, because a line that has started cannot be overtaken.
+    @Test func aQuarterMegabyteLineIsWhatTheCapPrevents() {
+        let old = Load(lane: .push, lineBytes: 256 * 1024, text: true)
+        #expect(percentile95(of: .urgent, under: old) > .milliseconds(500))
     }
 
     /// The control experiment: the same traffic to a client that does not acknowledge sits
@@ -237,18 +285,46 @@ import Testing
     @Test func withoutAcknowledgementsTheSameApprovalWaitsBehindTheBacklog() {
         var link = DegradedLink.degraded
         link.clientAcknowledges = false
-        let (latencies, _) = approvalsUnderBulk(link, for: .seconds(40))
-        #expect(percentile95(latencies) > .seconds(10))
+        #expect(percentile95(of: .urgent, under: Self.download, link: link) > .seconds(10))
     }
 
-    @Test func pongsKeepComingUnderBacklogSoTheLinkIsNotDeclaredDead() {
-        let (_, run) = approvalsUnderBulk(.degraded, for: .seconds(40))
-        // Every acknowledgement is a ping; the heartbeat alone sends one every 2 s.
-        #expect(run.pongsDelivered >= 19)
+    /// Spec §7a row 4 and the audit's finding 1: no reconnect loop on a slow link. For two
+    /// minutes of backlog the real `Pinger` never finds the link silent, and the longest
+    /// wait between two pongs stays well under its 6 s limit.
+    @Test(arguments: seeds)
+    func noReconnectForTwoMinutesUnderBacklog(seed: UInt64) {
+        var link = DegradedLink.degraded
+        link.seed = seed
+        var run = link.run()
+        var next = 0
+        while run.elapsed < .seconds(120) {
+            while run.scheduler.hasRoom(in: .push) {
+                run.scheduler.enqueue(DegradedLink.line(next, bytes: 64 * 1024, text: true), in: .push)
+                next += 1
+            }
+            run.step()
+        }
+        #expect(!run.declaredDead)
+        // Under load every acknowledgement is a ping, so pongs come far more often than the beat.
+        #expect(run.longestPongGap <= .seconds(2), "\(run.longestPongGap)")
+        #expect(run.delivered > 300, "\(run.delivered)")
+    }
+
+    /// The largest line the host can send (a 1 MiB snapshot, uncompressed here) takes ten
+    /// seconds on this link. Bytes still arriving count as life, so the link survives it.
+    @Test func aLineThatTakesTenSecondsIsNotSilence() {
+        var link = DegradedLink.degraded
+        link.clientAcknowledges = false
+        var run = link.run()
+        run.scheduler.enqueue(DegradedLink.line(1, bytes: 1_000_000), in: .urgent)
+        while run.delivered < 1, run.elapsed < .seconds(30) { run.step() }
+        #expect(run.elapsed > .seconds(8))
+        #expect(!run.declaredDead)
     }
 
     @Test func aGoodLinkIsNotHeldBack() {
-        let (latencies, run) = approvalsUnderBulk(.good, for: .seconds(3))
+        let load = Load(lane: .bulk, lineBytes: 64 * 1024, text: false)
+        let (latencies, run) = latencies(.good, of: .urgent, under: load, for: .seconds(4))
         // 5 MB at 10 MB/s is half a second on the wire; the window may cost a little more.
         let last = DegradedLink.line(5_000_000 / (64 * 1024) - 1, bytes: 64 * 1024)
         #expect((run.arrivals[last] ?? .seconds(99)) <= .milliseconds(1_500))

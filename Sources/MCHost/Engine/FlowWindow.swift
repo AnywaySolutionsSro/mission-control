@@ -1,20 +1,20 @@
 import Foundation
 import MCProtocol
 
-/// How many unacknowledged bytes the host keeps on the way to one client: about a quarter
-/// second of what the link has been delivering, so an urgent line never waits long behind
+/// How many unacknowledged bytes the host keeps on the way to one client: about a fifth of
+/// a second of what the link has been delivering, so an urgent line never waits long behind
 /// what was already sent, and a fast link is not held to a slow one's window.
 ///
 /// The rate is what the client acknowledged over at least `sampleInterval`, and the best of
 /// the last `samplesKept` samples counts: a quiet moment does not shrink the window, a link
 /// that slowed down does within a few samples.
 struct FlowWindow: Sendable, Equatable {
-    /// Never less than this: several of the client's acknowledgement steps, so a host that
-    /// waits for the window is always owed an acknowledgement.
-    static let minimumBytes = 4 * LinkAck.ackEveryBytes
+    /// Never less than this: twice the client's acknowledgement step, so a host that waits
+    /// for the window is always owed an acknowledgement.
+    static let minimumBytes = 2 * LinkAck.ackEveryBytes
     static let maximumBytes = 1024 * 1024
     /// The delivery time the window is sized for.
-    static let horizon: Duration = .milliseconds(250)
+    static let horizon: Duration = .milliseconds(200)
     static let sampleInterval: Duration = .milliseconds(200)
     static let samplesKept = 5
 

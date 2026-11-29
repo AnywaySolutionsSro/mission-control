@@ -15,7 +15,8 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 ## The link is slow, or drops
 
 - When the link dies (the lid closes, Wi-Fi drops, the Studio sleeps), the laptop notices within about 8 seconds and the sidebar shows **reconnecting · attempt N**.
-- It then tries again after a quarter second, and at most every 3 seconds. When the Mac wakes or the network changes, it checks the link at once.
+- It then tries again after a quarter second, and at most every 3 seconds. After about half a minute without success it tries every 20 seconds. When the Mac wakes or the network changes, it checks the link at once.
+- With a Studio that runs an older Octopod, noticing a dead link takes up to 45 seconds.
 - On a slow link, approvals and your own actions go ahead of downloads, uploads and conversation history. A large download makes other things slower, but it does not hold them up for long.
 - "Not connected to the host — couldn’t send." can also mean the link stopped taking data. Wait for **connected** and send again.
 

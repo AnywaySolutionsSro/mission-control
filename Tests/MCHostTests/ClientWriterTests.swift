@@ -78,6 +78,36 @@ final class WriteRecorder: Sendable {
         #expect(ServerMessage.timeline(sessionId: "s", items: [], reset: true).lane == .normal)
         #expect(ServerMessage.error("x").lane == .normal)
         #expect(ServerMessage.pong(nonce: 1).lane == .normal)
+        // What must not wait goes to the lane it is given, except events, which keep theirs.
+        #expect(ServerMessage.error("x").pushLane(.interactive) == .interactive)
+        #expect(ServerMessage.projects([]).pushLane(.push) == .push)
+        #expect(decision(1).pushLane(.interactive) == .urgent)
+    }
+
+    /// A producer that must not wait never does: when its lane is full the client is cut
+    /// off at once, even while the writer is stuck in a write, so nothing is silently missing.
+    @Test func aPushThatFindsItsLaneFullCutsTheClientOff() async {
+        let (writer, running) = writer()
+        recorder.stall()
+        #expect(await writer.push(.error("first"), lane: .interactive))
+        #expect(await eventually { recorder.stalledWrites == 1 })
+        for index in 1...OutboundScheduler.Lane.interactive.capacity {
+            #expect(await writer.push(.error("e\(index)"), lane: .interactive))
+        }
+        #expect(await writer.push(.error("one too many"), lane: .interactive) == false)
+        #expect(await writer.push(decision(1)) == false)
+        #expect(await writer.send(.error("late")) == false)
+        recorder.release()
+        await running.value
+        #expect(recorder.messages == [.error("first")])
+    }
+
+    @Test func aPushOverTheLineCapCutsTheClientOffToo() async {
+        let (writer, running) = writer()
+        let huge = ServerMessage.error(String(repeating: "x", count: LineCodec.maxLineBytes))
+        #expect(await writer.push(huge, lane: .push) == false)
+        await running.value
+        #expect(await writer.offer(.error("late"), lane: .push) == false)
     }
 
     /// Audit finding 2: queue twenty chunks, then a decision and a ping. They are the next
@@ -103,7 +133,7 @@ final class WriteRecorder: Sendable {
         recorder.stall()
         #expect(await writer.send(.error("first")))
         #expect(await eventually { recorder.stalledWrites == 1 })
-        for index in 1...OutboundScheduler.laneCapacity { #expect(await writer.send(.error("e\(index)"))) }
+        for index in 1...OutboundScheduler.Lane.normal.capacity { #expect(await writer.send(.error("e\(index)"))) }
         #expect(await writer.offer(.error("no room")) == false)
         #expect(await writer.offer(decision(1)))
         let waiting = Task { await writer.send(.error("waited")) }
@@ -112,7 +142,7 @@ final class WriteRecorder: Sendable {
         recorder.release()
         #expect(await waiting.value)
         #expect(await eventually { recorder.messages.last == .error("waited") })
-        #expect(recorder.messages.count == OutboundScheduler.laneCapacity + 3)
+        #expect(recorder.messages.count == OutboundScheduler.Lane.normal.capacity + 3)
         await writer.close()
         await running.value
     }
@@ -120,7 +150,7 @@ final class WriteRecorder: Sendable {
     @Test func closingReleasesWaitingSendersAndRefusesTheRest() async {
         let (writer, running) = writer()
         recorder.stall()
-        for index in 0...OutboundScheduler.laneCapacity { #expect(await writer.send(.error("e\(index)"))) }
+        for index in 0...OutboundScheduler.Lane.normal.capacity { #expect(await writer.send(.error("e\(index)"))) }
         let waiting = Task { await writer.send(.error("waited")) }
         try? await Task.sleep(for: .milliseconds(30))
         await writer.close()
@@ -186,17 +216,18 @@ final class WriteRecorder: Sendable {
         await writer.answerPing(LinkAck.nonce(received: 0, sequence: 1))
         #expect(await writer.windowBytes == FlowWindow.minimumBytes)
         let pong = recorder.bytes
-        for index in 1...12 { #expect(await writer.send(chunk("c\(index)", bytes: 20_000))) }
-        try? await Task.sleep(for: .milliseconds(50))
-        let sent = recorder.messages.count - 1
-        #expect(sent == 2)
+        for index in 1...12 { #expect(await writer.send(chunk("c\(index)", bytes: 5_000))) }
+        // Two chunks of about 6.7 KB as JSON fit the 16 KiB window; the third must wait.
+        #expect(await eventually { recorder.messages.count == 3 })
         #expect(await writer.inFlight <= Int64(FlowWindow.minimumBytes))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.messages.count == 3)
 
         // The client acknowledges everything: the next lines go, and no more than a window.
         clock.advance(.milliseconds(300))
         await writer.answerPing(LinkAck.nonce(received: Int64(recorder.bytes - pong), sequence: 2))
-        #expect(await eventually { recorder.messages.count >= 6 })
-        try? await Task.sleep(for: .milliseconds(50))
+        // The pong and the next two chunks: again no more than a window.
+        #expect(await eventually { recorder.messages.count == 6 })
         #expect(await writer.inFlight <= Int64(FlowWindow.minimumBytes))
         // An older client's plain nonce acknowledges nothing and is answered all the same.
         await writer.answerPing(7)
@@ -269,7 +300,7 @@ final class TestInstant: Sendable {
         let handled = Handled()
         let lane = RequestLane(handle: handled.handler)
         handled.hold()
-        for value in ["a", "b", "c"] { await lane.submit(text(value)) }
+        for value in ["a", "b", "c"] { #expect(await lane.submit(text(value))) }
         #expect(await eventually { handled.held == 1 })
         #expect(handled.messages == [text("a")])
         #expect(await lane.queued == 2)
@@ -279,18 +310,19 @@ final class TestInstant: Sendable {
         await lane.shutdown()
     }
 
-    @Test func aFullLaneMakesTheSubmitterWait() async {
+    /// The read loop hands requests over and must never wait: a full lane refuses at once.
+    @Test func aFullLaneRefusesWithoutWaiting() async {
         let handled = Handled()
         let lane = RequestLane(capacity: 0, handle: handled.handler)
         handled.hold()
-        await lane.submit(text("running"))
+        #expect(await lane.submit(text("running")))
         #expect(await eventually { handled.held == 1 })
-        await lane.submit(text("queued"))
-        let third = Task { await lane.submit(text("waits")) }
-        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await lane.submit(text("queued")))
+        #expect(await lane.submit(text("refused")) == false)
         #expect(await lane.queued == 1)
         handled.release()
-        await third.value
+        #expect(await eventually { handled.messages.count == 2 })
+        #expect(await lane.submit(text("room again")))
         #expect(await eventually { handled.messages.count == 3 })
         await lane.shutdown()
     }
@@ -299,18 +331,16 @@ final class TestInstant: Sendable {
         let handled = Handled()
         let lane = RequestLane(capacity: 1, handle: handled.handler)
         handled.hold()
-        await lane.submit(text("running"))
+        #expect(await lane.submit(text("running")))
         #expect(await eventually { handled.held == 1 })
-        await lane.submit(text("dropped"))
-        let waiting = Task { await lane.submit(text("never queued")) }
-        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await lane.submit(text("dropped")))
         let ended = Task { await lane.shutdown() }
         try? await Task.sleep(for: .milliseconds(30))
-        #expect(!ended.isCancelled)
+        #expect(handled.held == 1)
         handled.release()
         await ended.value
-        await waiting.value
-        await lane.submit(text("late"))
+        // Nothing to refuse once the connection is over: the request is just dropped.
+        #expect(await lane.submit(text("late")))
         #expect(handled.messages == [text("running")])
         await lane.shutdown()
     }
@@ -320,21 +350,30 @@ final class TestInstant: Sendable {
         let lane = RequestLane(handle: handled.handler)
         await lane.handleNow(text("now"))
         #expect(handled.messages == [text("now")])
-        #expect(RequestLane.defaultCapacity == 8)
+        #expect(RequestLane.defaultCapacity == 32)
     }
 
     /// Audit finding 2: a decision or an interrupt sent after a slow request is handled
     /// while that request is still running.
     @Test func aSlowRequestNeverHoldsUpAnInteractiveOne() async {
         let handled = Handled()
-        let lanes = RequestLanes(handle: handled.handler)
+        let kinds = Mutex<[Bool]>([])
+        let lanes = RequestLanes(capacity: 1) { message, isInteractive in
+            kinds.withLock { $0.append(isInteractive) }
+            await handled.handler(message)
+        }
         handled.hold()
         let slow = ClientMessage.gitStatus(target: .session(id: "s"))
-        await lanes.submit(slow)
+        #expect(await lanes.submit(slow))
         #expect(await eventually { handled.held == 1 })
-        await lanes.submit(.interrupt(sessionId: "s"))
+        #expect(await lanes.submit(.interrupt(sessionId: "s")))
         #expect(await eventually { handled.held == 2 })
         #expect(handled.messages == [slow, .interrupt(sessionId: "s")])
+        #expect(kinds.withLock { $0 } == [false, true])
+        // Each lane has its own bound: a full slow lane does not refuse an interactive request.
+        #expect(await lanes.submit(slow))
+        #expect(await lanes.submit(slow) == false)
+        #expect(await lanes.submit(.interrupt(sessionId: "s")))
         handled.release()
         await lanes.shutdown()
     }

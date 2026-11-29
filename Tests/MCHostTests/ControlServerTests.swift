@@ -8,12 +8,13 @@ import Testing
 private func withServers(
     gracePeriod: Duration = .seconds(30),
     firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout,
-    silentClientTimeout: Duration = ControlServer.silentClientTimeout,
+    limits: ControlServer.Limits = ControlServer.Limits(),
+    relay: RelayPeerCheck = .nobody,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
     let harness = try EngineHarness(gracePeriod: gracePeriod)
     let control = try ControlServer(
-        engine: harness.engine, path: harness.paths.controlSocket.path, silentClientTimeout: silentClientTimeout)
+        engine: harness.engine, path: harness.paths.controlSocket.path, relay: relay, limits: limits)
     let hooks = try HookIntake(
         engine: harness.engine, path: harness.paths.hookSocket.path, firstLineTimeout: firstLineTimeout)
     try control.start()
@@ -34,6 +35,46 @@ private func connectControl(_ h: EngineHarness, hello: Bool = true) async throws
         #expect(first?.hostEvent?.isSnapshot == true)
     }
     return connection
+}
+
+/// A laptop's connection: `mc-relay` (played by this process) announces it first.
+private func connectLaptop(_ h: EngineHarness) async throws -> LineConnection {
+    let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+    try await send(ClientMessage.relayHello(address: "100.64.0.9", keyFingerprint: nil), on: connection)
+    try await send(ClientMessage.hello(cursor: nil), on: connection)
+    let first = try await readMessage(ServerMessage.self, from: connection)
+    #expect(first?.hostEvent?.isSnapshot == true)
+    return connection
+}
+
+/// The next raw line, or `ReadTimeout` (after closing the connection) when none comes.
+private func rawLine(from connection: LineConnection, timeout: Duration = .seconds(10)) async throws -> Data {
+    try await withThrowingTaskGroup(of: Data?.self) { group in
+        group.addTask { try await connection.readLine() }
+        group.addTask {
+            try await Task.sleep(for: timeout)
+            await connection.close()
+            throw ReadTimeout()
+        }
+        defer { group.cancelAll() }
+        guard let line = try await group.next() ?? nil else { throw ReadTimeout() }
+        return line
+    }
+}
+
+/// Enough projects that one `projects` reply is far larger than a socket's buffers.
+private func addManyProjects(_ h: EngineHarness) throws {
+    let projects = URL(fileURLWithPath: h.projectPath).deletingLastPathComponent()
+    for index in 0..<1_500 {
+        let git = projects.appendingPathComponent("project-with-a-long-name-\(index)/.git")
+        try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+    }
+}
+
+private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlServer.Limits {
+    var limits = ControlServer.Limits()
+    change(&limits)
+    return limits
 }
 
 private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async throws -> LineConnection {
@@ -133,12 +174,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     /// Now it is read at once and its pong overtakes the replies still queued.
     @Test func aPingIsAnsweredAheadOfLargeRepliesTheClientHasNotRead() async throws {
         try await withServers { h in
-            // Enough projects that one reply is far larger than the socket's buffers.
-            let projects = URL(fileURLWithPath: h.projectPath).deletingLastPathComponent()
-            for index in 0..<1_500 {
-                let git = projects.appendingPathComponent("project-with-a-long-name-\(index)/.git")
-                try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
-            }
+            try addManyProjects(h)
             let client = try await connectControl(h, hello: false)
             for _ in 1...3 { try await send(ClientMessage.listProjects, on: client) }
             try await Task.sleep(for: .milliseconds(300))
@@ -159,28 +195,125 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    /// Audit finding 10: a laptop that slept without closing left its connection on the
-    /// host for good. A client that pings and then goes silent is dropped.
-    @Test func aPingingClientThatGoesSilentIsDropped() async throws {
-        try await withServers(silentClientTimeout: .milliseconds(200)) { h in
-            let client = try await connectControl(h)
+    /// Review round 1, finding 1: the read loop is the only way acknowledgements arrive, so
+    /// it must never wait for output. Here the window is full (the client has acknowledged
+    /// nothing of a large reply) while ten requests are pipelined: a ping is still answered.
+    /// Once the client acknowledges, the interactive answer goes ahead of the queued replies.
+    /// And when the client leaves, everything it held is released, although slow requests
+    /// were still waiting to send.
+    @Test func aFullWindowAndPipelinedRequestsNeverStopTheReadLoop() async throws {
+        try await withServers { h in
+            try addManyProjects(h)
+            let client = try await connectControl(h, hello: false)
+            var received: Int64 = 0
+            // Reads one message and counts its bytes, as a client's `Pinger` does.
+            func next() async throws -> ServerMessage {
+                let line = try await rawLine(from: client)
+                received += Int64(line.count) + 1
+                return try LineCodec.decode(ServerMessage.self, from: line)
+            }
+            try await send(ClientMessage.hello(cursor: nil), on: client)
+            #expect(try await next().hostEvent?.isSnapshot == true)
             #expect(await eventually { await h.engine.subscriberCount == 1 })
-            try await send(ClientMessage.ping(nonce: 1), on: client)
-            try await send(ClientMessage.ping(nonce: 2), on: client)
-            _ = try await readUntil(client) { $0 == .pong(nonce: 2) }
+            // The client acknowledges the snapshot: from here the host keeps a window.
+            let first = LinkAck.nonce(received: received, sequence: 1)
+            try await send(ClientMessage.ping(nonce: first), on: client)
+            while try await next() != .pong(nonce: first) {}
+
+            for _ in 1...10 { try await send(ClientMessage.listProjects, on: client) }
+            try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
+            try await Task.sleep(for: .milliseconds(200))
+            // A stale acknowledgement: the large reply on its way stays unacknowledged.
+            let probe = LinkAck.nonce(received: received, sequence: 2)
+            try await send(ClientMessage.ping(nonce: probe), on: client)
+            var beforeThePong: [ServerMessage] = []
+            while true {
+                let message = try await next()
+                if message == .pong(nonce: probe) { break }
+                beforeThePong.append(message)
+            }
+            // The window is full: nothing but the one large reply that had started.
+            #expect(beforeThePong.count <= 3)
+            #expect(beforeThePong.filter { if case .projects = $0 { true } else { false } }.count <= 1)
+
+            // The client acknowledges what it read: the interactive answer comes ahead of
+            // the nine replies still queued (unless it got out before the large one started).
+            var afterTheAck: [ServerMessage] = []
+            if !beforeThePong.contains(.error("unknown session")) {
+                try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: received, sequence: 3)), on: client)
+                while afterTheAck.last != .error("unknown session") {
+                    let message = try await next()
+                    if case .pong = message { continue }
+                    afterTheAck.append(message)
+                }
+            }
+            #expect(afterTheAck.filter { if case .projects = $0 { true } else { false } }.count <= 1)
+
+            await client.close()
+            #expect(await eventually { await h.engine.subscriberCount == 0 })
+        }
+    }
+
+    /// A client with more requests outstanding than a lane holds is told so and cut off;
+    /// the read loop does not wait for room.
+    @Test func moreOutstandingRequestsThanALaneHoldsEndTheConnection() async throws {
+        try await withServers(limits: limits { $0.requestsPerLane = 2 }) { h in
+            try addManyProjects(h)
+            let client = try await connectControl(h)
+            try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 0, sequence: 1)), on: client)
+            for _ in 1...10 { try await send(ClientMessage.listProjects, on: client) }
+            _ = try await readUntil(client) { $0 == .error(ControlServer.tooManyRequests) }
             #expect(try await readMessage(ServerMessage.self, from: client) == nil)
             #expect(await eventually { await h.engine.subscriberCount == 0 })
         }
     }
 
-    /// A client that never pinged (an older one) is never timed out.
-    @Test func aClientThatNeverPingedMayStaySilent() async throws {
-        try await withServers(silentClientTimeout: .milliseconds(50)) { h in
-            let client = try await connectControl(h)
-            try await Task.sleep(for: .milliseconds(250))
-            try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
-            #expect(try await readMessage(ServerMessage.self, from: client) == .error("unknown session"))
+    /// Audit finding 10: a laptop that slept without closing left its connection on the
+    /// host for good. A laptop that pings and then goes silent is dropped.
+    @Test func aLaptopThatPingsAndGoesSilentIsDropped() async throws {
+        try await withServers(limits: limits { $0.silentClient = .milliseconds(200) }, relay: .thisProcess) { h in
+            let client = try await connectLaptop(h)
+            #expect(await eventually { await h.engine.remoteClientCount == 1 })
+            try await send(ClientMessage.ping(nonce: 1), on: client)
+            try await send(ClientMessage.ping(nonce: 2), on: client)
+            _ = try await readUntil(client) { $0 == .pong(nonce: 2) }
+            #expect(try await readMessage(ServerMessage.self, from: client) == nil)
+            #expect(await eventually { await h.engine.remoteClientCount == 0 })
+        }
+    }
+
+    /// The same laptop seen from the write side: it stops taking bytes without closing.
+    /// A write that makes no progress for the limit ends the connection.
+    @Test func aLaptopThatStopsReadingIsDropped() async throws {
+        try await withServers(limits: limits { $0.stalledWrite = .milliseconds(200) }, relay: .thisProcess) { h in
+            try addManyProjects(h)
+            let client = try await connectLaptop(h)
+            #expect(await eventually { await h.engine.remoteClientCount == 1 })
+            for _ in 1...3 { try await send(ClientMessage.listProjects, on: client) }
+            // Nothing is read: the reply fills the socket and the write stalls.
+            #expect(await eventually { await h.engine.remoteClientCount == 0 })
             await client.close()
+        }
+    }
+
+    /// The Studio's own window shares this Mac: its socket closes when it does, so neither
+    /// limit applies to it, pings or not. Nor to a client that never pinged.
+    @Test func aLocalClientIsNeverTimedOut() async throws {
+        let short = limits {
+            $0.silentClient = .milliseconds(50)
+            $0.stalledWrite = .milliseconds(50)
+        }
+        try await withServers(limits: short, relay: .thisProcess) { h in
+            let local = try await connectControl(h)
+            try await send(ClientMessage.ping(nonce: 1), on: local)
+            _ = try await readUntil(local) { $0 == .pong(nonce: 1) }
+            let quietLaptop = try await connectLaptop(h)
+            try await Task.sleep(for: .milliseconds(250))
+            for client in [local, quietLaptop] {
+                try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
+                _ = try await readUntil(client) { $0 == .error("unknown session") }
+                await client.close()
+            }
         }
     }
 

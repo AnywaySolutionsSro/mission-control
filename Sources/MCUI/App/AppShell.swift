@@ -413,7 +413,7 @@ public final class AppShell {
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
         coordinator?.stopHost()
-        // Forwards first: they ride the shared master closed next.
+        // Forwards first, each on a connection of its own; then the masters.
         model.ports.stopAll()
         sshMaster?.exitBlocking()
         // The app's key has a master of its own (`SSHOptions.controlPath`).

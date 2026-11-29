@@ -202,6 +202,7 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
     @Test func pushesAreBatchedByBytesAndOversizedItemsDropped() async throws {
         var settings = TimelineService.Settings()
         settings.maxMessageBytes = 200
+        settings.maxItemBytes = 200
         let logs = LogRecorder()
         try await withService(settings: settings, log: logs.record) { dir, service in
             try dir.append("a 1\nb 2\nc 3\nbig BIG\nu UNKNOWN\nn NONE\n")
@@ -210,6 +211,26 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
             await service.tick("s-1")
             #expect(client.batches.map(\.ids) == [["a", "b"], ["c"]])
             #expect(logs.all.contains { $0.contains("dropped item big") })
+        }
+    }
+
+    /// A message is one line, and a started line cannot be overtaken by an approval: the
+    /// default keeps messages at 64 KiB. An item above that is kept and travels alone.
+    @Test func anItemLargerThanAMessageTravelsAlone() async throws {
+        #expect(TimelineService.Settings().maxMessageBytes == 64 * 1_024)
+        #expect(TimelineService.Settings().maxItemBytes == 256 * 1_024)
+        var settings = TimelineService.Settings()
+        settings.maxMessageBytes = 200
+        settings.maxItemBytes = 400_000
+        let logs = LogRecorder()
+        try await withService(settings: settings, log: logs.record) { dir, service in
+            try dir.append("a 1\nbig BIG\nc 3\n")
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            await service.tick("s-1")
+            await service.tick("s-1")
+            #expect(client.batches.map(\.ids) == [["a"], ["big"], ["c"]])
+            #expect(!logs.all.contains { $0.contains("dropped") })
         }
     }
 

@@ -157,20 +157,21 @@ actor LinkScript {
         await connection.stop()
     }
 
-    @Test func aPingAcknowledgesEverySixteenKilobytesReceived() async throws {
+    @Test func aPingAcknowledgesEveryEightKilobytesReceived() async throws {
         let channel = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([channel]))
         _ = await connected(connection)
         await waitUntil { channel.pings.count == 1 }
-        let text = String(repeating: "x", count: 6_000)
+        let text = String(repeating: "x", count: 3_000)
         var served = channel.greetingBytes
         for _ in 1...3 {
             #expect(channel.pings.count == 1)
             let line = try LineCodec.encode(ServerMessage.error(text))
             channel.serve(.error(text))
             served += Int64(line.count)
+            await waitUntil { await connection.pinger.linesHeard >= Int(served / 3_000) }
         }
-        // Three lines of 6 KB pass 16 KiB: one acknowledgement, without waiting for a beat.
+        // Three lines of 3 KB pass 8 KiB: one acknowledgement, without waiting for a beat.
         await waitUntil { channel.pings.count == 2 }
         #expect(channel.acknowledged.last == served)
         #expect(clock.elapsed == .zero)
@@ -178,8 +179,8 @@ actor LinkScript {
     }
 
     @Test func anOlderHostIsNeverPingedAndACheckReopensTheLink() async throws {
-        let first = PingChannel(olderHost: true)
-        let second = PingChannel(olderHost: true)
+        let first = PingChannel(host: .older)
+        let second = PingChannel(host: .older)
         let script = LinkScript([first, second])
         let connection = connection(script)
         var states = connection.states.makeAsyncIterator()
@@ -353,8 +354,8 @@ actor LinkScript {
         let connection = connection(script)
         _ = await connected(connection)
         let generation = await connection.generation
-        await connection.expireHello(generation: generation)
-        await connection.expireHello(generation: generation - 1)
+        await connection.expireHello(on: channel, generation: generation)
+        await connection.expireHello(on: channel, generation: generation - 1)
         try await Task.sleep(for: .milliseconds(20))
         #expect(!channel.isClosed)
         #expect(await script.calls == 1)
@@ -390,30 +391,113 @@ actor LinkScript {
         #expect(heartbeat == Heartbeat(interval: .seconds(2), silenceLimit: .seconds(6), probeTimeout: .seconds(2)))
         #expect(timing.helloTimeout == .seconds(12))
         #expect(heartbeat.silenceLimit + heartbeat.interval < .seconds(10))
+        // An older host keeps the limits it was built for.
+        #expect(Heartbeat.legacy == Heartbeat(interval: .seconds(15), silenceLimit: .seconds(30), probeTimeout: .seconds(3)))
     }
 
-    @Test func thePingerTracksSilenceAndMeasuresTheNewestPing() {
-        var pinger = Pinger()
-        let start = ContinuousClock.now
-        #expect(!pinger.isSilent(for: .seconds(6), at: start + .seconds(100)))
-        let due = pinger.heard(lineBytes: 10, at: start)
-        #expect(!due)
-        #expect(pinger.linesHeard == 1)
-        #expect(pinger.lastHeard == start)
-        #expect(!pinger.isSilent(for: .seconds(6), at: start + .milliseconds(5_999)))
-        #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(6)))
+    /// Review round 1, finding 3: a host from before `linkAck` answers a ping in turn,
+    /// behind a slow request. It is pinged every 15 s with plain nonces, never at once,
+    /// and is not declared dead before 30 s of silence.
+    @Test func aHostWithoutLinkAckKeepsTheOldLimitsAndPlainNonces() async throws {
+        let first = PingChannel(pongs: .ignore, host: .pingOnly)
+        let second = PingChannel(host: .pingOnly)
+        let connection = connection(LinkScript([first, second]))
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+        await waitUntil { clock.waiting(for: .seconds(15)) == 1 }
+        #expect(first.pings.isEmpty)
+        // Enough to owe an acknowledgement to a newer host: this one gets none.
+        first.serve(.error(String(repeating: "x", count: 2 * LinkAck.ackEveryBytes)))
+        await waitUntil { await connection.pinger.linesHeard == 2 }
 
-        let first = pinger.ping(at: start)
-        #expect(LinkAck.received(in: first) == 11)
-        let second = pinger.ping(at: start + .seconds(1))
-        let late = pinger.answer(first, at: start + .seconds(2))
-        #expect(late == nil)
-        let roundTrip = pinger.answer(second, at: start + .milliseconds(1_040))
-        #expect(roundTrip == .milliseconds(40))
-        #expect(pinger.outstanding == nil)
-        let again = pinger.answer(second, at: start + .seconds(3))
-        #expect(again == nil)
-        let owed = pinger.heard(lineBytes: LinkAck.ackEveryBytes, at: start)
-        #expect(owed)
+        clock.advance(.seconds(15))
+        await waitUntil { first.pings == [1] && clock.waiting(for: .seconds(15)) == 1 }
+        #expect(!first.isClosed)
+        #expect(first.acknowledged.isEmpty)
+        clock.advance(.seconds(15))
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(first.isClosed)
+        #expect(clock.elapsed == .seconds(30))
+        await connection.stop()
+    }
+
+    /// Review round 1, finding 2: a long line on a slow link completes nothing for many
+    /// seconds. Its bytes arriving are proof of life; when they stop, the link is dead.
+    @Test func aLineThatTricklesInForTenSecondsIsNotSilence() async throws {
+        let first = PingChannel(pongs: .ignore)
+        let second = PingChannel()
+        let connection = connection(LinkScript([first, second]))
+        var states = await connected(connection)
+        for _ in 1...5 {
+            first.trickle(20_000)
+            await passOneBeat()
+        }
+        #expect(clock.elapsed == .seconds(10))
+        #expect(!first.isClosed)
+        #expect(await connection.pinger.linesHeard == 1)
+
+        // The bytes stop: silence is counted from the last beat that saw any.
+        while !first.isClosed {
+            await passOneBeat { first.isClosed }
+        }
+        #expect(clock.elapsed == .seconds(16))
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        await connection.stop()
+    }
+
+    @Test func bytesOfAnUnfinishedLineAnswerAProbe() async throws {
+        let channel = PingChannel()
+        let script = LinkScript([channel])
+        let connection = connection(script)
+        _ = await connected(connection)
+        await waitUntil { await connection.pinger.linesHeard == 2 }
+        channel.set(pongs: .ignore)
+        await connection.checkNow()
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
+        channel.trickle(1)
+        clock.advance(timing.probeTimeout)
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 0 }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!channel.isClosed)
+        #expect(await script.calls == 1)
+        await connection.stop()
+    }
+
+    /// The first line is the snapshot, up to 1 MiB: on a slow link it takes longer than the
+    /// hello deadline. While its bytes arrive the deadline is renewed; when they stop it ends
+    /// the channel.
+    @Test func aSnapshotThatTricklesInRenewsTheHelloDeadline() async throws {
+        let slow = PingChannel(greets: false)
+        let stuck = PingChannel(greets: false)
+        let last = PingChannel()
+        let connection = connection(LinkScript([slow, stuck, last]))
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        for _ in 1...2 {
+            await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+            slow.trickle(100_000)
+            clock.advance(timing.helloTimeout)
+            await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+            #expect(!slow.isClosed)
+        }
+        slow.greet()
+        #expect(await states.next() == .connected)
+        #expect(clock.elapsed == .seconds(24))
+        #expect(clock.waiting(for: timing.helloTimeout) == 0)
+
+        // The next channel delivers some bytes and then nothing: one renewal, then the end.
+        await slow.close()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+        stuck.trickle(10)
+        clock.advance(timing.helloTimeout)
+        await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+        #expect(!stuck.isClosed)
+        clock.advance(timing.helloTimeout)
+        #expect(await states.next(2) == [.reconnecting(attempt: 2), .connected])
+        #expect(stuck.isClosed)
+        await connection.stop()
     }
 }

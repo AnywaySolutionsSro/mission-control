@@ -93,6 +93,12 @@ public actor LineConnection {
         try? handle.setTimeout(SO_RCVTIMEO, duration, toleratesClosedPeer: true)
     }
 
+    /// From the next write on, a write that makes no progress for `duration` fails with
+    /// `SocketError.timedOut`. For a peer that may stop reading without closing.
+    public func setSendTimeout(_ duration: Duration) {
+        try? handle.setTimeout(SO_SNDTIMEO, duration, toleratesClosedPeer: true)
+    }
+
     /// Half-closes the socket: the peer reads end of stream after what was written, and
     /// this side can still read until the peer closes.
     public func finishWriting() {

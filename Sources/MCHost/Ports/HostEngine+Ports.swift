@@ -39,12 +39,13 @@ extension PortWatcher {
     func intercept(_ message: ClientMessage, client: UUID, writer: ClientWriter) async -> Bool {
         switch message {
         case .watchPorts(let sessionId):
-            await watch(sessionId, client: client) { await writer.send($0) }
+            // Never waits: the watcher serves every connection, and one slow client must not hold it.
+            await watch(sessionId, client: client) { await writer.push($0, lane: .push) }
         case .unwatchPorts(let sessionId):
             unwatch(sessionId, client: client)
         case .authorizeForward(let port):
             let address = await authorize(port: port, client: client)
-            await writer.send(.forwardAuthorized(port: port, address: address))
+            await writer.push(.forwardAuthorized(port: port, address: address), lane: .interactive)
         default:
             return false
         }

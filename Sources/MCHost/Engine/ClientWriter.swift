@@ -8,9 +8,15 @@ import MCSocket
 /// queued history and chunks, and a client that acknowledges (`LinkAck`) never has more than
 /// a window of bytes on the way.
 ///
-/// `send` waits while its lane is full, which is how a slow client pushes back on whoever
-/// produces for it (the bounded event stream and `ClientOutbox` then cut it off, as before).
-/// Nothing here blocks the connection's read loop: `offer` and `answerPing` never wait.
+/// Three ways in, by who is producing:
+/// - `push` never waits. A client that lets its lane overflow is cut off at once and
+///   reconnects from a snapshot. The event stream, timeline and supervisor pushes and the
+///   replies to interactive requests come this way, so none of them ever waits for a slow
+///   client, and none is silently missing either.
+/// - `send` waits while its lane is full. Only producers that may wait use it: the replies
+///   to slow requests, health samples and port lists.
+/// - `offer` and `answerPing` never wait and never cut off: the read loop uses them, so it
+///   always goes on reading (the client's acknowledgements arrive there).
 actor ClientWriter {
     typealias Write = @Sendable (Data) async throws -> Void
     typealias Now = @Sendable () -> ContinuousClock.Instant
@@ -54,9 +60,20 @@ actor ClientWriter {
 
     /// `send` without waiting: false also when the lane is full.
     @discardableResult
-    func offer(_ message: ServerMessage) -> Bool {
-        guard let line = ControlServer.encode(message), scheduler.hasRoom(in: message.lane) else { return false }
-        return enqueue(line, in: message.lane)
+    func offer(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) -> Bool {
+        let lane = lane ?? message.lane
+        guard let line = ControlServer.encode(message), scheduler.hasRoom(in: lane) else { return false }
+        return enqueue(line, in: lane)
+    }
+
+    /// Queues `message` without waiting, or cuts the client off: a message that does not
+    /// fit its lane (or the line cap) ends the connection, so the client starts again from
+    /// a snapshot instead of missing something. False when the connection is ending.
+    @discardableResult
+    func push(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) -> Bool {
+        if offer(message, lane: lane) { return true }
+        close()
+        return false
     }
 
     private func enqueue(_ line: Data, in lane: OutboundScheduler.Lane) -> Bool {
@@ -146,5 +163,11 @@ extension ServerMessage {
         case .artifactChunk, .fileChunk, .fileDiff: .bulk
         default: .normal
         }
+    }
+
+    /// The lane for a message that must not wait: events keep to their own lane and their
+    /// order, everything else goes to `lane`.
+    func pushLane(_ lane: OutboundScheduler.Lane) -> OutboundScheduler.Lane {
+        self.lane == .urgent ? .urgent : lane
     }
 }

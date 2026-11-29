@@ -27,7 +27,7 @@ a client-side option or is negotiated by the transport.
 | ssh options, masters | `Sources/MCClient/Network/SSHOptions.swift`, `SSHControlDirectory.swift`, `SSHMaster.swift`, `Sources/MCClient/SSHCommand.swift` |
 | Pipe and socket I/O | `Sources/MCClient/DescriptorChannel.swift` |
 | Chunk sizes of downloads and uploads | `Sources/MCClient/Network/ChunkPacer.swift` |
-| Acknowledgements (shared by both sides) | `Sources/MCProtocol/LinkAck.swift` |
+| Acknowledgements and the client's `Pinger` (shared by both sides) | `Sources/MCProtocol/LinkAck.swift`, `HostFeature.swift` |
 | The host's connection loop | `Sources/MCHost/Engine/ControlServer.swift` |
 | The host's one writer per connection | `Sources/MCHost/Engine/ClientWriter.swift`, `OutboundScheduler.swift`, `FlowWindow.swift` |
 | The host's request lanes | `Sources/MCHost/Engine/RequestLanes.swift` |
@@ -41,25 +41,30 @@ is 20 s of data in front of anything the host sends next, and the host cannot se
 So the client says how much it has received, and the host keeps only a window of
 unacknowledged bytes on the way.
 
+- **Negotiation.** A host that does this announces `HostFeature.linkAck` in its snapshot. Only
+  then does a client send acknowledgements and use the fast liveness limits (see Liveness).
 - **The acknowledgement rides in the ping.** `ClientMessage.ping(nonce:)` is unchanged on the
   wire. `LinkAck.nonce(received:sequence:)` packs into the nonce a mark (bit 62), the bytes
   received on this connection (50 bits; every line plus its newline) and a 12-bit sequence.
-  The host echoes the nonce in `pong` as before.
-- **Compatibility.** An older client's nonces are small counters without the mark:
-  `LinkAck.received(in:)` returns nil and the host never holds that client back. An older host
-  just echoes the nonce.
-- **When the client acknowledges.** `Pinger` (in `Heartbeat.swift`) counts bytes with
-  `ReceiveCounter`. A ping goes out: at once when the snapshot arrives (before the client asks
-  for anything), every `Heartbeat.interval`, and whenever `LinkAck.ackEveryBytes` (16 KiB)
+  The host echoes the nonce in `pong` as before. This is the interim form; a message case of
+  its own may replace it.
+- **Compatibility.** A nonce without the mark (an older client, or a current client talking to
+  a host without `linkAck`) carries no acknowledgement: `LinkAck.received(in:)` returns nil and
+  the host never holds that client back.
+- **When the client acknowledges.** `Pinger` (`Sources/MCProtocol/LinkAck.swift`) counts bytes
+  with `ReceiveCounter`. A ping goes out: at once when the snapshot arrives (before the client
+  asks for anything), every `Heartbeat.interval`, and whenever `LinkAck.ackEveryBytes` (8 KiB)
   arrived since the last ping.
 - **The window.** `OutboundScheduler` counts bytes written and bytes acknowledged. With a
-  window, a line starts only if it fits (`inFlight + line ≤ window`) or less than 16 KiB is on
+  window, a line starts only if it fits (`inFlight + line ≤ window`) or less than 8 KiB is on
   the way. The second rule means a host that waits is always owed an acknowledgement.
-- **Its size.** `FlowWindow`: a quarter second (`horizon`) of the delivery rate, between
-  64 KiB and 1 MiB. The rate is what was acknowledged over at least 200 ms, and the best of
+- **Its size.** `FlowWindow`: a fifth of a second (`horizon`) of the delivery rate, between
+  16 KiB and 1 MiB. The rate is what was acknowledged over at least 200 ms, and the best of
   the last 5 samples counts.
 - **Untrusted input.** An acknowledgement that goes backwards or exceeds the bytes written is
   ignored (`OutboundScheduler.acknowledge`).
+- **Before the first acknowledgement** the host does not limit a client. A current client
+  pings as soon as the snapshot is in.
 
 ## Priority lanes on the host
 
@@ -67,51 +72,68 @@ unacknowledged bytes on the way.
 stream, timeline and supervisor pushes (`ClientOutbox`), health samples (`HealthWatch`) and
 port lists (`PortWatcher.intercept`) all go through it.
 
-`OutboundScheduler` picks the next line:
+`OutboundScheduler` picks the next line: pongs first (always, window or not; only the newest
+8 are kept), then the lanes in this order.
 
-1. **Pongs.** Always, window or not. Only the newest 8 are kept.
-2. **`urgent`**: every `ServerMessage.event` (decisions, session state, the snapshot). The
-   whole event stream is one lane because a client drops an event whose `seq` is not above
-   the last one it saw. Urgent lines may exceed the window by 64 KiB.
-3. **`normal`**: replies, `timeline`, supervisor messages, health, ports.
-4. **`bulk`**: `artifactChunk`, `fileChunk`, `fileDiff`. After 8 normal lines in a row a
-   waiting bulk line goes, so bulk is never starved.
+| Lane | Carries | Holds | When full |
+|---|---|---|---|
+| `urgent` | every `ServerMessage.event`: decisions, session state, the snapshot | 1 024 | the client is cut off |
+| `interactive` | replies to interactive requests (deciding, interrupting, sending, watching) | 64 | the client is cut off |
+| `push` | `timeline`, supervisor messages, port lists, health samples | 256 | the client is cut off (a health sample is just dropped) |
+| `normal` | replies to slow requests | 32 | the sender waits |
+| `bulk` | `artifactChunk`, `fileChunk`, `fileDiff` | 32 | the sender waits |
 
-A lane keeps its own order. A lane holds 32 lines; `ClientWriter.send` waits while its lane is
-full. That wait is how a slow client pushes back: the event stream's buffer (1 024) and
-`ClientOutbox` (256) then overflow and cut the client off, as before, and it reconnects from a
-snapshot.
+- The whole event stream is one lane because a client drops an event whose `seq` is not above
+  the last one it saw.
+- `urgent` and `interactive` lines may exceed the window by 16 KiB.
+- After 8 lines of `interactive`, `push` or `normal` in a row, a waiting bulk line goes.
+- A lane keeps its own order.
+
+**Three ways in** (`ClientWriter`):
+
+- `push` never waits. If the lane is full the client is cut off at once and reconnects from a
+  snapshot. The event stream and `ClientOutbox` are drained as they fill
+  (`ControlServer.forward`), so "a client that falls behind is cut off" holds even while the
+  window is full, and nothing is silently missing.
+- `send` waits while its lane is full. Only the replies to slow requests use it.
+- `offer` and `answerPing` never wait and never cut off. The read loop uses them.
 
 Lines cannot interleave. A line that has started is finished, so priority decides only which
-line starts next. Large lines are kept small at the source where the client controls them
-(see Chunk sizes).
+line starts next. That is why line sizes matter (see Chunk sizes).
 
 ## The host keeps reading
 
-`ControlServer.serve` only reads. For each line:
+`ControlServer.serve` only reads, and never waits for output or for a request. The client's
+acknowledgements arrive on this loop; if it waited for room, the replies that need those
+acknowledgements could never leave.
+
+For each line:
 
 - `ping` is answered at once through `ClientWriter.answerPing`, which also takes the
   acknowledgement.
-- `hello`, `relayHello`, `watchHealth` and `unwatchHealth` are handled in the loop; they do
-  not wait for the client.
-- Every other request goes to `RequestLanes`: two serial queues of 8 requests each.
-  `slow` takes the requests that can take long or answer with a large chunk (git, review,
-  artifacts, attachments, leftover scans, logos, project lists and sources:
-  `ClientMessage.isSlowRequest`). `interactive` takes the rest: deciding, interrupting,
-  sending, watching. Each lane keeps its order, and messages that depend on each other's
-  order share a lane.
+- `hello`, `relayHello`, `watchHealth` and `unwatchHealth` are handled in the loop.
+- Every other request goes to `RequestLanes`: two serial queues of 32 requests
+  (`ControlServer.Limits.requestsPerLane`). `slow` takes the requests that can take long or
+  answer with a large chunk (git, review, artifacts, attachments, leftover scans, logos,
+  project lists and sources: `ClientMessage.isSlowRequest`). `interactive` takes the rest.
+  Each lane keeps its order, and messages that depend on each other's order share a lane.
+- A request that finds its lane full ends the connection with `error("too many requests")`.
 - `prepareArtifactDownload` still runs beside the lanes (packing can take minutes).
 
-A decision or an interrupt sent after a slow request is handled while that request runs. If a
-lane is full, the loop waits for room.
+An interactive request's replies go through `ClientWriter.push`, so deciding or interrupting
+never waits for the client to take output. A slow request's replies go through `send`.
 
 An invalid line ends the connection: what is queued is dropped, `error("invalid message")`
 is written and the socket closes (`ClientWriter.finish(with:)`).
 
-**Silent clients.** Once a client has pinged, the socket gets a 30 s receive timeout
-(`ControlServer.silentClientTimeout`, `LineConnection.setReceiveTimeout`). A laptop that slept
-or lost its network without closing is dropped then, and its watches, port leases and
-subscriber slot are released. A client that never pings is never timed out.
+**Laptops that vanish.** For a connection announced by `mc-relay` (`relayHello`):
+
+- from its first ping on, the socket has a 30 s receive timeout (`Limits.silentClient`);
+- from the start, a write that makes no progress for 30 s fails (`Limits.stalledWrite`,
+  `SO_SNDTIMEO`).
+
+Either ends the connection and releases its watches, port leases and subscriber slot. The
+Studio's own window is never timed out: its socket closes when it does.
 
 ## The client never waits for the link
 
@@ -135,24 +157,32 @@ subscriber slot are released. A client that never pings is never timed out.
 
 ## Liveness
 
-`Heartbeat.default`: ping every 2 s, dead after 6 s of silence, probe timeout 2 s, hello
-deadline 12 s.
+| | `Heartbeat.default` | `Heartbeat.legacy` |
+|---|---|---|
+| Used with a host that announces | `ping` and `linkAck` | `ping` only |
+| Ping every | 2 s | 15 s |
+| Dead after silence of | 6 s | 30 s |
+| Probe timeout | 2 s | 3 s |
+| Nonces | acknowledgements (`LinkAck`) | plain counters |
 
-- **Any line is proof of life.** Not only a pong. A slow link that still delivers history is
-  alive.
-- **Dead link.** At each beat, a link silent for `silenceLimit` is closed. A link that dies is
-  found within 8 s. `resetTransport` then runs `ssh -O exit` and the next attempt skips the
-  backoff.
-- **Probe.** `checkNow()` on a live link sends a ping and closes the link unless any line
+A host without `linkAck` answers a ping in turn, behind a slow request, so it keeps the limits
+it was built for. A host that announces neither is never pinged.
+
+- **What counts as life.** Any line, and any bytes of a line still arriving
+  (`ByteChannel.bytesReceived`, counted in `DescriptorChannel` as they are read). A 1 MiB
+  snapshot on a slow link completes nothing for ten seconds; it is not silence.
+- **Dead link.** At each beat, a link silent for `silenceLimit` is closed. With the default
+  limits a link that dies is found within 8 s. `resetTransport` then runs `ssh -O exit` and the
+  next attempt skips the backoff.
+- **Probe.** `checkNow()` on a live link sends a ping and closes the link unless anything
   arrives within `probeTimeout`. When no link is up it cuts the backoff short and starts a
   fresh attempt at once.
-- **Hello deadline.** A new channel that delivers no line within `helloTimeout` is closed as
-  dead. This covers a hung master and a stalled key exchange, which ssh's `ConnectTimeout`
-  does not.
-- **An older host** that does not announce `HostFeature.ping` is never pinged.
+- **Hello deadline.** A new channel that delivers nothing within `helloTimeout` (12 s) is
+  closed as dead. While its first line is still arriving the deadline is renewed. This covers
+  a hung master and a stalled key exchange, which ssh's `ConnectTimeout` does not.
 
-`Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between failed attempts. The last delay
-repeats.
+`Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between failed attempts. After 10 failures
+in a row (about 22 s) it waits 20 s between attempts. A check (below) starts over at once.
 
 `ReconnectTriggers` call `checkNow()` on wake, when the app returns after 60 s away, and when
 the network changes. `PathChangeDetector` counts a change when the path becomes usable, or
@@ -160,9 +190,9 @@ its interfaces or its gateways change (two Wi-Fi networks share `en0` but not a 
 
 ## ssh options
 
-`SSHOptions.common` for every ssh: `BatchMode=yes`, `ServerAliveInterval=3`,
-`ServerAliveCountMax=3` (ssh itself gives up on a dead connection after about 9 s),
-`ConnectTimeout=10`.
+`SSHOptions.common` for every ssh: `BatchMode=yes`, `ConnectTimeout=10`, and keep-alives:
+`ServerAliveInterval=3`, `ServerAliveCountMax=3` for the control channel (ssh itself gives up
+on a dead connection after about 9 s), 15 and 2 for terminals and port forwards.
 
 With multiplexing (`SSHControlDirectory`), each key has two masters:
 
@@ -189,33 +219,52 @@ suffix; `SSHControlDirectory.isUsable` checks it against the 103-byte limit.
 
 ## Chunk sizes
 
-A chunk is one line. `ChunkPacer` sizes the chunks of `ArtifactDownloader` and
-`AttachmentUploader` so one takes about 250 ms: it starts at 64 KiB, at most doubles per
-chunk, and never goes below 16 KiB or above the protocol's limit (512 KiB). A fast link
-reaches full-size chunks after three; a 100 KB/s link settles near 25 KB.
+A chunk is one line, and a started line cannot be overtaken.
 
-The host decides the size of `fileChunk` (384 KiB), `fileDiff` (512 KiB), a `timeline` reset
-(256 KiB per message) and the snapshot. Those are text, which the control channel compresses.
+- **Downloads and uploads.** `ChunkPacer` sizes the chunks of `ArtifactDownloader` and
+  `AttachmentUploader` so one takes about 250 ms: it starts at 64 KiB, at most doubles per
+  chunk, and never goes below 16 KiB or above the protocol's limit (512 KiB). A fast link
+  reaches full-size chunks after three; a 100 KB/s link settles near 25 KB.
+- **Timeline.** `TimelineService.Settings.maxMessageBytes` is 64 KiB (it was 256 KiB). An
+  item larger than that travels alone; an item over `maxItemBytes` (256 KiB) is dropped, as
+  before.
+- **Still large.** `fileChunk` (384 KiB), `fileDiff` (512 KiB) and the snapshot. They are
+  text, which the control channel compresses, and they are answers to something the user
+  asked for.
 
 ## Measured
 
-`Tests/MCHostTests/Support/DegradedLink.swift` models the path on a virtual clock: a 2 MiB
-buffer for sshd, a link of 133 KB/s with a 300 ms stall for each lost segment at 1% loss
-(about 100 KB/s net) and 75 ms each way. The client end runs the real `ReceiveCounter`.
-`DegradedLinkFlowTests` asserts, while 5 MB of other lines is queued:
+`Tests/MCHostTests/Support/DegradedLink.swift` models the path on a virtual clock:
 
-| Case | Result |
-|---|---|
-| An urgent line, other lines up to 64 KiB | 95th percentile under 1 s (measured 0.47–0.86 s) |
-| An urgent line, other lines of 256 KiB | 95th percentile under 4 s (measured 2.9 s) |
-| The same to a client that does not acknowledge | over 10 s (measured 18 s) |
-| Pongs during the backlog | at least one every 2 s |
-| A 10 MB/s link | 5 MB in under 1.5 s; urgent lines under 100 ms |
+- a 2 MiB buffer for sshd;
+- 75 ms each way and 1% loss per segment, each loss a 150 ms stall (fast retransmit in a
+  flowing stream), at 114 KB/s between stalls: about 100 KB/s net of **wire** bytes;
+- JSON lines take a third of their size on the wire (`ControlStreamCompressionTests` asserts
+  at least that ratio); binary chunks take their full size;
+- the client end runs the real `Pinger`: acknowledgements, heartbeat and the silence rule.
+
+`DegradedLinkFlowTests`, 95th percentile over 5 seeds of 30 s each, with 5 MB queued:
+
+| What | Budget (spec §8a.1) | Measured |
+|---|---|---|
+| An event (approval card) behind timeline history (64 KiB messages) | ≤ 500 ms | 468 ms |
+| An event behind a download (20 KB binary chunks) | ≤ 500 ms | 274 ms |
+| An interactive reply behind history / a download | ≤ 600 ms | 468 ms / 274 ms |
+| An event behind 256 KiB timeline messages (the old size) | | 1.1 s |
+| An event, client that does not acknowledge | | over 10 s (not delivered within 30 s) |
+| 120 s of backlog: link declared dead | never | never; longest gap between pongs 0.64 s |
+| A 1 MB line (about 10 s on the wire) | not silence | link kept |
+| A 10 MB/s link: 5 MB of 64 KiB chunks | | under 1.5 s; events under 100 ms |
+
+The numbers depend on the model. With a 300 ms stall per loss (133 KB/s between stalls) the
+card behind history measures 613 ms and behind a download 401 ms. Behind uncompressed 64 KiB
+chunks it measures 862 ms: that is why downloads are paced to smaller chunks.
 
 `HeartbeatTests` and `StalledLinkTests` run `HostConnection` on `VirtualClock`
 (`Tests/MCClientTests/Support/PingChannel.swift`): a dead link is found at 6 s, a probe at
-its timeout, a silent channel at the hello deadline, and all of them still work while a write
-hangs.
+its timeout, a silent channel at the hello deadline, a line that trickles in for 10 s keeps
+the link, an older host keeps 15 s / 30 s, and all of the first three still work while a
+write hangs.
 
 ## Not covered here
 
