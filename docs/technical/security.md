@@ -101,6 +101,7 @@ Each of these is true of the code today. A change that breaks one is a security 
   - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it. It and the shells' startup files are never read as hook scripts;
   - the home folder is given to `SupervisorService` by `HostRuntime`; nothing in the supervisor looks one up;
   - nothing is written and no hook is run. See [supervisor.md](supervisor.md#doctor-tools).
+- The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
 
 ### The network
 
