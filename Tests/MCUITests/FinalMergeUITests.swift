@@ -56,7 +56,7 @@ import Testing
 
         model.apply(.connected)
         model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: [])))
-        #expect(sent.all.contains(.sendText(sessionId: Self.session, text: "run the tests")))
+        #expect(sent.all.map(\.withoutClientId).contains(.sendText(sessionId: Self.session, text: "run the tests")))
         #expect(model.queuedActions.isEmpty)
 
         // Unreachable for good: nothing is taken or queued.

@@ -3,15 +3,20 @@ import MCProtocol
 
 /// One row of the conversation as the session view draws it. The store derives rows from
 /// `TimelineItem`s; consecutive tool calls share one `tools` strip, whose id is its first
-/// call's item id so it stays stable while later calls join or finish.
+/// call's item id so it stays stable while later calls join or finish. A call made under
+/// another (a subagent's work under its Task call) is one of that call's `children`, not a
+/// capsule of its own.
 public enum TimelineRow: Hashable, Sendable, Identifiable {
     case user(id: String, at: Date, text: String)
     case assistant(id: String, at: Date, text: String)
     case tools(id: String, calls: [ToolCallRow])
+    /// What happened to the session rather than what was said: interrupted, compacted,
+    /// resumed, handed to the terminal. A thin centred line; `text` is sanitized.
+    case notice(id: String, at: Date, text: String)
 
     public var id: String {
         switch self {
-        case .user(let id, _, _), .assistant(let id, _, _), .tools(let id, _): id
+        case .user(let id, _, _), .assistant(let id, _, _), .tools(let id, _), .notice(let id, _, _): id
         }
     }
 }
@@ -42,8 +47,12 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
     /// An `AskUserQuestion` call: what Claude asked and what the user answered, drawn as
     /// the exchange instead of a capsule.
     public let question: QuestionCardModel?
+    /// The user changed the call's input before it ran ("edited").
+    public let isEdited: Bool
+    /// The calls made under this one (a subagent's work), oldest first, one level deep.
+    public let children: [ToolCallRow]
 
-    public init(_ call: ToolCall) {
+    public init(_ call: ToolCall, children: [ToolCallRow] = []) {
         id = call.toolUseId
         name = CardText.plain(call.name, maxLength: Limits.name)
         summary = CardText.plain(call.summary, maxLength: Limits.summary)
@@ -55,6 +64,8 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
         linesRemoved = call.linesRemoved.map { max(0, $0) }
         symbol = Self.symbol(for: call.name)
         question = call.question.map(QuestionCardModel.init)
+        isEdited = call.userModified == true
+        self.children = children
     }
 
     static let fallbackSymbol = "wrench.and.screwdriver"

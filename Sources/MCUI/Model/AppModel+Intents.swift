@@ -207,16 +207,12 @@ extension AppModel {
     // MARK: Sessions
 
 
-    public func sendText(sessionId: String, text: String) {
-        guard let session = sessions.first(where: { $0.id == sessionId }),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        // While the link is coming back, the message waits (`AppModel+Offline`).
-        guard !isQueueing else {
-            enqueueText(session, text: text)
-            return
-        }
-        onSend(.sendText(sessionId: sessionId, text: text))
-        noteQueued(text, for: sessionId)
+    /// Sends `text` to the session, or queues it while the link comes back. False when
+    /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
+    /// caller keeps the text.
+    @discardableResult
+    public func sendText(sessionId: String, text: String) -> Bool {
+        submit(text, to: sessionId, clientId: UUID())
     }
 
     /// Sends Escape to the session and confirms it with a toast: the agent may take a

@@ -111,9 +111,11 @@ func realTemporaryDirectory() -> String {
     return String(cString: resolved)
 }
 
-/// Polls `condition` for up to about 5 s.
+/// Polls `condition` until it holds. Bounded by polls (at least a minute of sleeping), not by
+/// a deadline: a busy machine stretches every poll, so the wait grows with the load instead
+/// of running out because of it. A condition that holds returns at once.
 func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<6_000 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

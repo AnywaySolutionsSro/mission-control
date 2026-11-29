@@ -26,20 +26,34 @@ import Testing
     @Test func aStuckReadAnswersAfterTheDeadlineAndHoldsOnlyItsOwnQueue() async {
         let reads = BlockingReads(label: "test.reads.stuck", timeout: .milliseconds(50), maxWaiting: 2)
         let stuck = Stuck()
-        let started = ContinuousClock.now
+        // The read is still stuck when this returns: it was the deadline that answered.
         #expect(await reads.run { stuck.wait(); return 1 } == nil)
-        #expect(ContinuousClock.now - started < .seconds(5))
-        // The job behind it cannot run, and times out too; a third is refused at once.
+        // The job behind it cannot run, and times out too; a third is refused.
         #expect(reads.waitingCount == 1)
         #expect(await reads.run { 2 } == nil)
         #expect(reads.waitingCount == 2)
-        let refusedAt = ContinuousClock.now
         #expect(await reads.run { 3 } == nil)
-        #expect(ContinuousClock.now - refusedAt < .milliseconds(40))
         // Once the volume answers, the queue drains and works again.
         stuck.release()
         #expect(await eventually { reads.waitingCount == 0 })
         #expect(await reads.run { 4 } == 4)
+    }
+
+    /// "At once" by order, not by a stopwatch: on a queue whose deadline is an hour away,
+    /// the job over the limit is refused while the two before it are still waiting.
+    @Test(.timeLimit(.minutes(15))) func aFullQueueRefusesWithoutWaitingForTheDeadline() async {
+        let reads = BlockingReads(label: "test.reads.full", timeout: .seconds(3_600), maxWaiting: 2)
+        let stuck = Stuck()
+        let first = Task { await reads.run { stuck.wait(); return 1 } }
+        #expect(await eventually { reads.waitingCount == 1 })
+        let second = Task { await reads.run { 2 } }
+        #expect(await eventually { reads.waitingCount == 2 })
+        #expect(await reads.run { 3 } == nil)
+        // Neither was given up on meanwhile: both finish once the volume answers.
+        #expect(reads.waitingCount == 2)
+        stuck.release()
+        #expect(await first.value == 1)
+        #expect(await second.value == 2)
     }
 
     // MARK: The engine

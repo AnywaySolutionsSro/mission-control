@@ -14,7 +14,7 @@ final class OfflineTestClock: Sendable {
 
 @Suite struct OfflineQueueTests {
     private func text(_ n: Int, at date: Date = Fixtures.now, session: String = "s-1") -> QueuedAction {
-        QueuedAction(kind: .sendText(sessionId: session, text: "m\(n)"), queuedAt: date, label: "m\(n)")
+        QueuedAction(kind: .sendText(sessionId: session, text: "m\(n)", clientId: Fixtures.id(n)), queuedAt: date, label: "m\(n)")
     }
 
     private func verdict(_ n: Int) -> QueuedAction {
@@ -51,7 +51,7 @@ final class OfflineTestClock: Sendable {
     }
 
     @Test func eachActionKnowsWhatItSends() {
-        #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1"))
+        #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1", clientId: Fixtures.id(1)))
         #expect(text(1).decisionId == nil)
         #expect(verdict(4).message == .decide(id: Fixtures.id(4), verdict: .allow, message: nil))
         #expect(verdict(4).sessionId == "s-1")
@@ -100,7 +100,7 @@ struct OfflineModelTests {
         #expect(model.queuedActions.count == 3)
 
         reconnect(model)
-        #expect(sent.all == [
+        #expect(sent.all.map(\.withoutClientId) == [
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .sendText(sessionId: session, text: "keep going"),
             .decide(id: Fixtures.id(2), verdict: .deny, message: "not now"),
@@ -117,7 +117,7 @@ struct OfflineModelTests {
         model.apply(.event(seq: 10, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
         #expect(sent.all.isEmpty)
         model.apply(.connected)
-        #expect(sent.all == [.sendText(sessionId: session, text: "hi")])
+        #expect(sent.all.map(\.withoutClientId) == [.sendText(sessionId: session, text: "hi")])
     }
 
     @Test func aVerdictForADecisionResolvedMeanwhileIsDropped() throws {
@@ -199,9 +199,10 @@ struct OfflineModelTests {
         model.apply(.failed("update"))
         #expect(!model.isQueueing)
         #expect(!model.canDecide)
-        model.sendText(sessionId: session, text: "x")
+        // Nothing is queued or sent, and the caller is told so (it keeps the text).
+        #expect(!model.sendText(sessionId: session, text: "x"))
         #expect(model.queuedActions.isEmpty)
-        #expect(sent.all == [.sendText(sessionId: session, text: "x")])
+        #expect(sent.all.isEmpty)
     }
 
     @Test func offlineSinceMarksStateThatIsNoLongerLive() {

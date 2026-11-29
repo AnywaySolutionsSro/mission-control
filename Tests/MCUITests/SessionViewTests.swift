@@ -143,7 +143,7 @@ struct SessionViewTests {
         model.sendComposer()
         #expect(model.turnCursorId == nil)
         #expect(store.follower.isFollowing)
-        #expect(sent.all.contains(.sendText(sessionId: "s-9b10", text: "Go on")))
+        #expect(sent.all.map(\.withoutClientId).contains(.sendText(sessionId: "s-9b10", text: "Go on")))
     }
 
     @Test func followCallbacksWithoutATimelineDoNothing() {

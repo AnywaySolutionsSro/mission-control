@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper and session driver, the approval broker, and the Codex app-server wire and launch policy are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper and session driver, the approval broker, and the Codex app-server wire, launch policy and event mapper are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -340,6 +340,9 @@ handles it on the actor.
 
 - `events` is fed from that queue. At most 4 096 events wait for the consumer. Past that the
   session reads no line, the transport's own queue fills and the pipe pushes back on the CLI.
+  No `control_response` is read then either, so a request of Octopod's can time out while
+  the consumer is behind. `stop()` lifts the wait, so what the transport still holds is read
+  to its end.
 - A consumer that cancels abandons the queue and stops the transport.
 - A `control_response` goes to the request that waits for it (`ControlCorrelator`). One
   that matches no open request is counted.
@@ -570,8 +573,9 @@ builds the `TransportSpec` does.
 This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, the subset of the
 app-server schema Octopod uses, the closed list of requests it can send, and the launch line
 with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
-default. The part also holds the `0.172` version gate. No driver uses it yet. The details are
-in [codex-app-server.md](codex-app-server.md).
+default. The part also holds the `0.172` version gate, and `CodexEventMapper`, which turns
+app-server's messages into `AgentEvent`s. No driver uses them yet. The details are in
+[codex-app-server.md](codex-app-server.md).
 
 ## Approval broker
 

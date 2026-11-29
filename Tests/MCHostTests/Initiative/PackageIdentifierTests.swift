@@ -50,6 +50,8 @@ import Testing
         // npm and pnpm: an optional scope, then no `@` or `+`.
         for bad in ["a@b", "a+b", "@x/a@b", "@x/a+b", "", "owner/tap/x"] { #expect(PackageName.parse(bad, for: .node) == nil) }
         for name in ["@x/y", "node-gyp", "@anthropic-ai/claude-code"] { #expect(PackageName.parse(name, for: .node) == name) }
+        // Nothing but slashes leaves no last part: the whole text is checked, and refused.
+        for bad in ["/", "//"] { #expect(PackageName.parse(bad, for: .node) == nil) }
         // pip: `[a-z0-9][a-z0-9._-]*`.
         for bad in ["a@b", "a+b", "@x/y", "", "x/y", "-a"] { #expect(PackageName.parse(bad, for: .pip) == nil) }
         #expect(PackageName.parse("py.yaml_x-1", for: .pip) == "py.yaml_x-1")
