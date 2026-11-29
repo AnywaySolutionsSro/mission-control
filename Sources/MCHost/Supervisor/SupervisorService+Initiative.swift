@@ -339,7 +339,8 @@ extension SupervisorService {
             return refused(UpdateRunner.Refusal.notRunnable)
         }
         // A check changed the item after the card was drawn: the user saw other versions.
-        guard item.facts == facts else { return refused(UpdateRunner.Refusal.changed) }
+        // Compared by bytes: two spellings Unicode calls equal are not the same facts.
+        guard item.facts.utf8.elementsEqual(facts.utf8) else { return refused(UpdateRunner.Refusal.changed) }
         updating = id
         let recheck = RecordingCheck(check)
         let recipients = Array(subscribers[Self.suggestionsKey]?.values ?? [:].values).filter { $0.id != client?.id }

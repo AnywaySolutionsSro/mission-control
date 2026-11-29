@@ -205,6 +205,20 @@ final class LogCollector: Sendable {
         #expect(throttled.all.last == log.all.last)
     }
 
+    @Test func aTokenAcrossAForcedFlushIsStillHidden() {
+        let token = "npm_" + String(repeating: "a", count: 40)
+        // The token straddles the 8 KiB point where an endless line is flushed.
+        let head = String(repeating: "x", count: LiveLog.maxPartialBytes - 20)
+        let log = LiveLog(command: "$ npm", interval: .zero, onLog: { _ in })
+        log.append(Data((head + token + String(repeating: "y", count: 300)).utf8), from: .stdout)
+        log.finish()
+        #expect(!log.tail.contains("npm_aaaa"))
+        // The last 256 bytes were carried into the next line, which the end then flushed.
+        #expect(log.tail.split(separator: "\n").last == Substring(String(repeating: "y", count: 256)))
+        // A token past the cut of a long line is hidden before the line is cut.
+        #expect(!LiveLog.clean(String(repeating: "z", count: 1_990) + " " + token).contains("npm_"))
+    }
+
     @Test func theFolderIsEmptiedBeforeEachUpdate() async throws {
         let ripgrep = try await Self.item(BrewCheck(), fixture: "brew-outdated", subject: "ripgrep")
         let emptied = SupervisorLogs.Box(0)

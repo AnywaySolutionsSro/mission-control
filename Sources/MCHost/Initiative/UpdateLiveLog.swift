@@ -10,8 +10,11 @@ import Synchronization
 final class LiveLog: Sendable {
     /// A clean line longer than this is cut, with "…".
     static let maxLineCharacters = 2_000
-    /// A pipe's unfinished line longer than this is taken as a line of its own.
+    /// A pipe's unfinished line longer than this is taken as a line of its own, but for its
+    /// last `carriedBytes`, which start the next line: a token cut at the flush is still
+    /// whole in one of the two.
     static let maxPartialBytes = 8 << 10
+    static let carriedBytes = 256
 
     private struct State {
         var lines: [String] = []
@@ -47,8 +50,9 @@ final class LiveLog: Sendable {
                 buffer = Data(buffer[buffer.index(after: cut)...])
             }
             if buffer.count > Self.maxPartialBytes {
-                Self.add(buffer, to: &state)
-                buffer = Data()
+                let cut = buffer.count - Self.carriedBytes
+                Self.add(buffer.prefix(cut), to: &state)
+                buffer = Data(buffer.suffix(Self.carriedBytes))
             }
             state.partial[pipe] = buffer
             let now = ContinuousClock.now
@@ -83,8 +87,10 @@ final class LiveLog: Sendable {
         }
     }
 
+    /// Tokens are hidden before the line is cut (so a cut never leaves half a token) and
+    /// again after cleaning (which can join a token an escape sequence split).
     static func clean(_ text: String) -> String {
-        ConfigRedactor.hideTokens(TextSanitizer.plain(text, maxLength: maxLineCharacters))
+        ConfigRedactor.hideTokens(TextSanitizer.plain(ConfigRedactor.hideTokens(text), maxLength: maxLineCharacters))
     }
 
     /// The last whole lines of `lines` that fit in `UpdateRunner.maxLogBytes`, joined by newlines.

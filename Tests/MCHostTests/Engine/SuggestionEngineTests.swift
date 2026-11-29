@@ -226,6 +226,9 @@ import Testing
         #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: drawn), client: nil)
             == [.updateProgress(id: "brewFormula:ripgrep", state: .refused("the versions changed; the list was refreshed"), logTail: "")])
         #expect(runner.calls.count == before)
+        // Anything but the stored bytes is refused.
+        #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.2\u{301}"), client: nil)
+            == [.updateProgress(id: "brewFormula:ripgrep", state: .refused("the versions changed; the list was refreshed"), logTail: "")])
         // The card redrawn with the new versions runs.
         #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.2"), client: nil)
             == [.updateProgress(id: "brewFormula:ripgrep", state: .running, logTail: "")])

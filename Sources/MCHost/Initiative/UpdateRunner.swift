@@ -107,13 +107,15 @@ struct UpdateRunner: Sendable {
         case .failed(let reason): return .failure(RefusalText(Refusal.checkFailed(reason)))
         }
         guard let current = fresh.first(where: { $0.kind == suggestion.kind && $0.subject == suggestion.subject }),
-              current.facts == suggestion.facts
+              current.facts.utf8.elementsEqual(suggestion.facts.utf8)
         else { return .failure(RefusalText(Refusal.changed)) }
         guard let command = plan.command(name: suggestion.subject, facts: current.facts, tools: tools) else {
             return .failure(RefusalText(Refusal.unsafe))
         }
         // What the card showed must be exactly what runs.
-        guard case .runUpdate(let shown) = suggestion.action, shown == command else {
+        guard case .runUpdate(let shown) = suggestion.action, shown.count == command.count,
+              zip(shown, command).allSatisfy({ $0.utf8.elementsEqual($1.utf8) })
+        else {
             return .failure(RefusalText(Refusal.commandChanged))
         }
         return .success(command)
