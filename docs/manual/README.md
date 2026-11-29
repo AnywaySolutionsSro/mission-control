@@ -31,6 +31,7 @@ This manual describes what you see and do. The [README](../../README.md) covers 
 9. [Questions and plans](questions-and-plans.md)
 10. [Agents and sign-in](agents-and-sign-in.md): signing Claude and Codex in, updates, defaults
 11. [The project page and the supervisor](project-page-and-supervisor.md): summary, ideas, chat, proposal cards, budget
+    - [Suggestions](suggestions.md): the quiet list of updates, problems and ideas, its keys, and what an update does
 12. [Git, worktrees and change review](git-and-review.md)
 13. [Artifacts and ports](artifacts-and-ports.md)
 
