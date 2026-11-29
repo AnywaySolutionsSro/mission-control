@@ -163,7 +163,7 @@ private let end = LoginShellPath.endMarker
         #expect(lines.all.first?.contains("outputTooLarge") == true)
     }
 
-    @Test func aShellThatHangsIsAbandonedAtTheDeadline() async {
+    @Test(.timeLimit(.minutes(15))) func aShellThatHangsIsAbandonedAtTheDeadline() async {
         // The shell would hang for an hour. Abandoned means back long before that: the bound
         // is a sixth of the hour, not the 100 ms, which a busy machine can overshoot by seconds.
         let runner = ShellRunner {

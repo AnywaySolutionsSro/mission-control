@@ -27,7 +27,9 @@ private let stoppedEarly: Duration = .seconds(600)
 }
 
 @Test(.timeLimit(.minutes(15))) func runEscalatesToKillWhenChildIgnoresTerm() async {
-    let runner = SystemProcessRunner(timeout: .milliseconds(300), killGrace: .milliseconds(200))
+    // A deadline long enough that /bin/sh has run `trap '' TERM` before SIGTERM arrives,
+    // even on a busy machine; otherwise TERM could end the child before the trap is set.
+    let runner = SystemProcessRunner(timeout: .seconds(2), killGrace: .seconds(1))
     let start = ContinuousClock.now
     // This child ignores SIGTERM and never ends by itself: the run returns at all only
     // because SIGKILL followed.
@@ -35,7 +37,7 @@ private let stoppedEarly: Duration = .seconds(600)
         try await runner.run(shURL, ["-c", "trap '' TERM; while :; do :; done"], stdin: nil)
     }
     // And SIGKILL came only after the grace that follows the deadline.
-    #expect(ContinuousClock.now - start >= .milliseconds(500))
+    #expect(ContinuousClock.now - start >= .seconds(3))
 }
 
 @Test(.timeLimit(.minutes(15))) func runTerminatesChildOnCancellation() async throws {
