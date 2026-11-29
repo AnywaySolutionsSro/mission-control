@@ -16,22 +16,43 @@ extension ClaudeSession {
     /// for a message sent just before) the CLI takes it into that turn: `injected`. The
     /// images the message names are read from the session's folder and attached
     /// (`ClaudeAttachments`); one that may not be attached refuses the whole message.
+    ///
+    /// A message whose first word is a slash command that needs presence, a terminal, or is
+    /// not offered (`ClaudeParity.notAsText`) is refused: typed as text it would go round
+    /// the checks its palette row has.
     public func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         try requireRunning()
         guard !input.queueForNextTurn else { throw .unsupported("queue for the next turn") }
         guard !input.text.isEmpty, input.text.utf8.count <= Self.maxInputBytes else { throw .refused("message size") }
+        if let name = Self.slashName(input.text), ClaudeParity.notAsText.contains(String(name)) {
+            throw .refused("Use the command palette for /\(name)")
+        }
+        // Messages go out in the order they were sent: each waits for the one before it,
+        // whose images may still be being read. Every step of a send is bounded in real time.
+        let earlier = sendTail
+        let (ended, end) = AsyncStream<Never>.makeStream()
+        sendTail = Task {
+            var waiting = ended.makeAsyncIterator()
+            _ = await waiting.next()
+        }
+        defer { end.finish() }
+        await earlier?.value
         let images = try await attachments(input.mentions)
-        // Reading the images may have taken a while.
+        // The wait and the read may have taken a while.
         try requireRunning()
         let wasAwaiting = awaitingTurn
         let working = mapper.turnIsRunning || wasAwaiting
         let isNew = sent.insert(input.clientId)
         awaitingTurn = !mapper.turnIsRunning
-        if Self.isClear(input.text) { wroteClear = true }
+        let hadClear = wroteClear
+        // Only a clear that starts the turn can be what the first init answers. Set before the
+        // write, because the process may answer before the write returns.
+        if !working, isClear(input.text) { wroteClear = true }
         do {
             try await write(.user(uuid: input.clientId, text: input.text, images: images))
         } catch {
             awaitingTurn = wasAwaiting
+            wroteClear = hadClear
             // Not sent: nothing the process says about that id is this message's. A write
             // that only timed out may still land, so its id stays: `timedOut("write")` means
             // "may not have been sent", never "send it again".
@@ -39,17 +60,6 @@ extension ClaudeSession {
             throw error
         }
         return working ? .injected : .startedTurn
-    }
-
-    /// The image mentions of a message as content blocks, read off the session's executor.
-    /// Throws `refused(<why>)` for the first that may not be attached.
-    private func attachments(_ mentions: [Mention]) async throws(AgentFailure) -> [ClaudeImage] {
-        guard mentions.contains(where: { $0.kind == .image }) else { return [] }
-        let folder = spec.workingDirectory.path
-        switch await Task.detached(operation: { ClaudeAttachments.images(mentions, folder: folder) }).value {
-        case .success(let images): return images
-        case .failure(let refusal): throw .refused(refusal.rawValue)
-        }
     }
 
     /// Takes back a message the CLI still holds. Only when the CLI says it cancelled it is

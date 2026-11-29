@@ -72,18 +72,37 @@ struct ClaudeCatalogTests {
         #expect(ClaudeParity.ui["exit"] == .endSession)
         #expect(Set(ClaudeParity.terminalOnly.keys) == ["login", "logout", "plugin", "sandbox", "privacy-settings", "install-github-app", "feedback"])
         #expect(ClaudeParity.hidden == ["color", "focus", "vim", "theme", "terminal-setup", "statusline", "keybindings", "ide", "heapdump", "extra-usage"])
-        #expect(ClaudeParity.changesUserConfig == ["config", "output-style", "autocompact", "advisor", "import"])
+        #expect(ClaudeParity.changesUserConfig == ["config", "output-style", "autocompact", "advisor", "import", "agents", "fast"])
     }
 
     @Test func whatChangesTheSessionNeedsPresence() {
-        for command in [SessionCommand.rewindFiles(itemId: "m", dryRun: false), .addDirectory(path: "/tmp/x"), .reloadPlugins, .reloadSkills,
-                        .mcpToggle(server: "s", enabled: false), .mcpLogin(server: "s"), .rewindConversation(itemId: "m")] {
-            #expect(ClaudeParity.needsPresence(command), "\(command.name)")
+        let needing: Set<SessionCommand.Name> = [
+            .rewindFiles, .rewindConversation, .fork, .mcpReconnect, .mcpToggle, .mcpLogin, .reloadPlugins, .reloadSkills, .addDirectory,
+            .memoryMode,
+        ]
+        // Every command is decided, one way or the other.
+        for command in SessionCommand.allSamples where command.name != .rewindFiles {
+            #expect(ClaudeParity.needsPresence(command) == needing.contains(command.name), "\(command.name)")
         }
-        // Looking changes nothing: a dry run, a list, a panel.
-        for command in [SessionCommand.rewindFiles(itemId: "m", dryRun: true), .context, .usage, .status, .mcpList, .permissionRules, .hooks,
-                        .memoryFiles, .compact(instructions: nil), .unknown] {
-            #expect(!ClaudeParity.needsPresence(command), "\(command.name)")
+        // Looking changes nothing: a dry run needs no one. The rewind itself does.
+        #expect(!ClaudeParity.needsPresence(.rewindFiles(itemId: "m", dryRun: true)))
+        #expect(ClaudeParity.needsPresence(.rewindFiles(itemId: "m", dryRun: false)))
+        #expect(ClaudeParity.needsPresence(.unknown))
+    }
+
+    @Test func whatNeedsPresenceIsNotSentAsText() {
+        // A built-in whose native command needs presence cannot be typed round that check.
+        let samples = Dictionary(SessionCommand.allSamples.map { ($0.name, $0) }) { first, _ in first }
+        for (name, command) in ClaudeParity.native {
+            guard let sample = samples[command], sample.name != .rewindFiles, ClaudeParity.needsPresence(sample) else { continue }
+            #expect(ClaudeParity.notAsText.contains(name), "\(name)")
+        }
+        #expect(ClaudeParity.notAsText.contains("rewind"))
+        #expect(ClaudeParity.notAsText.isSuperset(of: ClaudeParity.terminalOnly.keys))
+        #expect(ClaudeParity.notAsText.isSuperset(of: ClaudeParity.hidden))
+        // What is sent as typed stays typeable.
+        for name in ["compact", "clear", "config", "init", "review", "context", "usage", "model"] {
+            #expect(!ClaudeParity.notAsText.contains(name), "\(name)")
         }
     }
 

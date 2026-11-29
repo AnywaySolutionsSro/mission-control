@@ -39,22 +39,39 @@ enum ClaudeParity {
         "color", "focus", "vim", "theme", "terminal-setup", "statusline", "keybindings", "ide", "heapdump", "extra-usage",
     ]
 
-    /// Passthrough commands that write the user's or the project's agent configuration. They
-    /// are sent when the user types them (ruling R13); the palette marks the row.
-    static let changesUserConfig: Set<String> = ["config", "output-style", "autocompact", "advisor", "import"]
+    /// Passthrough commands that write the user's or the project's agent configuration
+    /// (settings, output styles, agent files, the fast-mode default). They are sent when the
+    /// user types them (ruling R13); the palette marks the row.
+    static let changesUserConfig: Set<String> = ["config", "output-style", "autocompact", "advisor", "import", "agents", "fast"]
 
-    /// Commands that change what the agent may do or which files it holds: permissions,
-    /// folders, plugins, skills, files rewound. From a laptop they need a presence proof,
-    /// which `ClientMessage.runCommand` carries; the engine checks it before `perform`.
-    static let presenceCommands: Set<SessionCommand.Name> = [
-        .rewindFiles, .rewindConversation, .addDirectory, .reloadPlugins, .reloadSkills, .mcpToggle, .mcpLogin,
-    ]
-
-    /// True when `command` needs a presence proof from a laptop. A dry run changes nothing.
+    /// True when `command` needs a presence proof from a laptop: it changes what the agent
+    /// may do, which files it holds or what the user's configuration says, or it starts
+    /// something outside this conversation. `ClientMessage.runCommand` carries the proof; the
+    /// engine checks it before `perform`. Every command is named here: a new one does not
+    /// compile until it is decided.
     static func needsPresence(_ command: SessionCommand) -> Bool {
-        if case .rewindFiles(_, dryRun: true) = command { return false }
-        return presenceCommands.contains(command.name)
+        switch command {
+        // A dry run changes nothing.
+        case .rewindFiles(_, let dryRun): !dryRun
+        case .rewindConversation, .fork, .mcpReconnect, .mcpToggle, .mcpLogin, .reloadPlugins, .reloadSkills, .addDirectory,
+             .memoryMode:
+            true
+        case .compact, .newConversation, .review, .mcpList, .context, .usage, .status, .permissionRules, .hooks, .memoryFiles,
+             .stopTask, .taskOutput, .export, .goal, .queueList, .queueDelete, .cleanBackground:
+            false
+        // Never run; if it ever were, not without the user.
+        case .unknown: true
+        }
     }
+
+    /// Built-ins whose native command needs presence, or whose text form can change settings
+    /// (`/mcp disable`, `/permissions`): typed as a message they would go round that check.
+    static let presenceText: Set<String> = ["rewind", "add-dir", "reload-plugins", "reload-skills", "mcp", "permissions"]
+
+    /// Names that are never sent as a message's text: `send` refuses a message whose first
+    /// word is `/` and one of these. They need presence, a terminal, or are not offered at
+    /// all; the palette is the way to them.
+    static let notAsText: Set<String> = presenceText.union(terminalOnly.keys).union(hidden)
 
     /// What the palette says about a row Octopod adds itself, when the CLI did not list it.
     static let summaries: [String: String] = [

@@ -5,8 +5,9 @@ import MCProtocol
 ///
 /// Every answer is untrusted. Each reader is tolerant and bounded: a member of the wrong
 /// kind is skipped, lists are capped, text is sanitized (`TextSanitizer`) and cut, and a
-/// number must be a whole, non-negative count that fits an `Int`. What cannot be read is
-/// left out; nothing here fails.
+/// number must be a whole, non-negative count that fits an `Int`. An entry that cannot be
+/// read is left out. An answer whose main member is missing or of the wrong kind is `nil`:
+/// "unreadable" is never shown as "none".
 ///
 /// The shapes are those of the CLI's own schema for these requests. No recording of a live
 /// answer backs them: a member the CLI names differently reads as absent.
@@ -26,8 +27,10 @@ enum ClaudeReplies {
     /// A directory ends with a separator on the wire. Left out: an absolute path, one with an
     /// empty, `.` or `..` component, one with a hidden character, and one that is too long.
     /// When the answer says which folder its paths are relative to and that is not one of
-    /// `folders`, nothing is returned.
-    static func fileMatches(_ reply: JSONValue, folders: Set<String>) -> [FileMatch] {
+    /// `folders`, there are no matches.
+    /// Nil when the answer has no list of suggestions.
+    static func fileMatches(_ reply: JSONValue, folders: Set<String>) -> [FileMatch]? {
+        guard case .array = reply["suggestions"] else { return nil }
         if let base = reply["cwd"], base != .null {
             guard let named = base.stringValue, folders.contains(named) else { return [] }
         }
@@ -52,12 +55,16 @@ enum ClaudeReplies {
 
     // MARK: MCP
 
-    /// `mcp_status`: every server once, with how many tools a connected one offers.
-    static func servers(_ reply: JSONValue) -> [McpServerInfo] {
+    /// `mcp_status`: every server once, with how many tools a connected one offers. A server
+    /// whose name would have to be cleaned is left out: the name is what a reconnect sends.
+    /// Nil when the answer has no list of servers.
+    static func servers(_ reply: JSONValue) -> [McpServerInfo]? {
+        guard case .array = reply["mcpServers"] else { return nil }
         var seen: Set<String> = []
         let servers = ClaudeWireRead.list(reply["mcpServers"]) { server -> McpServerInfo? in
-            let name = cell(server["name"], maxLength: ClaudeEventMapper.maxNameLength)
-            guard !name.isEmpty, seen.insert(name).inserted else { return nil }
+            guard let name = ClaudeWireRead.short(server["name"]), ClaudeEventMapper.isClean(name, maxLength: ClaudeEventMapper.maxNameLength),
+                  seen.insert(name).inserted
+            else { return nil }
             let tools: Int? = if case .array(let listed) = server["tools"] { listed.count } else { count(server["toolCount"]) }
             return McpServerInfo(
                 name: name, state: ClaudeEventMapper.serverState(server["status"]?.stringValue ?? ""),
@@ -68,20 +75,28 @@ enum ClaudeReplies {
 
     // MARK: Rewind
 
-    struct Rewind: Sendable, Equatable {
-        let files: [String]
-        let added: Int
-        let removed: Int
+    /// What the CLI said about a rewind.
+    enum Rewind: Sendable, Equatable {
+        /// `canRewind: true`. `files` is nil when the answer has no list of changed files.
+        case possible(files: [String]?, added: Int, removed: Int)
+        /// `canRewind: false`.
+        case refused
+        /// Neither: the answer does not say.
+        case unsaid
     }
 
-    /// `rewind_files`: nil unless the CLI says, in so many words, that it can rewind.
-    static func rewind(_ reply: JSONValue) -> Rewind? {
-        guard reply["canRewind"] == .bool(true) else { return nil }
-        let files = ClaudeWireRead.list(reply["filesChanged"], max: maxRows) { file -> String? in
-            let path = cell(file, maxLength: maxPathLength)
-            return path.isEmpty ? nil : path
+    /// `rewind_files`: possible only when the CLI says so in so many words.
+    static func rewind(_ reply: JSONValue) -> Rewind {
+        guard case .bool(let can) = reply["canRewind"] else { return .unsaid }
+        guard can else { return .refused }
+        var files: [String]?
+        if case .array = reply["filesChanged"] {
+            files = ClaudeWireRead.list(reply["filesChanged"], max: maxRows) { file -> String? in
+                let path = cell(file, maxLength: maxPathLength)
+                return path.isEmpty ? nil : path
+            }
         }
-        return Rewind(files: files, added: count(reply["insertions"]) ?? 0, removed: count(reply["deletions"]) ?? 0)
+        return .possible(files: files, added: count(reply["insertions"]) ?? 0, removed: count(reply["deletions"]) ?? 0)
     }
 
     // MARK: Context
@@ -94,8 +109,10 @@ enum ClaudeReplies {
         return min(100, Double(used) / Double(window) * 100)
     }
 
-    /// `get_context_usage` as a table: the total, then one row per category.
-    static func context(_ reply: JSONValue) -> CommandOutput {
+    /// `get_context_usage` as a table: the total, then one row per category. Nil when the
+    /// answer has no list of categories.
+    static func context(_ reply: JSONValue) -> CommandOutput? {
+        guard case .array = reply["categories"] else { return nil }
         var rows: [[String]] = []
         if let used = count(reply["totalTokens"]), let window = count(reply["maxTokens"]) {
             rows.append(["Total", "\(used) of \(window) tokens"])
@@ -108,8 +125,10 @@ enum ClaudeReplies {
         return table("Context", rows)
     }
 
-    /// The memory files `get_context_usage` lists as loaded: path, kind, tokens.
-    static func memoryFiles(_ reply: JSONValue) -> CommandOutput {
+    /// The memory files `get_context_usage` lists as loaded: path, kind, tokens. Nil when the
+    /// answer has no such list.
+    static func memoryFiles(_ reply: JSONValue) -> CommandOutput? {
+        guard case .array = reply["memoryFiles"] else { return nil }
         let rows = ClaudeWireRead.list(reply["memoryFiles"], max: maxRows) { file -> [String]? in
             let path = cell(file["path"], maxLength: maxPathLength)
             guard !path.isEmpty else { return nil }
@@ -124,14 +143,15 @@ enum ClaudeReplies {
     static let maxCostUSD = ClaudeUsage.maxCostUSD
 
     /// `get_usage`: the session's totals and the subscription's windows. The cost is a
-    /// list-price estimate; a subscription is not billed for it.
-    static func usage(_ reply: JSONValue) -> CommandOutput {
+    /// list-price estimate; a subscription is not billed for it. Nil when the answer has no
+    /// `session` object.
+    static func usage(_ reply: JSONValue) -> CommandOutput? {
+        guard let session = reply["session"], case .object = session else { return nil }
         var rows: [[String]] = []
-        let session = reply["session"]
-        if let cost = ClaudeWireRead.number(session?["total_cost_usd"]), (0...maxCostUSD).contains(cost) {
+        if let cost = ClaudeWireRead.number(session["total_cost_usd"]), (0...maxCostUSD).contains(cost) {
             rows.append(["Cost (list price)", String(format: "$%.2f", cost)])
         }
-        if let added = count(session?["total_lines_added"]), let removed = count(session?["total_lines_removed"]) {
+        if let added = count(session["total_lines_added"]), let removed = count(session["total_lines_removed"]) {
             rows.append(["Lines", "+\(added) −\(removed)"])
         }
         let plan = cell(reply["subscription_type"], maxLength: maxShortLength)
@@ -147,10 +167,11 @@ enum ClaudeReplies {
 
     /// `get_settings`: the model and effort the session runs with, and nothing else of the
     /// answer. Its `effective` and `sources` members hold the user's settings files, which
-    /// may carry secrets (`env`): they are never read.
-    static func status(_ reply: JSONValue) -> CommandOutput {
-        let applied = reply["applied"]
-        let rows = [("Model", applied?["model"]), ("Effort", applied?["effort"])].compactMap { label, value -> [String]? in
+    /// may carry secrets (`env`): they are never read. Nil when the answer has no `applied`
+    /// object.
+    static func status(_ reply: JSONValue) -> CommandOutput? {
+        guard let applied = reply["applied"], case .object = applied else { return nil }
+        let rows = [("Model", applied["model"]), ("Effort", applied["effort"])].compactMap { label, value -> [String]? in
             let text = cell(value, maxLength: maxShortLength)
             return text.isEmpty ? nil : [label, text]
         }
@@ -162,8 +183,10 @@ enum ClaudeReplies {
     static let notInEffect = "not in effect"
 
     /// `list_permission_rules`: behaviour, the rule as stored with every hidden character
-    /// made visible, where it comes from, and whether the session ignores it.
-    static func rules(_ reply: JSONValue) -> CommandOutput {
+    /// made visible, where it comes from, and whether the session ignores it. A rule longer
+    /// than a cell is cut and ends with `…`. Nil when the answer has no list of rules.
+    static func rules(_ reply: JSONValue) -> CommandOutput? {
+        guard case .array = reply["rules"] else { return nil }
         let rows = ClaudeWireRead.list(reply["rules"], max: maxRows) { rule -> [String]? in
             guard let stored = rule["rule"]?.stringValue, !stored.isEmpty else { return nil }
             return [
@@ -174,8 +197,12 @@ enum ClaudeReplies {
         return table("Permission rules", rows)
     }
 
-    /// `get_hooks_listing`: event, matcher, kind, what runs, and where it is configured.
-    static func hooks(_ reply: JSONValue) -> CommandOutput {
+    /// `get_hooks_listing`: event, matcher, kind, the row's label as the CLI's own `/hooks`
+    /// menu shows it, and where it is configured. Nothing more of a hook is read: not its
+    /// stored command (`commandText`), not its raw entry (`editable`). A label longer than a
+    /// cell is cut and ends with `…`. Nil when the answer has no list of hooks.
+    static func hooks(_ reply: JSONValue) -> CommandOutput? {
+        guard case .array = reply["hooks"] else { return nil }
         let rows = ClaudeWireRead.list(reply["hooks"], max: maxRows) { hook -> [String]? in
             let event = cell(hook["event"], maxLength: maxShortLength)
             guard !event.isEmpty else { return nil }
@@ -187,9 +214,10 @@ enum ClaudeReplies {
         return table("Hooks", rows)
     }
 
-    /// `get_task_output`: the end of what a background task printed, as plain text.
-    static func taskOutput(_ reply: JSONValue) -> CommandOutput {
-        let printed = reply["output"]?.stringValue ?? ""
+    /// `get_task_output`: the end of what a background task printed, as plain text. Nil when
+    /// the answer has no output text.
+    static func taskOutput(_ reply: JSONValue) -> CommandOutput? {
+        guard let printed = reply["output"]?.stringValue else { return nil }
         return .text(TextSanitizer.multiline(String(printed.suffix(maxOutputBytes)), maxBytes: maxOutputBytes))
     }
 

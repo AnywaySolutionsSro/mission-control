@@ -158,8 +158,12 @@ struct ClaudeHistoryTests {
     @Test func aForksHistoryEndsAtItsPoint() throws {
         let items = try expected("tools")
         let middle = try #require(items.dropFirst().first)
-        #expect(ClaudeHistory.cut(items, after: middle.id) == Array(items.prefix(2)))
-        #expect(ClaudeHistory.cut(items, after: nil) == items)
-        #expect(ClaudeHistory.cut(items, after: "no-such-item") == items)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(ClaudeHistory.cut(items, after: middle.id, at: now) == Array(items.prefix(2)))
+        #expect(ClaudeHistory.cut(items, after: nil, at: now) == items)
+        // A point that is not among the items read: nothing of the source may be shown.
+        #expect(ClaudeHistory.cut(items, after: "no-such-item", at: now) == [
+            TimelineItem(id: ClaudeHistory.forkNoticeId, at: now, kind: .notice(text: ClaudeHistory.forkNoticeText)),
+        ])
     }
 }

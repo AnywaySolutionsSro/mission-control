@@ -164,9 +164,12 @@ struct ClaudeEventMapper: Sendable {
         } else if moved {
             // `/clear`: the process goes on with a new conversation, which `ready` names.
             model = named ?? model
+            // The new conversation's context is empty until a turn says otherwise.
+            let emptied = SessionMetrics(model: model, contextUsedPercent: 0, costUSD: metrics?.costUSD)
+            metrics = emptied
             notices += 1
             let row = TimelineItem(id: "\(Self.noticeIdPrefix)\(notices)", at: now, kind: .notice(text: Self.newConversationText))
-            events += [.ready(ready(initial)), .item(row)]
+            events += [.ready(ready(initial)), .item(row), .metrics(emptied)]
         } else if let named, named != model {
             model = named
             let updated = SessionMetrics(model: named, contextUsedPercent: metrics?.contextUsedPercent, costUSD: metrics?.costUSD)
@@ -343,6 +346,11 @@ struct ClaudeEventMapper: Sendable {
             guard !name.isEmpty, seen.insert(name).inserted else { return nil }
             return McpServerInfo(name: name, state: serverState(server.status), toolCount: nil)
         }
+    }
+
+    /// The names of the servers the last `system/init` listed.
+    var serverNames: [String] {
+        (servers ?? []).map(\.name)
     }
 
     /// A server's state from the CLI's word for it. A word Octopod does not know is `unknown`.

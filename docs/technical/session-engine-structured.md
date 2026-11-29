@@ -180,7 +180,7 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 
 | Line | Events |
 |---|---|
-| `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:conversation:)`); `ready` again, with `item(.notice)` "New conversation", when it names another conversation than the one before (`/clear`); otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
+| `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:conversation:)`); `ready` again, with `item(.notice)` "New conversation" and `metrics` with a context share of 0, when it names another conversation than the one before (`/clear`); otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
 | `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
 | `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
@@ -305,7 +305,7 @@ every file under the folder, at any depth, except the `.agentscript` files, whic
 
 ## Claude: session driver
 
-`ClaudeSession` (`Sources/MCHost/Agents/Claude/Stream/ClaudeSession.swift`, `+Control`,
+`ClaudeSession` (`Sources/MCHost/Agents/Claude/Stream/ClaudeSession.swift`, `+Control`, `+Files`,
 `+Approvals`) is the actor that drives one `claude -p` process through an `AgentTransport`. It
 conforms to `AgentSession`. The host does not create one yet.
 
@@ -352,9 +352,11 @@ Each `system/init` is checked before the mapper sees it:
 - `permissionMode` must not be `bypassPermissions` in a session that was not launched in
   bypass.
 - The first init must name the launched conversation (compared without case), unless a
-  clear command was written before it: a message whose first word is `/clear`, `/reset` or
-  `/new` (`ClaudeSession.isClear`), or `perform(.newConversation)`. A later init may name
-  another: `/clear` starts a new conversation, and the mapper reports it as `ready`.
+  clear command was written as the start of that turn: `perform(.newConversation)`, or a
+  message whose first word is `/clear` or `/` plus an alias the CLI listed for its `clear`
+  built-in (`ClaudeSession.isClear`). A clear that the CLI takes into a running turn, or
+  whose line was not written, lifts nothing. A later init may name another: `/clear` starts
+  a new conversation, and the mapper reports it as `ready`.
 
 A session that fails one is stopped for good. The init is not mapped, nothing the process
 writes afterwards is shown, every waiting request fails, the process is stopped with no
@@ -405,7 +407,7 @@ gets a line's text, a tool's input or the CLI's error message.
 
 | Call | Wire | Notes |
 |---|---|---|
-| `send` | a `user` line whose `uuid` is the message's `clientId` | `injected` when a turn runs, or when an earlier message was sent and its turn has not begun; else `startedTurn`. Text of 1 byte to 1 MiB. `queueForNextTurn` is `unsupported`. Image mentions are attached as content blocks (see [Images](#images-claudeattachments)); other mentions are not read: the text goes as typed |
+| `send` | a `user` line whose `uuid` is the message's `clientId` | `injected` when a turn runs, or when an earlier message was sent and its turn has not begun; else `startedTurn`. Text of 1 byte to 1 MiB. `queueForNextTurn` is `unsupported`. Image mentions are attached as content blocks (see [Images](#images-claudeattachments)); other mentions are not read: the text goes as typed. A message whose first word is `/` plus a name in `ClaudeParity.notAsText` is `refused("Use the command palette for /<name>")`. Sends go out in the order they were made: each waits for the one before it |
 | `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true` |
 | `interrupt` | `interrupt` | the CLI then withdraws open requests and ends the turn |
 | `apply(.model)` | `set_model` | the name must pass `LaunchRecord.isSafeOption` |
@@ -429,17 +431,24 @@ in it is Octopod's own.
 | `ui` | `Route.ui(<Surface>)` | `model`, `effort`, `plan` (the mode switch), `resume`, `rename`, `help`, `todos` (the plan surface), `exit` |
 | `terminalOnly` | `Route.terminal(reason:)`, with the reason shown | `login`, `logout`, `plugin`, `sandbox`, `privacy-settings`, `install-github-app`, `feedback` |
 | `hidden` | not in the catalog | `color`, `focus`, `vim`, `theme`, `terminal-setup`, `statusline`, `keybindings`, `ide`, `heapdump`, `extra-usage` |
-| `changesUserConfig` | passthrough, with `changesUserConfig: true` | `config`, `output-style`, `autocompact`, `advisor`, `import` |
+| `changesUserConfig` | passthrough, with `changesUserConfig: true` | `config`, `output-style`, `autocompact`, `advisor`, `import`, `agents`, `fast` |
 
 - A built-in in no table is passthrough.
 - `overlaps` is the set of names in more than one table. A test keeps it empty.
 - `summaries` holds the words for the rows Octopod adds itself (`ownRows`): one for every
   name of `native`, `ui` and `terminalOnly`.
-- `presenceCommands` and `needsPresence(_:)` name the commands that need a presence proof
-  from a laptop: `rewindFiles` (not its dry run), `rewindConversation`, `addDirectory`,
-  `reloadPlugins`, `reloadSkills`, `mcpToggle`, `mcpLogin`. The driver does not check
+- `needsPresence(_:)` says whether a `SessionCommand` needs a presence proof from a
+  laptop. It is one `switch` over every command, with no default, so a new command does not
+  compile until it is decided. True for: `rewindFiles` (not its dry run),
+  `rewindConversation`, `fork`, `mcpReconnect`, `mcpToggle`, `mcpLogin`, `reloadPlugins`,
+  `reloadSkills`, `addDirectory`, `memoryMode` and `unknown`. The driver does not check
   presence. `ClientMessage.runCommand` carries the proof, and the engine is to check it with
-  this table before it calls `perform`. Nothing calls it yet.
+  this function before it calls `perform`. Nothing calls it yet.
+- `notAsText` is the set of names `send` refuses as a message's first word: `presenceText`
+  (`rewind`, `add-dir`, `reload-plugins`, `reload-skills`, `mcp`, `permissions`), every
+  `terminalOnly` name and every `hidden` name. Typed as text they would go round the
+  presence check or reach a command Octopod does not offer. `/compact`, `/clear` and the
+  other passthrough commands are still sent as typed.
 
 `ClaudeCatalog.make(sessionId:reply:mcp:launched:)`
 (`Sources/MCHost/Agents/Claude/Stream/ClaudeCatalog.swift`) builds the `SessionCatalog`. The
@@ -487,7 +496,7 @@ session's deadline, or one bounded write. `ClaudeReplies`
 |---|---|---|
 | `compact(instructions:)` | a `user` line `/compact <instructions>` | `done` |
 | `newConversation` | a `user` line `/clear` | `done`; the next init names the new conversation |
-| `rewindFiles(itemId:dryRun:)` | `rewind_files {user_message_id, dry_run}` | `rewindPreview` for a dry run, `done` for the rewind |
+| `rewindFiles(itemId:dryRun:)` | `rewind_files {user_message_id, dry_run}` | `rewindPreview` for a dry run; `done` for a confirmed rewind, `text` for one the CLI did not confirm |
 | `mcpList` | `mcp_status` | `mcp`; the list also goes out as an `mcp` event |
 | `mcpReconnect`, `mcpToggle` | `mcp_reconnect`, `mcp_toggle` | `done` |
 | `context` | `get_context_usage` | a table: the total, then a row per category. The share goes out as `metrics` |
@@ -508,38 +517,61 @@ rendering); the driver has no request for them.
 - **Typed commands** (`/compact`, `/clear`) are written only between turns: while a turn
   runs, or a message was sent and its turn has not begun, they throw
   `refused("turn running")`, because the CLI would take the line into the running turn. The
-  argument is trimmed; it must have no hidden character and at most 2 000 characters, or
+  argument is trimmed and may have several lines. It must have at most 8 000 bytes; hidden
+  characters are removed (`TextSanitizer.multiline`), and an argument with nothing left is
   `refused("argument")`. The line has a new `uuid` that the session does not keep, so its
   echo is not shown as a message.
-- **Rewind.** The item id must be a UUID (the id of a user message). The rewind itself is
-  sent only for the message whose dry run this session last saw succeed
-  (`refused("preview first")`), with no `system/init` since, and only between turns. One
-  preview allows one rewind. An answer that does not say `canRewind: true` is
-  `refused("cannot rewind")`.
-- **Server names** must have no hidden character and at most 128 characters. **Task ids**
-  must be identifiers (`ClaudeWireRead.identifier`).
+- **Rewind.** The item id must be a UUID (the id of a user message).
+  - The rewind itself is sent only for the message whose dry run the session last recorded
+    (`refused("preview first")`), and only between turns (`refused("turn running")`).
+  - A dry run is recorded only when its answer says `canRewind: true` and lists the files
+    (`filesChanged` is an array), no turn runs or is awaited when the answer comes, and no
+    `system/init` or `result` arrived while it was in flight. A dry run that is not recorded
+    still returns its preview.
+  - Every `system/init` and every `result` voids the recorded dry run. One preview allows
+    one rewind.
+  - `canRewind: false` is `refused("cannot rewind")`. A dry run whose answer does not say,
+    or lists no files, is `refused("unreadable answer")`. A rewind whose answer does not say
+    returns `text("The rewind was sent, but the agent did not confirm it.")`: it was sent,
+    so it is neither `done` nor a failure to retry.
+- **Server names** must have no hidden character and at most 128 characters
+  (`refused("server name")`), and must be a server the CLI listed, in its last `mcp_status`
+  answer or its last `system/init` (`refused("unknown server")`). **Task ids** must be
+  identifiers (`ClaudeWireRead.identifier`).
 
-**Answers.** `ClaudeReplies` is tolerant and bounded: a member of the wrong kind is skipped,
+**Answers.** `ClaudeReplies` is tolerant and bounded: an entry of the wrong kind is skipped,
 tables have at most 512 rows, cells are sanitized and cut (200 characters, paths 1 024), and
 a count must be a whole number of zero or more.
+- **Unreadable is not empty.** Each reader returns nil when the answer's main member is
+  missing or of the wrong kind (`suggestions`, `mcpServers`, `categories`, `memoryFiles`,
+  `rules`, `hooks` as arrays; `session`, `applied` as objects; `output` as a string). The
+  command then throws `refused("unreadable answer")` and the log counts
+  `unreadable-answer`. An `mcp_status` answer that cannot be read changes neither the
+  session's server list nor any client's.
+- A server whose name would have to be cleaned is left out of the `mcp_status` list.
 - `status` reads only `applied.model` and `applied.effort`. The answer's `effective` and
   `sources` members hold the user's settings files, which may carry secrets: they are never
   read.
-- Rules and hook commands are shown with `TextSanitizer.reveal`: a hidden character becomes
-  a visible token.
+- Rules are shown with `TextSanitizer.reveal`: a hidden character becomes a visible token.
+  A hook row shows its `displayText` the same way: the label the CLI's own `/hooks` menu
+  shows. A hook's `commandText` and `editable` members are never read. Text cut to its cell
+  ends with `…`.
 - Task output is `TextSanitizer.multiline`, at most 16 KiB from its end.
 - The context share is the answer's `percentage` when it is a number from 0 to 100, else
   `totalTokens` over `maxTokens`, capped at 100.
 - The shapes follow the control schema inside the CLI binary. No live answer was recorded
   for them: the fixtures are hand-written. A member the CLI names differently reads as absent.
 
-**File search.** `searchFiles(_:)` sends `file_suggestions {query}`. The query has at most
-256 bytes and no hidden character; an empty one is allowed. A match is kept when its path is
-relative, has no empty, `.` or `..` component, no hidden character, does not start with `~`
-and has at most 1 024 bytes. A directory's trailing separator is removed. At most 64 matches,
-each once. When the answer names the folder its paths are relative to (`cwd`), it must be
-the session's folder, that folder's real path, or the `cwd` of the last `system/init`;
-otherwise nothing is returned.
+**File search.** `searchFiles(_:)` (`ClaudeSession+Files.swift`) sends
+`file_suggestions {query}`. The query has at most 256 bytes and no hidden character; an
+empty one is allowed. A match is kept when its path is relative, has no empty, `.` or `..`
+component, no hidden character, does not start with `~` and has at most 1 024 bytes. A
+directory's trailing separator is removed. At most 64 matches, each once. When the answer
+names the folder its paths are relative to (`cwd`), it must be one of three: the session's
+folder, that folder's real path (resolved once per session), or the folder the agent itself
+named as `cwd` in its last `system/init`. Otherwise there are no matches. The third is the
+agent's word, so a match is only ever a relative path for the mention picker, never a file
+the host opens.
 
 ### Images: `ClaudeAttachments`
 
@@ -557,8 +589,10 @@ driver reads the file.
   plays no part. Anything else is refused.
 - The first image that fails refuses the whole message with `refused("image path")`,
   `"image unreadable"`, `"image too large"`, `"image type"` or `"too many images"`. Nothing
-  is written.
-- Files are read off the session's executor. Mentions of other kinds are not read.
+  is written. A read that fails part-way is `"image unreadable"`.
+- Files are read off the session's executor, for at most `writeTimeout` of real time; a
+  longer read is `refused("image unreadable")`. Mentions of other kinds are not read.
+- A later message does not overtake one whose images are still being read (`sendTail`).
 
 Uploaded composer attachments (see [artifacts-attachments-ports.md](artifacts-attachments-ports.md))
 live outside the session's folder and are still named by path in the message's text.
@@ -580,8 +614,13 @@ nothing and the protocol has no history call.
   it last was.
 - The conversation is the one the last `system/init` named; before any init, the launched
   one. For a fork before its first init it is the source conversation, cut after the item
-  the fork starts at.
-- The read runs off the session's executor and does not need a running process.
+  the fork starts at. When that item is not among those read (it is older than the 16 MiB
+  or the 4 096 items), no message of the source is shown: the history is one notice,
+  "The conversation before this fork is too long to show here."
+- The read runs off the session's executor and does not need a running process. It may
+  take at most the session's request timeout in real time; then `history()` throws
+  `timedOut("history")`.
+- `ClaudeFiles` holds the two file readers (images, history), so a test can use a slow one.
 - Nothing is watched afterwards.
 
 ### Control requests and deadlines
@@ -672,8 +711,9 @@ A session stopped before `start()` emits `exited` and can no longer be started.
 ### Tests
 
 `Tests/MCHostTests/Claude/`: `ClaudeSessionTests` (handshake, the init checks, messages,
-settings, the environment), `ClaudeCommandsTests` (commands, file search, the command list,
-images, history), `ClaudeCatalogTests`, `ClaudeRepliesTests`, `ClaudeAttachmentsTests`,
+settings, the environment), `ClaudeCommandsTests` (typed commands, MCP, panels, refusals),
+`ClaudeRewindTests`, `ClaudeSessionFilesTests` (file search, the command list, images,
+history), `ClaudeCatalogTests`, `ClaudeRepliesTests`, `ClaudeAttachmentsTests`,
 `ClaudeHistoryTests` (each with a home and a project folder under the temporary directory), `ClaudeSessionApprovalTests`, `ClaudeSessionLifecycleTests` (stop,
 crash, deadlines, hostile output), `ControlCorrelatorTests`, with `ClaudeSessionHarness.swift`.
 `Tests/MCHostTests/Drive/AgentEventQueueTests.swift` covers the queue. Every test runs

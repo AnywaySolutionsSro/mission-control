@@ -56,10 +56,16 @@ enum ClaudeAttachments {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .failure(.unreadable) }
+        return read(descriptor: fd, limit: limit)
+    }
+
+    /// What `descriptor` holds, at most `limit` bytes. A read that fails is `unreadable`.
+    static func read(descriptor fd: Int32, limit: Int) -> Result<Data, Refusal> {
         var data = Data()
         var chunk = [UInt8](repeating: 0, count: chunkBytes)
         while data.count <= limit {
             let count = chunk.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, off_t(data.count)) }
+            guard count >= 0 else { return .failure(.unreadable) }
             // The end of the file.
             guard count > 0 else { return .success(data) }
             data.append(contentsOf: chunk[..<count])

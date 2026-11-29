@@ -1,31 +1,22 @@
 import Foundation
 import MCProtocol
 
-/// The native commands of a Claude session (spec §9.1), the `@` picker's file search, and
-/// the conversation's history.
+/// The native commands of a Claude session (spec §9.1).
 ///
 /// - A command runs only because the host asked for it by its `SessionCommand`. Nothing the
 ///   CLI lists (a catalog row, a description, an answer) starts one.
 /// - Every argument is checked before it reaches the wire, and every answer is read by
-///   `ClaudeReplies`: bounded and sanitized.
+///   `ClaudeReplies`: bounded and sanitized. An answer that cannot be read is
+///   `refused("unreadable answer")`, never an empty result.
 /// - Each is one control request with the session's deadline, or one bounded write.
 /// - Whether the user must be present for a command is the engine's decision
 ///   (`ClaudeParity.needsPresence`); it is made before `perform` is called.
 extension ClaudeSession {
-    static let maxQueryBytes = 256
-    static let maxInstructionLength = 2_000
+    static let maxInstructionBytes = 8_000
     static let compactCommand = "compact"
     static let clearCommand = "clear"
-    /// The CLI's names for the command that begins a new conversation.
-    static let clearNames: Set<Substring> = ["/clear", "/reset", "/new"]
-
-    /// True when `text`, sent as a message, is the CLI's clear command: its first word is one
-    /// of the command's names.
-    static func isClear(_ text: String) -> Bool {
-        text.split(whereSeparator: \.isWhitespace).first.map(clearNames.contains) ?? false
-    }
-
-    // MARK: Commands
+    /// What a rewind reports when the CLI's answer does not say it was done.
+    static let rewindUnconfirmed = "The rewind was sent, but the agent did not confirm it."
 
     /// Runs one native command. A command this driver has no request for throws
     /// `unsupported(<its name>)`: the engine does some of those itself (a fork, a folder
@@ -37,16 +28,16 @@ extension ClaudeSession {
         case .newConversation: return try await typed(Self.clearCommand, argument: nil)
         case .rewindFiles(let itemId, let dryRun): return try await rewind(itemId, dryRun: dryRun)
         case .mcpList: return .mcp(try await listServers())
-        case .mcpReconnect(let server): return try await done(.mcpReconnect(try Self.serverName(server)))
-        case .mcpToggle(let server, let enabled): return try await done(.mcpToggle(try Self.serverName(server), enabled))
-        case .context: return ClaudeReplies.context(try await contextUsage())
-        case .memoryFiles: return ClaudeReplies.memoryFiles(try await contextUsage())
-        case .usage: return ClaudeReplies.usage(try await control(.getUsage))
-        case .status: return ClaudeReplies.status(try await control(.getSettings))
-        case .permissionRules: return ClaudeReplies.rules(try await control(.listPermissionRules))
-        case .hooks: return ClaudeReplies.hooks(try await control(.getHooksListing))
+        case .mcpReconnect(let server): return try await done(.mcpReconnect(try serverName(server)))
+        case .mcpToggle(let server, let enabled): return try await done(.mcpToggle(try serverName(server), enabled))
+        case .context: return try readable(ClaudeReplies.context(try await contextUsage()))
+        case .memoryFiles: return try readable(ClaudeReplies.memoryFiles(try await contextUsage()))
+        case .usage: return try readable(ClaudeReplies.usage(try await control(.getUsage)))
+        case .status: return try readable(ClaudeReplies.status(try await control(.getSettings)))
+        case .permissionRules: return try readable(ClaudeReplies.rules(try await control(.listPermissionRules)))
+        case .hooks: return try readable(ClaudeReplies.hooks(try await control(.getHooksListing)))
         case .stopTask(let id): return try await done(.stopTask(try Self.taskId(id)))
-        case .taskOutput(let id): return ClaudeReplies.taskOutput(try await control(.getTaskOutput(try Self.taskId(id))))
+        case .taskOutput(let id): return try readable(ClaudeReplies.taskOutput(try await control(.getTaskOutput(try Self.taskId(id)))))
         case .reloadPlugins:
             relisted(try await control(.reloadPlugins))
             return .done
@@ -62,32 +53,73 @@ extension ClaudeSession {
         return .done
     }
 
+    /// What a reader made of an answer. An answer it could not read is counted for the log
+    /// and refused: the user is told the command failed, not that there is nothing.
+    func readable<Value>(_ read: Value?) throws(AgentFailure) -> Value {
+        guard let read else { throw unreadable() }
+        return read
+    }
+
+    func unreadable() -> AgentFailure {
+        count("unreadable-answer")
+        return .refused("unreadable answer")
+    }
+
+    // MARK: Typed commands
+
+    /// The command a message's text would run: its first word, when that starts with `/`,
+    /// without the slash.
+    static func slashName(_ text: String) -> Substring? {
+        guard let word = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).first, word.hasPrefix("/") else { return nil }
+        return word.dropFirst()
+    }
+
+    /// True when `text`, sent as a message, is the CLI's clear command: `/clear`, or one of
+    /// the aliases the CLI listed for its `clear` built-in.
+    func isClear(_ text: String) -> Bool {
+        guard let name = Self.slashName(text) else { return false }
+        let listed = listing?.commands.first { $0.builtin && $0.name == Self.clearCommand }
+        return name == Self.clearCommand || (listed?.aliases ?? []).contains(String(name))
+    }
+
     /// Sends one of the CLI's own slash commands as the user's text, with an argument the
     /// user gave. Only between turns: mid-turn the CLI would take the line into the running
     /// turn. The line is not a message of the conversation, so its id is not kept and its
-    /// echo is not shown as one.
+    /// echo is not shown as one. The argument may have several lines; hidden characters are
+    /// removed from it.
     private func typed(_ name: String, argument: String?) async throws(AgentFailure) -> CommandOutput {
         guard !mapper.turnIsRunning, !awaitingTurn else { throw .refused("turn running") }
         var text = "/" + name
         let given = (argument ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !given.isEmpty {
-            guard Self.isSendable(given, maxLength: Self.maxInstructionLength) else { throw .refused("argument") }
-            text += " " + given
+            guard given.utf8.count <= Self.maxInstructionBytes else { throw .refused("argument") }
+            let cleaned = TextSanitizer.multiline(given, maxBytes: Self.maxInstructionBytes)
+            guard !cleaned.isEmpty else { throw .refused("argument") }
+            text += " " + cleaned
         }
+        let hadClear = wroteClear
         awaitingTurn = true
-        if Self.isClear(text) { wroteClear = true }
+        // Set before the write, because the process may answer before the write returns;
+        // taken back when the line was not written.
+        if name == Self.clearCommand { wroteClear = true }
         do {
             try await write(.user(uuid: UUID(), text: text, images: []))
         } catch {
             awaitingTurn = false
+            wroteClear = hadClear
             throw error
         }
         return .done
     }
 
+    // MARK: Rewind
+
     /// `rewind_files`. A dry run says what would change. The rewind itself is sent only for
-    /// the message whose dry run this session saw succeed last, with no turn begun since, and
-    /// only between turns.
+    /// the message whose dry run this session last recorded, and only between turns.
+    ///
+    /// A dry run is recorded only when its answer lists the files, no turn runs or is
+    /// awaited, and no turn began or ended while it was in flight. Any `system/init` or
+    /// `result` afterwards voids it: a turn may have changed what it described.
     private func rewind(_ itemId: String, dryRun: Bool) async throws(AgentFailure) -> CommandOutput {
         guard itemId.utf8.count == ClaudeWireRead.uuidBytes, let message = UUID(uuidString: itemId)?.uuidString.lowercased()
         else { throw .refused("not a message") }
@@ -96,16 +128,31 @@ extension ClaudeSession {
             guard !mapper.turnIsRunning, !awaitingTurn else { throw .refused("turn running") }
         }
         previewedRewind = nil
+        let marks = turnMarks
         let reply = try await control(.rewindFiles(userMessageId: message, dryRun: dryRun))
-        guard let change = ClaudeReplies.rewind(reply) else { throw .refused("cannot rewind") }
-        guard dryRun else { return .done }
-        previewedRewind = message
-        return .rewindPreview(files: change.files, added: change.added, removed: change.removed)
+        switch (ClaudeReplies.rewind(reply), dryRun) {
+        case (.refused, _):
+            throw .refused("cannot rewind")
+        case (.possible, false):
+            return .done
+        case (.unsaid, false):
+            // It was sent, and may have happened: not a success, and not a failure to retry.
+            count("rewind-unconfirmed")
+            return .text(Self.rewindUnconfirmed)
+        case (.possible(let files?, let added, let removed), true):
+            if marks == turnMarks, !mapper.turnIsRunning, !awaitingTurn { previewedRewind = message }
+            return .rewindPreview(files: files, added: added, removed: removed)
+        case (.possible(nil, _, _), true), (.unsaid, true):
+            throw unreadable()
+        }
     }
 
-    /// `mcp_status`. The list also goes out as an `mcp` event, and into the next catalog.
+    // MARK: MCP, context and the command list
+
+    /// `mcp_status`. The list also goes out as an `mcp` event, and into the next catalog. An
+    /// answer without a list changes neither.
     private func listServers() async throws(AgentFailure) -> [McpServerInfo] {
-        let listed = ClaudeReplies.servers(try await control(.mcpStatus))
+        let listed = try readable(ClaudeReplies.servers(try await control(.mcpStatus)))
         servers = listed
         emit([.mcp(listed)])
         return listed
@@ -130,52 +177,26 @@ extension ClaudeSession {
         emit([.catalog(ClaudeCatalog.make(sessionId: spec.sessionId, listing: fresh, mcp: servers, launched: spec.mode))])
     }
 
+    // MARK: Arguments
+
     /// Text of the user's that goes to the CLI as it is: not empty, at most `maxLength`
     /// characters, with no hidden character. Its size is checked before it is scanned.
     static func isSendable(_ text: String, maxLength: Int) -> Bool {
         text.utf8.count <= 4 * maxLength && ClaudeEventMapper.isClean(text, maxLength: maxLength)
     }
 
-    /// A server's name that can be sent exactly as it was shown.
-    private static func serverName(_ name: String) throws(AgentFailure) -> String {
-        guard isSendable(name, maxLength: ClaudeEventMapper.maxNameLength) else { throw .refused("server name") }
+    /// A server's name that can be sent exactly as it was shown, and that the CLI listed:
+    /// in its last `mcp_status` answer or its last `system/init`.
+    private func serverName(_ name: String) throws(AgentFailure) -> String {
+        guard Self.isSendable(name, maxLength: ClaudeEventMapper.maxNameLength) else { throw .refused("server name") }
+        guard servers.contains(where: { $0.name == name }) || mapper.serverNames.contains(name) else {
+            throw .refused("unknown server")
+        }
         return name
     }
 
     private static func taskId(_ id: String) throws(AgentFailure) -> String {
         guard let checked = ClaudeWireRead.identifier(.string(id)) else { throw .refused("task id") }
         return checked
-    }
-
-    // MARK: File search
-
-    /// The CLI's own `@` completion for `query`: paths under the session's folder.
-    public func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] {
-        try requireRunning()
-        guard query.isEmpty || Self.isSendable(query, maxLength: Self.maxQueryBytes), query.utf8.count <= Self.maxQueryBytes
-        else { throw .refused("query") }
-        let reply = try await control(.fileSuggestions(query))
-        let folder = spec.workingDirectory.path
-        let folders = Set([folder, TranscriptTailer.realPath(folder), mapper.lastCwd].compactMap { $0 })
-        return ClaudeReplies.fileMatches(reply, folders: folders)
-    }
-
-    // MARK: History
-
-    /// The conversation as the CLI's transcript has it (`ClaudeHistory`), read once and off
-    /// the session's own executor. The conversation is the one the process last named; before
-    /// that, the one that was launched, and for a fork its source up to the fork's point.
-    /// Works for a session that has ended. Throws `unsupported` when the session's
-    /// environment names no place the transcripts could be.
-    public func history() async throws(AgentFailure) -> [TimelineItem] {
-        guard let projects = ClaudeHistory.projects(environment: spec.environment) else { throw .unsupported("history") }
-        let launched: (id: String, cut: String?) = switch spec.conversation {
-        case .new(let id), .resume(let id): (id, nil)
-        case .fork(let id, let at): (id, at)
-        }
-        let source = mapper.conversation.map { (id: $0, cut: String?.none) } ?? launched
-        let cwd = spec.workingDirectory.path
-        let items = await Task.detached { ClaudeHistory.read(conversationId: source.id, cwd: cwd, projects: projects) }.value
-        return ClaudeHistory.cut(items, after: source.cut)
     }
 }

@@ -63,9 +63,18 @@ enum ClaudeHistory {
         return ClaudeTranscriptPath.allowedRoot(home: home)
     }
 
-    /// `items` up to and including the item called `id`; all of them when none is.
-    static func cut(_ items: [TimelineItem], after id: String?) -> [TimelineItem] {
-        guard let id, let index = items.lastIndex(where: { $0.id == id }) else { return items }
+    static let forkNoticeId = "notice:claude:history"
+    static let forkNoticeText = "The conversation before this fork is too long to show here."
+
+    /// `items` up to and including the item called `id`: what a fork at that item starts
+    /// with. When no item is called that (the fork's point is older than what was read),
+    /// nothing after it can be told from what came before: one notice says so, and no
+    /// message of the source is shown. With no `id` the fork starts with all of it.
+    static func cut(_ items: [TimelineItem], after id: String?, at now: Date) -> [TimelineItem] {
+        guard let id else { return items }
+        guard let index = items.lastIndex(where: { $0.id == id }) else {
+            return [TimelineItem(id: forkNoticeId, at: now, kind: .notice(text: forkNoticeText))]
+        }
         return Array(items[...index])
     }
 

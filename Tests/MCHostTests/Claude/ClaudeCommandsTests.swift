@@ -37,106 +37,13 @@ enum CommandHarness {
     static func request(_ line: JSONValue?) -> JSONValue? { line?["request"] }
 }
 
-/// C4: native commands, the `@` picker's search, the command list when it changes, images and
-/// history, against scripted `claude` processes. No test runs a real one.
+/// C4: native commands against scripted `claude` processes: typed commands, MCP, the panels,
+/// and what is refused. No test runs a real one.
 @Suite(.timeLimit(.minutes(1)))
 struct ClaudeCommandsTests {
     private typealias H = SessionHarness
     private typealias C = CommandHarness
     private let message = SessionHarness.first.uuidString.lowercased()
-
-    // MARK: File search
-
-    @Test func fileSearchAsksTheCli() async throws {
-        let (session, transport) = H.make("claude/file-suggestions")
-        try await session.start()
-        #expect(try await session.searchFiles("Host") == [
-            FileMatch(path: "Sources/MCHost", isDirectory: true),
-            FileMatch(path: "Sources/MCHost/Engine/HostEngine.swift", isDirectory: false),
-        ])
-        #expect(C.request(transport.written.last) == ["subtype": "file_suggestions", "query": "Host"])
-        #expect(transport.unmetExpectations.isEmpty)
-    }
-
-    @Test func aQueryIsCheckedBeforeItIsSent() async throws {
-        let (session, transport) = try await C.answering("file_suggestions", with: #"{"suggestions":[{"path":"a.txt"}]}"#)
-        for query in ["a\u{1B}[31m", "a\nb", "a\u{202E}b", String(repeating: "q", count: ClaudeSession.maxQueryBytes + 1), String(repeating: "é", count: 200)] {
-            await #expect(throws: AgentFailure.refused("query")) { _ = try await session.searchFiles(query) }
-        }
-        #expect(transport.written.count == 1)
-        // The picker opens with nothing typed yet.
-        #expect(try await session.searchFiles("") == [FileMatch(path: "a.txt", isDirectory: false)])
-    }
-
-    @Test func matchesOfAnotherFolderAreNotShown() async throws {
-        let elsewhere = #"{"suggestions":[{"path":"a.txt"}],"cwd":"/tmp/octopod-elsewhere"}"#
-        let moved = H.send(
-            #"{"type":"system","subtype":"init","cwd":"/tmp/octopod-elsewhere","session_id":"${SESSION}","mcp_servers":[],"permissionMode":"default","apiKeySource":"none"}"#)
-        let script = H.script([C.expect("file_suggestions"), C.answer(elsewhere), H.expectUser, moved, C.expect("file_suggestions", as: "r2"), C.answer(elsewhere, to: "r2")])
-        let (session, _) = H.make(script)
-        try await session.start()
-        #expect(try await session.searchFiles("a").isEmpty)
-        // Once the process says it works there, the paths are this session's.
-        _ = try await session.send(H.input("hi"))
-        #expect(await H.events(session, until: H.isTurnStart).last == .turnStarted(id: nil))
-        #expect(try await session.searchFiles("a") == [FileMatch(path: "a.txt", isDirectory: false)])
-    }
-
-    // MARK: Rewind
-
-    @Test func rewindPreviewsBeforeItRewinds() async throws {
-        let (session, transport) = H.make("claude/rewind")
-        try await session.start()
-        // Nothing was previewed: nothing is rewound, and nothing is asked.
-        await #expect(throws: AgentFailure.refused("preview first")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: false)) }
-        #expect(transport.written.count == 1)
-        #expect(try await session.perform(.rewindFiles(itemId: message, dryRun: true)) == .rewindPreview(files: ["a.txt"], added: 0, removed: 3))
-        #expect(C.request(transport.written.last) == ["subtype": "rewind_files", "user_message_id": .string(message), "dry_run": true])
-        #expect(try await session.perform(.rewindFiles(itemId: message.uppercased(), dryRun: false)) == .done)
-        #expect(C.request(transport.written.last)?["dry_run"] == false)
-        // One preview allows one rewind.
-        await #expect(throws: AgentFailure.refused("preview first")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: false)) }
-        #expect(transport.written.count == 3)
-        #expect(transport.unmetExpectations.isEmpty)
-    }
-
-    @Test func aPreviewAllowsOnlyItsOwnMessage() async throws {
-        let other = H.second.uuidString.lowercased()
-        let (session, transport) = try await C.answering("rewind_files", with: #"{"canRewind":true,"filesChanged":["a.txt"]}"#)
-        _ = try await session.perform(.rewindFiles(itemId: message, dryRun: true))
-        await #expect(throws: AgentFailure.refused("preview first")) { _ = try await session.perform(.rewindFiles(itemId: other, dryRun: false)) }
-        for id in ["u1", "", "../../x", "-rf", message + "0", "not-a-uuid-not-a-uuid-not-a-uuid-123"] {
-            await #expect(throws: AgentFailure.refused("not a message")) { _ = try await session.perform(.rewindFiles(itemId: id, dryRun: true)) }
-        }
-        #expect(transport.written.count == 2)
-    }
-
-    @Test func aRewindTheCliCannotDoIsRefused() async throws {
-        for body in [#"{"canRewind":false,"error":"No file checkpoint found"}"#, "{}", "null"] {
-            let (session, _) = try await C.answering("rewind_files", with: body)
-            await #expect(throws: AgentFailure.refused("cannot rewind")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: true)) }
-            // A preview that failed allows nothing.
-            await #expect(throws: AgentFailure.refused("preview first")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: false)) }
-        }
-    }
-
-    @Test func aTurnSinceThePreviewVoidsIt() async throws {
-        let preview = #"{"canRewind":true,"filesChanged":["a.txt"]}"#
-        let script = H.script([
-            C.expect("rewind_files"), C.answer(preview), H.expectUser, H.initLine(), C.expect("rewind_files", as: "r2"), C.answer(preview, to: "r2"),
-        ])
-        let (session, transport) = H.make(script)
-        try await session.start()
-        _ = try await session.perform(.rewindFiles(itemId: message, dryRun: true))
-        _ = try await session.send(H.input("change a file", id: H.second))
-        #expect(await H.events(session, until: H.isTurnStart).last == .turnStarted(id: nil))
-        // The turn may have changed what the preview described.
-        await #expect(throws: AgentFailure.refused("preview first")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: false)) }
-        // A preview is allowed while the turn runs; the rewind is not.
-        _ = try await session.perform(.rewindFiles(itemId: message, dryRun: true))
-        await #expect(throws: AgentFailure.refused("turn running")) { _ = try await session.perform(.rewindFiles(itemId: message, dryRun: false)) }
-        #expect(transport.written.count == 4)
-    }
 
     // MARK: Compact and clear
 
@@ -160,13 +67,20 @@ struct ClaudeCommandsTests {
     @Test func anArgumentIsCheckedAndTrimmed() async throws {
         let (session, transport) = H.make(H.script([H.expectUser]))
         try await session.start()
-        for hostile in ["keep\u{1B}[31m this", "keep\u{202E}this", "two\nlines", String(repeating: "x", count: ClaudeSession.maxInstructionLength + 1),
-                        String(repeating: "x", count: 1 << 20)] {
+        // Too long, or nothing left once hidden characters are gone.
+        for hostile in ["\u{202E}\u{200B}", String(repeating: "x", count: ClaudeSession.maxInstructionBytes + 1), String(repeating: "x", count: 1 << 20)] {
             await #expect(throws: AgentFailure.refused("argument")) { _ = try await session.perform(.compact(instructions: hostile)) }
         }
         #expect(transport.written.count == 1)
         #expect(try await session.perform(.compact(instructions: "  \n ")) == .done)
         #expect(transport.written.last?["message"]?["content"] == "/compact")
+    }
+
+    @Test func instructionsMayHaveSeveralLinesAndLoseWhatIsHidden() async throws {
+        let (session, transport) = H.make(H.script([H.expectUser]))
+        try await session.start()
+        #expect(try await session.perform(.compact(instructions: "keep the API\r\nand the \u{1B}[31mtests\u{202E}\n")) == .done)
+        #expect(transport.written.last?["message"]?["content"] == "/compact keep the API\nand the tests")
     }
 
     @Test func aTypedCommandWaitsForTheTurnToEnd() async throws {
@@ -185,7 +99,11 @@ struct ClaudeCommandsTests {
         let session = H.session(transport)
         try await session.start()
         await #expect(throws: AgentFailure.refused("line too long")) { _ = try await session.perform(.newConversation) }
-        #expect(try await session.send(H.input("hi")) == .startedTurn)
+        // And no clear was written: the first init must still name the launched conversation.
+        #expect(await !session.wroteClear)
+        await #expect(throws: AgentFailure.refused("line too long")) { _ = try await session.send(H.input("/clear")) }
+        #expect(await !session.wroteClear)
+        #expect(try await session.send(H.input("hi", id: H.second)) == .startedTurn)
         // And one that was written begins a turn: the next message joins it.
         let (other, _) = H.make(H.script([H.expectUser, H.expectUser]))
         try await other.start()
@@ -211,23 +129,61 @@ struct ClaudeCommandsTests {
 
     @Test func aClearTypedAsAMessageMayNameANewConversationToo() async throws {
         let fresh = "00000000-0000-4000-8000-0000000000c2"
+        // The aliases are the ones the CLI lists for its own `clear`, not a user command's.
+        let listed = H.reply.replacingOccurrences(
+            of: #""commands":[]"#,
+            with: #""commands":[{"name":"clear","builtin":true,"aliases":["reset","new"]},{"name":"wipe","aliases":["zap"]}]"#)
         for text in ["/clear", "  /reset now", "/new\tname"] {
-            let (session, _) = H.make(H.script([H.expectUser, H.initLine(session: fresh)]))
+            let (session, _) = H.make(H.script(reply: listed, [H.expectUser, H.initLine(session: fresh)]))
             try await session.start()
             _ = try await session.send(H.input(text))
             #expect(await H.events(session, until: H.isTurnStart).last == .turnStarted(id: nil))
             #expect(await session.mapper.conversation == fresh)
         }
-        #expect(!ClaudeSession.isClear(""))
-        #expect(!ClaudeSession.isClear(" \n "))
         // Any other first message, and the first init must name the launched conversation.
-        for text in ["clear", "please /clear", "/clearly", "/compact"] {
-            let (session, transport) = H.make(H.script([H.expectUser, H.initLine(session: fresh)]))
+        for text in ["clear", "please /clear", "/clearly", "/compact", "/zap", "/wipe", "/", " "] {
+            let (session, transport) = H.make(H.script(reply: listed, [H.expectUser, H.initLine(session: fresh)]))
             try await session.start()
             _ = try await session.send(H.input(text))
             await H.eventually("the stop") { transport.stopCalls == 1 }
             await #expect(throws: AgentFailure.handshakeFailed("conversation mismatch")) { _ = try await session.send(H.input("more", id: H.second)) }
         }
+        // Without a listing only `/clear` itself is known.
+        let (bare, transport) = H.make(H.script([H.expectUser, H.initLine(session: fresh)]))
+        try await bare.start()
+        _ = try await bare.send(H.input("/reset"))
+        await H.eventually("the stop") { transport.stopCalls == 1 }
+    }
+
+    @Test func aClearTakenIntoARunningTurnLiftsNothing() async throws {
+        let fresh = "00000000-0000-4000-8000-0000000000c2"
+        let (session, transport) = H.make(H.script([H.expectUser, H.expectUser, H.initLine(session: fresh)]))
+        try await session.start()
+        #expect(try await session.send(H.input("work")) == .startedTurn)
+        // It does not start the turn, so the turn's init is not its answer.
+        #expect(try await session.send(H.input("/clear", id: H.second)) == .injected)
+        await H.eventually("the stop") { transport.stopCalls == 1 }
+        #expect(await !session.wroteClear)
+    }
+
+    // MARK: Commands typed as a message
+
+    @Test func aCommandThatNeedsThePaletteIsNotSentAsText() async throws {
+        let (session, transport) = H.make(H.script([H.expectUser, H.expectUser, H.expectUser]))
+        try await session.start()
+        for text in ["/login", "/mcp disable example-server", "  /rewind", "/add-dir /tmp/extra", "/reload-plugins", "/reload-skills",
+                     "/permissions", "/color red", "/plugin install x", "/statusline\nnow"] {
+            let name = String(text.split(whereSeparator: \.isWhitespace)[0])
+            await #expect(throws: AgentFailure.refused("Use the command palette for \(name)")) { _ = try await session.send(H.input(text)) }
+        }
+        // Nothing was written, and the id is not one of this session's messages.
+        #expect(transport.written.count == 1)
+        #expect(await !session.sent.contains(H.first))
+        // The user's own text and the commands that are sent as typed still go.
+        #expect(try await session.send(H.input("/compact keep the API")) == .startedTurn)
+        #expect(try await session.send(H.input("do not /login for me", id: H.second)) == .injected)
+        #expect(try await session.send(H.input("/loginx", id: UUID())) == .injected)
+        #expect(transport.unmetExpectations.isEmpty)
     }
 
     @Test func onlyAnotherConversationIsReadyAgain() {
@@ -247,6 +203,8 @@ struct ClaudeCommandsTests {
             .turnStarted(id: nil),
             .ready(AgentReady(conversationId: other, model: "claude-haiku-5-5", mode: .rules, cliVersion: nil, subscription: nil)),
             .item(TimelineItem(id: "notice:claude:1", at: MapperHarness.t1, kind: .notice(text: "New conversation"))),
+            // The new conversation's context is empty; the cost is the process's.
+            MapperHarness.metrics(0.5, context: 0),
         ])
         #expect(mapper.conversation == other)
     }
@@ -271,10 +229,45 @@ struct ClaudeCommandsTests {
         #expect(await H.allEvents(session).contains(.mcp(servers)))
     }
 
+    @Test func aServerMustBeOneTheCliListed() async throws {
+        let initial = H.send(
+            #"{"type":"system","subtype":"init","session_id":"${SESSION}","mcp_servers":[{"name":"from-init","status":"pending"}],"permissionMode":"default","apiKeySource":"none"}"#)
+        let script = H.script([H.expectUser, initial, C.expect("mcp_reconnect"), C.answer("{}")])
+        let (session, transport) = H.make(script)
+        try await session.start()
+        // Nothing is listed yet.
+        await #expect(throws: AgentFailure.refused("unknown server")) { _ = try await session.perform(.mcpReconnect(server: "from-init")) }
+        _ = try await session.send(H.input("hi"))
+        #expect(await H.events(session, until: H.isTurnStart).last == .turnStarted(id: nil))
+        await #expect(throws: AgentFailure.refused("unknown server")) { _ = try await session.perform(.mcpToggle(server: "made-up", enabled: false)) }
+        #expect(transport.written.count == 2)
+        #expect(try await session.perform(.mcpReconnect(server: "from-init")) == .done)
+    }
+
+    @Test func aServerListThatCannotBeReadChangesNothing() async throws {
+        let log = SessionLog()
+        let good = #"{"mcpServers":[{"name":"example-server","status":"connected"}]}"#
+        let script = H.script([
+            C.expect("mcp_status"), C.answer(good), C.expect("mcp_status", as: "r2"), C.answer(#"{"mcpServers":null}"#, to: "r2"),
+            C.expect("mcp_reconnect", as: "r3"), C.answer("{}", to: "r3"),
+        ])
+        let (session, _) = H.make(script, log: log)
+        try await session.start()
+        let listed = [McpServerInfo(name: "example-server", state: .connected, toolCount: nil)]
+        #expect(try await session.perform(.mcpList) == .mcp(listed))
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await session.perform(.mcpList) }
+        // The list from before stands: its server can still be named.
+        #expect(await session.servers == listed)
+        #expect(try await session.perform(.mcpReconnect(server: "example-server")) == .done)
+        _ = await session.stop()
+        #expect(await H.allEvents(session).filter { if case .mcp = $0 { true } else { false } } == [.mcp(listed)])
+        #expect(log.lines.last?.contains("unreadable-answer=1") == true)
+    }
+
     @Test func aServerNameIsCheckedBeforeItIsSent() async throws {
         let (session, transport) = H.make(H.script())
         try await session.start()
-        for name in ["", "a\u{1B}[31m", "a\u{202E}b", "two\nlines", String(repeating: "n", count: 200)] {
+        for name in ["", "a\u{1B}[31m", "a\u{202E}b", "two\nlines", String(repeating: "n", count: 200), String(repeating: "n", count: 1 << 20)] {
             await #expect(throws: AgentFailure.refused("server name")) { _ = try await session.perform(.mcpReconnect(server: name)) }
             await #expect(throws: AgentFailure.refused("server name")) { _ = try await session.perform(.mcpToggle(server: name, enabled: false)) }
         }
@@ -296,7 +289,7 @@ struct ClaudeCommandsTests {
 
     @Test func theMeasuredShareOutlivesATurnThatReportsNone() async throws {
         // `get_context_usage` gave the share; the turn's `result` carries a cost and no usage.
-        let script = H.script([C.expect("get_context_usage"), C.answer(#"{"percentage":12.5}"#), H.expectUser, H.initLine(),
+        let script = H.script([C.expect("get_context_usage"), C.answer(#"{"percentage":12.5,"categories":[]}"#), H.expectUser, H.initLine(),
                                H.send(#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.25}"#)])
         let (session, _) = H.make(script)
         try await session.start()
@@ -347,6 +340,20 @@ struct ClaudeCommandsTests {
         #expect(stop.1.written.count == 2)
     }
 
+    @Test func anAnswerThatCannotBeReadIsNotAnEmptyPanel() async throws {
+        let panels: [(String, SessionCommand)] = [
+            ("get_context_usage", .context), ("get_context_usage", .memoryFiles), ("get_usage", .usage), ("get_settings", .status),
+            ("list_permission_rules", .permissionRules), ("get_hooks_listing", .hooks), ("get_task_output", .taskOutput(id: "task-1")),
+        ]
+        for (subtype, command) in panels {
+            let log = SessionLog()
+            let (session, _) = try await C.answering(subtype, with: #"{"error":"not here"}"#, log: log)
+            await #expect(throws: AgentFailure.refused("unreadable answer"), "\(command.name)") { _ = try await session.perform(command) }
+            _ = await session.stop()
+            #expect(log.lines.last?.contains("unreadable-answer=1") == true)
+        }
+    }
+
     @Test func aCommandClaudeCannotDoSaysSo() async throws {
         let (session, transport) = H.make(H.script())
         try await session.start()
@@ -390,137 +397,4 @@ struct ClaudeCommandsTests {
         #expect(!log.lines.joined().contains("secret"))
     }
 
-    // MARK: The command list
-
-    @Test func aChangedCommandListIsANewCatalog() async throws {
-        let (session, _) = H.make("claude/catalog")
-        try await session.start()
-        _ = await session.stop()
-        let catalogs = C.catalogs(await H.allEvents(session))
-        #expect(catalogs.count == 2)
-        #expect(catalogs.first?.commands.contains { $0.name == "example-plugin:found-later" } == false)
-        let found = catalogs.last?.commands.first { $0.name == "example-plugin:found-later" }
-        #expect(found?.source == .skill)
-        #expect(found?.route == .passthrough)
-        // What the list did not carry stays as it was.
-        #expect(catalogs.last?.agents == ["example-agent"])
-        #expect(catalogs.last?.commands.first { $0.name == "login" }?.route == catalogs.first?.commands.first { $0.name == "login" }?.route)
-    }
-
-    @Test func aListThatChangesNothingOrCannotBeReadIsNoCatalog() async throws {
-        let log = SessionLog()
-        let lines = [
-            #"{"type":"system","subtype":"commands_changed","commands":[]}"#, #"{"type":"system","subtype":"commands_changed","commands":"all of them"}"#,
-            #"{"type":"system","subtype":"commands_changed"}"#,
-        ]
-        let (session, _) = H.make(H.script(lines.map(H.send)), log: log)
-        try await session.start()
-        _ = await session.stop()
-        #expect(C.catalogs(await H.allEvents(session)).count == 1)
-    }
-
-    @Test func aListBeforeTheHandshakeChangesNothing() async throws {
-        let log = SessionLog()
-        let transport = HandTransport()
-        let session = H.session(transport, log: log)
-        let starting = Task { try await session.start() }
-        await H.eventually("initialize") { transport.written.count == 1 }
-        let id = transport.written.first?["request_id"]?.stringValue ?? ""
-        transport.send(#"{"type":"system","subtype":"commands_changed","commands":[{"name":"early"}]}"#)
-        transport.send(#"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":\#(H.reply)}}"#)
-        try await starting.value
-        _ = await session.stop()
-        let catalogs = C.catalogs(await H.allEvents(session))
-        #expect(catalogs.count == 1)
-        #expect(catalogs.first?.commands.contains { $0.name == "early" } == false)
-        #expect(log.lines.last?.contains("relisted-unread=1") == true)
-    }
-
-    @Test func reloadingPluginsListsTheCommandsAndAgentsAgain() async throws {
-        let body = #"{"commands":[{"name":"fresh","description":"A new one"}],"agents":[{"name":"helper"}],"plugins":[],"mcpServers":[],"error_count":0}"#
-        let (session, _) = try await C.answering("reload_plugins", with: body)
-        #expect(try await session.perform(.reloadPlugins) == .done)
-        _ = await session.stop()
-        let catalogs = C.catalogs(await H.allEvents(session))
-        #expect(catalogs.count == 2)
-        #expect(catalogs.last?.commands.first?.name == "fresh")
-        #expect(catalogs.last?.agents == ["helper"])
-        // An answer that lists nothing readable changes nothing.
-        let log = SessionLog()
-        let (other, _) = try await C.answering("reload_plugins", with: "null", log: log)
-        #expect(try await other.perform(.reloadPlugins) == .done)
-        _ = await other.stop()
-        #expect(C.catalogs(await H.allEvents(other)).count == 1)
-        #expect(log.lines.last?.contains("relisted-unread=1") == true)
-    }
-
-    // MARK: Images
-
-    @Test func anImageTheMessageNamesIsAttached() async throws {
-        let scratch = try ScratchHome()
-        try ClaudeAttachmentsTests.png.write(to: URL(fileURLWithPath: scratch.project + "/shot.png"))
-        let (session, transport) = H.make(H.script([H.expectUser]), spec: C.spec(in: scratch))
-        try await session.start()
-        let input = AgentInput(clientId: H.first, text: "what is this?", mentions: [ClaudeAttachmentsTests.image("shot.png")], queueForNextTurn: false)
-        #expect(try await session.send(input) == .startedTurn)
-        #expect(transport.written.last?["message"]?["content"] == [
-            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": .string(ClaudeAttachmentsTests.png.base64EncodedString())]],
-            ["type": "text", "text": "what is this?"],
-        ])
-    }
-
-    @Test func anImageThatMayNotBeAttachedRefusesTheMessage() async throws {
-        let scratch = try ScratchHome()
-        try Data("not an image".utf8).write(to: URL(fileURLWithPath: scratch.project + "/notes.png"))
-        let (session, transport) = H.make(H.script([H.expectUser]), spec: C.spec(in: scratch))
-        try await session.start()
-        func input(_ path: String, id: UUID) -> AgentInput {
-            AgentInput(clientId: id, text: "look", mentions: [ClaudeAttachmentsTests.image(path)], queueForNextTurn: false)
-        }
-        await #expect(throws: AgentFailure.refused("image type")) { _ = try await session.send(input("notes.png", id: H.first)) }
-        await #expect(throws: AgentFailure.refused("image path")) { _ = try await session.send(input("../../etc/hosts", id: H.first)) }
-        // Nothing was sent, and the id is not one of this session's messages.
-        #expect(transport.written.count == 1)
-        #expect(await !session.sent.contains(H.first))
-        #expect(try await session.send(H.input("without it", id: H.second)) == .startedTurn)
-    }
-
-    // MARK: History
-
-    @Test func historyIsTheLaunchedConversationsTranscript() async throws {
-        let scratch = try ScratchHome()
-        try scratch.write("tools")
-        let expected = TranscriptFixtures.timeline(try TranscriptFixtures.items("tools"))
-        // Read without the process: a session that was never started, or has ended.
-        let (session, transport) = H.make(H.script(), spec: C.spec(in: scratch, conversation: .resume(id: ScratchHome.conversation)))
-        #expect(try await session.history() == expected)
-        #expect(transport.written.isEmpty)
-        // A fork shows its source up to the point it forks at.
-        let at = try #require(expected.dropFirst().first?.id)
-        let (fork, _) = H.make(H.script(), spec: C.spec(in: scratch, conversation: .fork(id: ScratchHome.conversation, at: at)))
-        #expect(try await fork.history() == Array(expected.prefix(2)))
-        let (whole, _) = H.make(H.script(), spec: C.spec(in: scratch, conversation: .fork(id: ScratchHome.conversation, at: nil)))
-        #expect(try await whole.history() == expected)
-    }
-
-    @Test func historyFollowsTheConversationTheProcessNames() async throws {
-        let scratch = try ScratchHome()
-        try scratch.write("tools")
-        try scratch.write("normal", as: "00000000-0000-4000-8000-0000000000c2")
-        let (session, _) = H.make("claude/clear", spec: C.spec(in: scratch))
-        try await session.start()
-        _ = try await session.perform(.newConversation)
-        #expect(await H.events(session, until: H.isTurnEnd).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
-        #expect(try await session.history() == TranscriptFixtures.timeline(try TranscriptFixtures.items("normal")))
-    }
-
-    @Test func withoutAHomeThereIsNoHistory() async throws {
-        let scratch = try ScratchHome()
-        try scratch.write("tools")
-        let (session, _) = H.make(H.script(), spec: C.spec(in: scratch, home: false))
-        await #expect(throws: AgentFailure.unsupported("history")) { _ = try await session.history() }
-        // A conversation with no transcript has an empty history.
-        let (other, _) = H.make(H.script(), spec: C.spec(in: scratch, conversation: .new(id: "00000000-0000-4000-8000-000000000009")))
-        #expect(try await other.history().isEmpty)
-    }
 }

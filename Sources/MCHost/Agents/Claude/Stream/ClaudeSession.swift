@@ -95,8 +95,16 @@ public actor ClaudeSession: AgentSession {
     var servers: [McpServerInfo] = []
     /// The message whose rewind was previewed last, and may therefore be rewound to.
     var previewedRewind: String?
-    /// A `/clear` was written: the process may name a new conversation with its first init.
+    /// A clear command was written as the start of a turn: the process may name a new
+    /// conversation with its first init.
     var wroteClear = false
+    /// Counts every `system/init` and `result`: a rewind preview in flight across one is void.
+    var turnMarks = 0
+    /// The session's folder with its links resolved, once it was asked for.
+    var realFolder: String?
+    var files = ClaudeFiles.real
+    /// Ends when every `send` begun so far has ended: the next one waits for it.
+    var sendTail: Task<Void, Never>?
     private var sawInit = false
     /// Why the `initialize` reply was not accepted.
     private var handshakeRefusal: AgentFailure?
@@ -288,16 +296,22 @@ public actor ClaudeSession: AgentSession {
         case .systemInit(let initial):
             guard admit(initial) else { return }
             awaitingTurn = false
-            // A turn may change the files a preview described.
-            previewedRewind = nil
+            turnMoved()
             emit(mapper.map(inbound, at: now))
         case .result:
             awaitingTurn = false
+            turnMoved()
             emit(mapper.map(inbound, at: now))
         case .system(subtype: Self.commandsChangedSubtype, let body): relisted(body)
         case .unknown(let type): unread(type)
         default: emit(mapper.map(inbound, at: now))
         }
+    }
+
+    /// A turn began or ended: it may have changed the files a rewind preview described.
+    private func turnMoved() {
+        previewedRewind = nil
+        turnMarks &+= 1
     }
 
     /// The answer to one of Octopod's requests. A refusal carries the CLI's code only.
@@ -447,37 +461,5 @@ public actor ClaudeSession: AgentSession {
 
     static func seconds(_ duration: Duration) -> TimeInterval {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-    }
-}
-
-/// The ids of the messages this session sent, which the mapper asks about from its
-/// `ourMessageIds` closure. The most recent `limit` are kept.
-final class ClaudeSentMessages: @unchecked Sendable {
-    static let limit = 1_024
-
-    private let lock = NSLock()
-    private var order: [UUID] = []
-    private var ids: Set<UUID> = []
-
-    /// False when the id was there already.
-    @discardableResult
-    func insert(_ id: UUID) -> Bool {
-        lock.withLock {
-            guard ids.insert(id).inserted else { return false }
-            order.append(id)
-            if order.count > Self.limit { ids.remove(order.removeFirst()) }
-            return true
-        }
-    }
-
-    func remove(_ id: UUID) {
-        lock.withLock {
-            guard ids.remove(id) != nil else { return }
-            order.removeAll { $0 == id }
-        }
-    }
-
-    func contains(_ id: UUID) -> Bool {
-        lock.withLock { ids.contains(id) }
     }
 }

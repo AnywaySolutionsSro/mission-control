@@ -83,6 +83,16 @@ struct ClaudeAttachmentsTests {
         #expect(refusal([Self.image("a.png")], in: scratch.root.path + "/no-such-folder") == .unreadable)
     }
 
+    @Test func aReadThatFailsIsUnreadable() throws {
+        let scratch = try ScratchHome()
+        // A folder can be opened and cannot be read as a file.
+        let folder = open(scratch.project, O_RDONLY)
+        defer { close(folder) }
+        #expect(folder >= 0)
+        #expect(A.read(descriptor: folder, limit: 100) == .failure(.unreadable))
+        #expect(A.read(descriptor: -1, limit: 100) == .failure(.unreadable))
+    }
+
     @Test func imagesAreBoundedEachAndTogether() throws {
         let scratch = try ScratchHome()
         try (Self.png + Data(count: A.maxImageBytes)).write(to: URL(fileURLWithPath: scratch.project + "/big.png"))
