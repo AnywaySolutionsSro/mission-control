@@ -249,6 +249,24 @@ struct NotificationRouterTests {
         #expect(model.selection.decisionId == Fixtures.id(41))
     }
 
+    @Test func aCommandWithNotesIsNeverApprovedFromTheNotification() {
+        let base = Fixtures.decision(43, session: "s-7f3a", headline: "atelier · Bash: npm test", detail: "npm test", age: 5)
+        #expect(NotificationRouter.approvableCommand(base) == "npm test")
+        let noted = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName,
+            headline: base.headline, detail: base.detail, status: .pending, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil, notes: ["in background"])
+        #expect(NotificationRouter.approvableCommand(noted) == nil)
+        // An Approve that arrives all the same opens the card, where the notes are shown.
+        let model = makeModel()
+        model.apply(.event(seq: 60, .decisionCreated(noted)))
+        let router = makeRouter(model)
+        router.respond(action: "APPROVE", identifier: noted.id.uuidString)
+        #expect(sent.all.isEmpty)
+        #expect(opened.count == 1)
+        #expect(model.selection.decisionId == noted.id)
+    }
+
     @Test func offlineOrUnknownDecisionsOpenTheWindowInstead() {
         let model = makeModel()
         let router = makeRouter(model)

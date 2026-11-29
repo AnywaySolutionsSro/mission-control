@@ -62,8 +62,10 @@ A repository's config and attributes can name programs that git starts on ordina
 **The boundary is the sandbox.** `GitInstall.profile` is a Seatbelt profile that allows everything except starting a program, and then allows exactly `/usr/bin/env`, the real git binary (as named and as the file system resolves it) and the files under `git-core`:
 
 ```
-(version 1)(allow default)(deny process-exec*)(allow process-exec* (literal "/usr/bin/env") (literal "<real git>") (subpath "<git-core>"))
+(version 1)(allow default)(deny lsopen)(deny process-exec*)(allow process-exec* (literal "/usr/bin/env") (literal "<real git>") (subpath "<git-core>"))
 ```
+
+`(deny lsopen)` closes the other way to start a program: asking LaunchServices to open an app, a file or an address. It is in every profile: git's, gh's and the local push's.
 
 A hook, filter, pager, external diff, textconv, fsmonitor, credential helper or any other program is refused by the kernel ("Operation not permitted"), whatever the config says and whenever it was written. Git's own children (`git worktree add` starts several) still run.
 
@@ -251,10 +253,12 @@ A base from a newer peer reads as `head`.
 
 `ChangeReview` (`Sources/MCHost/Review/ChangeReview.swift`) runs git in the session's directory: the project, or its worktree.
 
-- The options are `diff --no-color --find-renames --relative`, plus what `HardenedGit` adds to every diff (see [Hardening](#hardening)).
+- The options are `diff --no-color --find-renames --relative --submodule=short --src-prefix=a/ --dst-prefix=b/`, plus what `HardenedGit` adds to every diff (see [Hardening](#hardening)).
 - Every base is resolved to a full commit id first, with `rev-parse --verify`.
+- A changed submodule is two "Subproject commit" lines, never the diff of the files in it, whatever the repository's `diff.submodule` says. The prefixes are fixed, whatever `diff.mnemonicPrefix` or `diff.noprefix` say.
 - Pathspecs are literal. Paths are relative to the session's directory and limited to it.
 - `GitChangeParser` parses `git diff --raw --numstat -z` and `git diff -U3`. Names arrive NUL-separated and are never unquoted. Hunk bodies are consumed by the counts in their headers, so a content line that looks like a header cannot start a new hunk.
+- **One file's patch is of that file only.** `fileDiff` asks git for the listed file's path (and its old path for a rename) as pathspecs. A pathspec that names a folder matches every file under it. So when a file became a folder (`conf` is now `conf/.env`), or was renamed into a folder of its own name (`conf` to `conf/app.txt`), git's output also holds the files under that folder, sensitive ones included. `GitChangeParser.patch(_:of:)` therefore cuts the output into sections at the lines that start with `diff --`. A section is the file's own only when that line equals, byte for byte, a `diff --git a/<name> b/<name>` header for the file's own names (`headers(for:)`, with names quoted the way git quotes them under `core.quotePath=true`). Only those sections are parsed. Every other section is dropped unread, and so is content that has no header at all. When something was dropped, the answer carries `FileDiff.note`: "Changes to other files under this path are not shown." (`ChangeReview.otherFilesNote`). The other files stay available one by one, each under its own checks. Lines git prints before a file's own header are not another file's and raise no note. Only the file's own sections are measured against `ReviewLimits.maxDiffBytes` (`GitChangeParser.sections(_:of:)`), so a large file beside it does not make the diff "too large". When the own sections have no hunks, are not binary and hold an `old mode` line, the note says "The file's mode changed; its content did not." (`ChangeReview.modeChangedNote`); with other files left out, both sentences are in the note. The Review panel draws the note as one line above the diff (`ReviewDiffPane.notice`, `Sources/MCUI/Views/Review/ReviewDiffPane.swift`); the supervisor's `session_diff` prints it first. Both share this code.
 
 ### Reading files
 
@@ -279,7 +283,7 @@ No file is read on the engine's actor. Reads run on `BlockingReads` (`Sources/MC
 | `maxDiffBytes` | 512 KiB |
 | `maxFileBytes` | 1 MiB |
 | `chunkLines` | 4 000 |
-| `chunkBytes` | 384 KiB |
+| `chunkBytes` | 32 KiB (one line on the link; see [remote-link.md](remote-link.md#chunk-sizes)) |
 | `maxLineCharacters` | 2 000 |
 | `maxPathBytes` | 1 024 |
 | `maxAnswerBytes` | 900 KiB, so every answer fits the 1 MiB line cap |

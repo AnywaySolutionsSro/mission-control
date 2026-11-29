@@ -88,7 +88,7 @@ struct GitCommandTests {
             HardenedGit.discovery, HardenedGit.listing,
         ])
         let status = runner.calls[2]
-        #expect(status[0] == "-p" && status[1].hasPrefix("(version 1)(allow default)(deny process-exec*)"))
+        #expect(status[0] == "-p" && status[1].hasPrefix("(version 1)(allow default)(deny lsopen)(deny process-exec*)"))
         #expect(Array(status[2...4]) == ["/usr/bin/env", "-C", "/repo dir"])
         #expect(Array(status.suffix(4)) == ["--git-dir=/repo dir/.git", "--work-tree=/repo dir", "status", "--ignore-submodules=dirty"])
         let gh = runner.calls[5]

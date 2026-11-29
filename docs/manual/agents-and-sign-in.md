@@ -10,7 +10,8 @@ Each agent's card shows:
 
 - whether it is installed: **Installed · vX**, **Not installed**, or **Installed, not answering**;
 - its sign-in: **Signed in**, **Signed in · ends in 3d**, **Sign-in ended**, **Signed out** or **Sign-in unknown**;
-- whether an update is available.
+- whether an update is available;
+- for Codex, two notes: "Octopod supports Codex 0.172.x; another version opens in a terminal only", and "Trust questions are answered in a terminal".
 
 If the list is empty ("Waiting for the host to list its agents."), press **Refresh**.
 

@@ -478,4 +478,47 @@ struct GitBoundaryTests {
             #expect(try f.run(["--git-dir", destination, "rev-parse", "refs/heads/mc/x"]) == head)
         }
     }
+
+    /// A sandboxed process may not ask LaunchServices to open anything either: that would
+    /// start a program without the process starting one. The address here has a scheme no
+    /// app handles, so nothing opens whichever way the call goes.
+    @Test func aSandboxedProcessCannotOpenAnythingThroughLaunchServices() async throws {
+        try await withRig { rig in
+            let folder = rig.f.base.appendingPathComponent("opener")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let source = folder.appendingPathComponent("opener.swift").path
+            let opener = folder.appendingPathComponent("opener").path
+            try """
+            import CoreServices
+            import Foundation
+            print(LSOpenCFURLRef(URL(string: CommandLine.arguments[1])! as CFURL, nil))
+            """.write(toFile: source, atomically: true, encoding: .utf8)
+            let runner = SystemProcessRunner(timeout: .seconds(120))
+            let built = try await runner.run(URL(fileURLWithPath: "/usr/bin/xcrun"), ["swiftc", "-o", opener, source], stdin: nil)
+            #expect(built.status == 0, "\(built.stderrText)")
+            let address = "mc-gh1-no-app-handles-\(UUID().uuidString.lowercased())://nothing"
+            let notFound = "-10814"
+            // Live: outside the sandbox the call reaches LaunchServices, which finds no app for it.
+            let plain = try await runner.run(URL(fileURLWithPath: opener), [address], stdin: nil)
+            #expect(plain.stdoutText == notFound + "\n", "\(plain.stdoutText) \(plain.stderrText)")
+
+            // In each profile the host uses (git's, gh's, a local push's) it is refused before that.
+            let install = try await GitInstalls.shared.install(of: GitFixture.git)
+            let profiles = [
+                install.profile(also: [opener]),
+                install.profile(also: [opener] + GitTools.ghPrograms),
+                install.profile(also: [opener] + HardenedGit.localPushPrograms, writable: [rig.scratch.path]),
+            ]
+            for profile in profiles {
+                #expect(profile.contains("(deny lsopen)"))
+                let refused = try await runner.run(GitHardening.sandbox, ["-p", profile, opener, address], stdin: nil)
+                #expect(refused.status == 0 && refused.stdoutText != notFound + "\n" && refused.stdoutText != "0\n", "\(refused.stdoutText)")
+                #expect(refused.stdoutText == "-54\n", "\(refused.stdoutText)")
+            }
+            // The same profile without the rule lets the call through: the rule is what refuses it.
+            let without = install.profile(also: [opener]).replacingOccurrences(of: "(deny lsopen)", with: "")
+            let reached = try await runner.run(GitHardening.sandbox, ["-p", without, opener, address], stdin: nil)
+            #expect(reached.stdoutText == notFound + "\n", "\(reached.stdoutText)")
+        }
+    }
 }

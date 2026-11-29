@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire, launch policy and event mapper are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper and session driver, the approval broker, and the Codex app-server wire, launch policy, event mapper and session driver (`CodexSession`) are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -25,6 +25,7 @@ two protocols.
 | File | Types |
 |---|---|
 | `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
+| `DurableTransport.swift` | `DurableTransport` (protocol): idempotent writes, `position`, `failure`, pin, checkpoint, `gaps` and `degradation` of a transport behind a broker. See [session-broker.md](session-broker.md#brokertransport) |
 | `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
 | `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
 | `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |
@@ -84,6 +85,10 @@ Drivers and the engine are tested against recorded protocol lines, never against
   its end; `stopCalls` counts stops. `delayMs` is virtual time (`virtualElapsed`), so nothing
   sleeps. A mismatch records a test issue that prints both lines, unless the transport was
   made with `recordsIssues: false`. An idle script (past its last step) exits on `closeInput`.
+- **Broker.** `FakeBroker.swift` is a session's broker in memory, for tests of the host's
+  side (see [session-broker.md](session-broker.md#the-hosts-side)). Its `connect` stands in
+  for the socket. It keeps a journal, answers `hello` with a welcome and the replay, applies
+  each write id once, and can refuse, stall, drop the connection or vanish.
 - **Runtime.** `ScriptedRuntime.swift` builds an `AgentRuntime`. Scripts are keyed by the
   executable's file name, and every spawn gets a fresh replay. A `Recorder` keeps every launch
   spec, transport spec and transport. A guard failure is reported at the caller's location.
@@ -108,8 +113,8 @@ Drivers and the engine are tested against recorded protocol lines, never against
 
 ## Claude: launch and wire codec
 
-`Sources/MCHost/Agents/Claude/Stream/` holds the pure parts of the Claude driver. No session
-uses them yet.
+`Sources/MCHost/Agents/Claude/Stream/` holds the pure parts of the Claude driver.
+`ClaudeSession` (below) uses them.
 
 **`ClaudeLaunch.swift`** builds the `claude -p` line:
 
@@ -158,9 +163,12 @@ line, and it never throws.
 - `line(requestId:)` returns one JSON line. `ClaudeJSONWriter` writes it with sorted keys and
   every control character escaped, so the line never holds a newline. It cannot fail.
 - Effort is set with `apply_flag_settings {settings:{effortLevel}}`.
-- An allow sends back only the permission suggestions whose destination is `session`. A
-  suggestion that sets the mode to `bypassPermissions` is never sent: bypass is a mode the user
-  picks.
+- An allow sends back only the permission suggestions of type `addRules` whose destination
+  is `session` (`isEchoable`). That is what "for this session" says on the card. A suggestion
+  for a settings file, a mode switch (bypass among them), added folders or removed rules is
+  never sent.
+- `refuse(requestId:)` answers a request of the CLI's with `subtype: "error"` and Octopod's
+  own fixed text. It is how the session turns down a request it does not handle.
 - `update_settings` and `mcp_set_servers` are not cases.
 
 Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
@@ -173,12 +181,12 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 `ClaudeEventMapper` (`Sources/MCHost/Agents/Claude/Stream/ClaudeEventMapper.swift`, `+Tools`,
 `+Approvals`) turns decoded lines into `AgentEvent`s. It is a pure value, one per session:
 `map(_:at:)` takes one `ClaudeInbound` and the time, and `processEnded(_:at:)` takes the exit.
-No session uses it yet.
+`ClaudeSession` owns one.
 
 | Line | Events |
 |---|---|
 | `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:)`), otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
-| `stream_event` `text_delta` | `textDelta` on the text item of that message block; a delta without a message id belongs to the main thread's last `message_start` |
+| `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
 | `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
 | `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
@@ -237,19 +245,39 @@ be shown in full, so it can only be denied.
 - `AskUserQuestion` is `.question`, readable when `QuestionPrompt.parse` reads it.
 - `ExitPlanMode` is `.plan` with the cleaned plan text. It is readable when the plan is not
   empty, is at most 64 KiB, and the input has no member other than `plan` and `planFilePath`.
-  Approving sends the whole input back, so a member the card does not show (`allowedPrompts`)
-  makes the plan deny-only.
+  A member the card does not show (`allowedPrompts`) makes the plan deny-only.
+  `planFilePath` is the CLI's note of where it saved the plan: it is tolerated, not shown,
+  and never sent back.
 - Any other tool is `.tool` with its input as sent. It is readable only when its name needed
-  no cleaning, because a cleaned name could match a rule written for another tool.
-- `offersSessionScope` is true for a readable tool request with a suggestion whose destination
-  is `session` and that does not set the mode to `bypassPermissions` (`ClaudeOutbound.isEchoable`,
-  the same test the allow uses).
-- An elicitation in `url` mode is readable when the URL is `http` or `https`, has a host, no
-  user or password part and no hidden character, and is at most 2 048 characters.
-- An elicitation form is readable when the schema has `properties`, at most 32 of them, and
-  every property name is clean. Fields are text, number, boolean or choice (an `enum` of 1 to
-  64 clean strings); any other kind is `unknown`.
-- A request whose id is already open is ignored. Past 256 open requests a new one is not shown.
+  no cleaning, because a cleaned name could match a rule written for another tool, and when
+  the card accounts for every member of its input (`Headline.showsWholeInput`): an allow
+  sends the input back whole. For Bash the known members are `command`, `description`,
+  `timeout`, `run_in_background` and `dangerouslyDisableSandbox`; any other makes the
+  request deny-only, and so do the other cases `Headline.showsWholeInput` refuses (see the
+  approval broker).
+- A Bash request whose `dangerouslyDisableSandbox` is anything but absent, null or `false`
+  is `alwaysEscalate`: no rule and no phone allows it, and it is never offered for the session.
+- `offersSessionScope` is true for a readable tool request, not always-escalate, with an
+  `addRules` suggestion whose destination is `session` (`ClaudeOutbound.isEchoable`, the same
+  test the allow uses). In the recorded prompts Claude's session suggestions switch the mode
+  or add folders, so they are not offered.
+- An elicitation's form is built by `FormSchema.prompt(message:schema:url:)` and by nothing
+  else, so the mapper and the approval broker read a schema the same way (see
+  [Forms](#forms-formschema)). No mode, or `form`, is a form. In `url` mode the form has the
+  page and no fields, and a schema sent along is ignored. Any other mode gives no form. A schema or page `FormSchema` refuses gives no form.
+- The request carries the server's message as sent, not cleaned, so the broker can compare
+  it with the form's (`FormSchema.carries`). A message over 16 KiB is carried cut and
+  cleaned instead, with no form.
+- An elicitation is readable when it has a form that passes `FormSchema.isShownInFull` and
+  `FormSchema.carries`, and the server's name needed no cleaning and is at most 64
+  characters. So these are all deny-only: a title that would be cut; `default`, `pattern`,
+  `const`, `oneOf` and the other keywords `FormSchema` lists, on a property or on the
+  schema; a message cut at 1 000 characters or at 4 000 bytes; a server name with hidden
+  characters or one that is cut.
+- A message with line breaks is shown on one line, the breaks as spaces. Every word is
+  there, so such a form can be accepted.
+- A request whose id is already open is ignored. Past 256 open requests a new one is not
+  shown. `ClaudeSession` refuses both, so the CLI does not wait (see below).
 - `resolved(_:)` tells the mapper the session answered a request.
 
 **`ClaudeUsage.swift`.** `limits` reads a `rate_limit_event` into `AgentLimits`.
@@ -263,7 +291,214 @@ Tests: `ClaudeEventMapperTests`, `ClaudeToolMappingTests`, `ClaudeApprovalMappin
 `ClaudeUsageTests` in `Tests/MCHostTests/Claude/`, with `ClaudeMapperHarness.swift`.
 `lines-live-turn.jsonl` is one recorded turn, redacted: it shows that a turn's deltas and its
 final `assistant` line carry the same message id. `theRecordedLinesNameNoPersonalData` scans
-every `.jsonl` and `.json` fixture of the folder.
+every file under the folder, at any depth, except the `.agentscript` files, which
+`AgentScriptTests` scans.
+
+## Claude: session driver
+
+`ClaudeSession` (`Sources/MCHost/Agents/Claude/Stream/ClaudeSession.swift`, `+Control`,
+`+Approvals`) is the actor that drives one `claude -p` process through an `AgentTransport`. It
+conforms to `AgentSession`. The host does not create one yet.
+
+`ClaudeSession.make(spec:makeTransport:clock:requestTimeout:log:)` builds the session for a
+launch spec. It takes the launch line from `ClaudeLaunch.transportSpec` and passes the
+environment through `AgentEnvironment.scrubbed` again, whatever the caller put in the spec:
+no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODEX_API_KEY`,
+`CODEX_HOME` or `MC_*` variable reaches the process.
+
+### Start and the handshake
+
+`start()` spawns the process, sends `initialize` and waits for the reply. Only the answer to
+that request id counts, and only while no shutdown is under way. The reply is judged by the
+task that reads the lines, so `ready` and `catalog` go out before anything the process
+writes after it. The checks run in this order, and a failure stops the process
+(`stop(grace: 0)`) before `start()` throws:
+
+| Check | Failure |
+|---|---|
+| The process spawned | `launchFailed` |
+| A reply came before the deadline and the process is still there | `handshakeFailed` |
+| The reply is an object | `handshakeFailed` |
+| `claude_code_version` is 2.1.332 or newer | `versionUnsupported` (found `unknown` when the reply names none) |
+| `account.apiProvider` is `firstParty` and `account.subscriptionType` is set | `apiKeyInUse` |
+| `current_permission_mode`, when present, is one of the four known modes, and is bypass only for a session launched in bypass | `handshakeFailed` |
+
+Then the session emits `ready` and `catalog`.
+- `ready` comes from the reply, because `system/init` arrives only after the first message.
+  It carries the launched conversation id, the launch spec's model, the reply's mode,
+  version and subscription type. The mapper is told (`readyAnnounced`), so the first
+  `system/init` adds no second `ready`.
+- A fork is the exception: its conversation id is new, and only its first `system/init`
+  names it. `start()` then emits `catalog` alone and `ready` comes with that init.
+- `catalog` lists the reply's commands (all passthrough), agents and models, cleaned and
+  bounded to 512 entries each. A command or agent name that would have to be cleaned is left
+  out, because the name is what gets sent. Bypass is among the modes only for a session
+  launched in bypass.
+
+### Every `system/init`
+
+Each `system/init` is checked before the mapper sees it:
+
+- `apiKeySource` must be `none`. Anything else, or none at all, is `apiKeyInUse`.
+- `permissionMode` must not be `bypassPermissions` in a session that was not launched in
+  bypass.
+- The first init must name the launched conversation (compared without case). A later init
+  may name another: `/clear` starts a new conversation.
+
+A session that fails one is stopped for good. The init is not mapped, nothing the process
+writes afterwards is shown, every waiting request fails, the process is stopped with no
+grace, and every later call throws the same failure.
+
+**The API-key window.** The CLI writes its first `system/init` only after the first `user`
+line. So when the `initialize` reply looked like a subscription and the init then names an
+API key, that one message has already been written, and the CLI may have begun a model
+request with it before the process is killed. The session cannot close this window from the
+stream: no recorded control request names the key source before the first message. What it
+does guarantee is that nothing of that turn is shown, no request of it is answered and no
+further message is sent.
+
+### Lines
+
+One task reads the transport. For each line it first waits for room in the session's
+`AgentEventQueue` (`Sources/MCHost/Drive/AgentEventQueue.swift`), then decodes the line and
+handles it on the actor.
+
+- `events` is fed from that queue. At most 4 096 events wait for the consumer. Past that the
+  session reads no line, the transport's own queue fills and the pipe pushes back on the CLI.
+  No `control_response` is read then either, so a request of Octopod's can time out while
+  the consumer is behind. `stop()` lifts the wait, so what the transport still holds is read
+  to its end.
+- A consumer that cancels abandons the queue, and the session then runs its one shutdown
+  (the same as `stop()`, without the interrupt).
+- A `control_response` goes to the request that waits for it (`ControlCorrelator`). One
+  that matches no open request is counted.
+- A `control_request` goes to the approval path (below). A refusal is written from a task
+  of its own, so a process that does not read its input cannot stop the reading of its
+  output. Refusals are written one after the other, so a burst from a process that reads
+  its input is answered in order. At most 256 may wait; one more ends the session as
+  unresponsive. A process that reads nothing is stopped sooner, by the first write that
+  times out.
+- An oversized line is `notice(.oversizedLine)`.
+- Everything else goes to the mapper.
+- A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
+  kinds are counted by name; the rest count together. The counts are logged once, when the
+  process ends.
+- When the process ends, every waiting request fails with `notRunning`, the mapper's last
+  events go out and `exited` is the last event, with the stderr tail cleaned. A transport
+  stream that ends without `exited` counts as a crash.
+
+The log gets the session id, counts, request subtypes and the CLI's error codes. It never
+gets a line's text, a tool's input or the CLI's error message.
+
+### Messages and settings
+
+| Call | Wire | Notes |
+|---|---|---|
+| `send` | a `user` line whose `uuid` is the message's `clientId` | `injected` when a turn runs, or when an earlier message was sent and its turn has not begun; else `startedTurn`. Text of 1 byte to 1 MiB. `queueForNextTurn` is `unsupported`. Mentions are not attached: the text goes as typed |
+| `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true` |
+| `interrupt` | `interrupt` | the CLI then withdraws open requests and ends the turn |
+| `apply(.model)` | `set_model` | the name must pass `LaunchRecord.isSafeOption` |
+| `apply(.effort)` | `apply_flag_settings {settings:{effortLevel}}` | same check |
+| `apply(.mode)` | `set_permission_mode` | bypass throws `unsupported("restart required")` unless the session was launched in bypass |
+| `apply(.thinkingTokens)` | `set_max_thinking_tokens` | 0 to 1 000 000, or `nil` |
+| `perform`, `searchFiles`, `history` | none | `unsupported` in this driver for now |
+
+The session remembers the ids of its last 1 024 messages; the mapper shows a `user` line or
+a `command_lifecycle` only for one of those.
+
+### Control requests and deadlines
+
+`ControlCorrelator` (`ControlCorrelator.swift`) holds the requests Octopod sent and that
+have no answer yet. Ids are `octopod_<n>`.
+
+- A request is opened before its line is written, so an answer that arrives during the
+  write is kept for the caller.
+- At most 64 requests are open at once. One more is `refused("too many requests")`.
+- Each request has a deadline: the session's `requestTimeout` (30 s by default) on the
+  injected clock. While any request is open, a watchdog task compares the deadlines with
+  that clock every `requestTimeout / 8` (1 ms to 100 ms). A request past its deadline fails
+  with `timedOut(<subtype>)`. The session goes on, and a late answer is counted and dropped.
+- A refusal by the CLI is `refused(<error_code>)`, or `refused("error")` without a code.
+- A line the transport refuses as too long is `refused("line too long")`. Any other write
+  failure is `notRunning`.
+- Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
+  injected clock does: a process that stopped reading its input blocks the transport's
+  write. A write not done in time is `timedOut("write")`; the line may still be written
+  later.
+- **The first write that times out ends the session** (`unresponsive`): the input is marked
+  stuck, so no later write is tried; the session emits `notice(.warning("unresponsive"))`,
+  fails every waiting request and stops the process. Every later call throws
+  `timedOut("write")`.
+- For `send`, `timedOut("write")` means "may not have been sent", not "failed": the id
+  stays one of the session's messages, so if the line did land, what the process says of it
+  is still shown. A caller must not send the same text again by itself. A message whose
+  write failed any other way is not counted as sent.
+- The injected clock must move. With a clock that stands still no request expires; writes
+  and `stop()` are still bounded, in real time. `AgentRuntime.clock` says the same.
+
+### Approvals
+
+`ClaudeSession+Approvals.swift`. When a `control_request` arrives:
+
+| Request | What the session does |
+|---|---|
+| One the mapper shows | keeps it as open, with the CLI's `permission_suggestions`, and emits `approval` |
+| A subtype Octopod does not handle, or a known one without its fields | writes `refuse` (an error) and emits `notice(.warning("unsupported-request"))` |
+| An id that is already open | emits `approvalCancelled` for it, forgets it and writes a deny: what the user reads may no longer be what the CLI asks |
+| One past the mapper's 256 open requests | writes a deny (a decline for an elicitation) |
+| One with no usable id | cannot be answered: emits `notice(.warning("unanswerable-request"))` and counts it |
+
+`answer(_:with:)` writes only for a request that is open in the session and in the mapper
+and has no answer being written. Anything else throws `refused("unknown request")` and
+writes nothing: an id the process never sent, an answered one, one the CLI withdrew. The
+request is closed only after its line was written; a failed write leaves it open. A write
+that timed out ends the session, so nothing is answered after it.
+
+| Request | Answer | Line |
+|---|---|---|
+| tool | `allow(.once)` | `allow` with the tool's own input as `updatedInput`, unchanged. Every member of it is on the card (see the mapper) |
+| tool | `allow(.session)` | the same, plus the CLI's session-scoped `addRules` suggestions as `updatedPermissions`; refused when the request did not offer session scope |
+| tool, plan | `deny(message)` | `deny` with the note, cleaned and cut to 4 KiB, or "The user denied this request." |
+| plan | `allow(.once, switchMode:)` | `allow` whose `updatedInput` holds only `plan`; then `set_permission_mode` when a mode was chosen (`rules` or `acceptEdits` only) |
+| question | `answers` | `allow` with the input plus `answers` (`QuestionPrompt.updatedInput`), after `QuestionPrompt.validated` |
+| question | `skipQuestion`, `deny` | `deny` with "The user skipped the question" |
+| elicitation | `form(accepted: true, values)` | `accept`, with `content` when the form has fields, after `FormSchema.validated` |
+| elicitation | `form(accepted: false)`, `deny` | `decline`, no content |
+
+- An allow, a question's answers and an accepted form need a request the mapper marked
+  readable. Otherwise the answer is refused and the request stays open for a deny.
+- A tool allow also needs an input that is a JSON object.
+- A plan is never approved "for this session", so no suggestion goes back with it, and never
+  into bypass or plan mode. A plan with any member the card does not show is not readable.
+- Any other pairing of request and answer is `refused("answer does not fit the request")`.
+- A mode switch that fails after a plan's approval does not fail the answer: the session
+  emits `notice(.warning("mode-switch-failed"))`.
+
+### Stop
+
+`stop()` runs one shutdown, whoever calls it and however often; later callers get the same
+exit.
+
+1. It lifts the event queue's hold on reading, so the end of the turn is read even when the
+   consumer is behind.
+2. If a turn runs, it sends `interrupt` from a task of its own and waits until the turn
+   ends: at most `stopWait` (5 s) on the injected clock and in real time, whichever is over
+   first. Neither the interrupt's write nor its answer is waited for.
+3. It calls `transport.stop(grace: 5 s)` once. That also releases a write the process was
+   not reading.
+4. It waits for the reading task to deliver `exited`, and returns the exit with its stderr
+   tail cleaned and the transport's count of lost lines (`AgentExit.lost`).
+
+A session stopped before `start()` emits `exited` and can no longer be started.
+
+### Tests
+
+`Tests/MCHostTests/Claude/`: `ClaudeSessionTests` (handshake, the init checks, messages,
+settings, the environment), `ClaudeSessionApprovalTests`, `ClaudeSessionLifecycleTests` (stop,
+crash, deadlines, hostile output), `ControlCorrelatorTests`, with `ClaudeSessionHarness.swift`.
+`Tests/MCHostTests/Drive/AgentEventQueueTests.swift` covers the queue. Every test runs
+against `ScriptedTransport`: the fixtures in `Fixtures/agentscript/claude/` or a script
+written in the test. Deadlines use a clock the test moves by hand.
 
 ## Subprocess transport
 
@@ -389,8 +624,34 @@ This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, th
 app-server schema Octopod uses, the closed list of requests it can send, and the launch line
 with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
 default. The part also holds the `0.172` version gate, and `CodexEventMapper`, which turns
-app-server's messages into `AgentEvent`s. No driver uses them yet. The details are in
+app-server's messages into `AgentEvent`s. The details are in
 [codex-app-server.md](codex-app-server.md).
+
+## Codex session driver
+
+`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its three
+extensions) is the `AgentSession` for Codex. It is tested alone against scripted transports;
+the engine does not start one yet.
+
+- **Handshake:** `initialize`, `initialized`, `account/read`, `config/read` (only when the
+  launch spec says the folder is trusted), `thread/start` or `thread/resume`, then the
+  optional reads. It stops the process when the Codex minor is not `0.172`, when the account
+  is not the ChatGPT subscription (`apiKeyInUse`), or when the thread is not the one asked for.
+- **Folder trust:** a folder is loaded writable only when `AgentLaunchSpec.folderTrusted` is
+  true and Codex's `config/read` shows a `trusted` entry for the folder itself in the
+  user's own config layer (`CodexTrust.recordsTrust`). Otherwise the thread and every turn are read-only and ask
+  before everything, and bypass is refused.
+- **Turns:** `send` is `turn/start`, or `turn/steer` while a turn runs. Every turn carries
+  its whole policy.
+- **Answers:** only for a request that is open, once, never an allow on an error path. A
+  request whose answer could not be written is shown again.
+- **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
+  are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
+  the reading back. A process that stops reading its input ends the session.
+- **Not yet:** commands, file search, history, queued messages and a fork at launch throw
+  `unsupported`.
+
+The details are in [codex-app-server.md](codex-app-server.md#session-driver).
 
 ## Approval broker
 
@@ -439,8 +700,33 @@ Details that matter:
 - **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
   the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
   and only for a tool whose name starts with `mcp__`.
-- **Order of the tool checks:** unreadable, then `alwaysEscalate`, then Codex bypass, then the
-  rules. An unreadable or always-escalate request is asked even when a rule would allow it.
+- **Order of the tool checks:** unreadable, then a Bash call that asks to run outside the
+  sandbox (`Headline.disablesSandbox`, reason "asks to run outside the sandbox"), then
+  `alwaysEscalate`, then Codex bypass, then the rules. The sandbox comes first so its card
+  says so even when the driver also marked the request always-escalate. Each of the first three is asked even when a
+  rule would allow it.
+- **What a Bash card shows.** `Headline.detail` gives the command as its text and, apart
+  from it, `notes`: one for each member that changes how it runs, in Octopod's own words
+  (`in background`, `timeout 600 s` or `timeout 1500 ms`, `sandbox disabled`). The broker
+  passes them on (`Shown.notes`, `DecisionDraft.notes`) for `DecisionRecord.notes`. They are
+  never part of the command's text, so nothing a command says can pass for one: the command
+  `make  · in background` and the command `make` run in the background have different
+  records.
+  - An allow needs the record's notes to equal the live request's (`ApprovalBroker.answer`).
+  - The phone's command hash covers the notes (`PhoneToken.commandHash(of:notes:)`), and a
+    record with notes is never approved from the phone (`PhoneScope.mayApprove`).
+  - The presence proof's approve statement signs the notes with the detail
+    (`PresenceStatement.approve`), the same way.
+  - The system notification offers no Approve for a record with notes
+    (`NotificationRouter.approvableCommand`): it would not show them.
+  - The client draws them as chips under the command (`DecisionNotesRow`, on the inbox card
+    and the card in the session). The menu bar does not draw them, so it offers no Approve
+    for such a card. Notes the client cannot show exactly as sent (more than 8, longer than
+    64 characters, changed by cleaning) make the card unapprovable.
+  - **Not stored yet.** `Store` has no column for `notes` (nor for `plan`, `form` and
+    `offersSessionScope`). A record read back from the store has none, and the broker then
+    allows nothing for a request that has notes. Whoever stores structured decisions must
+    add the column.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only
@@ -450,6 +736,11 @@ Details that matter:
     `TextSanitizer.plain` (a name with hidden characters would be shown as another tool than
     the one that runs);
   - the detail or the plan was cut to `Headline.maxDetailBytes`;
+  - a Bash input the card cannot show truly (`Headline.showsWholeInput`): a member outside
+    the known five; a flag or a timeout whose value is not of its kind (the note then says
+    `<member>: unreadable`); or a command that carries notes and itself holds a middle dot
+    or a bullet (`Headline.noteMarkers`), which a card could draw like the mark of a note.
+    A command without notes may hold those characters;
   - a question could not be parsed;
   - a form is not one `FormSchema.prompt` could have made (`isShownInFull`), or its message
     or page differ from the request's own (`carries`).
@@ -561,7 +852,10 @@ cuts at the character limit and also at four times as many UTF-8 bytes; `carries
 with the message cleaned and not cut at all, so either cut shows. A form that fails either
 is deny-only and is never accepted.
 
-`plainText(_:)` is the form as lines of text, used as the `detail` of the decision.
+`plainText(_:)` is the form as lines of text. The `detail` of a form's decision is
+`From: <server>` and then those lines (`ApprovalBroker.shown`), so the MCP server's name is
+part of what the user reads and of the record an allow must match. A name that cleaning
+changes, that is longer than 64 characters or that is empty makes the request deny-only.
 
 ### Tests
 

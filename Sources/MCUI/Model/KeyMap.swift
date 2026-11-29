@@ -46,6 +46,8 @@ public enum KeyIntent: Equatable, Sendable {
     case nextSession, previousSession, nextNeedingYou
     /// Names the open session (`⌘⇧R`, W4-NAME).
     case renameSession
+    /// Opens or closes the command palette over the open session (`⌘K`).
+    case openPalette
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -59,7 +61,7 @@ public enum KeyIntent: Equatable, Sendable {
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
 /// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, `p` for the selection's project page, and the
-/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, and `⌘⇧R` to name the open session.
+/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, `⌘⇧R` to name the open session, and `⌘K` for the command palette.
 public enum KeyMap {
     private static let plain: [Character: KeyIntent] = [
         "j": .moveNext,
@@ -91,6 +93,7 @@ public enum KeyMap {
         "j": .toggleSupervisor,
         "]": .nextSession,
         "[": .previousSession,
+        "k": .openPalette,
     ]
 
     /// With Shift a letter may arrive in either case.

@@ -17,8 +17,14 @@ public struct QuestionCardModel: Equatable, Hashable, Sendable {
         public let options: [Option]
         public let multiSelect: Bool
         /// What the user answered (labels and typed text, comma separated), when answered.
+        /// A secret's answer is never shown: it reads `secretAnswer`.
         public let answer: String?
+        /// The answer is a secret (Codex `isSecret`): typed into a secure field, never shown.
+        public let secret: Bool
     }
+
+    /// What the conversation shows for an answered secret.
+    public static let secretAnswer = "Answered (hidden)"
 
     public let sections: [Section]
 
@@ -34,7 +40,10 @@ public struct QuestionCardModel: Equatable, Hashable, Sendable {
                         recommended: option.recommended)
                 },
                 multiSelect: item.multiSelect,
-                answer: prompt.answerText(at: index).map { CardText.plain($0, maxLength: QuestionLimits.maxOther) }
+                answer: prompt.answerText(at: index).map { answer in
+                    item.secret ? Self.secretAnswer : CardText.plain(answer, maxLength: QuestionLimits.maxOther)
+                },
+                secret: item.secret
             )
         }
     }
@@ -51,7 +60,11 @@ public struct QuestionCardModel: Equatable, Hashable, Sendable {
 }
 
 /// What the user has picked and typed on a pending question card, per section.
-public struct QuestionDraft: Equatable, Sendable {
+///
+/// Typed text may be a secret: the draft's description and mirror (what `dump`, string
+/// interpolation and the debugger show) never include it, only whether something was typed.
+public struct QuestionDraft: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
+    CustomReflectable {
     /// The option indices picked in each section.
     public internal(set) var picks: [Set<Int>]
     /// The "Other…" text of each section.
@@ -71,5 +84,20 @@ public struct QuestionDraft: Equatable, Sendable {
             let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return QuestionAnswer(selected: picks.sorted(), other: typed.isEmpty ? nil : typed)
         }
+    }
+
+    /// Whether each section has typed text, never the text.
+    private var typed: [String] {
+        other.map { $0.isEmpty ? "empty" : "typed" }
+    }
+
+    public var description: String {
+        "QuestionDraft(picks: \(picks.map { $0.sorted() }), other: \(typed), active: \(active))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["picks": picks, "other": typed, "active": active], displayStyle: .struct)
     }
 }

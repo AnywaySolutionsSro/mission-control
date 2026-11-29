@@ -307,7 +307,7 @@ struct HardenedGitTests {
         let install = GitInstall(
             git: Self.git, binary: URL(fileURLWithPath: "/dev/usr/bin/git"), version: .init(major: 2, minor: 54, patch: 0),
             programs: ["/dev/usr/bin/git", "/real/usr/bin/git"], folders: ["/dev/usr/libexec/git-core"])
-        let exec = "(version 1)(allow default)(deny process-exec*)(allow process-exec* "
+        let exec = "(version 1)(allow default)(deny lsopen)(deny process-exec*)(allow process-exec* "
             + "(literal \"/usr/bin/env\") (literal \"/dev/usr/bin/git\") (literal \"/real/usr/bin/git\") "
             + "(subpath \"/dev/usr/libexec/git-core\"))"
         #expect(install.profile() == exec)

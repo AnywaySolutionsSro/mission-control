@@ -53,7 +53,8 @@ struct GitInstall: Equatable, Sendable {
     let folders: [String]
 
     /// The sandbox profile of every git that stays on this Mac: everything is allowed but
-    /// starting a program, and the only programs are `env` and git's own. A filter, hook,
+    /// starting a program (itself, or through LaunchServices), and the only programs are
+    /// `env` and git's own. A filter, hook,
     /// pager, external diff or any other program a repository's config or attributes name
     /// is refused by the kernel ("Operation not permitted"), whatever git was told. `also` names
     /// more programs, for the one git that needs them (`HardenedGit.localPushPrograms`).
@@ -65,7 +66,10 @@ struct GitInstall: Equatable, Sendable {
         let writes = writable.map { folders in
             "(deny file-write*)(allow file-write* (literal \"/dev/null\")" + folders.map { " (subpath \"\($0)\")" }.joined() + ")"
         } ?? ""
-        return "(version 1)(allow default)(deny process-exec*)(allow process-exec* " + allowed.joined(separator: " ") + ")" + writes
+        // (`lsopen`: nor may it ask LaunchServices to open an app, a file or an address,
+        // which starts a program without this process starting one.)
+        return "(version 1)(allow default)(deny lsopen)(deny process-exec*)(allow process-exec* "
+            + allowed.joined(separator: " ") + ")" + writes
     }
 }
 

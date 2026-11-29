@@ -1,0 +1,6 @@
+{"comment":"A Codex whose account is an API key: account/read says so, and nothing may follow. Not a recording"}
+{"expect":{"method":"initialize","params":{"capabilities":{"experimentalApi":true}}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"userAgent":"octopod/0.172.0","codexHome":"/tmp/octopod-scripted/codex-home","platformFamily":"unix","platformOs":"macos"}}}
+{"expect":{"method":"initialized"}}
+{"expect":{"method":"account/read"},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"account":{"type":"apiKey"},"userId":null,"requiresOpenaiAuth":true}}}

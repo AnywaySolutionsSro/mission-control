@@ -29,7 +29,7 @@ struct SessionMoreButton: View {
         _panel = State(initialValue: panel)
     }
 
-    static let title = "Rename, review changes, ports and artifacts"
+    static let title = "Rename, open in terminal, panels, review changes, ports and artifacts"
 
     var body: some View {
         Button(action: toggle) {
@@ -69,7 +69,9 @@ struct SessionMoreButton: View {
             SessionMoreMenu(
                 reviewTitle: model.reviewButtonTitle(sessionId: session.id),
                 portsTitle: PortsButton.title(count: portCount),
-                onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts, onRename: rename)
+                onReview: openReview, onPorts: showPorts, onArtifacts: openArtifacts, onRename: rename,
+                terminal: SessionMoreTerminal(isInTerminal: model.isInTerminal(session.id), perform: toggleTerminal),
+                onPanel: panelAction)
         case .ports:
             PortsPopover(ports: model.ports, sessionIds: [session.id])
         }
@@ -99,6 +101,27 @@ struct SessionMoreButton: View {
     func rename() {
         isOpen = false
         model.beginRename(sessionId: session.id)
+    }
+
+    /// Open in terminal (asking first while it works), or Return to Octopod.
+    func toggleTerminal() {
+        isOpen = false
+        if model.isInTerminal(session.id) {
+            model.returnFromTerminal(sessionId: session.id)
+        } else {
+            model.openInTerminal(sessionId: session.id)
+        }
+    }
+
+    /// The panels, while the conversation is here (in a terminal, the agent's TUI answers).
+    var panelAction: ((SessionPanel) -> Void)? {
+        guard !model.isInTerminal(session.id) else { return nil }
+        return openPanel
+    }
+
+    func openPanel(_ panel: SessionPanel) {
+        isOpen = false
+        model.open(panel, sessionId: session.id)
     }
 
     func openArtifacts() {
@@ -131,6 +154,11 @@ struct SessionMoreMenu: View {
     let onArtifacts: () -> Void
     /// Names the session (W4-NAME); nil leaves the row out.
     var onRename: (() -> Void)?
+    /// Open in terminal or Return to Octopod (⌘T); nil leaves the row out.
+    var terminal: SessionMoreTerminal?
+    /// Opens one of the session's panels; nil leaves them out (in a terminal, the agent's
+    /// own TUI answers instead).
+    var onPanel: ((SessionPanel) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -138,6 +166,11 @@ struct SessionMoreMenu: View {
                 MenuRow(
                     title: "Rename", detail: "Give it a name of your own (⌘⇧R)", symbol: "pencil",
                     isChecked: false, isEnabled: true, action: onRename)
+            }
+            if let terminal {
+                MenuRow(
+                    title: terminal.title, detail: terminal.detail, symbol: terminal.symbol,
+                    isChecked: false, isEnabled: true, action: terminal.perform)
             }
             MenuRow(
                 title: reviewTitle, detail: "The diff and files this session changed",
@@ -148,10 +181,43 @@ struct SessionMoreMenu: View {
             MenuRow(
                 title: "Artifacts", detail: "Files it made, build outputs and pinned files",
                 symbol: "shippingbox", isChecked: false, isEnabled: true, action: onArtifacts)
+            if let onPanel {
+                Divider().padding(.vertical, Metrics.xxs)
+                ForEach(SessionPanel.allCases, id: \.self) { panel in
+                    PanelMenuRow(panel: panel, onPanel: onPanel)
+                }
+            }
         }
         .padding(Metrics.xs + 2)
         .frame(width: Self.width, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "Session tools"))
+    }
+}
+
+/// The More menu's terminal row: what it says depends on where the conversation is.
+@MainActor
+struct SessionMoreTerminal {
+    let isInTerminal: Bool
+    let perform: () -> Void
+
+    var title: String { isInTerminal ? TerminalHandoffBar.returnTitle : "Open in terminal" }
+    var detail: String {
+        isInTerminal ? "Close the terminal and carry on here (⌘T)" : "Work in the agent's own TUI; asks first while it works (⌘T)"
+    }
+    var symbol: String { isInTerminal ? "arrow.uturn.backward" : "terminal" }
+}
+
+/// One panel's row in the More menu.
+struct PanelMenuRow: View {
+    let panel: SessionPanel
+    let onPanel: (SessionPanel) -> Void
+
+    var body: some View {
+        MenuRow(title: panel.title, detail: panel.detail, symbol: panel.symbol, isChecked: false, isEnabled: true, action: open)
+    }
+
+    func open() {
+        onPanel(panel)
     }
 }

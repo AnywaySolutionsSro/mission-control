@@ -7,9 +7,15 @@ import MCProtocol
 public struct TimelineClient: Sendable {
     public let id: UUID
     let deliver: @Sendable (ServerMessage) -> Bool
+    /// How many messages the client takes right now. A client that cannot say takes any number.
+    let room: @Sendable () -> Int
 
-    public init(id: UUID = UUID(), deliver: @escaping @Sendable (ServerMessage) -> Bool) {
+    public init(
+        id: UUID = UUID(), room: @escaping @Sendable () -> Int = { .max },
+        deliver: @escaping @Sendable (ServerMessage) -> Bool
+    ) {
         self.id = id
+        self.room = room
         self.deliver = deliver
     }
 }
@@ -22,12 +28,15 @@ public struct TimelineClient: Sendable {
 /// A tailed session is read while at least one client watches it; its store and read offset
 /// are kept when the last watcher leaves, so watching again resumes where reading stopped.
 /// Pushes are batched and paced per watcher: apart from the answer to its watch, a watcher
-/// gets at most one message per `pushInterval` and session (with `interval` at least as
+/// gets at most one push per `pushInterval` and session (with `interval` at least as
 /// long). The tick pushes what is pending every `interval`; `ingest` pushes at once only to
 /// a watcher that got nothing within `pushInterval`, and a tick within `pushInterval` of
-/// that push skips it. A message holds at most `maxItemsPerMessage` items and
-/// `maxMessageBytes` of encoded items. The answer to a watch (and a reset) is paced the same way: its first message goes at once, the rest follow one
-/// per tick, so a large store never floods a client's buffer (review R2 M-4).
+/// that push skips it. A push is up to `maxBytesPerTick` in messages of at most
+/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items (one item of up to
+/// `maxItemBytes` alone), and no more messages than the client has room for. The answer to
+/// a watch (and a reset) is paced the same way: its first message goes at once, the rest
+/// follows in later pushes within the same byte budget and the client's room, so a large
+/// store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
     public struct Settings: Sendable {
         /// How often a watched transcript is read and pending items are pushed.
@@ -37,10 +46,18 @@ public actor TimelineService {
         /// Items kept per session (the oldest go first, the newest plan stays).
         public var maxItems = 5_000
         public var maxItemsPerMessage = 256
-        /// Encoded items per message; a larger single item is dropped. It holds a message at
+        /// Encoded items per message. Small on purpose: a message is one line, and a line that
+        /// has started cannot be overtaken by an approval (`OutboundScheduler`). An item
+        /// larger than this travels alone.
+        public var maxMessageBytes = 32 * 1_024
+        /// Encoded items per watcher and push, in as many messages as that takes: what one
+        /// message carried when messages were large, so history is not slower for being cut
+        /// small. A client that has no room (`TimelineClient.room`) gets less.
+        public var maxBytesPerTick = 256 * 1_024
+        /// The largest single item kept; a larger one is dropped. It holds a message at
         /// `LiveTimeline.maxTextBytes` even when every character encodes as two bytes, and is
         /// well within the line cap.
-        public var maxMessageBytes = 768 * 1_024
+        public var maxItemBytes = 768 * 1_024
         public var maxLineBytes = TranscriptTailer.defaultMaxLineBytes
         public var readBudget = TranscriptTailer.defaultReadBudget
 
@@ -276,7 +293,7 @@ public actor TimelineService {
 
     private func store(_ item: TimelineItem, in timeline: SessionTimeline) {
         if case .unknown = item.kind { return }
-        guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxMessageBytes else {
+        guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxItemBytes else {
             log("timeline: dropped item \(item.id) of session \(timeline.id): too large")
             return
         }
@@ -298,11 +315,20 @@ public actor TimelineService {
                 timeline.watchers[id] = fresh
             } else if !watcher.pending.isEmpty {
                 // Ids dropped from the store since they were queued are skipped.
-                let ready = watcher.pending.compactMap { timeline.store.entry($0) }
-                let batch = firstChunk(of: ArraySlice(ready))
-                let sent = Set(batch.map(\.item.id))
+                var ready = ArraySlice(watcher.pending.compactMap { timeline.store.entry($0) })
+                var sent: Set<String> = []
+                var (budget, room, delivered) = (settings.maxBytesPerTick, watcher.client.room(), true)
+                // Several small messages per tick, while the client has room for them.
+                while delivered, !ready.isEmpty, budget > 0, room > 0 {
+                    let batch = firstChunk(of: ready)
+                    delivered = send(Array(batch), reset: false, to: watcher.client, session: timeline.id)
+                    sent.formUnion(batch.map(\.item.id))
+                    budget -= batch.reduce(0) { $0 + $1.bytes }
+                    room -= 1
+                    ready = ready[batch.endIndex...]
+                }
                 timeline.watchers[id]?.removePending { sent.contains($0) || timeline.store.entry($0) == nil }
-                guard send(Array(batch), reset: false, to: watcher.client, session: timeline.id) else { continue }
+                guard delivered, !sent.isEmpty else { continue }
                 timeline.watchers[id]?.sent(by: push, at: now)
             }
         }

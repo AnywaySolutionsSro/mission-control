@@ -25,10 +25,11 @@ enum SupervisorContextBuilder {
     // MARK: Decisions
 
     static func decision(_ record: DecisionRecord, session: SessionInfo?) -> SupervisorContext {
+        let headline = SupervisorContext.shownHeadline(record, sessions: session.map { [$0] } ?? [])
         var lines = [
             "Approval request (\(record.status.rawValue))",
             "Tool: " + line(record.toolName),
-            "Headline: " + line(record.headline),
+            "Headline: " + line(headline),
             "Rule: " + line(record.ruleReason ?? "none"),
         ]
         if let session {
@@ -45,21 +46,25 @@ enum SupervisorContextBuilder {
         }
         return SupervisorContext(
             area: .inbox, projectPath: session?.projectPath, sessionId: record.sessionId, decisionId: record.id,
-            item: record.headline, excerpt: lines.joined(separator: "\n"))
+            item: headline, excerpt: lines.joined(separator: "\n"))
     }
 
-    /// The inbox with no card selected: how many wait, and their headlines.
+    /// The inbox with no card selected: how many wait, and their headlines. A request that
+    /// touches secrets is named by its tool only (`SupervisorContext.shownHeadline`): the
+    /// host's headline carries the command.
     static func inbox(pending: [DecisionRecord]) -> SupervisorContext {
-        let headlines = pending.prefix(Limits.headlines).map { "- " + line($0.headline) }
+        let headlines = pending.prefix(Limits.headlines).map { "- " + line(SupervisorContext.shownHeadline($0, sessions: [])) }
         let lines = ["\(pending.count) approval request(s) waiting."] + headlines
         return SupervisorContext(area: .inbox, item: "\(pending.count) waiting", excerpt: lines.joined(separator: "\n"))
     }
 
-    /// The latest resolved decisions: verdict, who decided, headline (never a command).
+    /// The latest resolved decisions: verdict, who decided, headline (never a command; a
+    /// request that touches secrets by its tool only).
     static func decided(_ records: [DecisionRecord]) -> SupervisorContext {
         let shown = records.prefix(Limits.decided)
         let lines = shown.map { record in
-            "- \(record.status.rawValue) by \(decider(record.decidedBy)): " + line(record.headline)
+            "- \(record.status.rawValue) by \(decider(record.decidedBy)): "
+                + line(SupervisorContext.shownHeadline(record, sessions: []))
         }
         let excerpt = (["The latest \(shown.count) decisions, newest first:"] + lines).joined(separator: "\n")
         return SupervisorContext(area: .decided, item: "last \(shown.count)", excerpt: excerpt)

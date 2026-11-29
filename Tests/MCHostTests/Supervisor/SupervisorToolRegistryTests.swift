@@ -67,18 +67,23 @@ import Testing
         }
         // A project thread: everything.
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
-            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name))
+            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
+            + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
-            == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name))
+            == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
+                + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
         // The panel may also propose a clean-up, and nothing else.
         #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
-        // The panel without one: the app only.
-        #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames + JSONValue.housekeepingReads)
+        // The panel without one: the app, the files of listed projects and the supervisor's own records.
+        #expect(names(ToolContext(kind: .chat))
+            == JSONValue.appToolNames + JSONValue.housekeepingReads + JSONValue.crossProjectReads + JSONValue.sessionWorkReads + JSONValue.selfReads)
         // A summary and an ideas run read the project's files and its committed history, nothing else.
-        #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true)) == ["read_file", "list_dir", "search", "git_log"])
+        #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true))
+            == ["read_file", "list_dir", "search", "git_log", "project_tree", "find_files"])
         #expect(names(ToolContext(kind: .ideas, files: files))
-            == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "submit_ideas"])
+            == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "project_tree", "find_files", "submit_ideas"])
         #expect(names(ToolContext(kind: .summary)).isEmpty)
         #expect(SupervisorAgent.body(
             SupervisorTask(kind: .summary, system: "s", user: "u", files: nil, fence: UntrustedFence()), messages: [], last: false
@@ -113,7 +118,8 @@ import Testing
         #expect(text(await call("list_sessions", .object(["project": .string("nope")]), context)) == "(none)")
         let decisions = text(await call("list_decisions", .null, context))
         #expect(decisions.contains("pending · Bash · Run the tests · demo-s-1 · npm test"))
-        #expect(decisions.contains("Read the key · demo-s-1 · (command withheld: it touches secrets)"))
+        #expect(decisions.contains("pending · Bash · demo · Bash · demo-s-1 · (command withheld: it touches secrets)"))
+        #expect(!decisions.contains("Read the key"))
         #expect(!decisions.contains("id_ed25519"))
         #expect(decisions.contains("Gone · s-9 · ls"))
 
@@ -353,7 +359,10 @@ import Testing
             #expect(await h.service.handle(.sendSupervisorMessage(text: "Find a logo", context: context), client: nil) == [])
             await h.service.waitForRuns()
             let panel = h.http.requests[1].json
-            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.panelToolNames + GitReadTools.all.map(\.name))
+            #expect(
+                panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
+                    + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
+                    + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

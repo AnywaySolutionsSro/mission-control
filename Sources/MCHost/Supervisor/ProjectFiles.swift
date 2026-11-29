@@ -48,38 +48,57 @@ struct ProjectFiles: Sendable {
     let maxSearchBytes: Int
     /// `realpath`; tests stand in for a path that is swapped while it is being checked.
     let resolveLinks: @Sendable (String) -> String?
+    /// The mount flags of an open file's volume (`fstatfs`), asked of each folder a walk opens.
+    let descriptorFlags: @Sendable (Int32) -> UInt32?
 
     /// `nil` when the root cannot be resolved.
     init?(
         root: URL, mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
         maxSearchBytes: Int = ProjectFiles.maxSearchBytes,
-        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath
+        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath,
+        descriptorFlags: @escaping @Sendable (Int32) -> UInt32? = ProjectFiles.mountFlags(ofDescriptor:)
     ) {
         guard let resolved = Self.realPath(root.path) else { return nil }
         self.root = resolved
         self.mountFlags = mountFlags
         self.maxSearchBytes = maxSearchBytes
         self.resolveLinks = resolveLinks
+        self.descriptorFlags = descriptorFlags
     }
 
     // MARK: - Tools
 
     /// Lines `offset...` (1-based) of a file, numbered, at most `limit` lines and 32 KiB.
+    /// Lines end at the newline byte, as in `search`, so a hit's line number is this one's.
     func readFile(_ path: String, offset: Int?, limit: Int?) -> Result<String, Failure> {
         let first = offset ?? 1
         let count = min(limit ?? Self.maxLines, Self.maxLines)
         guard first >= 1, count >= 1 else { return .failure(.invalid("offset and limit must be positive")) }
         let data: Data
-        switch resolve(path).flatMap(Self.readRegularFile) {
+        switch resolve(path).flatMap(readBelowRoot) {
         case .success(let read): data = read
         case .failure(let failure): return .failure(failure)
         }
         guard !data.contains(0) else { return .failure(.binary) }
-        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = data.split(separator: LiteralMatcher.newline, omittingEmptySubsequences: false)
         let numbered = lines.enumerated().dropFirst(first - 1).prefix(count)
-            .map { String(format: "%6d\t", $0.offset + 1) + $0.element }
+            .map { String(format: "%6d\t", $0.offset + 1) + String(decoding: Self.withoutReturn($0.element), as: UTF8.self) }
         let text = numbered.isEmpty ? "(no lines at offset \(first); the file has \(lines.count))" : numbered.joined(separator: "\n")
         return .success(SupervisorText.clean(text, maxBytes: Self.maxReadBytes))
+    }
+
+    /// A line without the carriage return that ends it in a CR LF file.
+    private static func withoutReturn(_ line: Data) -> Data {
+        line.last == UInt8(ascii: "\r") ? line.dropLast() : line
+    }
+
+    /// At most `maxFileBytes` of the regular file at a path `resolve` returned. It is opened
+    /// from the root one component at a time, never through a link (`openBelowRoot`), so a
+    /// folder swapped for a link after the check is not followed.
+    private func readBelowRoot(_ resolved: String) -> Result<Data, Failure> {
+        let node = openBelowRoot(resolved)
+        guard node.descriptor >= 0 else { return .failure(.notFound) }
+        return Self.read(node, upTo: Self.maxFileBytes).map(Result.success) ?? .failure(.notAFile)
     }
 
     /// The directory's entries, sorted: "/" after directories, "@" after symlinks. Entries
@@ -105,39 +124,17 @@ struct ProjectFiles: Sendable {
         return .success(SupervisorText.clean(lines.isEmpty ? "(empty)" : lines.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
     }
 
-    /// Lines holding `pattern` (literal text, case-insensitive) under `path`, as
-    /// `file:line: text`. Never a regular expression, so no pattern can make it slow.
+    /// Lines holding `pattern` (literal text; ASCII letters in either case) under `path`, as
+    /// `file:line: text`. Never a regular expression, and matched in linear time
+    /// (`LiteralMatcher`), so no pattern can make it slow. At
+    /// most `maxMatches` lines, and `maxSearchBytes` read (`ProjectFiles+Tree.swift`).
     func search(_ pattern: String, in path: String?) -> Result<String, Failure> {
-        guard !pattern.isEmpty, pattern.count <= Self.maxPatternLength, !pattern.contains("\n") else {
-            return .failure(.invalid("pattern must be one line of 1 to \(Self.maxPatternLength) characters"))
-        }
-        let base: String
-        switch resolve(path ?? ".") {
-        case .success(let resolved): base = resolved
-        case .failure(let failure): return .failure(failure)
-        }
-        var matches: [String] = []
-        var scanned = 0
-        var bytes = 0
-        for file in files(under: base) {
-            guard matches.count < Self.maxMatches, scanned < Self.maxScannedFiles else { break }
-            guard bytes < maxSearchBytes else {
-                matches.append(Self.searchStopped)
-                break
-            }
-            scanned += 1
-            guard case .success(let data) = Self.readRegularFile(file) else { continue }
-            bytes += data.count
-            guard !data.contains(0) else { continue }
-            let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
-            for (number, line) in lines.enumerated() where line.range(of: pattern, options: .caseInsensitive) != nil {
-                let text = SupervisorText.line(String(line), maxBytes: Self.maxMatchLineBytes)
-                matches.append("\(relative(file)):\(number + 1): \(text)")
-                if matches.count == Self.maxMatches { break }
-            }
-        }
-        return .success(SupervisorText.clean(
-            matches.isEmpty ? "(no matches)" : matches.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
+        if let invalid = Self.invalidPattern(pattern) { return .failure(invalid) }
+        // Asked here only to say why a path is refused; the bounded search resolves it again.
+        if case .failure(let failure) = resolve(path ?? ".") { return .failure(failure) }
+        let found = search(pattern, in: path, maxBytes: maxSearchBytes, maxMatches: Self.maxMatches)
+        let lines = found.matches + (found.stopped ? [Self.searchStopped] : [])
+        return .success(SupervisorText.clean(lines.isEmpty ? "(no matches)" : lines.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
     }
 
     // MARK: - Paths
@@ -163,26 +160,6 @@ struct ProjectFiles: Sendable {
 
     func relative(_ path: String) -> String {
         String(path.dropFirst(root.count + 1))
-    }
-
-    /// Regular files under `base` in a stable order, not descending into symlinks, git
-    /// data, secret-looking or build directories.
-    private func files(under base: String) -> [String] {
-        guard Self.kind(of: base) == S_IFDIR else { return [base] }
-        var found: [String] = []
-        var pending = [base]
-        while let directory = pending.popLast(), found.count < Self.maxScannedFiles {
-            let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).sorted()
-            for name in names where !Self.isSensitive(name) && !Self.skippedDirectories.contains(name.lowercased()) {
-                let path = directory + "/" + name
-                switch Self.kind(of: path) {
-                case S_IFDIR: pending.insert(path, at: 0)
-                case S_IFREG: found.append(path)
-                default: continue
-                }
-            }
-        }
-        return found
     }
 
     // MARK: - Files

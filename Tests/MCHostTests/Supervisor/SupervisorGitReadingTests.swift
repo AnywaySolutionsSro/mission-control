@@ -32,6 +32,10 @@ import Testing
         #expect(Request(subcommand: .revParse, options: [.format("%s")], revisions: ["HEAD"]).arguments == nil)
         #expect(Request(subcommand: .lsTree, options: [.maxCount(1)], revisions: ["HEAD"]).arguments == nil)
         #expect(Request(subcommand: .show, options: [.unified(1)], revisions: ["HEAD"]).arguments != nil)
+        // `diff` always prints something: no `--no-patch`; `log` takes it and `--no-renames`.
+        #expect(Request(subcommand: .diff, options: [.noPatch], revisions: ["a", "b"]).arguments == nil)
+        #expect(Request(subcommand: .log, options: [.noPatch, .noRenames]).arguments
+            == ["log", "--no-mailmap"] + Request.blobGuards + ["--no-patch", "--no-renames", "--"])
         #expect(Request(subcommand: .forEachRef, options: [.format("%(refname)")], revisions: ["refs/heads"]).arguments
             == ["for-each-ref", "--format=%(refname)", "--end-of-options", "refs/heads"])
     }
@@ -361,14 +365,9 @@ import Testing
         // The runner's own limit reads the same.
         let limited = HardenedSupervisorGit(runner: LimitedRunner())
         #expect(await limited.read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(HardenedSupervisorGit.tooLarge))
-        // Any other failure to run the command (here a timeout, after the ownership check passed) fails the read.
-        let stalled = RecordingRunner { args in
-            if let answer = GitPreflight.answer(args) { return answer }
-            guard args.contains("--git-common-dir") else { throw ProcessRunnerError.timedOut }
-            return .ok(Self.repo.path + "/.git\n" + Self.repo.path + "/.git\n")
-        }
-        #expect(await HardenedSupervisorGit(runner: stalled).read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(Request.failed))
-        #expect(stalled.calls.contains { $0.contains("for-each-ref") })
+        // Any other runner failure reads as git failing.
+        let broken = HardenedSupervisorGit(runner: LimitedRunner(failure: URLError(.cannotOpenFile)))
+        #expect(await broken.read(Request(subcommand: .forEachRef), in: Self.repo) == .failure(Request.failed))
     }
 
     @Test func mailmapPlaceholdersAreRefused() {
@@ -379,12 +378,15 @@ import Testing
     }
 }
 
-/// A runner that answers the ownership check, then hits its output limit.
+/// A runner that answers the ownership check, then fails every command: by default it hits
+/// its output limit.
 struct LimitedRunner: ProcessRunning {
+    var failure: any Error & Sendable = ProcessRunnerError.outputTooLarge
+
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
         // What `HardenedGit` asks first is answered as for any fake.
         if let answer = GitPreflight.answer(args) { return answer }
-        guard args.contains("--absolute-git-dir") else { throw ProcessRunnerError.outputTooLarge }
+        guard args.contains("--absolute-git-dir") else { throw failure }
         let own = SupervisorGitReadingTests.repo.path + "/.git\n"
         return ProcessResult(status: 0, stdout: Data((own + own).utf8), stderr: Data())
     }

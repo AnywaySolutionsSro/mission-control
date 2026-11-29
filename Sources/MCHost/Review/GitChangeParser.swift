@@ -70,7 +70,86 @@ enum GitChangeParser {
 
     // MARK: - Patch
 
-    /// The hunks of a one-file patch, and whether git called the file binary.
+    private static let headerMarker = Array("diff --".utf8)
+
+    /// The sections of the one file called `names` (its path, and before it the old path of
+    /// a rename) in a patch git printed for those names as pathspecs, and whether the patch
+    /// held anything else. A pathspec that names a folder matches every file under it: when
+    /// a file became a folder, or was renamed into a folder of its own name, the output holds
+    /// the files under that folder too.
+    ///
+    /// The patch is cut into sections at the lines that start with `diff --`. A section is
+    /// the file's own only when that line is, byte for byte, a header git writes for these
+    /// names (`headers(for:)`). Every other section, and anything before the first header,
+    /// is left out. `others` says that another file's section was left out, or that the
+    /// patch had content and no header at all.
+    static func sections(_ output: Data, of names: [String]) -> (own: Data, others: Bool) {
+        let expected = Set(headers(for: names).map { Array($0.utf8) })
+        let newline = UInt8(ascii: "\n")
+        var own = Data()
+        var keeping = false
+        var headed = false
+        var foreign = false
+        var loose = false
+        for line in output.split(separator: newline, omittingEmptySubsequences: false) {
+            if line.starts(with: headerMarker) {
+                keeping = expected.contains(Array(line))
+                headed = true
+                foreign = foreign || !keeping
+            }
+            if keeping {
+                own.append(contentsOf: line)
+                own.append(newline)
+            } else if !headed, !line.isEmpty {
+                loose = true
+            }
+        }
+        // Lines git prints before a file's header (an unmerged path) are no other file's.
+        return (own, foreign || (loose && !headed))
+    }
+
+    /// The hunks of the file's own sections (`sections(_:of:)`), which alone are parsed.
+    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool, others: Bool) {
+        let cut = sections(output, of: names)
+        let parsed = patch(cut.own)
+        return (parsed.hunks, parsed.binary, cut.others)
+    }
+
+    /// Whether a file's own sections say its mode changed (`old mode`, `new mode`).
+    static func modeChanged(_ own: Data) -> Bool {
+        own.split(separator: UInt8(ascii: "\n")).contains { $0.starts(with: Array("old mode ".utf8)) }
+    }
+
+    /// Every `diff --git` line git writes for a patch between two of `names`, given the
+    /// `a/` and `b/` prefixes and `core.quotePath=true` that `ChangeReview` sets.
+    static func headers(for names: [String]) -> [String] {
+        names.flatMap { old in names.map { new in "diff --git \(quoted("a/" + old)) \(quoted("b/" + new))" } }
+    }
+
+    /// `name` as git prints it with `core.quotePath=true`: as it is, or, when it holds a
+    /// control character, a double quote, a backslash or a byte above ASCII, in double quotes
+    /// with C escapes and three octal digits for every other such byte.
+    static func quoted(_ name: String) -> String {
+        let escapes: [UInt8: String] = [7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 0x22: "\"", 0x5C: "\\"]
+        var needsQuotes = false
+        var output = ""
+        for byte in name.utf8 {
+            if let escape = escapes[byte] {
+                output += "\\" + escape
+            } else if byte < 0x20 || byte >= 0x7F {
+                let octal = String(byte, radix: 8)
+                output += "\\" + String(repeating: "0", count: 3 - octal.count) + octal
+            } else {
+                output.unicodeScalars.append(Unicode.Scalar(byte))
+                continue
+            }
+            needsQuotes = true
+        }
+        return needsQuotes ? "\"" + output + "\"" : output
+    }
+
+    /// The hunks of a one-file patch, and whether git called the file binary. It does not
+    /// look at which file the patch is of: `patch(_:of:)` does, and hands it one file's sections.
     static func patch(_ output: Data) -> (hunks: [DiffHunk], binary: Bool) {
         let lines = output.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
         var hunks: [DiffHunk] = []

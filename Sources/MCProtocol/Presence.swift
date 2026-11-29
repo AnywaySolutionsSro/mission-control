@@ -36,12 +36,17 @@ public enum PresenceStatement: Equatable, Sendable {
     case addSource(path: String, kind: ProjectSourceKind?, depth: Int)
     /// Removing a project source.
     case removeSource(path: String)
+    /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
+    /// interrupting its running turn or not: a proof for one never fits the other.
+    case openInTerminal(sessionId: String, interrupt: Bool)
 
     static let version = "mc-presence-1"
 
-    /// The approve statement for a decision record: bound to its id and its whole detail.
+    /// The approve statement for a decision record: bound to its id, its whole detail and
+    /// its notes. Each note follows the detail after a NUL (a byte neither is shown with), as
+    /// in the phone's command hash, so a detail with notes never signs like one without.
     public static func approve(_ record: DecisionRecord) -> PresenceStatement {
-        .approve(id: record.id, detailHash: hash(record.detail))
+        .approve(id: record.id, detailHash: hash(record.notes.reduce(record.detail) { $0 + "\u{0}" + $1 }))
     }
 
     /// The exact bytes signed: one line, fields separated by `|`, the free-text field hashed.
@@ -54,6 +59,8 @@ public enum PresenceStatement: Equatable, Sendable {
         case .addSource(let path, let kind, let depth):
             ["source-add", kind?.rawValue ?? "auto", String(depth), Self.hash(path)]
         case .removeSource(let path): ["source-remove", Self.hash(path)]
+        case .openInTerminal(let sessionId, let interrupt):
+            ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

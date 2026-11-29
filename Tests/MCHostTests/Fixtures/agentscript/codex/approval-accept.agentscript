@@ -1,0 +1,10 @@
+{"comment":"A command approval that offers the session: the request, the client's answer, serverRequest/resolved, the command, the end of the turn. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'touch b.txt'","cwd":"${CWD}","status":"inProgress","commandActions":[{"type":"unknown","command":"touch b.txt"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"id":0,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"${SESSION}","turnId":"turn-1","itemId":"exec-1","startedAtMs":1800000000000,"reason":"Allow touch b.txt to write in the workspace?","command":"/bin/zsh -lc 'touch b.txt'","cwd":"${CWD}","commandActions":[{"type":"unknown","command":"touch b.txt"}],"availableDecisions":["accept","acceptForSession",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["touch"]}},"decline","cancel"]}}}
+{"expect":{"id":0,"result":{"decision":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":0}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'touch b.txt'","cwd":"${CWD}","status":"completed","commandActions":[{"type":"unknown","command":"touch b.txt"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}

@@ -16,7 +16,7 @@ enum GitRef {
     static func parse(_ text: String) -> String? {
         let bytes = Array(text.utf8)
         guard (1...maxBytes).contains(bytes.count) else { return nil }
-        var name = bytes[...]
+        var name = ArraySlice(bytes)
         if let tilde = bytes.firstIndex(of: UInt8(ascii: "~")) {
             let digits = bytes[(tilde + 1)...]
             guard (1...maxGenerationDigits).contains(digits.count), digits.allSatisfy(isDigit) else { return nil }

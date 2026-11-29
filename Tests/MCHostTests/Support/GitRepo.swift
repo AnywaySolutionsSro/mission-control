@@ -16,6 +16,15 @@ struct GitRepo {
         try git("config", "commit.gpgsign", "false")
     }
 
+    /// A repository that is already there (a submodule's checkout).
+    static func existing(_ url: URL) -> GitRepo {
+        GitRepo(existing: url)
+    }
+
+    private init(existing url: URL) {
+        self.url = url
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: url)
     }
