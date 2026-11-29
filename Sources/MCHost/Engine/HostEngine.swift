@@ -92,8 +92,9 @@ public actor HostEngine {
     var pushGate = PushGate()
     /// How many devices never seen before may be recorded (`HostEngine+Clients`).
     var newDevices = NewDeviceLimiter()
-    /// Checks laptops' presence proofs and remembers the ones used (`HostEngine+Presence`).
-    var presence = PresenceGate()
+    /// Checks laptops' presence proofs and remembers the ones used, in the store too, so a
+    /// restart forgets none (`HostEngine+Presence`).
+    var presence: PresenceGate
     /// Session artifacts (`HostEngine+Artifacts`).
     var artifacts: ArtifactService
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
@@ -157,7 +158,7 @@ public actor HostEngine {
         review: ChangeReview? = nil,
         home: String? = nil,
         runtime: AgentRuntime = .unavailable,
-        agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
+        agentEnvironment: @escaping @Sendable () -> [String: String],
         orphanProbe: OrphanReaper.Probe = .none,
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
@@ -177,6 +178,7 @@ public actor HostEngine {
         self.timeline = timeline
         self.supervisor = supervisor
         self.store = store
+        self.presence = .kept(in: store)
         self.rules = rules
         self.tmux = tmux
         self.notifier = notifier

@@ -1,0 +1,86 @@
+import CryptoKit
+import Foundation
+import MCProtocol
+
+/// What the host must still know after it restarted: the processes each terminal window
+/// ran when it opened (a return then waits for them), and the presence proofs already used
+/// (one is never accepted twice, before or after a restart).
+extension Store {
+    /// The most processes kept for one terminal (`TerminalHandoff.maxProcesses`).
+    static let maxTerminalProcesses = 8
+
+    /// 21: one row per process of a session's terminal window, and one per presence proof
+    /// that was used, keyed by the SHA-256 of what was signed, until it expires.
+    static let restartsMigration = [
+        """
+        CREATE TABLE IF NOT EXISTS terminal_processes (
+            session_id TEXT NOT NULL,
+            pid INTEGER NOT NULL,
+            pgid INTEGER NOT NULL,
+            started_us INTEGER NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS terminal_processes_session ON terminal_processes (session_id)",
+        """
+        CREATE TABLE IF NOT EXISTS spent_presence (
+            message_hash TEXT PRIMARY KEY NOT NULL,
+            signed_at REAL NOT NULL
+        ) STRICT
+        """,
+    ]
+
+    // MARK: Terminal processes
+
+    /// Replaces the processes kept for the session's terminal (none forgets them). At most
+    /// `maxTerminalProcesses` are kept; a time that cannot be a process's start is skipped.
+    func saveTerminalProcesses(_ processes: [ProcessIdentity], sessionId: String) throws {
+        try queue.sync {
+            try database.transaction {
+                try database.execute("DELETE FROM terminal_processes WHERE session_id = ?", [.text(sessionId)])
+                for process in processes.prefix(Self.maxTerminalProcesses) {
+                    guard let started = OrphanReaper.microseconds(process.startedAt) else { continue }
+                    try database.execute(
+                        "INSERT INTO terminal_processes (session_id, pid, pgid, started_us) VALUES (?, ?, ?, ?)",
+                        [.text(sessionId), .int(Int64(process.pid)), .int(Int64(process.pgid)), .int(started)])
+                }
+            }
+        }
+    }
+
+    /// The processes kept for the session's terminal, in the order they were saved. A row
+    /// whose numbers do not fit a process is skipped.
+    func terminalProcesses(sessionId: String) throws -> [ProcessIdentity] {
+        try queue.sync {
+            try database.query(
+                "SELECT pid, pgid, started_us FROM terminal_processes WHERE session_id = ? ORDER BY rowid LIMIT ?",
+                [.text(sessionId), .int(Int64(Self.maxTerminalProcesses))]
+            ) { row -> ProcessIdentity? in
+                guard let pid = Int32(exactly: row.int(0)), let pgid = Int32(exactly: row.int(1)) else { return nil }
+                return ProcessIdentity(
+                    pid: pid, pgid: pgid, startedAt: Date(timeIntervalSince1970: Double(row.int(2)) / OrphanReaper.microsecondsPerSecond))
+            }.compactMap { $0 }
+        }
+    }
+
+    // MARK: Spent presence proofs
+
+    /// Records that the proof over `message`, signed at `signedAt`, was used. Proofs signed
+    /// before `forgetBefore` are forgotten first: they are refused as stale anyway. False
+    /// when the proof was used before, or when `limit` proofs are already kept.
+    func spendPresence(_ message: Data, signedAt: Date, forgetBefore: Date, limit: Int) throws -> Bool {
+        let key = SHA256.hash(data: message).map { String(format: "%02x", $0) }.joined()
+        return try queue.sync {
+            try database.transaction {
+                try database.execute(
+                    "DELETE FROM spent_presence WHERE signed_at < ?", [.real(forgetBefore.timeIntervalSince1970)])
+                let seen = try database.query("SELECT 1 FROM spent_presence WHERE message_hash = ?", [.text(key)]) { _ in true }
+                let kept = try database.query("SELECT COUNT(*) FROM spent_presence") { $0.int(0) }.first ?? 0
+                guard seen.isEmpty, kept < limit else { return false }
+                try database.execute(
+                    "INSERT INTO spent_presence (message_hash, signed_at) VALUES (?, ?)",
+                    [.text(key), .real(signedAt.timeIntervalSince1970)])
+                return true
+            }
+        }
+    }
+}

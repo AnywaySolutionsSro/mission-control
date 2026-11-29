@@ -135,12 +135,15 @@ extension HostEngine {
     private func addDirectory(_ raw: String, to session: SessionInfo) async throws(CommandFailure) -> CommandOutput {
         guard let folder = addableFolder(raw) else { throw .host(Self.folderRefused) }
         guard session.status != .working, session.status != .waitingOnMe else { throw .host(Self.notBetweenTurns) }
-        var folders = compose.extraDirectories[session.id] ?? []
-        guard !folders.contains(folder) else { return .done }
-        guard folders.count < Self.maxExtraFolders else { throw .host(Self.folderRefused) }
-        folders.append(folder)
-        compose.extraDirectories[session.id] = folders
-        await stopAgent(of: session.id)
+        let given = compose.extraDirectories[session.id] ?? []
+        guard !given.contains(folder) else { return .done }
+        guard given.count < Self.maxExtraFolders else { throw .host(Self.folderRefused) }
+        compose.extraDirectories[session.id] = given + [folder]
+        // An agent whose stop is not proven runs on without the folder: it is not given.
+        guard await stopAgent(of: session.id) else {
+            compose.extraDirectories[session.id] = given
+            throw .agent(.refused(Self.notStoppedCode))
+        }
         _ = try await agent { () async throws(AgentFailure) in try await ensureRunning(session) }
         log("host: session \(session.id) was given another folder")
         return .done

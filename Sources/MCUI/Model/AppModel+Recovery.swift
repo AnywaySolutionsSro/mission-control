@@ -7,11 +7,13 @@ extension AppModel {
         sessions.filter { $0.status == .interrupted }.map(SessionRowModel.init)
     }
 
+    static let resumeReason = "resume a session that does not ask first"
+
     /// Asks the host to resume one interrupted session's conversation. Nothing is re-sent
     /// to the agent; approvals are asked again.
     public func resume(sessionId: String) {
-        guard sessions.contains(where: { $0.id == sessionId && $0.status == .interrupted }) else { return }
-        onSend(.resumeSession(sessionId: sessionId))
+        guard let session = sessions.first(where: { $0.id == sessionId && $0.status == .interrupted }) else { return }
+        sendResume(session)
     }
 
     /// Resumes every interrupted session.
@@ -19,8 +21,22 @@ extension AppModel {
         let rows = interruptedSessions
         guard !rows.isEmpty else { return }
         for row in rows {
-            onSend(.resumeSession(sessionId: row.id))
+            guard let session = sessions.first(where: { $0.id == row.id }) else { continue }
+            sendResume(session)
         }
         showToast(.info, rows.count == 1 ? "Resuming 1 session" : "Resuming \(rows.count) sessions")
+    }
+
+    /// A session whose mode does more without asking than `rules` is resumed with a proof
+    /// from a laptop (one Touch ID; declined, nothing is sent); any other as before.
+    private func sendResume(_ session: SessionInfo) {
+        let id = session.id
+        guard PermissionMode.rules.isNarrower(than: session.permissionMode) else {
+            onSend(.resumeSession(sessionId: id))
+            return
+        }
+        sendProven(.resume(sessionId: id, mode: session.permissionMode), reason: Self.resumeReason) { proof in
+            .resumeSession(sessionId: id, proof: proof)
+        }
     }
 }

@@ -117,10 +117,10 @@ struct LaptopKey {
         // The same proof again is a replay.
         #expect(await h.engine.handle(proven, client: client) == [.error(PresenceGate.Refusal.replayed.message)])
         // Rules mode, an old client's start (no mode) and declining trust need nothing.
-        #expect(await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil)) == nil)
-        #expect(await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .rules)) == nil)
-        #expect(await h.engine.presenceStatement(for: .answerTrustPrompt(sessionId: "s-1", trust: false)) == nil)
-        #expect(await h.engine.presenceStatement(for: .listProjects) == nil)
+        #expect(try await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil)) == nil)
+        #expect(try await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .rules)) == nil)
+        #expect(try await h.engine.presenceStatement(for: .answerTrustPrompt(sessionId: "s-1", trust: false)) == nil)
+        #expect(try await h.engine.presenceStatement(for: .listProjects) == nil)
     }
 
     /// The proof is for the approval as it is asked: a proof for "once" does not approve

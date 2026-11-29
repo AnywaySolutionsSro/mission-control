@@ -31,7 +31,7 @@ public struct ReviewFileReader: Sendable {
 
     let home: String
 
-    public init(home: String = NSHomeDirectory()) {
+    public init(home: String) {
         self.home = home
     }
 

@@ -25,10 +25,14 @@ enum HousekeepingRows {
 
     /// Rows as a file stores them, `~` and `~/…` opened into `home`, the first of each
     /// kept. Rows that are still not full paths, or past the 50th, stay as they are
-    /// (`HousekeepingConfig.damage`).
-    static func read(_ stored: [String], home: String) -> [String] {
+    /// (`HousekeepingConfig.damage`). Without a home a `~` row stays as written: it is not
+    /// a full path, so it reads as damage and nothing is cleaned on its account.
+    static func read(_ stored: [String], home: String?) -> [String] {
         var seen = Set<String>()
-        return stored.map { $0 == "~" || $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }.filter { seen.insert($0).inserted }
+        return stored.map { row in
+            guard let home, row == "~" || row.hasPrefix("~/") else { return row }
+            return home + row.dropFirst()
+        }.filter { seen.insert($0).inserted }
     }
 
     /// The row with doubled and trailing slashes removed, and `.` and `..` (which only a

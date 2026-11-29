@@ -180,7 +180,7 @@ public final class HostSettings {
     public func load() {
         guard !hasChanges else { return }
         do {
-            let config = try HostConfig.load(from: url)
+            let config = try HostConfig.load(from: url, home: home)
             saved = config
             draft = HostSettingsDraft(config)
             loadProblem = nil
@@ -220,7 +220,7 @@ public final class HostSettings {
         guard canSave, let saved, let edited = draft else { return }
         let config: HostConfig
         do {
-            config = edited.applied(to: (try? HostConfig.load(from: url)) ?? saved)
+            config = edited.applied(to: (try? HostConfig.load(from: url, home: home)) ?? saved)
             try config.validate()
             try config.save(to: url)
         } catch {

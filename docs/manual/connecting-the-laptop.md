@@ -59,14 +59,16 @@ Also restrict your Tailscale network so that only the laptop reaches the Studio'
 With the approval key in place, the Studio accepts some requests from the laptop only with a fresh Touch ID confirmation:
 
 - approving a request the rules always send to you (a "dangerous" request);
-- starting or resuming a session in **Accept edits**, **Plan** or **Allow everything** mode;
+- starting or resuming a session in **Accept edits**, **Plan** or **Allow everything** mode, and resuming an interrupted session (**Resume**, the restart banner) that runs in **Accept edits** or **Allow everything**;
 - switching a running session to **Allow everything**;
 - **Approve for this session** on any request;
 - opening a session in a terminal (**Open in terminal**);
 - adding or removing a project source;
-- **Delete for good** on a recent cleanup (deleting a folder from the Studio's Trash).
+- **Delete for good** on a recent cleanup (deleting a folder from the Studio's Trash);
+- signing an agent in on the Studio: Claude's **Open sign-in in terminal**, and Codex's sign-in;
+- **Update** on an agent's card.
 
-The laptop asks for Touch ID (or the password) at the moment you do it. A confirmation is good for that one request, for two minutes. If you cancel, the toast says "Not sent: confirming it with Touch ID is required." or "Not approved: authentication is required."
+The laptop asks for Touch ID (or the password) at the moment you do it. A confirmation is good for that one request, once, for two minutes, also across a restart of Octopod on the Studio ("Not done: that confirmation was already used."). If the Studio cannot record it, it refuses: "Not done: the Studio could not record the confirmation. Try again." If you cancel, the toast says "Not sent: confirming it with Touch ID is required." or "Not approved: authentication is required."
 
 If the laptop's line on the Studio has no approval key (for example, it was made by an older version), the Studio refuses these requests with "Not done: this laptop has no approval key on the Studio. Set up access again in Settings › Security." Make the key again and re-authorize it.
 

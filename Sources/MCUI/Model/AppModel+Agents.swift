@@ -161,8 +161,12 @@ extension AppModel {
 
     // MARK: Sign-in
 
+    static let codexSignInReason = "sign Codex in on the Studio"
+    static let updateReason = "update the agent on the Studio"
+
     /// Starts signing the host's agent in again; the sheet opens in the asking window. Codex
-    /// asks the host for its page at once; Claude waits for "Open sign-in in terminal".
+    /// asks the host for its page at once, signed from a laptop (one Touch ID; a declined
+    /// prompt closes the sheet); Claude waits for "Open sign-in in terminal".
     public func beginLogin(_ agent: AgentKind, from origin: LoginOrigin = .session) {
         guard connection == .connected else {
             showToast(.error, "Connect to the host to sign in.")
@@ -170,7 +174,12 @@ extension AppModel {
         }
         endLoginForward()
         agents.startLogin(agent, origin: origin)
-        if agent != .claude { onSend(.beginLogin(agent: agent)) }
+        guard agent != .claude else { return }
+        sendProven(.signIn(agent: agent), reason: Self.codexSignInReason, declined: { [self] in
+            if agents.login?.agent == agent { agents.endLogin() }
+        }) { proof in
+            .beginLogin(agent: agent, proof: proof)
+        }
     }
 
     /// Why "Open sign-in in terminal" can't be used now, or nil when it can.
@@ -247,10 +256,15 @@ extension AppModel {
     // MARK: Updates
 
     /// Updates the agent's CLI on the host (Codex sessions are resumed on the new build).
+    /// From a laptop the request is signed (one Touch ID); a declined prompt sends nothing.
     public func updateAgent(_ agent: AgentKind) {
         guard connection == .connected, agents.updates[agent]?.phase != .started else { return }
         agents.markUpdating(agent)
-        onSend(.updateAgent(agent: agent))
+        sendProven(.updateAgent(agent: agent), reason: Self.updateReason, declined: { [self] in
+            agents.cancelUpdating(agent)
+        }) { proof in
+            .updateAgent(agent: agent, proof: proof)
+        }
     }
 
     /// Asks the host for its agents again (Settings → Agents, Refresh).

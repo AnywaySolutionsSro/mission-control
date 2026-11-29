@@ -61,6 +61,33 @@ enum RecoveryFixtures {
         #expect(model.toast?.message == "Resuming 2 sessions")
     }
 
+    /// S10 review: a session that does more without asking than `rules` is resumed with a
+    /// proof from a laptop; declined, nothing is sent.
+    @Test func aSessionThatDoesNotAskIsResumedWithAProof() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(ConnectionState.connected)
+        let wide = SessionInfo(
+            id: "r-wide", name: "mc-atelier-r-wide", projectPath: "/Users/someone/code/atelier", status: .interrupted,
+            lastActivity: Fixtures.now, task: nil, agent: .claude, permissionMode: .acceptEdits)
+        model.apply(.event(seq: 1, .snapshot(sessions: [wide], pending: [])))
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        signer.declines = true
+        model.resume(sessionId: wide.id)
+        #expect(await eventually { signer.signed.count == 1 })
+        #expect(sent.all.isEmpty)
+        signer.declines = false
+        model.resumeAllInterrupted()
+        #expect(await eventually { sent.all.count == 1 })
+        guard case .resumeSession(wide.id, _?)? = sent.all.last else {
+            Issue.record("expected a proven resumeSession")
+            return
+        }
+        #expect(signer.signed.last == .resume(sessionId: wide.id, mode: .acceptEdits))
+    }
+
     @Test func resumingOneOrNoneWordsItSo() {
         let one = RecoveryFixtures.model(interrupted: 1)
         one.resumeAllInterrupted()

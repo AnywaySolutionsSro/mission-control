@@ -263,11 +263,20 @@ extension HostEngine {
     /// notes (what changes how a command runs, what "for this session" adds), and the
     /// client did not announce `ClientFeature.notesCards` in its `hello`, or sent none. Such
     /// a client shows the detail alone, so its Approve would approve more than its user saw.
-    /// Nil for every other message, and for a caller inside the host (no connection).
+    /// Nil for every other message, and for a caller inside the host (no connection). When
+    /// the store cannot say whether the record has notes, such an approval is refused.
     func notesRefusal(_ message: ClientMessage, client: ClientOutbox?) -> ServerMessage? {
-        guard let client, case .decide(let id, .allow, _, _, _, _, _) = message,
-              !client.features.contains(.notesCards), pendingDecision(id)?.notes.isEmpty == false
-        else { return nil }
+        guard let client, case .decide(let id, .allow, _, _, _, _, _) = message, !client.features.contains(.notesCards) else {
+            return nil
+        }
+        let record: DecisionRecord?
+        do {
+            record = try store.pendingDecisions().first { $0.id == id }
+        } catch {
+            log("host: refused an approval whose notes the store could not tell: \(error)")
+            return .error(HostErrorText.storeFailure)
+        }
+        guard record?.notes.isEmpty == false else { return nil }
         log("host: refused an approval from a client that cannot show the request's notes")
         return .error(Self.notesNeedUpdate)
     }

@@ -322,8 +322,12 @@ conforms to `AgentSession`. The host does not create one yet.
 `ClaudeSession.make(spec:makeTransport:clock:requestTimeout:log:)` builds the session for a
 launch spec. It takes the launch line from `ClaudeLaunch.transportSpec` and passes the
 environment through `AgentEnvironment.scrubbed` again, whatever the caller put in the spec:
-no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODEX_API_KEY`,
-`CODEX_HOME` or `MC_*` variable reaches the process.
+no `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `ANTHROPIC*`, `CODEX*`, `OPENAI*`, `AZURE_OPENAI*`,
+`AI_AGENT*` or `MC_*` variable reaches the process, and no variable ending in `_API_KEY`,
+`_API_BASE`, `_API_URL`, `_API_HOST` or `_BASE_URL` (`AgentEnvironment.strippedPrefixes`,
+`strippedSuffixes`): no provider's key, base URL or organisation, whichever provider. The
+terminal windows are scrubbed by the same lists, without case, and of every other secret
+besides (`TmuxController.isLeakedVariable`).
 
 ### Start and the handshake
 
@@ -1694,7 +1698,7 @@ A session is driven by its structured agent or by a terminal, never both (spec Â
 
 `TmuxController.start` refuses a start folder that is not absolute or holds `#` or a control character (`TmuxError.invalidDirectory`): tmux expands formats in the folder of `-c`, and `#(â€¦)` would run a command.
 
-`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`, in memory only) and the sign-in opens under way (`signIns`).
+`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`) and the sign-in opens under way (`signIns`). The processes are kept in the store too (`Store.saveTerminalProcesses`, table `terminal_processes`, at most 8 per session): after a host restart `terminalProcesses(of:)` reads them from there. A store that does not take them is logged and the memory keeps them.
 
 **Open** (`ClientMessage.openInTerminal`):
 
@@ -1710,7 +1714,7 @@ A session is driven by its structured agent or by a terminal, never both (spec Â
 
 Only the hand-off needs tmux. When tmux cannot run, open and return are refused ("the terminal did not answer") and the agent is left as it was; sessions start and run without it.
 
-**Return** (`ClientMessage.returnFromTerminal`): from a laptop, while the terminal's agent runs (`terminalAgentRuns`), the request needs a presence proof for `PresenceStatement.returnFromTerminal(sessionId:)`, because the return ends that agent. The agent runs when the processes read at the open still run (pid and start time); without those, when tmux has the window; and whenever tmux cannot say. A request without a proof is answered with `ServerMessage.failure` and the code `presenceRequired`, and changes nothing; a proof that does not verify is answered with the gate's own text. When the agent has exited no proof is asked. Then `TerminalHandoff.close` with the processes remembered at the open (after a host restart, those read from the window). Only then is the session stored and announced with `drive: structured` and `idle`. The session leaves `DriveState.driven`, `seeded` and `looked`, so the timeline is seeded again with what was said in the terminal: from the agent's files when the conversation is next watched (`seedColdHistory`), and from the agent's history at its next launch (`seedHistory`). No agent is started by the return: it starts on the next input.
+**Return** (`ClientMessage.returnFromTerminal`): from a laptop, while the terminal's agent runs (`terminalAgentRuns`), the request needs a presence proof for `PresenceStatement.returnFromTerminal(sessionId:)`, because the return ends that agent. The agent runs when the processes read at the open still run (pid and start time); without those, when tmux has the window; and whenever tmux cannot say. A request without a proof is answered with `ServerMessage.failure` and the code `presenceRequired`, and changes nothing; a proof that does not verify is answered with the gate's own text. When the agent has exited no proof is asked. Then `TerminalHandoff.close` with the processes remembered at the open, from the store after a host restart (read from the window only when none was kept). Only then is the session stored and announced with `drive: structured` and `idle`. The session leaves `DriveState.driven`, `seeded` and `looked`, so the timeline is seeded again with what was said in the terminal: from the agent's files when the conversation is next watched (`seedColdHistory`), and from the agent's history at its next launch (`seedHistory`). No agent is started by the return: it starts on the next input.
 
 **The reconcile tick** (`reconcileTerminals`, called by `reconcileSessions` every 5 s):
 

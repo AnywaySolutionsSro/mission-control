@@ -189,6 +189,8 @@ public final class Store: @unchecked Sendable {
             // What durable sessions keep (`Store+Durable`): its links and its policy.
             try database.execute("DELETE FROM decision_requests WHERE session_id = ?", [.text(id)])
             try database.execute("DELETE FROM session_policies WHERE session_id = ?", [.text(id)])
+            // Its terminal's processes (`Store+Restarts`).
+            try database.execute("DELETE FROM terminal_processes WHERE session_id = ?", [.text(id)])
         }
     }
 

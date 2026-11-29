@@ -126,7 +126,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case retire(sessionId: String)
     /// Resumes an interrupted session's conversation with its original launch settings.
     /// Nothing is re-sent to the agent; a host that predates it answers with an error.
-    case resumeSession(sessionId: String)
+    /// From a laptop, a session whose mode lets its agent do more than `rules` needs a
+    /// presence proof (`PresenceStatement.resume`).
+    case resumeSession(sessionId: String, proof: PresenceProof? = nil)
     case listProjects
     /// Starts streaming a session's conversation to this client: everything after the
     /// item `after` (all of it when nil), then each new or updated item as it happens.
@@ -168,8 +170,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil,
         proof: PresenceProof? = nil)
     /// Signs the host's agent in again; the host answers with `loginPrompt`.
-    /// Claude's (a terminal on the Studio) needs a presence proof from a laptop
-    /// (`PresenceStatement.signIn`); Codex's needs none.
+    /// From a laptop it needs a presence proof (`PresenceStatement.signIn`), for either agent.
     case beginLogin(agent: AgentKind, proof: PresenceProof? = nil)
     /// The code the sign-in page showed (Claude), typed into the host's sign-in.
     case submitLoginCode(agent: AgentKind, code: String)
@@ -180,7 +181,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// From a laptop it needs a presence proof (`PresenceStatement.signIn`).
     case openSignInTerminal(agent: AgentKind, proof: PresenceProof? = nil)
     /// Updates the agent's CLI and restarts its idle sessions on the new version.
-    case updateAgent(agent: AgentKind)
+    /// From a laptop it needs a presence proof (`PresenceStatement.updateAgent`). `facts`
+    /// are the version facts a suggestion's card showed, when it came from one; the proof
+    /// is bound to them too.
+    case updateAgent(agent: AgentKind, facts: String? = nil, proof: PresenceProof? = nil)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
     case ping(nonce: Int64)

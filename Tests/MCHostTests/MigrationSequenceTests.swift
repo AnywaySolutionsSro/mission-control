@@ -12,17 +12,18 @@ import Testing
 /// `session_titles` (the names users give sessions), 17 `supervisor_suggestions` and
 /// `supervisor_suggestion_mutes` (the suggestions feed), 18 the reset of the session tables
 /// for structured sessions (`Store.driveMigration`), 19 `supervisor_ideas_heads` (the HEAD
-/// scheduled ideas last saw).
+/// scheduled ideas last saw), 20 `decision_requests` and `session_policies` (durable
+/// sessions), 21 `terminal_processes` and `spent_presence` (what a restarted host must know).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 20
+    static let last: Int64 = 21
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "clients", "decision_questions",
         "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
-        "supervisor_ideas_heads", "decision_requests", "session_policies",
+        "supervisor_ideas_heads", "decision_requests", "session_policies", "terminal_processes", "spent_presence",
     ]
 
     @Test func theSequenceOnlyEverGrows() {

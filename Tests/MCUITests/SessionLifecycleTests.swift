@@ -277,6 +277,42 @@ struct SessionLifecycleTests {
         model.agents.markTerminalReady()
     }
 
+    /// Z0 I-4: Codex's sign-in and an update are signed from a laptop too. Declined, nothing
+    /// is sent: the sheet closes, and the update button is offered again.
+    @Test func aLaptopProvesItsPresenceToSignCodexInAndToUpdate() async {
+        let model = openClaude()
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        let before = sent.all.count
+        signer.declines = true
+        model.beginLogin(.codex)
+        #expect(await eventually { model.agents.login == nil })
+        model.updateAgent(.codex)
+        #expect(await eventually { model.updateStatus(of: .codex) == nil })
+        // A sheet opened for another agent meanwhile is not closed by the late refusal.
+        model.beginLogin(.codex)
+        model.beginLogin(.claude)
+        #expect(await eventually { signer.signed.count == 3 })
+        #expect(model.agents.login?.agent == .claude)
+        #expect(sent.all.count == before)
+        model.closeLogin()
+        signer.declines = false
+        model.beginLogin(.codex)
+        #expect(await eventually { sent.all.count == before + 1 })
+        guard case .beginLogin(.codex, let proof?)? = sent.all.last else {
+            Issue.record("expected a proven beginLogin")
+            return
+        }
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        model.updateAgent(.codex)
+        #expect(await eventually { sent.all.count == before + 2 })
+        guard case .updateAgent(.codex, nil, _?)? = sent.all.last else {
+            Issue.record("expected a proven updateAgent")
+            return
+        }
+        #expect(signer.signed.suffix(2) == [.signIn(agent: .codex), .updateAgent(agent: .codex)])
+    }
+
     @Test func theTerminalIsOnlyEverTheSignInWindow() {
         let model = openClaude()
         model.apply(hostFeatures: [.signInTerminal])

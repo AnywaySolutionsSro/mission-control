@@ -315,14 +315,19 @@ one, it touches nothing.
 6. It writes a first `meta.json`, without an agent. When that fails it exits with 73 and
    starts no agent: no host could find the agent again.
 7. It starts the agent with `SubprocessTransport`, and writes `meta.json` again with the
-   agent's process. A `SIGTERM` or a `stop` that came before this step means the agent is
-   never started: the journal gets an exit with the reason `requested`.
+   agent's process (`nameAgent`). A `SIGTERM` or a `stop` that came before this step means
+   the agent is never started: the journal gets an exit with the reason `requested`.
+8. Only then may a host attach (`AgentBroker.ready`). A write of step 7 that fails is tried
+   again every second, 10 more times at most and not once a stop was asked. When it never
+   succeeds, the agent is stopped with no grace before any host had it, `ready` answers
+   `unusable` (73), and the broker ends with that status.
 
-A later `meta.json` write that fails is tried again every second until it succeeds or the
-broker ends. Each try writes what is true at that moment.
+So `meta.json` names the agent before the agent is given anything. A broker killed between
+steps 7 and 8 leaves an agent that no host reached: it was sent no input, and its input
+closes with the broker. A host's scan then finds the folder `dead` without an agent.
 
 The socket is bound before the agent starts, so a broker that loses the socket has started
-no agent. A connection that arrives before the agent has started waits for it
+no agent. A connection that arrives before the agent has started and been named waits for it
 (`AgentBroker.ready`), so `welcome.agent` is never empty because of timing.
 
 The broker never reads `meta.json`, so it never runs `agentExecutable` from it. It runs what
@@ -824,6 +829,11 @@ holds none) and `agentAlive`: the agent's `ProcessIdentity` from `meta.json` whe
 with that pid, group and start time still runs (`BrokerScanner.isRunning`). A pid that was
 given to another program does not match.
 
+`report()` also says what it did not judge (`BrokerScanReport`): `unjudged`, the names of the
+entries past `maxFolders`, and `unreadable`, set when `agents` is there but is not a private
+directory of this user or cannot be listed. A missing `agents` folder is neither: it says
+that no session has a broker.
+
 ## The engine's side
 
 `HostEngine` reaches brokers through `AgentRuntime.broker`, a `BrokerRuntime`
@@ -883,6 +893,28 @@ reaped. Nothing that runs under a broker is killed because the install failed.
 - The start-up waits for each re-attached session's restore to be settled, at most
   `DriveState.settleLimit` (30 s); a slower one goes on settling after the start.
 
+### What the start does with each entry
+
+`HostEngine.plan` (`HostEngine+Reattach.swift`) claims every stored session an entry speaks
+for. A claimed session is never reaped by the process the store recorded for it
+(`reapOrphans`): something else may speak for its agent.
+
+| Entry for a stored session | At the start |
+|---|---|
+| `live` | attached and restored |
+| `dead` | `agentAlive` reaped by identity, the journal collected |
+| `incompatible` | drained, then read as `dead` |
+| `unreachable`; a folder in `unjudged`; any session when the report is `unreadable` | unreachable, with `unreachableNotice` |
+| `invalid(folder:)` named like the session | unreachable, with `untrustedFolderNotice` |
+
+A later look at one folder (`recheckBroker`) answers `untrusted` for `invalid`: nothing is
+started. "End session" on such a session does not read the folder: `reapRecorded`
+(`HostEngine+BrokerEnds.swift`) kills the agent the store recorded at its launch, with its
+group, only while pid, group, start time and program all match, and waits for it to go. The
+session ends only when that process runs no more. With no recorded process, a store that
+cannot be read, or a process that outlives the wait, the session stays, unreachable. The
+folder is never deleted for it.
+
 ### Failures and ends
 
 - **A start that failed** (`startFailed`, `HostEngine+Durability.swift`): a launch failure
@@ -893,6 +925,19 @@ reaped. Nothing that runs under a broker is killed because the install failed.
   interrupted, nothing is started for it (`DriveState.unreachable`), and the broker is looked
   at again (`recheckBroker`): `live` attaches on the next start, `dead` reaps `agentAlive` by
   identity and collects the journal, nothing clears it, anything else keeps it held.
+- **Unreachable until attached.** `recheckBroker` leaves a session with a `live` broker
+  unreachable: only an attach that registers clears it (`spawn`). An attach that fails after
+  the broker answered is let go of, and the session stays unreachable with
+  `notReattachedNotice`, so the next start looks again and never launches beside the broker.
+  An attach is admitted while the session is unreachable; a launch is not.
+- **Without the broker program** (`BrokerRuntime.launches` false) every launch looks at the
+  session's folder first: a `live` broker is attached, and only a folder with nothing in it
+  lets the agent start as the app's own process.
+- **Collecting a journal** (`collect`, `finishCollect`): one collection per session; a second
+  caller waits for the first. The folder is deleted only after a read that reached the
+  journal's end (the driver's events ended, or the journal holds no handshake,
+  `readToItsEnd`). A read that was refused or failed to start keeps the folder and the
+  journal; the session stays unreachable, and its next start collects it again.
 - **`exited`** with any broker failure, `.gone` too, is not taken as proof (`lostContact`):
   the session is unreachable until a scan says otherwise. A clean `exited` deletes the
   broker's folder once nothing holds it (`removeFolderWhenFree`); a new broker for the
@@ -901,7 +946,9 @@ reaped. Nothing that runs under a broker is killed because the install failed.
   (`confirmStopped`); the folder is deleted only after that. A cold session's broker is
   attached and stopped (`stopColdAgent`, `stopBroker` in `HostEngine+BrokerEnds.swift`); one
   that is unreachable is looked at again first, so ending it needs no Resume.
-  Unproven: the session stays, unreachable, with its row and checkout.
+  Unproven: the session stays, unreachable, with its row and checkout. A restart, a switch
+  into bypass and `/add-dir` stop the agent the same way and fail with `notStoppedCode` when
+  the stop is not proven: nothing is started again, no mode is stored and no folder is given.
 - **A reaped agent** (`reapAgent`) counts as gone only once no process has its identity, polled
   until `drainLimit`; until then the session stays unreachable and its folder stays. A dead
   broker's agent is reaped at start even when its session is not stored.

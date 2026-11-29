@@ -90,12 +90,15 @@ extension HostEngine {
     /// Stops the agent of a session that no driver of this host holds: one a broker may
     /// still run (an earlier run detached it). True when nothing runs for the session any
     /// more; false while it is unreachable or its broker could not be stopped with proof.
+    /// A folder that cannot be trusted is not read: the agent the store recorded is
+    /// stopped instead (`reapRecorded`), and the folder is left as it is.
     func stopColdAgent(of sessionId: String) async -> Bool {
         if drive.unreachable.contains(sessionId) {
             // Looked at again first, so an ending needs no Resume: a broker that is found
             // gone is collected, one that runs is stopped below.
             switch await recheckBroker(of: sessionId) {
             case .unreachable: return false
+            case .untrusted: return await reapRecorded(of: sessionId)
             case .collect:
                 if let session = try? session(sessionId) { await collect(session) }
                 return true
@@ -119,10 +122,49 @@ extension HostEngine {
             }
             _ = broker.removeFolder(sessionId)
             return true
-        case .unreachable?, .invalid?:
+        case .unreachable?:
             markUnreachable(sessionId)
             return false
+        case .invalid?:
+            markUnreachable(sessionId)
+            return await reapRecorded(of: sessionId)
         }
+    }
+
+    /// Ends the agent of a session whose broker folder cannot be trusted
+    /// (`BrokerScan.invalid`). Nothing in the folder is believed: the agent is the process
+    /// the store recorded when it started, killed with its group only while pid, group,
+    /// start time and program all still match (`OrphanReaper.reap`), and waited for. True
+    /// when the recorded process runs no more; false when none was recorded (an agent the
+    /// engine never registered, a launch whose broker is still starting, may run unseen),
+    /// when the store cannot be read, or when the process outlives the wait.
+    func reapRecorded(of sessionId: String) async -> Bool {
+        let recorded: [(sessionId: String, identity: ProcessIdentity, executable: String)]
+        do {
+            recorded = try store.recordedProcesses().filter { $0.sessionId == sessionId }
+        } catch {
+            log("host: reading the recorded agent of session \(sessionId) failed: \(error)")
+            return false
+        }
+        guard !recorded.isEmpty else {
+            log("host: no agent is recorded for session \(sessionId); its untrusted folder is left as it is")
+            return false
+        }
+        let probe = orphanProbe
+        let runs = { recorded.contains { OrphanReaper.matches($0.identity, executable: $0.executable, probe: probe) } }
+        OrphanReaper.reap(recorded, probe: probe, log: log)
+        if let broker = runtime.broker {
+            var waited = Duration.zero
+            while runs(), waited < broker.drainLimit {
+                await broker.sleep(broker.drainPoll)
+                waited += broker.drainPoll
+            }
+        }
+        guard !runs() else {
+            log("host: the recorded agent of session \(sessionId) still runs")
+            return false
+        }
+        return true
     }
 
     // MARK: Reaping

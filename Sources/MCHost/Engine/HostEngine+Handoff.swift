@@ -74,8 +74,15 @@ extension HostEngine {
             return [Self.handoffError(.unknownSession)]
         }
         let connection = client?.presence ?? .local
-        if connection != .local, let session = (try? session(sessionId)) ?? nil, session.drive == .terminal,
-           await terminalAgentRuns(session) {
+        let found: SessionInfo?
+        do {
+            found = try session(sessionId)
+        } catch {
+            // Whether a live terminal would be closed is not known: a laptop is refused.
+            guard connection == .local else { return [Self.handoffError(.store)] }
+            found = nil
+        }
+        if connection != .local, let session = found, session.drive == .terminal, await terminalAgentRuns(session) {
             let statement = PresenceStatement.returnFromTerminal(sessionId: sessionId)
             if let refusal = presence.check(proof, for: statement, from: connection, now: clock()) {
                 log("host: refused to close a live terminal for a remote client: \(refusal)")
@@ -134,14 +141,40 @@ extension HostEngine {
     }
 
     /// Whether the agent in the session's terminal still runs. With the processes the
-    /// window ran when it opened, they answer, by pid and start time. Without them (after a
-    /// host restart, or when they could not be read), a window that is there runs its
-    /// agent. A tmux that cannot say counts as running.
+    /// window ran when it opened, they answer, by pid and start time: kept in the store, a
+    /// host that restarted knows them too. Without them (they could not be read), a window
+    /// that is there runs its agent. A tmux that cannot say counts as running.
     private func terminalAgentRuns(_ session: SessionInfo) async -> Bool {
         let handoff = handoff
         guard let hasWindow = try? await handoff.hasWindow(session) else { return true }
-        if let known = handoffs.processes[session.id], !known.isEmpty { return handoff.isRunning(known) }
+        let known = terminalProcesses(of: session.id)
+        if !known.isEmpty { return handoff.isRunning(known) }
         return hasWindow
+    }
+
+    /// The processes the session's terminal window ran when it opened: from memory, or from
+    /// the store after a restart. None when neither knows them.
+    func terminalProcesses(of sessionId: String) -> [ProcessIdentity] {
+        if let known = handoffs.processes[sessionId] { return known }
+        do {
+            let stored = try store.terminalProcesses(sessionId: sessionId)
+            if !stored.isEmpty { handoffs.processes[sessionId] = stored }
+            return stored
+        } catch {
+            log("host: reading the terminal processes of session \(sessionId) failed: \(error)")
+            return []
+        }
+    }
+
+    /// Keeps the processes of the session's terminal, in memory and in the store; none
+    /// forgets them. One the store does not take is still kept in memory, and logged.
+    private func keepTerminalProcesses(_ processes: [ProcessIdentity], of sessionId: String) {
+        handoffs.processes[sessionId] = processes.isEmpty ? nil : processes
+        do {
+            try store.saveTerminalProcesses(processes, sessionId: sessionId)
+        } catch {
+            log("host: storing the terminal processes of session \(sessionId) failed: \(error)")
+        }
     }
 
     // MARK: Open
@@ -195,7 +228,7 @@ extension HostEngine {
             await abandonOpen(of: session, processes: processes)
             throw error
         }
-        handoffs.processes[session.id] = processes
+        keepTerminalProcesses(processes, of: session.id)
         log("host: session \(session.id) is open in a terminal")
     }
 
@@ -353,11 +386,11 @@ extension HostEngine {
     /// what was said in the terminal is not in the timeline the engine fed.
     private func comeBack(_ session: SessionInfo) async throws(HandoffRefusal) {
         do throws(HandoffFailure) {
-            try await handoff.close(session, processes: handoffs.processes[session.id, default: []])
+            try await handoff.close(session, processes: terminalProcesses(of: session.id))
         } catch {
             throw HandoffRefusal(error)
         }
-        handoffs.processes[session.id] = nil
+        keepTerminalProcesses([], of: session.id)
         // What was said in the terminal is not in the timeline: it is read again, from the
         // agent's files when the conversation is next watched (`seedColdHistory`) and from
         // the agent when it next starts (`seedHistory`).

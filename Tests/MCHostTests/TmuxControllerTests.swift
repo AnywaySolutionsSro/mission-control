@@ -187,6 +187,19 @@ func listWithoutServerIsEmpty(stderr: String) async throws {
     #expect(try await makeController(runner).list().isEmpty)
 }
 
+/// Z0 M-5: a socket that is there and cannot be reached says nothing about the sessions.
+@Test(arguments: [
+    "error connecting to /private/tmp/tmux-501/mc-fake (Permission denied)",
+    "error connecting to /private/tmp/tmux-501/mc-fake (Connection refused)",
+    "error connecting to /private/tmp/tmux-501/mc-fake (Socket operation on non-socket)",
+])
+func listThatCannotConnectThrows(stderr: String) async {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(1, stderr)])
+    await #expect(throws: TmuxError.commandFailed(status: 1, stderr: stderr)) {
+        try await makeController(runner).list()
+    }
+}
+
 @Test func listOtherFailureThrows() async {
     let runner = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
     await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) {

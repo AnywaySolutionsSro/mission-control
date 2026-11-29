@@ -73,6 +73,26 @@ private extension StreamRecorder {
 }
 
 @Suite struct LifecycleUpdateTests {
+    /// Z0 I-4: an update replaces the program every session runs, so a laptop needs a proof
+    /// bound to the agent; the Studio's own window needs none.
+    @Test func aRemoteUpdateNeedsPresence() async throws {
+        try await withLifecycle { h in
+            let key = LaptopKey()
+            let laptop = ClientOutbox()
+            laptop.setPresence(.remote(key: key.raw))
+            #expect(await h.engine.handle(.updateAgent(agent: .codex), client: laptop) == [.error(PresenceGate.Refusal.missing.message)])
+            let claudes = try key.proof(.updateAgent(agent: .claude), at: h.clock.now)
+            #expect(await h.engine.handle(.updateAgent(agent: .codex, proof: claudes), client: laptop)
+                == [.error(PresenceGate.Refusal.invalid.message)])
+            #expect(h.updater.calls.isEmpty)
+            let proof = try key.proof(.updateAgent(agent: .codex), at: h.clock.now)
+            #expect(await h.engine.handle(.updateAgent(agent: .codex, proof: proof), client: laptop).isEmpty)
+            #expect(!h.updater.calls.isEmpty)
+            #expect(PresenceStatement.updateAgent(agent: .codex).message(signedAt: Date(timeIntervalSince1970: 5))
+                == Data("mc-presence-1|agent-update|codex|5".utf8))
+        }
+    }
+
     @Test func refusals() async throws {
         try await withLifecycle { h in
             #expect(await h.engine.handle(.updateAgent(agent: .unknown)) == [.error("unknown agent")])

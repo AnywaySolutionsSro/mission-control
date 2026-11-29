@@ -27,6 +27,9 @@ extension HostEngine {
         case clear
         /// Something is there that cannot be talked to: start nothing.
         case unreachable
+        /// The folder cannot be trusted (`BrokerScan.invalid`): start nothing. Only the
+        /// identity the store recorded can find its agent (`reapRecorded`).
+        case untrusted
     }
 
     // MARK: Quitting
@@ -80,10 +83,8 @@ extension HostEngine {
         switch await recheckBroker(of: sessionId) {
         case .collect:
             if let session = try? session(sessionId) { await collect(session) }
-        case .attach:
-            // Still running: the next start attaches to it (`spawn` looks again first).
-            drive.unreachable.insert(sessionId)
-        case .clear, .unreachable:
+        case .attach, .clear, .unreachable, .untrusted:
+            // Still running, or not known: the next start looks again first (`spawn`).
             break
         }
     }
@@ -121,7 +122,7 @@ extension HostEngine {
         case .collect:
             if let session = try? session(sessionId) { await collect(session) }
             return false
-        case .attach, .unreachable: return true
+        case .attach, .unreachable, .untrusted: return true
         }
     }
 
@@ -161,7 +162,9 @@ extension HostEngine {
     }
 
     /// Looks at one session's broker again (after a loss, or before a start that a loss
-    /// held back), and clears `DriveState.unreachable` when it can.
+    /// held back), and clears `DriveState.unreachable` when nothing runs for the session.
+    /// A live broker leaves the session unreachable: only an attach that registers clears
+    /// it (`spawn`), so an attach that fails starts nothing else.
     func recheckBroker(of sessionId: String) async -> Recheck {
         // Without brokers nothing can be looked at: an agent that was not seen to exit may
         // still run as the host's own, and the next start's reaper is what finds it.
@@ -169,10 +172,12 @@ extension HostEngine {
         // This session's folder only: no other broker is probed.
         let entry = await broker.scanSession(sessionId)
         switch entry {
-        case nil, .invalid?:
+        case nil:
             return clearUnreachable(sessionId)
+        case .invalid?:
+            markUnreachable(sessionId)
+            return .untrusted
         case .live?:
-            drive.unreachable.remove(sessionId)
             return .attach
         case .dead(_, _, _, let alive)?:
             if let alive, await !reapAgent(of: sessionId, alive) {
@@ -266,6 +271,7 @@ extension HostEngine {
             case .attach: return try await spawn(session, use: .attach)
             case .collect: await collect(session)
             case .unreachable: await leaveUnreachable(session.id, notice: Self.unreachableNotice)
+            case .untrusted: await leaveUnreachable(session.id, notice: Self.untrustedFolderNotice)
             case .clear: break
             }
             throw error

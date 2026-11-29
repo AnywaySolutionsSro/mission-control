@@ -28,8 +28,9 @@ extension HostEngine {
     }
 
     /// Stops the session's agent and starts it again on its conversation (`ensureRunning`).
+    /// A stop that is not proven fails the restart: the agent may run on as it was.
     func restart(_ session: SessionInfo) async throws {
-        await stopAgent(of: session.id)
+        guard await stopAgent(of: session.id) else { throw AgentFailure.refused(Self.notStoppedCode) }
         _ = try await ensureRunning(session)
         log("host: session \(session.id) restarted")
     }
@@ -51,25 +52,30 @@ extension HostEngine {
         guard case .success(let choice) = await sessionCatalog(of: session).validate(model: model, effort: effort) else {
             return [.error("unknown model or effort")]
         }
-        var launch = storedLaunch(session.id)
         let driver = registry.session(session.id)
         // Each part is stored once the agent took it: a model taken and an effort refused
-        // leave the stored launch as the agent now runs.
-        var failure: AgentFailure?
+        // leave the stored launch as the agent now runs. Only these two fields are written,
+        // after the waits: whatever else of the launch was stored meanwhile (the
+        // conversation of a first message) stays.
+        var (taken, failure): ((model: String?, effort: String?), AgentFailure?) = ((nil, nil), nil)
         do throws(AgentFailure) {
             if let model = choice.model {
                 try await driver?.apply(.model(model))
-                launch.model = model
+                taken.model = model
             }
             if let effort = choice.effort {
                 try await driver?.apply(.effort(effort))
-                launch.effort = effort
+                taken.effort = effort
             }
         } catch {
             log("host: changing the model of session \(session.id) failed (\(error.logWord))")
             failure = error
         }
-        saveLaunch(launch)
+        do {
+            try store.saveLaunchChoice(model: taken.model, effort: taken.effort, sessionId: session.id)
+        } catch {
+            log("host: storing the model of session \(session.id) failed: \(error)")
+        }
         await announceLifecycle(of: session)
         return failure.map { [.error($0.message)] } ?? []
     }

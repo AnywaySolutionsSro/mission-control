@@ -24,15 +24,30 @@ public enum BrokerScan: Equatable, Sendable {
     case invalid(folder: String)
 }
 
-/// One scan: what was judged, and how many entries were left out.
+/// One scan: what was judged, and what was left out.
 public struct BrokerScanReport: Equatable, Sendable {
     /// One result per judged entry, in the order of their names.
     public let entries: [BrokerScan]
     /// Entries beyond `BrokerScanner.maxFolders`. They were not looked at.
     public let skipped: Int
+    /// The names of those entries, in order: untrusted text. Empty when the count alone is known.
+    public let unjudged: [String]
+    /// `agents` is there and is not a private directory of this user, or could not be
+    /// listed: nothing in it was judged, and any session may have a broker in it.
+    public let unreadable: Bool
 
     public init(entries: [BrokerScan], skipped: Int) {
+        self.init(entries: entries, unjudged: [], unreadable: false, skipped: skipped)
+    }
+
+    public init(entries: [BrokerScan], unjudged: [String], unreadable: Bool = false) {
+        self.init(entries: entries, unjudged: unjudged, unreadable: unreadable, skipped: unjudged.count)
+    }
+
+    private init(entries: [BrokerScan], unjudged: [String], unreadable: Bool, skipped: Int) {
         self.entries = entries
+        self.unjudged = unjudged
+        self.unreadable = unreadable
         self.skipped = skipped
     }
 }
@@ -88,15 +103,18 @@ public struct BrokerScanner: Sendable {
 
     /// One result per entry of `<data>/agents`, in the order of their names. Sockets and
     /// hidden files are not entries. Nothing when the folder is not a private directory of
-    /// this user. Entries beyond `maxFolders` are left out; `report()` says how many.
+    /// this user. Entries beyond `maxFolders` are left out; `report()` names them.
     public func scan() async -> [BrokerScan] {
         await report().entries
     }
 
-    /// The scan, with the number of entries that were left out.
+    /// The scan, with the entries that were left out. An `agents` folder that is there and
+    /// cannot be judged (another mode or owner, a link, a listing that fails) is
+    /// `unreadable`: unlike a missing one, it says nothing about which sessions have brokers.
     public func report() async -> BrokerScanReport {
         guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let listed = try? SystemJournalFiles().list(paths.agents) else {
-            return BrokerScanReport(entries: [], skipped: 0)
+            var info = stat()
+            return BrokerScanReport(entries: [], unjudged: [], unreadable: lstat(paths.agents.path, &info) == 0)
         }
         let names = listed.filter { !$0.hasSuffix(".sock") && !$0.hasPrefix(".") }.sorted()
         let judged = Array(names.prefix(Self.maxFolders))
@@ -112,7 +130,7 @@ public struct BrokerScanner: Sendable {
                 return results.sorted { $0.0 < $1.0 }.map(\.1)
             }
         }
-        return BrokerScanReport(entries: found, skipped: names.count - judged.count)
+        return BrokerScanReport(entries: found, unjudged: Array(names.dropFirst(judged.count)))
     }
 
     /// One session's entry, judged like a scan judges it, and nothing else in `agents` is

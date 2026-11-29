@@ -37,7 +37,7 @@ Clients can also attach to the pane and show it as a live terminal.
 `TmuxController` drives one tmux server, named `mission-control` (`tmux -L mission-control`, `TerminalCommand.tmuxServer`). Every call is an argument array run through `ProcessRunning`. Nothing is passed as a shell string.
 
 - `start(name:cwd:env:command:)` runs `new-session -d -s <name> -c <cwd> -e KEY=value … -- <command>`.
-- `list()`, `kill(name:)`, `capture(name:lines:)`, `panePIDs(name:)` and `paneWidth(name:)` read or end sessions.
+- `list()`, `kill(name:)`, `capture(name:lines:)`, `panePIDs(name:)` and `paneWidth(name:)` read or end sessions. `list()` is empty only when tmux says no server runs: "no server running", or "error connecting to … (No such file or directory)" for a socket that is not there (`TmuxController.saysNoServer`). Any other failure to connect (permission denied, a refused or foreign socket) throws: it says nothing about the sessions.
 - `sendText`, `sendNow`, `sendCommand` and `interrupt` type into a pane.
 - A session's tmux name comes from `SessionNaming.name(project:id:)`: the project name and the first characters of the session id. Targets are always exact (`=<name>`).
 

@@ -11,13 +11,24 @@ import MCProtocol
 /// - **Dead broker:** its agent, when it still runs, is reaped by verified identity; its
 ///   journal is read through the same restore path, the session is interrupted with a
 ///   notice, and the folder is deleted.
-/// - **Unreachable:** shown, never stopped, reaped or relaunched.
+/// - **Unreachable:** shown, never stopped, reaped or relaunched. So is a session whose
+///   folder the scan did not judge (beyond `BrokerScanner.maxFolders`, or an `agents`
+///   folder that cannot be read).
+/// - **Untrusted folder** (`BrokerScan.invalid` named like a stored session): shown with
+///   `untrustedFolderNotice`, never reaped or relaunched; "End session" stops the agent the
+///   store recorded (`reapRecorded`).
 /// - **Broker without a session:** stopped, and its folder deleted.
 /// - **Session without a broker:** cold, as after a reboot: a turn that ran is interrupted,
 ///   and the agent starts on the session's conversation at its first input.
 extension HostEngine {
     static let brokerDiedNotice = "The agent's helper process ended while Octopod was away. Send a message or resume the session to continue."
     static let notReattachedNotice = "Octopod could not re-attach to this session's agent. It was left as it is."
+    /// What a read of a dead broker's journal fails with when it reached the journal's end
+    /// and found no handshake in it: there is nothing more to read.
+    static let readToItsEnd: [AgentFailure] = [
+        .handshakeFailed(noReadyStep), .handshakeFailed(ClaudeSession.noHandshake), .handshakeFailed(CodexSession.noHandshake),
+    ]
+    static let untrustedFolderNotice = "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it."
 
     /// A dead broker of a stored session, and its agent when that still runs.
     struct DeadBroker: Equatable {
@@ -31,6 +42,8 @@ extension HostEngine {
         var dead: [DeadBroker] = []
         var drain: [BrokerScan] = []
         var unreachable: [String] = []
+        /// Stored sessions whose folder is `invalid`: unreachable, with `untrustedFolderNotice`.
+        var untrusted: [String] = []
         /// Live brokers whose session is not stored: stopped (step 5).
         var strays: [String] = []
         /// Every stored session a broker entry speaks for: not cold.
@@ -49,11 +62,13 @@ extension HostEngine {
         defer { drive.reattaching = false }
         let stored = try store.sessions()
         let report = await runtime.broker?.scan() ?? BrokerScanReport(entries: [], skipped: 0)
-        let plan = Self.plan(report.entries, stored: Set(stored.map(\.id)))
+        let plan = Self.plan(report, stored: Set(stored.map(\.id)))
         if report.skipped > 0 { log("host: \(report.skipped) broker folders were not looked at") }
+        if report.unreadable { log("host: the broker folders could not be looked at; no session's agent is reaped") }
         reapOrphans(except: plan.claimed)
         try await recoverSessions(after: cause, keeping: plan.claimed)
         for id in plan.unreachable { await leaveUnreachable(id, notice: Self.unreachableNotice) }
+        for id in plan.untrusted { await leaveUnreachable(id, notice: Self.untrustedFolderNotice) }
         drive.brokerOnly.formUnion(plan.foreign)
         for id in plan.strays { await stopStray(id) }
         for entry in plan.drain { await drain(entry) }
@@ -72,10 +87,18 @@ extension HostEngine {
         for session in stored where plan.attach.contains(session.id) { await reattach(session) }
     }
 
-    /// What each entry means for the stored sessions (`stored`, by id).
-    static func plan(_ entries: [BrokerScan], stored: Set<String>) -> ScanPlan {
+    /// What each entry means for the stored sessions (`stored`, by id). A stored session
+    /// whose folder was not judged, or cannot be trusted, is claimed too: nothing is known
+    /// of its agent, so it is never reaped by its record (`reapOrphans`).
+    static func plan(_ report: BrokerScanReport, stored: Set<String>) -> ScanPlan {
         var plan = ScanPlan()
-        for entry in entries {
+        // Nothing in `agents` could be judged: any stored session may have a broker there.
+        let unjudged = report.unreadable ? stored.sorted() : report.unjudged.filter(stored.contains)
+        for id in unjudged where plan.claimed.insert(id).inserted { plan.unreachable.append(id) }
+        for entry in report.entries {
+            if case .invalid(let folder) = entry, stored.contains(folder), plan.claimed.insert(folder).inserted {
+                plan.untrusted.append(folder)
+            }
             guard let id = entry.sessionId else { continue }
             guard stored.contains(id) else {
                 // A broker without a session is stopped. A dead one's journal is housekeeping's.
@@ -154,31 +177,48 @@ extension HostEngine {
     /// as a live one (its events are a replay), and returns when it was read to its end.
     /// The session is then interrupted with a notice, and the folder deleted
     /// (`finishCollect`). The caller has reaped the agent if it still ran.
+    ///
+    /// One collection per session: a second caller waits for the one under way instead of
+    /// reading the journal beside it. A read that did not reach the journal's end (it was
+    /// refused, or stopped early) keeps the folder; one that ended without a handshake did
+    /// read it all.
     func collect(_ session: SessionInfo) async {
-        drive.collecting.insert(session.id)
+        guard drive.collecting.insert(session.id).inserted else { return await collected(session.id) }
         do throws(AgentFailure) {
             _ = try await spawn(session, use: .attach)
         } catch {
             log("host: reading the journal of session \(session.id) failed (\(error.logWord))")
-            await finishCollect(session.id)
+            await finishCollect(session.id, read: Self.readToItsEnd.contains(error))
             return
         }
+        await collected(session.id)
+    }
+
+    // Test hook: how many callers wait for the session's collection.
+    func collectWaiterCount(_ sessionId: String) -> Int {
+        drive.collectWaiters[sessionId]?.count ?? 0
+    }
+
+    /// Returns once the session's collection under way has ended.
+    private func collected(_ sessionId: String) async {
         await withCheckedContinuation { done in
-            if drive.collecting.contains(session.id) {
-                drive.collectWaiters[session.id, default: []].append(done)
+            if drive.collecting.contains(sessionId) {
+                drive.collectWaiters[sessionId, default: []].append(done)
             } else {
                 done.resume()
             }
         }
     }
 
-    /// The journal of a dead broker was read to its end: the session is interrupted, with
-    /// a notice, nothing of it stays pending, and its folder is deleted.
-    func finishCollect(_ sessionId: String) async {
+    /// A collection ended: the session is interrupted, with a notice, and nothing of it
+    /// stays pending. Its folder is deleted only when the journal was `read` to its end.
+    /// Otherwise the folder and the journal are kept and the session stays unreachable:
+    /// its next start looks at the folder again and collects it then.
+    func finishCollect(_ sessionId: String, read: Bool = true) async {
         guard drive.collecting.remove(sessionId) != nil else { return }
         await mergeHistory(of: sessionId)
         registry.remove(sessionId)
-        drive.unreachable.remove(sessionId)
+        if read { drive.unreachable.remove(sessionId) } else { markUnreachable(sessionId) }
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         if let session = try? session(sessionId) {
@@ -186,11 +226,13 @@ extension HostEngine {
             _ = setStatus(of: sessionId, to: .interrupted)
         }
         await closeTimeline(of: sessionId, reason: Self.brokerDiedNotice)
-        if let broker = runtime.broker, !broker.removeFolder(sessionId) {
+        if !read {
+            log("host: the journal of session \(sessionId) was not read; its folder is kept for the next look")
+        } else if let broker = runtime.broker, !broker.removeFolder(sessionId) {
             drive.brokerOnly.insert(sessionId)
             log("host: the broker folder of session \(sessionId) could not be deleted")
         }
-        log("host: collected the journal of session \(sessionId); it is interrupted")
+        if read { log("host: collected the journal of session \(sessionId); it is interrupted") }
         for waiter in drive.collectWaiters.removeValue(forKey: sessionId) ?? [] { waiter.resume() }
     }
 }

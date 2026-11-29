@@ -153,11 +153,11 @@ Every session's conversation is saved by the agent, so you can carry on later in
 - **From an ended session:** the composer is replaced by "Session ended. Its conversation stays here to read. Resume it to carry on where it stopped." Press **Resume**.
 - **Any saved conversation:** choose **Session › Resume a Conversation…**, or **Resume** at the top of the New session panel. Pick the project, then the permission mode, then the conversation (its first prompt, agent and age), and press **Resume**.
 
-Resuming an ended session with **Resume** keeps that session's own permission mode. Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
+Resuming an ended session with **Resume** keeps that session's own permission mode. From the laptop, resuming an interrupted session that runs in **Accept edits** or **Allow everything** asks for Touch ID ("resume a session that does not ask first"). Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
 
 ## Restart a session to apply an update
 
-Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available between turns ("session is busy" otherwise). **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same. A restart stops the session's agent and starts it again on the same conversation. A session whose agent isn't running starts on the newer build by itself the next time you write to it.
+Running sessions keep the agent build they started with. When a newer Claude Code or Codex is installed, the session header shows **Restart** ("A newer build is installed. Restart to use it — the conversation is kept."). It is available between turns ("session is busy" otherwise). **Session › Restart Session (Apply Update)** and **Restart session** in the composer's agent menu do the same. A restart stops the session's agent and starts it again on the same conversation. If Octopod can't be sure the agent stopped, it starts nothing and answers that the agent was not stopped; the same holds for switching to **Allow everything** and for adding a folder (`/add-dir`). A session whose agent isn't running starts on the newer build by itself the next time you write to it.
 
 ## After the Studio restarts
 
@@ -170,6 +170,8 @@ When Octopod on the Studio quits, crashes or is updated, sessions keep running: 
 - If you decided an approval just before Octopod went away and the agent never got the answer, the agent gets it now.
 - If the helper process itself stopped, the session shows **Interrupted**, with a note, and keeps the conversation up to that point. **Resume** continues it.
 - If Octopod cannot reach a session's agent, or another Octopod is using it, the session shows **Interrupted** with a note saying so, and Octopod starts nothing for it. **Resume** looks again.
+- If the helper's folder for a session can't be trusted (it can't be read, or something else owns it), the session shows **Interrupted** with "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it." Octopod starts nothing for it. **End session** stops the agent Octopod recorded when it started, and only that process. If Octopod can't be sure that agent stopped, the session is kept.
+- If Octopod tried to pick a session up again and failed, the note says "Octopod could not re-attach to this session's agent. It was left as it is." Octopod starts no second agent beside it; **Resume** tries again.
 
 After the Studio itself restarts, agents are gone:
 
