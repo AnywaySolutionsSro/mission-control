@@ -290,7 +290,9 @@ struct DecisionReviewCardTests {
         #expect(DecisionReviewCard.sendingText == "Your answer is on its way")
     }
 
-    @Test(.timeLimit(.minutes(1))) func appLockStillAsksBeforeADangerousApproval() async {
+    /// The gate and the authenticator are main-actor fakes, so each step needs one main-actor
+    /// turn, however long other tests hold the main actor before it. No time limit.
+    @Test func appLockStillAsksBeforeADangerousApproval() async {
         let model = F.model([F.escalated], sent: sent)
         let lock = AppLock(preferences: LockPreferences(defaults: scratch.defaults), authenticator: authenticator)
         lock.activate()
@@ -299,26 +301,39 @@ struct DecisionReviewCardTests {
         model.approvalGate = lock
         authenticator.holds = true
         card(model, F.escalated, .allow).approve()
-        #expect(await until { authenticator.isPrompting })
+        #expect(await Self.afterTurns { authenticator.isPrompting })
         #expect(sent.all.isEmpty)
         #expect(authenticator.reasons.last == "approve this request")
         authenticator.release()
-        #expect(await until { !sent.all.isEmpty })
+        #expect(await Self.afterTurns { !sent.all.isEmpty })
         #expect(sent.all == [.decide(id: F.escalated.id, verdict: .allow, message: nil)])
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRemoteClientsApprovalCarriesItsPresenceProof() async {
+    @Test func aRemoteClientsApprovalCarriesItsPresenceProof() async {
         let model = F.model([F.escalated], sent: sent)
         let signer = FakePresenceSigner()
         model.presenceSigner = signer
         card(model, F.escalated).approve()
-        #expect(await until { !sent.all.isEmpty })
+        #expect(sent.all.isEmpty)
+        #expect(await Self.afterTurns { !sent.all.isEmpty })
         #expect(signer.signed == [.approve(F.escalated)])
         guard case .decide(let id, .allow, nil, let proof?, nil, nil, nil) = sent.all.first else {
             Issue.record("not a signed allow: \(sent.all)")
             return
         }
         #expect(id == F.escalated.id && !proof.signature.isEmpty)
+    }
+
+    /// Gives the main actor away one turn at a time until `condition` holds. Each yield queues
+    /// this test behind every main-actor job already waiting, the model's own approval task
+    /// among them, so the steps above need a turn or two whatever the machine's load. Counts
+    /// turns, never time: false only after `turns` of them.
+    static func afterTurns(_ turns: Int = 1_000, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<turns {
+            if condition() { return true }
+            await Task.yield()
+        }
+        return condition()
     }
 
     @Test func nothingIsPreselectedOrBoundToReturn() throws {
