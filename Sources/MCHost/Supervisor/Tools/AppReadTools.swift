@@ -106,13 +106,15 @@ enum AppReadTools {
         ].joined(separator: " · ")
     }
 
-    /// One decision, led by its id (for `read_decision`); never the command of one that touches secrets.
+    /// One decision, led by its id (for `read_decision`); never the command of one that touches
+    /// secrets, in its detail or its headline.
     static func describe(_ record: DecisionRecord, sessions: [SessionInfo]) -> String {
         let session = sessions.first { $0.id == record.sessionId }.map(\.displayName) ?? record.sessionId
         let detail = SupervisorContext.isSecretRelated(record)
             ? "(command withheld: it touches secrets)"
             : SupervisorText.line(record.detail, maxBytes: maxDetailBytes)
-        return [record.id.uuidString, record.status.rawValue, line(record.toolName), line(record.headline), line(session), detail]
+        let headline = SupervisorContext.shownHeadline(record, sessions: sessions)
+        return [record.id.uuidString, record.status.rawValue, line(record.toolName), line(headline), line(session), detail]
             .joined(separator: " · ")
     }
 

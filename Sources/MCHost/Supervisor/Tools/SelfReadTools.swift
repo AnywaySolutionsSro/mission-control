@@ -30,7 +30,7 @@ enum SelfReadTools {
     static let noBudget = ToolRefusal("refused: the supervisor's budget is not available")
     static let withheld = "(command withheld: it touches secrets)"
     static let denyOnly = "(the host could not show all of it: deny only)"
-    static let cut = "(cut here: the request is longer)"
+    static let cut = "(the command below is cut: the request is longer)"
     /// How `BudgetPolicy.state` begins the reason of a billing stop; the API's own message
     /// that follows is never repeated.
     static let apiRefusalPrefix = "the API refused:"
@@ -106,24 +106,29 @@ enum SelfReadTools {
 
     // MARK: - read_decision
 
-    /// The listed request the input's `id` names: exactly a UUID (any case), nothing around it; nil otherwise.
+    /// The request the input's `id` names, among those `list_decisions` lists (the first
+    /// `AppReadTools.maxListed`): exactly a UUID (any case), nothing around it; nil otherwise.
     static func decision(_ input: JSONValue, _ context: ToolContext) -> DecisionRecord? {
         guard let raw = input["id"]?.stringValue, (1...maxInputBytes).contains(raw.utf8.count),
               let id = UUID(uuidString: raw), id.uuidString.caseInsensitiveCompare(raw) == .orderedSame
         else { return nil }
-        return context.decisions.first { $0.id == id }
+        return context.decisions.prefix(AppReadTools.maxListed).first { $0.id == id }
     }
 
-    /// One request in full. Never the user's own reply, and never the command of a request
-    /// that touches secrets (`SupervisorContext.isSecretRelated`).
+    /// One request in full. Never the user's own reply, and for a request that touches
+    /// secrets (`SupervisorContext.isSecretRelated`) neither its command nor a headline
+    /// carrying it. The host's own notes come before `detail:`, so the command is last.
     static func describe(decision record: DecisionRecord, sessions: [SessionInfo]) -> String {
         let session = sessions.first { $0.id == record.sessionId }.map(\.displayName) ?? record.sessionId
+        let headline = SupervisorContext.shownHeadline(record, sessions: sessions)
         var lines = ["status: " + record.status.rawValue]
         if let decider = record.decidedBy { lines.append("decided by: " + describe(decider)) }
-        lines += ["tool: " + line(record.toolName), "session: " + line(session), "headline: " + line(record.headline)]
+        lines += ["tool: " + line(record.toolName), "session: " + line(session), "headline: " + line(headline)]
         if let rule = record.ruleReason { lines.append("why it asks: " + line(rule)) }
-        lines += ["detail:", detail(of: record)]
+        let (detail, wasCut) = detail(of: record)
         if record.detailTruncated { lines.append(denyOnly) }
+        if wasCut { lines.append(cut) }
+        lines += ["detail:", detail]
         return lines.joined(separator: "\n")
     }
 
@@ -135,12 +140,12 @@ enum SelfReadTools {
         }
     }
 
-    /// The command, cleaned and cut to `maxDecisionBytes`, saying so when it was cut.
-    private static func detail(of record: DecisionRecord) -> String {
-        guard !SupervisorContext.isSecretRelated(record) else { return withheld }
+    /// The command, cleaned and cut to `maxDecisionBytes`, and whether it was cut.
+    private static func detail(of record: DecisionRecord) -> (String, Bool) {
+        guard !SupervisorContext.isSecretRelated(record) else { return (withheld, false) }
         let text = SupervisorText.clean(record.detail, maxBytes: Int.max)
-        guard text.utf8.count > maxDecisionBytes else { return text }
-        return SupervisorText.bounded(text, maxBytes: maxDecisionBytes) + "\n" + cut
+        guard text.utf8.count > maxDecisionBytes else { return (text, false) }
+        return (SupervisorText.bounded(text, maxBytes: maxDecisionBytes), true)
     }
 
     // MARK: - list_ideas
@@ -205,12 +210,19 @@ enum SelfReadTools {
         var lines = [
             "state: " + budget.state.rawValue,
             "spent: " + (amount(budget.spentUSD) ?? "unknown") + " of " + cap,
-            "period: " + day(budget.periodStart, timeZone) + " to " + day(budget.periodEnd, timeZone),
+            "period: " + period(budget, timeZone),
         ]
         if let reason = budget.reason {
             lines.append("why: " + (reason.hasPrefix(apiRefusalPrefix) ? apiRefusal : line(reason, maxBytes: 300)))
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// "<first day> to <the next period's first day>"; "not set" for the empty period the
+    /// host reports while no billing day is set.
+    private static func period(_ budget: SupervisorBudget, _ timeZone: TimeZone) -> String {
+        guard budget.periodEnd > budget.periodStart else { return "not set" }
+        return day(budget.periodStart, timeZone) + " to " + day(budget.periodEnd, timeZone)
     }
 
     /// Dollars to the cent, as `BudgetPolicy` writes them; nil when not a sane amount.

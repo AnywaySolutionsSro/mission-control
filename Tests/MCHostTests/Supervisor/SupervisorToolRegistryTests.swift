@@ -113,7 +113,8 @@ import Testing
         #expect(text(await call("list_sessions", .object(["project": .string("nope")]), context)) == "(none)")
         let decisions = text(await call("list_decisions", .null, context))
         #expect(decisions.contains("pending · Bash · Run the tests · demo-s-1 · npm test"))
-        #expect(decisions.contains("Read the key · demo-s-1 · (command withheld: it touches secrets)"))
+        #expect(decisions.contains("pending · Bash · demo · Bash · demo-s-1 · (command withheld: it touches secrets)"))
+        #expect(!decisions.contains("Read the key"))
         #expect(!decisions.contains("id_ed25519"))
         #expect(decisions.contains("Gone · s-9 · ls"))
 

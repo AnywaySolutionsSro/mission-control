@@ -96,27 +96,34 @@ import Testing
         #expect(SelfReadTools.describe(decision: byPhone, sessions: [Self.s]).contains("decided by: you, on the phone\n"))
     }
 
-    @Test func aSecretRelatedDecisionKeepsItsCommand() {
-        let record = pending("Bash", "Read the key", detail: "cat ~/.ssh/id_rsa")
+    @Test func aSecretRelatedDecisionWithholdsItsCommandAndItsHeadline() async {
+        // The host builds a Bash headline as "<project> · Bash: <command>".
+        let record = pending("Bash", "demo · Bash: cat ~/.ssh/id_rsa", detail: "cat ~/.ssh/id_rsa")
         let text = SelfReadTools.describe(decision: record, sessions: [Self.s])
-        #expect(text.contains("(command withheld: it touches secrets)"))
-        #expect(!text.contains("cat ~/.ssh/id_rsa"))
-        #expect(text.contains("headline: Read the key"))
+        #expect(text.contains("headline: demo · Bash\n"))
+        #expect(text.hasSuffix("detail:\n(command withheld: it touches secrets)"))
+        #expect(!text.contains("id_rsa") && !text.contains("cat "))
+        #expect(SelfReadTools.describe(decision: record, sessions: []).contains("headline: Bash\n"))
+        let listed = self.text(await call("list_decisions", [:], Self.context(decisions: [record])))
+        #expect(listed == "\(record.id.uuidString) · pending · Bash · demo · Bash · Login fix · (command withheld: it touches secrets)")
+        let token = pending("Bash", "demo · Bash: curl -u bot:hunter2@ https://x", detail: "curl https://bot:hunter2@example.com/")
+        #expect(!SelfReadTools.describe(decision: token, sessions: [Self.s]).contains("hunter2"))
     }
 
     @Test func aTruncatedDetailSaysSo() {
         let record = Self.record("Bash", "Long", detail: "make all", truncated: true)
         #expect(
             SelfReadTools.describe(decision: record, sessions: [Self.s])
-                .hasSuffix("detail:\nmake all\n(the host could not show all of it: deny only)"))
+                .hasSuffix("headline: Long\n(the host could not show all of it: deny only)\ndetail:\nmake all"))
     }
 
     @Test func aLongDetailIsCutAtFourKiBAndSaysSo() {
         let record = Self.record("Bash", "Long", detail: String(repeating: "a", count: 10_000))
         let text = SelfReadTools.describe(decision: record, sessions: [Self.s])
+        #expect(text.contains("headline: Long\n(the command below is cut: the request is longer)\ndetail:\naaa"))
         let detail = text.components(separatedBy: "detail:\n")[1]
-        #expect(detail.hasSuffix("\n(cut here: the request is longer)"))
-        #expect(detail.utf8.count <= SelfReadTools.maxDecisionBytes + 64)
+        #expect(detail.hasSuffix("a" + SupervisorText.ellipsis))
+        #expect(detail.utf8.count <= SelfReadTools.maxDecisionBytes)
         #expect(text.utf8.count < 5 << 10)
     }
 
@@ -145,6 +152,51 @@ import Testing
         }
         #expect(await call("read_decision", .object(["id": .number(1)]), context) == refused)
         #expect(await call("read_decision", .object([:]), context) == refused)
+    }
+
+    @Test func anAttachedSecretRequestIsToldWithoutItsCommandInTheHeadline() {
+        let record = pending("Bash", "demo · Bash: cat ~/.ssh/id_rsa", detail: "cat ~/.ssh/id_rsa")
+        let raw = SupervisorContext(area: .inbox, decisionId: record.id, item: "x", excerpt: "y")
+        let checked = SupervisorContextCheck.validate(raw, projects: [], sessions: [Self.s], decisions: [record])
+        #expect(checked.context?.item == "demo · Bash")
+        #expect(checked.context?.excerpt.contains("Headline: demo · Bash\n") == true)
+        #expect(checked.context?.excerpt.contains("id_rsa") == false)
+    }
+
+    @Test func onlyAListedRequestCanBeRead() async {
+        let records = (0...AppReadTools.maxListed).map { pending("Bash", "run \($0)", detail: "make \($0)") }
+        let context = Self.context(decisions: records)
+        let last = records[AppReadTools.maxListed - 1]
+        #expect(await call("read_decision", ["id": last.id.uuidString], context) == .text(SelfReadTools.describe(decision: last, sessions: [Self.s])))
+        #expect(
+            await call("read_decision", ["id": records[AppReadTools.maxListed].id.uuidString], context)
+                == .refused(SelfReadTools.unknownDecision.reason))
+    }
+
+    @Test func aProjectRunReadsOnlyItsOwnProjectsRequests() async throws {
+        try await withService { h in
+            try h.store.upsert(SessionInfo(
+                id: "mine", name: "demo-mine", projectPath: h.path, status: .idle, lastActivity: h.clock.now, task: nil))
+            try h.store.upsert(SessionInfo(
+                id: "theirs", name: "x-theirs", projectPath: "/p/other", status: .idle, lastActivity: h.clock.now, task: nil))
+            let mine = DecisionRecord(
+                id: UUID(), sessionId: "mine", requestId: "r1", toolName: "Bash", headline: "demo · Bash: MINE", detail: "make",
+                status: .pending, decidedBy: nil, reason: nil, createdAt: h.clock.now, decidedAt: nil)
+            let theirs = DecisionRecord(
+                id: UUID(), sessionId: "theirs", requestId: "r2", toolName: "Bash", headline: "other · Bash: THEIRS", detail: "ls",
+                status: .pending, decidedBy: nil, reason: nil, createdAt: h.clock.now, decidedAt: nil)
+            try h.store.insert(mine)
+            try h.store.insert(theirs)
+            let sessions = try h.store.sessions()
+            #expect(await h.service.decisions(of: sessions.filter { $0.id == "mine" }).map(\.id) == [mine.id])
+            #expect(Set(await h.service.recentDecisions().map(\.id)) == [mine.id, theirs.id])
+            h.http.enqueue(
+                .reply(Responses.toolUse("list_decisions", .object([:]))), .reply(Responses.text("One waits.")))
+            #expect(await h.service.handle(.sendThreadMessage(projectPath: h.path, text: "What waits?", ideaId: nil), client: nil) == [])
+            await h.service.waitForRuns()
+            let results = try #require(h.http.requests.last).text
+            #expect(results.contains("MINE") && !results.contains("THEIRS"))
+        }
     }
 
     // MARK: list_ideas
@@ -327,6 +379,17 @@ import Testing
         let never = Date(timeIntervalSinceReferenceDate: .infinity)
         #expect(SelfReadTools.day(never, .current) == "unknown")
         #expect(SelfReadTools.stamp(never) == "unknown")
+    }
+
+    @Test func aPeriodWithoutABillingDayIsNotSet() async throws {
+        let unset = SupervisorBudget(
+            state: .notConfigured, monthlyCapUSD: 200, spentUSD: 0, periodStart: Self.localDate(2026, 11, 29),
+            periodEnd: Self.localDate(2026, 11, 29), reason: "no billing day set")
+        #expect(SelfReadTools.describe(budget: unset, timeZone: .current) == "state: notConfigured\nspent: $0.00 of $200.00\nperiod: not set\nwhy: no billing day set")
+        try await withService(budget: SupervisorBudgetConfig(billingDay: nil)) { h in
+            let budget = await h.service.budget()
+            #expect(SelfReadTools.describe(budget: budget, timeZone: .current).contains("\nperiod: not set\n"))
+        }
     }
 
     @Test func theBudgetIsUnavailableWithoutAService() async {
