@@ -47,6 +47,6 @@ struct LaunchInitiativeTests {
         let folder = root.paths.root.appendingPathComponent(HostRuntime.initiativeFolder)
         #expect(root.mode(folder) == 0o700)
         runtime.stop()
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [".octopod-initiative"])
     }
 }

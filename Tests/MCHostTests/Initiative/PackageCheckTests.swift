@@ -97,7 +97,7 @@ enum InitiativeFixtures {
         let expected: [String: (String, [String])] = [
             "npm": ("/opt/homebrew/bin/npm", ["outdated", "-g", "--json"]),
             "pnpm": ("/opt/homebrew/bin/pnpm", ["outdated", "-g", "--format", "json"]),
-            "pip": ("/opt/homebrew/bin/python3", ["-I", "-m", "pip", "list", "--user", "--outdated", "--format=json"]),
+            "pip": ("/opt/homebrew/bin/python3", ["-E", "-m", "pip", "list", "--user", "--outdated", "--format=json"]),
         ]
         for check in Self.checks.dropFirst() {
             let runner = CheckRunner("{}")
@@ -172,7 +172,7 @@ enum InitiativeFixtures {
         #expect(BrewCheck.upgrade("ripgrep") == ["upgrade", "--formula", "ripgrep"])
         #expect(NpmCheck.install("node-gyp", "11.0.0") == ["install", "-g", "node-gyp@11.0.0"])
         #expect(PnpmCheck.add("typescript", "5.6.2") == ["add", "-g", "typescript@5.6.2"])
-        #expect(PipCheck.upgrade("requests", "2.32.3") == ["-I", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"])
+        #expect(PipCheck.upgrade("requests", "2.32.3") == ["-E", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"])
     }
 }
 
@@ -200,8 +200,8 @@ enum InitiativeFixtures {
         let pip = await PipCheck().run(CheckRunner(stdout: InitiativeFixtures.data("pip-outdated")), tools: tools)
         let python = "/opt/homebrew/bin/python3"
         #expect(pip == .facts([
-            fact(.pipUser, "pyyaml", "6.0.1", "6.0.2", "pip", [python, "-I", "-m", "pip", "install", "--user", "--upgrade", "pyyaml==6.0.2"]),
-            fact(.pipUser, "requests", "2.31.0", "2.32.3", "pip", [python, "-I", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"]),
+            fact(.pipUser, "pyyaml", "6.0.1", "6.0.2", "pip", [python, "-E", "-m", "pip", "install", "--user", "--upgrade", "pyyaml==6.0.2"]),
+            fact(.pipUser, "requests", "2.31.0", "2.32.3", "pip", [python, "-E", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"]),
         ], skipped: 0))
     }
 
@@ -239,7 +239,7 @@ enum InitiativeFixtures {
             """
         let python = "/opt/homebrew/bin/python3"
         #expect(await PipCheck().run(CheckRunner(json), tools: tools) == .facts([
-            fact(.pipUser, "requests", "2.31.0", "2.32.3", "pip", [python, "-I", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"]),
+            fact(.pipUser, "requests", "2.31.0", "2.32.3", "pip", [python, "-E", "-m", "pip", "install", "--user", "--upgrade", "requests==2.32.3"]),
         ], skipped: 5))
         #expect(await PipCheck().run(CheckRunner(status: 1, "[]"), tools: tools) == .failed("pip exited with status 1"))
         #expect(await PipCheck().run(CheckRunner("{}"), tools: tools) == .failed("pip printed an unexpected shape"))

@@ -8,37 +8,60 @@ enum CheckPriority {
     @TaskLocal static var isBackground = false
 }
 
-/// The process groups of the checks running now, so that quitting can end them all.
+/// The process groups of the checks running now, so that quitting can end them all. Once
+/// `killAll()` has run the set is closed: no check starts after it.
 final class ProcessGroups: Sendable {
-    private let live = Mutex<Set<pid_t>>([])
+    private let state = Mutex<(live: Set<pid_t>, closed: Bool)>(([], false))
 
-    var count: Int { live.withLock { $0.count } }
+    var count: Int { state.withLock { $0.live.count } }
+    var isClosed: Bool { state.withLock { $0.closed } }
 
-    func insert(_ pid: pid_t) { live.withLock { _ = $0.insert(pid) } }
+    /// Adds a group that just started. False when the set was closed meanwhile: the caller
+    /// then kills the group at once.
+    func insert(_ pid: pid_t) -> Bool {
+        state.withLock { current in
+            guard !current.closed else { return false }
+            current.live.insert(pid)
+            return true
+        }
+    }
 
-    func remove(_ pid: pid_t) { live.withLock { _ = $0.remove(pid) } }
+    /// Called before the leader is collected, so `killAll` never signals a reused id.
+    func remove(_ pid: pid_t) { state.withLock { _ = $0.live.remove(pid) } }
 
-    /// SIGKILL to every live group. A group's leader is not collected before it leaves this
-    /// set, so its id cannot belong to another process yet.
+    /// Closes the set and sends SIGKILL to every live group, under the lock.
     func killAll() {
-        for pid in live.withLock({ $0 }) { killpg(pid, SIGKILL) }
+        state.withLock { current in
+            current.closed = true
+            for pid in current.live { killpg(pid, SIGKILL) }
+        }
     }
 }
 
 /// The fixed environment and folder a check runs in (spec §17.1): nothing is inherited from
-/// the app. `HOMEBREW_NO_AUTO_UPDATE` keeps `brew outdated` from updating Homebrew first, so
-/// its answer reflects Homebrew's last update.
+/// the app but the proxy settings. `HOMEBREW_NO_AUTO_UPDATE` keeps `brew outdated` from
+/// updating Homebrew first, so its answer reflects Homebrew's last update.
 enum CheckEnvironment {
     static let path = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     static let lang = "en_US.UTF-8"
     static let homebrew = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "HOMEBREW_NO_ENV_HINTS": "1"]
+    /// Passed through from the host, in either case, so checks work behind a proxy.
+    static let proxies = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap { [$0, $0.lowercased()] }
+    /// A proxy value longer than this, or holding NUL, is not passed.
+    static let maxProxyBytes = 4096
+    /// The file that marks the folder as the checks' own: only such a folder is emptied.
+    static let marker = ".octopod-initiative"
 
-    static func fixed(home: String, user: String, temporary: String) -> [String: String] {
-        ["HOME": home, "PATH": path, "LANG": lang, "USER": user, "TMPDIR": temporary].merging(homebrew) { first, _ in first }
+    static func fixed(home: String, user: String, temporary: String, host: [String: String] = [:]) -> [String: String] {
+        let passed = host.filter { proxies.contains($0.key) && $0.value.utf8.count <= maxProxyBytes && !$0.value.utf8.contains(0) }
+        return ["HOME": home, "PATH": path, "LANG": lang, "USER": user, "TMPDIR": temporary]
+            .merging(homebrew) { first, _ in first }.merging(passed) { first, _ in first }
     }
 
-    /// Makes `folder` the checks' empty working folder: created with mode 0700 when missing,
-    /// emptied, and refused unless it is a real folder (not a link) of this user.
+    /// Makes `folder` the checks' empty working folder: created with mode 0700 and the marker
+    /// when missing, and refused unless it is a real folder (not a link) of this user. A
+    /// folder with the marker is emptied but for it; an empty one gets the marker; a folder
+    /// holding anything else without the marker is refused and left as it is.
     static func prepare(_ folder: URL) throws {
         let path = folder.path(percentEncoded: false)
         let files = FileManager.default
@@ -49,9 +72,12 @@ enum CheckEnvironment {
         guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(), chmod(path, 0o700) == 0 else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        for entry in try files.contentsOfDirectory(atPath: path) {
+        let entries = try files.contentsOfDirectory(atPath: path)
+        guard entries.isEmpty || entries.contains(marker) else { throw CocoaError(.fileWriteNoPermission) }
+        for entry in entries where entry != marker {
             try files.removeItem(atPath: path + "/" + entry)
         }
+        try Data().write(to: folder.appendingPathComponent(marker))
     }
 }
 
@@ -69,9 +95,11 @@ struct CheckProcessRunner: ProcessRunning {
     let groups: ProcessGroups
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        guard !groups.isClosed else { throw CancellationError() }
         let child = try Spawn.process(TransportSpec(
             executable: executable, arguments: args, environment: environment, workingDirectory: directory))
-        groups.insert(child.pid)
+        // Closed while it started: it is killed at once, then collected as usual.
+        if !groups.insert(child.pid) { killpg(child.pid, SIGKILL) }
         if CheckPriority.isBackground {
             _ = setpriority(PRIO_PROCESS, id_t(child.pid), 10)
             _ = setpriority(PRIO_DARWIN_PROCESS, id_t(child.pid), PRIO_DARWIN_BG)
@@ -84,8 +112,7 @@ struct CheckProcessRunner: ProcessRunning {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
                     continuation.resume(with: Result {
-                        defer { groups.remove(child.pid) }
-                        return try Self.collect(child, control: control, limits: limits)
+                        try Self.collect(child, control: control, limits: limits, groups: groups)
                     })
                 }
             }
@@ -97,7 +124,7 @@ struct CheckProcessRunner: ProcessRunning {
     /// Reads both pipes, waits for the leader, ends the group and collects the leader.
     private static func collect(
         _ child: (pid: Int32, stdin: Int32, stdout: Int32, stderr: Int32), control: GroupControl,
-        limits: (timeout: Duration, output: Int)
+        limits: (timeout: Duration, output: Int), groups: ProcessGroups
     ) throws -> ProcessResult {
         let deadline = DispatchWorkItem { control.stop(.timedOut) }
         DispatchQueue.global().asyncAfter(deadline: .now() + limits.timeout.seconds, execute: deadline)
@@ -110,11 +137,13 @@ struct CheckProcessRunner: ProcessRunning {
                 box.drain(descriptor, limit: limits.output) { control.stop(.outputTooLarge) }
             }
         }
-        _ = Spawn.awaitExit(child.pid)
+        let exited = Spawn.awaitExit(child.pid)
         deadline.cancel()
-        // The leader is gone but not collected: its group id is still ours to signal.
-        control.finish()
+        // The leader is gone but not collected: its group id is still ours to signal. When
+        // the wait failed nothing is known about the id, so nothing is signalled.
+        control.finish(killing: exited)
         _ = readers.wait(timeout: .now() + .seconds(2))
+        groups.remove(child.pid)
         let status = Spawn.reap(child.pid) ?? -1
         if let failure = control.failure { throw failure }
         return ProcessResult(status: exitStatus(status), stdout: boxes[0].value, stderr: boxes[1].value)
@@ -164,11 +193,12 @@ private final class GroupControl: Sendable {
         }
     }
 
-    /// The leader exited: whatever it left in its group is killed now, once.
-    func finish() {
+    /// The leader exited (`killing`): whatever it left in its group is killed now, once. From
+    /// here on nothing is signalled.
+    func finish(killing: Bool) {
         state.withLock { current in
             current.exited = true
-            killpg(pid, SIGKILL)
+            if killing { killpg(pid, SIGKILL) }
         }
     }
 }

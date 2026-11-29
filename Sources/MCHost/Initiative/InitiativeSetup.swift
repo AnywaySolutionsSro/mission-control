@@ -21,7 +21,8 @@ struct InitiativeSetup: Sendable {
     /// 180 s). Nil, logged, when the folder cannot be made ready: then nothing runs.
     static func standard(
         app: SupervisorAppAccess, folder: URL, home: String = NSHomeDirectory(), user: String = NSUserName(),
-        temporary: String = NSTemporaryDirectory(), log: (String) -> Void
+        temporary: String = NSTemporaryDirectory(), host: [String: String] = ProcessInfo.processInfo.environment,
+        log: (String) -> Void
     ) -> InitiativeSetup? {
         do {
             try CheckEnvironment.prepare(folder)
@@ -30,7 +31,7 @@ struct InitiativeSetup: Sendable {
             return nil
         }
         let groups = ProcessGroups()
-        let environment = CheckEnvironment.fixed(home: home, user: user, temporary: temporary)
+        let environment = CheckEnvironment.fixed(home: home, user: user, temporary: temporary, host: host)
         func runner(_ timeout: Duration) -> CheckProcessRunner {
             CheckProcessRunner(
                 directory: folder, environment: environment, timeout: timeout, outputLimit: CheckLimits.outputLimit,

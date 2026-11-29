@@ -126,7 +126,7 @@ import Testing
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
         chmod(folder.path, 0o755)
         try CheckEnvironment.prepare(folder)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [CheckEnvironment.marker])
         var info = stat()
         #expect(lstat(folder.path, &info) == 0 && info.st_mode & 0o777 == 0o700)
         let link = folder.deletingLastPathComponent().appendingPathComponent("g5-link-\(UUID().uuidString)")
@@ -136,5 +136,53 @@ import Testing
         let file = folder.appendingPathComponent("file")
         try Data().write(to: file)
         #expect(throws: CocoaError.self) { try CheckEnvironment.prepare(file) }
+    }
+
+    @Test func aFolderWithoutTheMarkerIsNeverEmptied() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let other = folder.appendingPathComponent("someone-elses")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let kept = other.appendingPathComponent("keep.txt")
+        try Data("mine".utf8).write(to: kept)
+        #expect(throws: CocoaError.self) { try CheckEnvironment.prepare(other) }
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        // An empty folder is taken and marked.
+        let empty = folder.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try CheckEnvironment.prepare(empty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: empty.path) == [CheckEnvironment.marker])
+    }
+
+    @Test func onlyTheProxySettingsComeFromTheHost() {
+        let host = [
+            "HTTPS_PROXY": "http://proxy.example.com:3128", "http_proxy": "http://proxy.example.com:3128", "NO_PROXY": "localhost",
+            "all_proxy": "socks5://proxy.example.com:1080", "PYTHONPATH": "/x", "NODE_OPTIONS": "--x", "PIP_INDEX_URL": "http://x",
+            "HTTP_PROXY": "bad\0value", "ALL_PROXY": String(repeating: "a", count: CheckEnvironment.maxProxyBytes + 1),
+        ]
+        let environment = CheckEnvironment.fixed(home: "/h", user: "u", temporary: "/t", host: host)
+        #expect(Set(environment.keys).subtracting(Self.environment.keys) == ["HTTPS_PROXY", "http_proxy", "NO_PROXY", "all_proxy"])
+        #expect(environment["HTTPS_PROXY"] == "http://proxy.example.com:3128")
+    }
+
+    @Test func afterQuittingNoCheckStarts() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        groups.killAll()
+        #expect(groups.isClosed)
+        await #expect(throws: CancellationError.self) { _ = try await sh("echo started > started") }
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("started").path))
+        // One that was starting when the set closed is killed at once.
+        let closed = ProcessGroups()
+        closed.killAll()
+        #expect(!closed.insert(12345))
+        #expect(closed.count == 0)
+    }
+
+    @Test func aGroupLeavesTheSetBeforeItsLeaderIsCollected() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let result = try await sh("echo $$")
+        let leader = try #require(pid_t(text(result.stdout).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(groups.count == 0)
+        // Collected: no zombie is left with that id.
+        #expect(kill(leader, 0) == -1 && errno == ESRCH)
     }
 }
