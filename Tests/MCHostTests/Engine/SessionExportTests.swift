@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// "Export": the conversation as Markdown inside the session's own checkout.
-@Suite struct SessionExportTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionExportTests {
     private static let at = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func item(_ id: String, _ kind: TimelineItem.Kind) -> TimelineItem {

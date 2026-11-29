@@ -424,7 +424,7 @@ struct MentionModelTests {
 
 
 /// Codex's apps and connectors are listed after its skills (task I3).
-@Suite struct MentionAppsTests {
+@Suite(.timeLimit(.minutes(1))) struct MentionAppsTests {
     @Test func codexListsItsAppsAfterItsSkills() {
         let skill = AgentCommandInfo(name: "lint", summary: "", argumentHint: nil, aliases: [], source: .skill, route: .passthrough, changesUserConfig: false)
         let catalog = SessionCatalog(
@@ -434,5 +434,48 @@ struct MentionModelTests {
         ])
         #expect(MentionIndex.mentions(in: catalog, agent: .claude) == [Mention(kind: .agent, name: "planner", path: nil)])
         #expect(SessionCatalogStore.bounded(catalog).apps == ["linear", "bad name", "Linear"])
+    }
+}
+
+
+/// U3 re-review: the picker and the host's features across a reconnect.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct MentionReconnectTests {
+    let base = MentionModelTests()
+
+    /// Opened while the host could not search, the picker asks for its query once a host
+    /// that searches is back: it never says "Searching files…" with nothing asked.
+    @Test func aPickerOpenedOfflineAsksOnceTheHostCanSearch() async {
+        let sleep = VirtualSleep()
+        let model = base.makeModel(sleep: sleep, features: [])
+        base.type("@sr", in: model)
+        #expect(model.mentionPicker != nil)
+        #expect(!model.isSearchingMentions)
+        #expect(base.searches.isEmpty)
+        model.apply(hostFeatures: [.ping, .structuredSessions])
+        #expect(model.isSearchingMentions)
+        await base.waitForSleepers(1, sleep)
+        sleep.advance(AppModel.mentionDebounce)
+        #expect(await until { base.searches.count == 1 })
+        guard case .searchFiles(_, "sr", let requestId) = base.searches.first else {
+            Issue.record("a search")
+            return
+        }
+        #expect(requestId == model.mentionPicker?.requestId)
+        // The same features again ask nothing more.
+        model.apply(hostFeatures: [.ping, .structuredSessions])
+        #expect(base.searches.count == 1)
+    }
+
+    /// Reconnected to an older host (no `structuredSessions`): nothing is asked, and the
+    /// picker stops saying it searches.
+    @Test func aReconnectToAnOlderHostAsksNothing() async {
+        let sleep = VirtualSleep()
+        let model = base.makeModel(sleep: sleep)
+        model.apply(hostFeatures: [.ping])
+        base.type("@sr", in: model)
+        #expect(!model.isSearchingMentions)
+        #expect(sleep.waiting == 0)
+        #expect(base.searches.isEmpty)
     }
 }

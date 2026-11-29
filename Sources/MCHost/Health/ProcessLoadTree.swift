@@ -1,7 +1,7 @@
 import Foundation
 import MCProtocol
 
-/// The process table as a tree, to add up what each session's pane processes use.
+/// The process table as a tree, to add up what each session's processes use.
 /// (`ProcessTree`, in Ports, is the parent links alone.)
 struct ProcessLoadTree {
     /// A session with more processes than this is counted only this far.
@@ -30,7 +30,12 @@ struct ProcessLoadTree {
         return min(total / Double(max(cores, 1)), 100)
     }
 
-    /// The pane processes and everything under them, each counted once, bounded.
+    /// How many of `pids` are running, each counted once.
+    func running(_ pids: [Int32]) -> Int {
+        Set(pids).filter { rows[$0] != nil }.count
+    }
+
+    /// The session's root processes and everything under them, each counted once, bounded.
     func load(roots: [Int32], sessionId: String, name: String) -> SessionLoad? {
         var seen: Set<Int32> = []
         var queue = roots.filter { rows[$0] != nil }

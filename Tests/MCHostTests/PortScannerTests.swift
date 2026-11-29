@@ -169,16 +169,17 @@ struct PortFilterTests {
 }
 
 struct PortScannerTests {
-    @Test func scansThePaneTreeWithArgumentArrays() async throws {
+    @Test func scansTheSessionsProcessTreeWithArgumentArrays() async throws {
         let runner = PortCommandRunner(
             ps: PortCommandRunner.ok(try PortFixtures.text("ps")), lsof: PortCommandRunner.ok(try PortFixtures.text("lsof")))
         let asked = Mutex<[String]>([])
         let scanner = PortScanner(
             runner: runner,
-            panePIDs: { name in asked.withLock { $0.append(name) }; return PortFixtures.roots },
+            rootPIDs: { id in asked.withLock { $0.append(id) }; return PortFixtures.roots },
             ownPID: PortFixtures.ownPID)
         #expect(try await scanner.scan(sessionId: "s-1", tmuxName: "mc-demo-1") == PortFixtures.expected)
-        #expect(asked.withLock { $0 } == ["mc-demo-1"])
+        // The session's processes are found by its id, not by a tmux name.
+        #expect(asked.withLock { $0 } == ["s-1"])
         #expect(runner.recorded == [
             .init(executable: "/bin/ps", args: ["-A", "-o", "pid=,ppid="]),
             .init(executable: "/usr/sbin/lsof", args: [
@@ -187,30 +188,30 @@ struct PortScannerTests {
         ])
     }
 
-    @Test func noPanesOrNoTreeRunsNothingFurther() async throws {
+    @Test func noRootsOrNoTreeRunsNothingFurther() async throws {
         let runner = PortCommandRunner(ps: PortCommandRunner.ok("1 0\n"), lsof: PortCommandRunner.ok(""))
-        let noPanes = PortScanner(runner: runner, panePIDs: { _ in [] }, ownPID: 9)
-        #expect(try await noPanes.scan(sessionId: "s", tmuxName: "t").isEmpty)
+        let noRoots = PortScanner(runner: runner, rootPIDs: { _ in [] }, ownPID: 9)
+        #expect(try await noRoots.scan(sessionId: "s", tmuxName: "t").isEmpty)
         #expect(runner.recorded.isEmpty)
-        let gone = PortScanner(runner: runner, panePIDs: { _ in [77] }, ownPID: 9)
+        let gone = PortScanner(runner: runner, rootPIDs: { _ in [77] }, ownPID: 9)
         #expect(try await gone.scan(sessionId: "s", tmuxName: "t").isEmpty)
         #expect(runner.recorded.map(\.executable) == ["/bin/ps"])
     }
 
     @Test func lsofFindingNothingIsNoPorts() async throws {
         let runner = PortCommandRunner(ps: PortCommandRunner.ok("5 1\n"), lsof: PortCommandRunner.status(1))
-        let scanner = PortScanner(runner: runner, panePIDs: { _ in [5] }, ownPID: 9)
+        let scanner = PortScanner(runner: runner, rootPIDs: { _ in [5] }, ownPID: 9)
         #expect(try await scanner.scan(sessionId: "s", tmuxName: "t").isEmpty)
     }
 
     @Test func failuresThrow() async throws {
         let lsofFails = PortScanner(
-            runner: PortCommandRunner(ps: PortCommandRunner.ok("5 1\n"), lsof: PortCommandRunner.status(2)), panePIDs: { _ in [5] }, ownPID: 9)
+            runner: PortCommandRunner(ps: PortCommandRunner.ok("5 1\n"), lsof: PortCommandRunner.status(2)), rootPIDs: { _ in [5] }, ownPID: 9)
         await #expect(throws: PortScanError.commandFailed("lsof exited with 2")) {
             try await lsofFails.scan(sessionId: "s", tmuxName: "t")
         }
         let psFails = PortScanner(
-            runner: PortCommandRunner(ps: PortCommandRunner.status(1), lsof: PortCommandRunner.ok("")), panePIDs: { _ in [5] }, ownPID: 9)
+            runner: PortCommandRunner(ps: PortCommandRunner.status(1), lsof: PortCommandRunner.ok("")), rootPIDs: { _ in [5] }, ownPID: 9)
         await #expect(throws: PortScanError.commandFailed("ps exited with 1")) {
             try await psFails.scan(sessionId: "s", tmuxName: "t")
         }

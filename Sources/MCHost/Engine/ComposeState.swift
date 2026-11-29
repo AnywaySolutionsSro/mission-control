@@ -17,6 +17,11 @@ struct ComposeState {
     /// Folders a session was given with "Add a folder" (Claude's `--add-dir`), in order.
     /// Kept for the host's run: a later launch of the session passes them again.
     var extraDirectories: [String: [String]] = [:]
+    /// Codex fork (`thread/fork`) runs only when set: off until a forked thread can be
+    /// unloaded from the process that made it (Z1).
+    var codexForkEnabled = false
+    /// Sessions whose mode switch is under way (`HostEngine+Modes`): one at a time.
+    var modeSwitches: Set<String> = []
     /// Sessions made by a fork, with the session they were forked from.
     var forkedFrom: [String: String] = [:]
 

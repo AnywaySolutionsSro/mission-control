@@ -33,6 +33,16 @@ struct HostErrorRoutingUITests {
             request: request, sessionId: sessionId, path: path, itemId: itemId)))
     }
 
+    /// A decision applied more narrowly than asked ("this time only") is a notice, not an error.
+    @Test func aNarrowedApprovalIsAnInfoToast() {
+        let model = makeModel()
+        model.apply(failure(.unsupported, "Allowed this time only.", request: RequestName.decide))
+        #expect(model.toast?.message == "Allowed this time only.")
+        #expect(model.toast?.kind == .info)
+        model.apply(failure(.refused, "refused", request: RequestName.decide))
+        #expect(model.toast?.kind == .error)
+    }
+
     // MARK: Mode chips
 
     @Test func aRefusedSwitchRevertsOnlyItsOwnSessionsChip() {
@@ -147,18 +157,18 @@ struct HostErrorRoutingUITests {
 
     @Test func aSignInErrorEndsOnlyThatAgentsSignIn() {
         let model = makeModel()
-        model.agents.startLogin(.claude, origin: .settings)
-        model.apply(failure(request: RequestName.beginLogin, itemId: "codex"))
+        model.agents.startLogin(.codex, origin: .settings)
+        model.apply(failure(request: RequestName.beginLogin, itemId: "claude"))
         model.apply(failure(request: "listAgents"))
         #expect(model.agents.login?.phase == .starting)
-        model.apply(failure(request: RequestName.beginLogin, itemId: "claude"))
+        model.apply(failure(request: RequestName.beginLogin, itemId: "codex"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
         model.agents.startLogin(.claude, origin: .settings)
-        model.agents.markLoginSubmitting()
-        model.apply(failure(request: RequestName.submitLoginCode, itemId: "claude"))
+        model.agents.markTerminalOpening()
+        model.apply(failure(request: RequestName.openSignInTerminal, itemId: "claude"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
         // A flow past the waiting phases is left as it is.
-        model.apply(failure(request: RequestName.submitLoginCode, itemId: "claude"))
+        model.apply(failure(request: RequestName.openSignInTerminal, itemId: "claude"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
     }
 

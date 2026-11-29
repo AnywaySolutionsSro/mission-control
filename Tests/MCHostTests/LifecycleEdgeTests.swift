@@ -37,15 +37,6 @@ import Testing
         #expect(ModelCatalog.curated(for: .claude) == .claude)
     }
 
-    @Test func cancellingNothingDoesNothing() async {
-        let tmux = FakeTmux()
-        let coordinator = LoginCoordinator(tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"))
-        await coordinator.cancel(.claude)
-        #expect(tmux.calls.isEmpty)
-        #expect(await coordinator.state(.claude) == nil)
-        #expect(LoginCoordinator.windowName(.codex) == "login-codex")
-    }
-
     @Test func aFailingModelListKeepsTheCuratedOne() async {
         let cli = CLIRunner()
         let codex = "/h/.local/bin/codex"
@@ -60,19 +51,15 @@ import Testing
         let home = realTemporaryDirectory() + "/mc-sw-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: home) }
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-        let tmux = FakeTmux()
-        tmux.screens("login-claude", ["visit: https://claude.ai/oauth/x"])
         let lifecycle = AgentLifecycle.standard(
-            runner: tmux, updateRunner: CLIRunner(), tmuxPath: "/t", claudePath: home + "/claude", home: home,
+            runner: CLIRunner(), updateRunner: CLIRunner(), claudePath: home + "/claude", home: home,
             searchPath: { nil })
         let probes = await lifecycle.inventory.refresh()
         #expect(probes.allSatisfy { !$0.installed })
         try await lifecycle.sleep(.zero)
         let request = CodexLaunchRequest(codexPath: "/c", hookBinary: URL(fileURLWithPath: "/h"), projectPath: "/p", mode: .rules)
         #expect(try lifecycle.codexLaunch(request)?.first == "/c")
-        let login = try await lifecycle.login.begin(
-            agent: .claude, command: ["/c"], cwd: URL(fileURLWithPath: home), env: [:])
-        #expect(login.url == "https://claude.ai/oauth/x")
+        #expect(await !lifecycle.login.isActive(.claude))
         #expect(lifecycle.timing == .standard)
     }
 

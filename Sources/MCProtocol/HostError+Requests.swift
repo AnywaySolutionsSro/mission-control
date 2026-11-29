@@ -21,8 +21,8 @@ extension ClientMessage {
              .readFile(let id, _, _), .watchPorts(let id), .unwatchPorts(let id), .listArtifacts(let id),
              .pinArtifact(let id, _), .unpinArtifact(let id, _), .readArtifactChunk(let id, _, _, _),
              .prepareArtifactDownload(let id, _), .beginAttachment(_, let id, _, _, _), .answerTrustPrompt(let id, _, _),
-             .runCommand(let id, _, _), .setSessionMode(let id, _, _), .searchFiles(let id, _, _),
-             .openInTerminal(let id, _, _), .returnFromTerminal(let id), .cancelInput(let id, _),
+             .runCommand(let id, _, _, _), .setSessionMode(let id, _, _), .searchFiles(let id, _, _),
+             .openInTerminal(let id, _, _), .returnFromTerminal(let id, _), .cancelInput(let id, _),
              .gitStatus(.session(let id)), .previewGitAction(.session(let id), _):
             id
         default:
@@ -55,9 +55,10 @@ extension ClientMessage {
             id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
             id
-        case .runCommand(_, let command, _):
+        case .runCommand(_, let command, _, _):
             command.name.rawValue
-        case .beginLogin(let agent), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+             .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue
         default:
@@ -68,6 +69,7 @@ extension ClientMessage {
 
 /// The `ClientMessage.requestName`s a client routes `HostError`s by.
 public enum RequestName {
+    public static let decide = "decide"
     public static let setSessionMode = "setSessionMode"
     public static let watchTimeline = "watchTimeline"
     public static let unwatchTimeline = "unwatchTimeline"
@@ -79,6 +81,7 @@ public enum RequestName {
     public static let listConversations = "listConversations"
     public static let beginLogin = "beginLogin"
     public static let submitLoginCode = "submitLoginCode"
+    public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"

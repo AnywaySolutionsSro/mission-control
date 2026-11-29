@@ -142,6 +142,8 @@ public final class AppModel {
     /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
     /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
     var owedDryRuns: [String: Date] = [:]
+    /// The request id each owed dry run went with: a host that echoes it is matched by it.
+    var dryRunRequests: [String: UUID] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -308,11 +310,6 @@ public final class AppModel {
     /// agent's model and effort for new sessions (nil fields: the host's).
     public internal(set) var defaultAgentSetting: AgentKind?
     public internal(set) var agentDefaults: [AgentKind: ModelChange] = [:]
-    /// The code pasted into the sign-in sheet; cleared as soon as it is sent.
-
-    public var loginCode = ""
-    /// Why the pasted code was not sent, if it was refused here.
-    public internal(set) var loginCodeError: String?
 
     /// The session whose name is being edited in its header (W4-NAME), the text typed so
     /// far, and why the host would refuse it.
@@ -390,7 +387,7 @@ public final class AppModel {
         downloadRoot = root
     }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
-    @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
+    @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports, opener: ports.opener)
     /// The composer's attachments and their uploads (`AppModel+Attachments`).
     @ObservationIgnored public internal(set) lazy var attachments = ComposerAttachmentsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
@@ -494,7 +491,7 @@ public final class AppModel {
         case .health(let health):
             dashboardData.health = health
         case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
-             .agentUpdate:
+             .signInTerminal, .agentUpdate:
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)
@@ -517,8 +514,8 @@ public final class AppModel {
             refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .commandOutput(let sessionId, let command, let output):
-            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .commandOutput(let sessionId, let command, let output, let requestId):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }

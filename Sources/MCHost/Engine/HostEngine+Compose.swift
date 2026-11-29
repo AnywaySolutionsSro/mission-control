@@ -17,7 +17,6 @@ import MCProtocol
 /// - A write that timed out may still have landed: it is answered "may not have been sent",
 ///   never "dropped", so nothing invites a blind resend.
 extension HostEngine {
-    static let inTerminalReason = "this conversation is open in a terminal"
     static let emptyMessageReason = "empty message"
     static let mayNotHaveBeenSent = "The message may not have been sent. Check the conversation before sending it again."
     static let tooManyMentions = "too many mentions"
@@ -62,7 +61,7 @@ extension HostEngine {
             return refusing(message, HostErrorText.storeFailure)
         }
         guard let session = found else { return refusing(message, HostErrorText.unknownSession) }
-        guard session.drive != .terminal else { return refusing(message, Self.inTerminalReason) }
+        if let reason = Self.driveRefusal(for: session) { return refusing(message, reason) }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
         compose.inputs.track(input.clientId, sessionId: session.id, client: client)
@@ -217,9 +216,12 @@ extension HostEngine {
     // MARK: Interrupting
 
     /// Interrupts the running turn (`interruptTurn`: its pending decisions expire first). A
-    /// session without a live agent has none to interrupt, and nothing is started for it.
+    /// session without a live agent has none to interrupt: nothing is started for it, and the
+    /// answer says so.
     func interruptSession(_ sessionId: String) async -> [ServerMessage] {
-        await withSession(sessionId) { session in
+        guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
+        guard registry.session(sessionId) != nil else { return [.error(Self.noTurnReason)] }
+        return await withSession(sessionId) { session in
             self.noteActivity(of: session.id)
             try await self.interruptTurn(of: session)
         }

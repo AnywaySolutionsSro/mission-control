@@ -50,11 +50,16 @@ extension AppModel {
         mentionPicker.map { $0.isSearching && canSearchFiles } ?? false
     }
 
-    /// What the host announced in its latest snapshot; empty while no link is live.
+    /// What the host announced in its latest snapshot; empty while no link is live. A picker
+    /// that was opened before the host could search (offline, or an older host) asks now
+    /// for the query it shows, so it never says "Searching files…" with nothing asked.
     public func apply(hostFeatures features: Set<HostFeature>) {
         if hostFeatures != features {
             hostFeatures = features
         }
+        guard canSearchFiles, mentionSearch == nil, let picker = mentionPicker, picker.isSearching,
+              let query = picker.query, let requestId = picker.requestId else { return }
+        scheduleMentionSearch(.searchFiles(sessionId: picker.sessionId, query: query, requestId: requestId))
     }
 
     // MARK: Typing

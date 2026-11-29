@@ -139,10 +139,12 @@ struct ForwardAuthorizationTests {
         try harness.addSession(id: "s-1")
         try harness.addSession(id: "s-2")
         #expect(await harness.engine.sessionIds().sorted() == ["s-1", "s-2"])
-        // The live watcher scans them (tmux, faked, lists no panes): nothing is allowed.
-        let watcher = harness.engine.makePortWatcher()
+        // The live watcher scans them (neither has an agent, so no processes): nothing is allowed.
+        let commands = PortCommandRunner(ps: PortCommandRunner.ok(""), lsof: PortCommandRunner.ok(""))
+        let watcher = harness.engine.makePortWatcher(runner: commands)
         #expect(await watcher.authorize(port: 4321, client: UUID()) == nil)
-        #expect(harness.runner.calls.contains { $0.first == "list-panes" })
+        #expect(harness.runner.calls.isEmpty)
+        #expect(commands.recorded.isEmpty)
         try harness.store.rawDatabase.execute("DROP TABLE sessions")
         #expect(await harness.engine.sessionIds().isEmpty)
     }

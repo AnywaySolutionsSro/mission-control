@@ -17,22 +17,27 @@ If the list is empty ("Waiting for the host to list its agents."), press **Refre
 
 ## Sign an agent in
 
-Press **Sign in…** on the agent's card (it is red when the agent is signed out). You can do this on the laptop too: "The sign-in runs on the host. Finish it in a browser here; nothing is stored on this Mac."
+Press **Sign in…** on the agent's card (it is red when the agent is signed out). You can do this on the laptop too. No code is typed into Octopod, and nothing of the sign-in is stored on the laptop.
 
-**Claude:**
+**Claude** signs in in a terminal on the Studio. The sheet says "Sign in to Claude in a terminal on the Studio."
 
-1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The page opens in this Mac's browser.
-2. Sign in on the page. It shows a code.
-3. **Paste the code the page shows** into **Code from the sign-in page**, and press **Sign in**.
+1. Press **Open sign-in in terminal**. On the laptop, confirm it with Touch ID first ("open Claude sign-in on the Studio"): the terminal types into the Studio's own sign-in. The Studio runs Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, and the sheet shows that terminal. On the laptop it comes through the app's connection, like a session's terminal (the laptop's line needs **Live terminal view**). It needs tmux on the Studio.
+2. In the terminal: open the page it shows, sign in, and paste the code the page shows back into the terminal.
+3. "This sheet updates when Claude reports it is signed in." Octopod types nothing into the terminal and reads nothing from it; it asks Claude whether it is signed in. If the terminal's sign-in ends signed out, or nothing happens for 16 minutes, the sheet says the sign-in failed.
 
-**Codex:**
+Pressing it again while the terminal is open shows the same sign-in; it is not started over. When the button is greyed out, the sheet says why: "Connect to the Studio first.", or "The Studio’s Octopod is too old to open it. Update it, or run claude auth login in a terminal on the Studio." Octopod never offers Claude's API-billing sign-in (`--console`).
 
-1. **Open the sign-in page**: press **Open in browser** (or **Copy link**).
-2. **Enter this code on the page**: type the code shown in Octopod (or **Copy** it). The code expires after 15 minutes ("Expires in 14:05"); after that, start again.
+**Codex** signs in in a browser. The sheet says "The sign-in runs on the Studio. Finish it in a browser here; nothing is stored on this Mac."
+
+1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The link is the ChatGPT sign-in page that Codex on the Studio gives Octopod. Octopod shows it only when it is on `auth.openai.com`. It is valid for 10 minutes ("Link expires in 9:05").
+2. **Sign in on the page.** "Sign in on the page. Codex on the Studio finishes the sign-in, and this sheet updates." No code is typed.
+
+With a Studio that runs an older Octopod, Codex signs in with a device code instead: the sheet shows the link and **Enter this code on the page**, with the code, **Copy** and how long it stays valid.
+
+The page sends your browser back to `localhost` on the Studio. On the laptop, **Open in browser** first forwards that port from the laptop to the Studio, and the sheet adds "Port 1455 is forwarded to the Studio until then." The forward ends when you close the sheet. If the port can't be forwarded, the sheet says so, for example: "Couldn’t forward port 1455 to the Studio. Port 1455 is in use on this Mac. Quit what uses it, then try again. You can sign in on the Studio instead, in Settings › Agents." **Copy link** copies the page without forwarding anything.
 
 When it works: "AGENT is signed in. Its sessions pick it up on their own." Press **Done**. If it fails, the sheet says why, with **Try again**.
 
-Octopod shows only secure (https) sign-in links from the agents' own sites.
 
 ### When a session's sign-in ends
 

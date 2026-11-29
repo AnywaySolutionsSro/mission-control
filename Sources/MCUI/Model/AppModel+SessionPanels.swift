@@ -76,18 +76,21 @@ extension AppModel {
     /// A `commandOutput` for a live session: into its panel, its rewind, its sign-in, or a
     /// toast; anything else (an export's link, a review's text) as a card above the composer
     /// (`showCommandCard`). A rewind preview is only ever the rewind's.
-    func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
+    func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil) {
         guard liveSession(sessionId) != nil else { return }
-        guard !applyOwnedOutput(sessionId: sessionId, command: command, output: output) else { return }
+        guard !applyOwnedOutput(sessionId: sessionId, command: command, output: output, requestId: requestId) else { return }
         showCommandCard(sessionId: sessionId, command: command, output: output)
     }
 
     /// True when a panel, the rewind, the MCP sign-in or a toast took the output.
-    private func applyOwnedOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) -> Bool {
+    private func applyOwnedOutput(
+        sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID?
+    ) -> Bool {
         switch output {
         case .rewindPreview(let files, let added, let removed):
             if command == .rewindFiles {
-                applyRewindPreview(sessionId: sessionId, RewindRequest.preview(files: files, added: added, removed: removed))
+                applyRewindPreview(
+                    sessionId: sessionId, RewindRequest.preview(files: files, added: added, removed: removed), requestId: requestId)
             }
             return true
         case .openURL(let url):

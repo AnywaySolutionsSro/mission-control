@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// Model, effort, restart and update over the drivers, and the Codex version gate.
-@Suite struct LifecycleDriveTests {
+@Suite(.timeLimit(.minutes(1))) struct LifecycleDriveTests {
     private func start(_ h: LifecycleHarness, agent: AgentKind = .claude, prompt: String? = nil) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
         #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt, agent: agent)).isEmpty)
@@ -199,7 +199,8 @@ import Testing
 
     @Test func theInventoryTickNoLongerReadsScreens() async throws {
         try await withLifecycle { h in
-            try await h.addSession()
+            // A driven session has no screen to read.
+            try h.store.setDrive(.structured, sessionId: try await h.addSession().id)
             await h.engine.lifecycleTick()
             #expect(await eventually { h.cli.calls.contains { $0.last == "--version" } })
             try await Task.sleep(for: .milliseconds(20))

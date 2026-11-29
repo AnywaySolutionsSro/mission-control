@@ -7,6 +7,9 @@ import MCProtocol
 extension HostEngine {
     // MARK: Deciding
 
+    /// The notice for an allow "for this session" that was given once (`scopeNotice`).
+    static let onceOnlyNotice = "Allowed this time only: this request can't be allowed for the whole session."
+
     /// What a wish comes to for the request it is about.
     private enum Settlement {
         /// Not done, and why. The decision stays pending.
@@ -66,8 +69,18 @@ extension HostEngine {
             // stands, and this decision writes nothing.
             guard resolved.status == status else { return [.event(seq: lastSeq, .decisionResolved(resolved))] }
             announceResolution(resolved)
-            return await deliver(answer, to: taken.request, of: taken.sessionId, driver: driver)
+            let replies = await deliver(answer, to: taken.request, of: taken.sessionId, driver: driver)
+            return replies + Self.scopeNotice(asked: wish.scope, given: answer)
         }
+    }
+}
+
+extension HostEngine {
+    /// "For this session" asked of a request that offered no session scope is allowed once:
+    /// the client that asked is told so, with a coded notice.
+    static func scopeNotice(asked: DecisionScope?, given answer: ApprovalAnswer) -> [ServerMessage] {
+        guard asked == .session, case .allow(.once, _) = answer else { return [] }
+        return [.error(onceOnlyNotice)]
     }
 
     /// What `wish` comes to. A deny is always possible. An allow needs a record that could
