@@ -420,9 +420,10 @@ public actor ClaudeSession: AgentSession {
         awaitingTurn = false
         correlator.failAll(failure ?? .notRunning)
         emit(mapper.processEnded(reported, at: clock()))
-        queue.finish()
+        // Logged before the events end: whoever saw `exited` finds the summary written.
         let seen = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         note("exited: \(cleaned.reason.rawValue)" + (seen.isEmpty ? "" : " lines: " + seen))
+        queue.finish()
         return cleaned
     }
 

@@ -554,12 +554,14 @@ struct AppModelTests {
         let revealed = CardText.reveal(huge, maxLength: 10)
         #expect(revealed.truncated)
         #expect(revealed.text.count == 10)
-        // Spacing marks are visible and extend one grapheme: still truncated.
+        // Spacing marks past three per base are shown as tokens, so they no longer extend
+        // one grapheme: the text is cut at 10 Characters, after the first token.
         let combining = "\u{0915}" + String(repeating: "\u{0903}", count: 100)
         let marks = CardText.reveal(combining, maxLength: 10)
         #expect(marks.truncated)
-        #expect(marks.text.hasSuffix("…"))
-        #expect(marks.text.count < 10)
+        #expect(marks.hadHiddenCharacters)
+        #expect(marks.text == "\u{0915}" + String(repeating: "\u{0903}", count: 3) + "\\u{0903}" + "…")
+        #expect(marks.text.count == 10)
         #expect(CardText.plain(huge, maxLength: 5).count == 5)
     }
 

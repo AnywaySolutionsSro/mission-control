@@ -60,7 +60,7 @@ extension SupervisorService {
     @discardableResult
     func pushState(_ path: String) -> Bool {
         do {
-            broadcast(.projectState(try state(of: path)), to: path)
+            send(try state(of: path))
             return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")
@@ -211,7 +211,8 @@ extension SupervisorService {
         task.reads = SupervisorSelfReads(
             ideas: { path in await self.recordedIdeas(projectPath: path) },
             summary: { path in await self.recordedSummary(projectPath: path) },
-            budget: { await self.budget() })
+            budget: { await self.budget() },
+            suggestions: { await self.suggestions(projectPath: $0) })
         task.home = NSHomeDirectory()
         return task
     }
