@@ -56,11 +56,15 @@ extension SupervisorService {
         return []
     }
 
-    private func pushState(_ path: String) {
+    /// Sends the project's state to its subscribers. False (logged) when the state cannot be read.
+    @discardableResult
+    func pushState(_ path: String) -> Bool {
         do {
             broadcast(.projectState(try state(of: path)), to: path)
+            return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")
+            return false
         }
     }
 
@@ -94,7 +98,7 @@ extension SupervisorService {
             // A chat may propose a session for one of these (`propose_session`).
             ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
             let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
-            prompt = SupervisorPrompts.withNotes(asked, notes(projectPath: project.path), fence: fence)
+            prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
         } catch {
             return "store failure"
         }
@@ -105,7 +109,7 @@ extension SupervisorService {
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
-                ideas: ideas, projects: listed, sessions: running, decisions: recentDecisions(), app: app),
+                ideas: ideas, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
@@ -185,6 +189,13 @@ extension SupervisorService {
             }
             return nil
         }
+    }
+
+    /// The recent decisions of these sessions only: a project run never reads another
+    /// project's requests (the panel reads them all).
+    func decisions(of sessions: [SessionInfo]) -> [DecisionRecord] {
+        let ids = Set(sessions.map(\.id))
+        return recentDecisions().filter { ids.contains($0.sessionId) }
     }
 
     /// The task with what the host's read tools need: read-only git over the gatherer's
