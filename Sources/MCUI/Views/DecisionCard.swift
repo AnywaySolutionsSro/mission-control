@@ -88,7 +88,9 @@ struct DecisionCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
-            OfflineDecisionChip(canDecide: canDecide, isQueueing: model.isQueueing)
+            // The actions never squeeze; the offline note gives way instead.
+            .fixedSize()
+            ApprovalOfflineChip(canDecide: canDecide, isQueueing: model.isQueueing, needsConnection: offlineNote)
             Spacer(minLength: Metrics.sm)
             Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
@@ -96,9 +98,16 @@ struct DecisionCard: View {
     }
 
     /// Approve only for what the user can see in full; otherwise "Open full command", or
-    /// nothing when even that cannot show it all (the host cut it).
+    /// nothing when even that cannot show it all (the host cut it). A plan or a form is
+    /// reviewed on its own card in the session, never approved from here; Approve splits
+    /// into the scope control where the agent offered "for this session".
     @ViewBuilder private var approveOrOpen: some View {
-        if model.canApprove(card) {
+        if model.requiresTheCard(card.id) {
+            Button(action: openLiveView) { PillLabel(title: Self.reviewTitle, symbol: "text.viewfinder", key: nil) }
+                .buttonStyle(PillStyle(kind: .primary))
+        } else if model.canApprove(card), model.offersSessionScope(card.id) {
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession)
+        } else if model.canApprove(card) {
             Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
@@ -107,8 +116,21 @@ struct DecisionCard: View {
         }
     }
 
+    static let reviewTitle = "Review in session"
+
+    /// Plans, forms and session-wide approvals are not queued while reconnecting.
+    private var offlineNote: String? {
+        guard model.canApprove(card) else { return nil }
+        if model.requiresTheCard(card.id) { return PlanApprovalCard.offlineNote }
+        return model.offersSessionScope(card.id) ? ScopeControl.offlineNote : nil
+    }
+
     func select() {
         model.select(decision: card.id)
+    }
+
+    func approveForSession() {
+        model.approveForSession(id: card.id)
     }
 
     func openFullCommand() {
@@ -222,13 +244,15 @@ private struct WellStyle: ViewModifier {
 struct ReplyField: View {
     @Bindable var model: AppModel
     let agent: AgentKind
+    /// The field's own prompt; nil for "Tell <agent> what to do instead".
+    var placeholder: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "arrowshape.turn.up.left")
                 .foregroundStyle(Palette.textTertiary)
-            TextField(Self.placeholder(for: agent), text: $model.replyDraft)
+            TextField(placeholder ?? Self.placeholder(for: agent), text: $model.replyDraft)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .focused($focused)
