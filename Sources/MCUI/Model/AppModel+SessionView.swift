@@ -204,11 +204,10 @@ extension AppModel {
 
     // MARK: Commands
 
-    /// `⌘L`, `⌘T`, `⌘.`, `⌘E` and `⌘K`, which work whatever has the keyboard (they are menu
-    /// commands too); nil for every other intent.
+    /// `⌘T`, `⌘.`, `⌘E` and `⌘K`, which work whatever has the keyboard (they are menu
+    /// commands too); nil for every other intent. `⌘L` is `focusComposerByKey`'s.
     func performSessionCommand(_ intent: KeyIntent) -> Bool? {
         switch intent {
-        case .focusComposer: focusComposer()
         case .toggleTerminal: toggleTerminal()
         case .interrupt: interruptShown()
         case .endSession: endSessionKey()

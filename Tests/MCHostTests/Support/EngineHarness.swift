@@ -426,8 +426,8 @@ func withHarness(
 ) async throws {
     let service: ((URL) -> GitService)? = realGit ? { EngineHarness.realGit($0) } : nil
     let harness = try EngineHarness(
-        eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond,
-        git: service, review: realGit ? ChangeReview() : .none, agents: StubPool())
+        eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond, git: service,
+        review: realGit ? ChangeReview() : .none, agents: StubPool())
     defer { harness.cleanup() }
     try await body(harness)
 }

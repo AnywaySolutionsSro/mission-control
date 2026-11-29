@@ -145,6 +145,17 @@ struct PresenceClientTests {
         model.sendProven(.openInTerminal(sessionId: "s-2", interrupt: false), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0) }
         #expect(sent.all.contains { if case .openInTerminal("s-2", false, nil) = $0 { true } else { false } })
     }
+
+    @Test func returningFromATerminalIsSigned() async throws {
+        let signer = FakePresenceSigner()
+        let model = model(signer: signer)
+        model.sendProven(.returnFromTerminal(sessionId: "s-1"), reason: AppModel.returnFromTerminalReason) { .returnFromTerminal(sessionId: "s-1", proof: $0) }
+        #expect(await until { sent.all.contains { if case .returnFromTerminal("s-1", .some) = $0 { true } else { false } } })
+        #expect(signer.signed == [.returnFromTerminal(sessionId: "s-1")])
+        model.presenceSigner = nil
+        model.sendProven(.returnFromTerminal(sessionId: "s-2"), reason: AppModel.returnFromTerminalReason) { .returnFromTerminal(sessionId: "s-2", proof: $0) }
+        #expect(sent.all.contains { $0 == .returnFromTerminal(sessionId: "s-2") })
+    }
 }
 
 /// The laptop shares its approval key with its SSH key; the Studio puts both on the line.

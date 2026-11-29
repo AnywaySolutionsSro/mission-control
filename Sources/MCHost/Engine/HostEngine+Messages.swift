@@ -42,6 +42,7 @@ extension HostEngine {
         case .sendNow(let sessionId, let raw):
             return await send(raw, to: sessionId, now: true)
         case .interrupt(let sessionId):
+            if let reply = paneInterruptReply(sessionId) { return reply }
             return await withSession(sessionId) { session in try await self.interruptTurn(of: session) }
         case .retire(let sessionId):
             return await retire(sessionId)
@@ -66,7 +67,10 @@ extension HostEngine {
         case .unwatchTimeline(let sessionId):
             return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
 
-        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .beginLogin,
+        case .beginLogin(let agent, let proof), .openSignInTerminal(let agent, let proof):
+            if let refused = refuseSignIn(agent, proof: proof, client: client) { return refused }
+            return await handleLifecycle(message)
+        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation,
              .submitLoginCode, .cancelLogin, .updateAgent:
             return await handleLifecycle(message)
         case .gitStatus(let target):
@@ -95,7 +99,11 @@ extension HostEngine {
         case .runCommand(_, let command, _) where command.isUnknown:
             // A newer client's command, or one with an argument this host cannot read.
             return [.error(Self.unsupportedCommand)]
-        case .runCommand, .setSessionMode, .searchFiles, .openInTerminal, .returnFromTerminal, .cancelInput:
+        case .openInTerminal(let sessionId, let interrupt, let proof):
+            return await openInTerminal(sessionId, interrupt: interrupt, proof: proof, client: client)
+        case .returnFromTerminal(let sessionId, let proof):
+            return await returnFromTerminal(sessionId, proof: proof, client: client)
+        case .runCommand, .setSessionMode, .searchFiles, .cancelInput:
             // Structured sessions: answered once the engine drives sessions through them.
             return [.error(Self.structuredUnavailable)]
         }

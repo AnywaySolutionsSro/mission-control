@@ -77,6 +77,14 @@ import Testing
         #expect(await rig.decide(fourth, .allow, switchMode: .rules) == [])
         #expect(rig.stub.calls.applied == [.mode(.rules), .mode(.rules)])
         #expect(try rig.h.session(rig.id)?.permissionMode == .rules)
+        // A mode the store cannot keep is logged; the plan stays approved.
+        let unstored = try await rig.ask(Asked.plan(id: "p6"))
+        try rig.h.breakUpdates("sessions")
+        try rig.h.breakTable("sessions")
+        #expect(await rig.decide(unstored, .allow, switchMode: .acceptEdits) == [])
+        #expect(try rig.stored(unstored).status == .allowed)
+        #expect(rig.lines.contains("storing the mode of session"))
+        #expect(try rig.h.session(rig.id)?.permissionMode == .rules)
     }
 
     @Test func denyingAPlanSendsTheUsersNoteAndAPlanCutShortCanOnlyBeDenied() async throws {

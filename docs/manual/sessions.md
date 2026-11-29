@@ -1,6 +1,6 @@
 # Sessions
 
-> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio. The app already has the new controls this page describes under **Open in terminal**, **Panels**, **Rewind and fork** and **Stop**, but the Studio does not carry them out yet: until a later update of the Studio side does, they answer "The host reported an error.", and a session doesn't move into a terminal.
+> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio. The app already has the new controls this page describes under **Panels**, **Rewind and fork** and **Stop**, but the Studio does not carry them out yet: until a later update of the Studio side does, they answer "The host reported an error."
 
 A **session** is one Claude Code or Codex conversation working in one project on the Studio. Sessions keep running when you close the window, and when the laptop sleeps or goes offline.
 
@@ -85,10 +85,13 @@ Above the conversation, banners say what you should know before you type. A bann
 - From the laptop it asks for Touch ID, for exactly this session and whether it interrupts.
 - Until the Studio has done it, the session stays as it is and ⌘T does nothing more. If the Studio refuses, or doesn't answer in 15 seconds, you can press it again.
 - ⌘T does nothing while a sheet (a panel, New session, Review, a sign-in) is open.
+- A session that has had no turn yet has no conversation to open: send a message first.
+- Opening a terminal needs tmux on the Studio. If tmux can't run, the Studio refuses and the session carries on here; starting and running sessions doesn't need it.
+- The Studio stops its own agent first and opens the terminal only once that agent is gone. If it can't be sure the agent is gone, it opens nothing and the session shows as interrupted.
 
 While the conversation is in the terminal, the session shows the terminal live, and the composer's place says **This conversation is open in a terminal**. What you type goes straight to the agent. The mouse wheel scrolls the history, and dragging selects text. The font is set in **Settings › Terminal** (see [Settings](settings.md#terminal)).
 
-**Return to Octopod** (⌘T, or the button) closes the terminal and carries on here. The button says **Returning…** until the Studio has done it. Quitting the agent in the terminal returns too. Back from the terminal, the composer has the keyboard.
+**Return to Octopod** (⌘T, or the button) closes the terminal and carries on here. From the laptop it asks for Touch ID only while the agent is still running in the terminal, because the return ends it. If you already quit the agent there, it returns without asking. The button says **Returning…** until the Studio has done it. Quitting the agent in the terminal returns too, within a few seconds. Back from the terminal, the composer has the keyboard. The agent starts again here with your next message, and the conversation then shows what was said in the terminal. If the terminal's agent doesn't close, the session stays in the terminal and you can press **Return to Octopod** again.
 
 ![A session open in a terminal](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/terminalStateShowsTheTerminalAndTheReturnBar.handoff-terminal-light.png)
 

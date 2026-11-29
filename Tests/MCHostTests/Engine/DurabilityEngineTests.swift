@@ -432,3 +432,41 @@ struct DurabilityEngineTests {
         #expect(await eventually { rig.lines.contains("storing the policy of session \(id) failed") })
     }
 }
+
+/// I6 with I4: the hand-off counts an agent that runs under a broker no driver holds.
+@Suite(.timeLimit(.minutes(1)))
+struct DurableHandoffTests {
+    @Test func aColdSessionWhoseBrokerStillRunsHasAnAgent() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        let id = DriveScripts.sessionId(7)
+        #expect(await !host.engine.hasBrokeredAgent(id))
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        #expect(await host.engine.hasBrokeredAgent(id))
+        rig.brokers.entries = [.unreachable(sessionId: id, meta: nil)]
+        #expect(await host.engine.hasBrokeredAgent(id))
+        // Unreachable already: no scan is needed to say so.
+        let scans = rig.brokers.scans
+        #expect(await host.engine.hasBrokeredAgent(id))
+        #expect(rig.brokers.scans == scans)
+        let direct = try await rig.host(brokered: false)
+        #expect(await !direct.engine.hasBrokeredAgent(id))
+    }
+
+    @Test func aDeadBrokerFoundBeforeAHandOffIsCollectedFirst() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        let id = try await rig.startSession(on: host)
+        _ = await host.engine.handle(.retire(sessionId: id))
+        let other = try await rig.startSession(on: host)
+        await host.engine.brokerEnded(of: other)
+        rig.agents.prepare = { $0.endsAfterReplay = true }
+        rig.brokers.entries = [.dead(sessionId: other, meta: nil, replay: nil, agentAlive: DurableRig.agent)]
+        try #require(rig.agents.last(of: other)).lose(.gone)
+        #expect(await eventually { rig.brokers.removed.contains(other) })
+        rig.brokers.entries = [.dead(sessionId: other, meta: nil, replay: nil, agentAlive: nil)]
+        #expect(await !host.engine.hasBrokeredAgent(other))
+    }
+}

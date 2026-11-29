@@ -863,7 +863,11 @@ its target moves, so a second change redirects the first instead of restarting i
   goes, or `commandAnswerWindow` (15 s) passes. Meanwhile open and return send nothing, and
   the bar reads "Returning…".
 - **Return.** `returnFromTerminal(sessionId:)` sends `returnFromTerminal` only for a session
-  in a terminal, on a live link, with nothing on its way. ⌘T in a terminal returns.
+  in a terminal, on a live link, with nothing on its way. ⌘T in a terminal returns. It
+  is sent without a proof. When the host answers `presenceRequired` for it
+  (`applyHostError`), `proveReturn(of:)` signs `PresenceStatement.returnFromTerminal(sessionId:)`
+  through `sendProven` and sends the return again; a declined prompt sends nothing and ends
+  the return. Without a key, or with no return on its way, the refusal is shown like any other.
 - **⌘T** (`toggleTerminal`) does nothing while a sheet is open (`hasOpenSheet`: a panel, the
   review, New session, a sign-in). The menu item ignores a held key's repeats
   (`CommandActions.isKeyRepeat`, `Sources/MCUI/App/AppScenes.swift`); the window's key

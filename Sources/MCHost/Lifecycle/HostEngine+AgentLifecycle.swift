@@ -28,12 +28,14 @@ extension HostEngine {
                 projectPath: projectPath, agent: agent, conversationId: conversationId, mode: mode ?? .rules,
                 model: model, effort: effort)
             return await resumeConversation(request, lifecycle)
-        case .beginLogin(let agent):
+        case .beginLogin(let agent, _):
             return await beginLogin(agent, lifecycle)
         case .submitLoginCode(let agent, let code):
             return await submitLoginCode(agent, code: code, lifecycle)
         case .cancelLogin(let agent):
             return await cancelLogin(agent, lifecycle)
+        case .openSignInTerminal(let agent, _):
+            return await handleOpenSignInTerminal(agent, lifecycle)
         case .updateAgent(let agent):
             return await updateAgent(agent, lifecycle)
         default:
@@ -210,7 +212,8 @@ extension HostEngine {
 
     /// Looks for the agents' sign-in errors at the bottom of every session's screen.
     func scanForSignInErrors(_ lifecycle: AgentLifecycle) async {
-        for session in storedSessions() where !lifecycleRuntime.needsLogin.contains(session.id) {
+        // Only a session the old engine runs has a screen the host may read.
+        for session in storedSessions() where session.drive == nil && !lifecycleRuntime.needsLogin.contains(session.id) {
             guard let screen = try? await tmux.capture(name: session.name, lines: Self.signInScanLines),
                   SignInErrors.matches(agent: session.agent, screen: screen)
             else { continue }

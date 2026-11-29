@@ -64,7 +64,8 @@ extension HostEngine {
     /// the agent does is not known: the session waits for a scan.
     func eventsEnded(of sessionId: String, generation: Int) async {
         if drive.collecting.contains(sessionId) { return await finishCollect(sessionId) }
-        guard registry.generation(of: sessionId) == generation else { return }
+        // A stop for a terminal hand-off judges its own end (`stopForTerminal`).
+        guard registry.generation(of: sessionId) == generation, handoffs.exitWatch[sessionId] == nil else { return }
         registry.remove(sessionId)
         endGate(of: sessionId)
         drive.unreachable.insert(sessionId)
@@ -93,6 +94,30 @@ extension HostEngine {
             guard !broker.isHeld(sessionId) else { return }
             _ = broker.removeFolder(sessionId)
         }
+    }
+
+    // MARK: The terminal hand-off
+
+    /// Whether the session may have an agent that no driver of this host holds: one that
+    /// is unreachable, or one whose broker a scan still finds (a cold session whose broker
+    /// was detached by an earlier run, or one that is being drained). A dead broker's agent
+    /// that still runs is reaped by identity and its journal collected first.
+    func hasBrokeredAgent(_ sessionId: String) async -> Bool {
+        guard !drive.unreachable.contains(sessionId) else { return true }
+        guard runtime.broker != nil else { return false }
+        switch await recheckBroker(of: sessionId) {
+        case .clear: return false
+        case .collect:
+            if let session = try? session(sessionId) { await collect(session) }
+            return false
+        case .attach, .unreachable: return true
+        }
+    }
+
+    /// Returns once the session's broker, whose agent exited, has written its final
+    /// journal and let go of its folder (`removeFolderWhenFree`), or the wait ran out.
+    func brokerEnded(of sessionId: String) async {
+        await drive.folderRemovals[sessionId]?.value
     }
 
     // MARK: The policy
@@ -186,7 +211,9 @@ extension HostEngine {
     /// Looks at one session's broker again (after a loss, or before a start that a loss
     /// held back), and clears `DriveState.unreachable` when it can.
     func recheckBroker(of sessionId: String) async -> Recheck {
-        guard let broker = runtime.broker else { return clearUnreachable(sessionId) }
+        // Without brokers nothing can be looked at: an agent that was not seen to exit may
+        // still run as the host's own, and the next start's reaper is what finds it.
+        guard let broker = runtime.broker else { return .unreachable }
         let entry = await broker.scan().entries.first { $0.sessionId == sessionId }
         switch entry {
         case nil, .invalid?:

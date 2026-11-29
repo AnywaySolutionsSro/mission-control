@@ -290,6 +290,11 @@ final class StubPool: @unchecked Sendable {
     var drivers: [AgentKind: ScriptedRuntime.Driver] {
         let next: ScriptedRuntime.Driver = { [self] spec, _ in
             let stub = StubAgent()
+            // Reports the conversation it was launched on, as a real driver does.
+            if case .new(let id) = spec.conversation {
+                stub.conversation = UUID(uuidString: id) == nil ? UUID().uuidString.lowercased() : id
+            }
+            if case .resume(let id) = spec.conversation { stub.conversation = id }
             lock.withLock { bySession[spec.sessionId] = stub }
             return stub
         }

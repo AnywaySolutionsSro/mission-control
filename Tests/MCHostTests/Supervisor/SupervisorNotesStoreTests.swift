@@ -160,29 +160,35 @@ import Testing
         SupervisorNote(id: UUID(), projectPath: "/p", text: text, createdAt: Date(timeIntervalSince1970: Double(index)))
     }
 
-    /// The text inside the fence: everything after the "source:" line, before the close.
+    /// The text inside the fence: everything after the section's title, before the close.
     func body(_ block: String) throws -> String {
-        let inside = try #require(block.components(separatedBy: "source: notes the user saved\n").last)
+        let inside = try #require(block.components(separatedBy: "source: notes the user saved\nThis project's notes:\n").last)
         return try #require(inside.components(separatedBy: "\n" + fence.close).first)
     }
 
-    @Test func notesThatFitAreAllGivenWithNoNotice() throws {
+    /// The notes part of a project thread whose only notes are `notes`.
+    func part(_ notes: [SupervisorNote]) async -> String? {
+        await MemoryPrompt.part(
+            thread: "/p", notes: { $0 == nil ? [] : notes }, now: Date(timeIntervalSince1970: 0), fence: fence)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func notesThatFitAreAllGivenWithNoNotice() async throws {
         let notes = (0..<7).map { note(String(repeating: "a", count: 490) + "\($0)", $0) }
-        let body = try body(try #require(SupervisorPrompts.notes(notes, fence: fence)))
+        let body = try body(try #require(await part(notes)))
         #expect(body.utf8.count <= SupervisorPrompts.maxNotesBytes)
         #expect(body.components(separatedBy: "\n").count == 7)
         #expect(!body.contains("left out"))
     }
 
-    @Test func overFourKiBTheOldestNotesAreLeftOutAndTheBlockSaysSo() throws {
+    @Test(.timeLimit(.minutes(1))) func overFourKiBTheOldestNotesAreLeftOutAndTheBlockSaysSo() async throws {
         let notes = (0..<20).map { note("note \($0) " + String(repeating: "é", count: 240), $0) }
-        let body = try body(try #require(SupervisorPrompts.notes(notes, fence: fence)))
+        let body = try body(try #require(await part(notes)))
         #expect(body.utf8.count <= SupervisorPrompts.maxNotesBytes)
         let lines = body.components(separatedBy: "\n")
         let kept = lines.count - 1
         #expect(lines.first == "(\(20 - kept) older notes left out: the notes in a prompt take at most 4 KiB)")
-        #expect(kept == 8)
+        #expect(kept == 7)
         // The newest are kept, oldest first.
-        #expect(lines.dropFirst().map { $0.split(separator: " ")[2] } == (12..<20).map { Substring("\($0)") })
+        #expect(lines.dropFirst().map { $0.split(separator: " ")[3] } == (13..<20).map { Substring("\($0)") })
     }
 }

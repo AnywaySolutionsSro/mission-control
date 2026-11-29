@@ -61,14 +61,17 @@ enum AgentFixtures {
 
     static let claudeLink = "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz"
     static let codexLink = "https://auth.openai.com/codex/device"
+    /// Codex's ChatGPT sign-in page, whose callback waits on the Studio's port 1455.
+    static let codexPage = "https://auth.openai.com/oauth/authorize?state=abc&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
 
     /// A model with sessions and projects, the inventory and (optionally) lifecycle states.
     @MainActor
     static func model(
         inventory: [AgentStatus] = both, states: [SessionLifecycleState] = [], sent: SentMessages? = nil,
-        defaults: SessionDefaults? = nil
+        defaults: SessionDefaults? = nil, ports: PortsModel = PortsModel(opener: RecordingOpener())
     ) -> AppModel {
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        // Opens nothing: a test never reaches a browser.
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now }, ports: ports)
         if let sent {
             model.onSend = { sent.record($0) }
         }

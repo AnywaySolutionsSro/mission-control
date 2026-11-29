@@ -154,7 +154,7 @@ struct SessionBanners: View {
     let now: Date
     let actions: SessionBannerActions
     /// Room under the last banner; none while there is no banner.
-    var trailingGap: CGFloat = 0
+    let trailingGap: CGFloat
 
     var body: some View {
         VStack(spacing: Metrics.sm) {

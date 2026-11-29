@@ -27,6 +27,8 @@ extension HostEngine {
     func agentExited(
         _ exit: AgentExit, was session: SessionInfo, now updated: SessionInfo, generation: Int?
     ) async {
+        // An open in a terminal that waits for this agent to be gone hears of it here.
+        noteExitHandled(of: session.id, generation: generation)
         let registered = registry.generation(of: session.id)
         if registered == generation { registry.remove(session.id) }
         if registered == nil || registered == generation {
@@ -67,10 +69,8 @@ extension HostEngine {
     /// were scanned (`DriveState.unreachable`): a second agent on its conversation would
     /// write the same transcript.
     func lostContact(_ sessionId: String) async -> Bool {
-        // With `.gone`, an `exited` that reaches the engine is the journal's own: proof.
-        // (Without one in the journal the driver lets go instead: `eventsEnded`.)
         guard let durable = registry.transport(sessionId) as? any DurableTransport,
-              let failure = await durable.failure(), failure != .gone
+              let failure = await durable.failure()
         else { return false }
         registry.remove(sessionId)
         drive.unreachable.insert(sessionId)

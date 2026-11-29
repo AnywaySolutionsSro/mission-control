@@ -866,9 +866,10 @@ agents of the app's own when it cannot.
   interrupted, nothing is started for it (`DriveState.unreachable`), and the broker is looked
   at again (`recheckBroker`): `live` attaches on the next start, `dead` reaps `agentAlive` by
   identity and collects the journal, nothing clears it, anything else keeps it held.
-- **`exited`** is proof, also from a gone broker's journal (`lostContact` ignores `.gone`).
-  The broker's folder is deleted once nothing holds it (`removeFolderWhenFree`); a new broker
-  for the session waits for that.
+- **`exited`** with any broker failure, `.gone` too, is not taken as proof (`lostContact`):
+  the session is unreachable until a scan says otherwise. A clean `exited` deletes the
+  broker's folder once nothing holds it (`removeFolderWhenFree`); a new broker for the
+  session waits for that.
 - **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`
   (`confirmStopped`); otherwise the folder is kept from housekeeping.
 - **After a turn ends**, `checkpointIfAtRest` asks the driver to cut the journal
@@ -878,9 +879,11 @@ agents of the app's own when it cannot.
 - **A Codex session's policy** (`AgentEvent.policy`) is stored as it is reported
   (`keepPolicy`, `Store.setPolicy`) and handed back on every launch and attach
   (`AgentLaunchSpec.lastAppliedPolicy`), so a session restored from a cut journal keeps it.
-
-Not done here: the terminal hand-off's wait for the broker's `final` (I4's `TerminalHandoff`
-is not in this tree yet).
+- **The terminal hand-off** (`HostEngine+Handoff.swift`): after the stopped agent's `exited`,
+  the window waits until its broker has written its final journal and let go of its folder
+  (`brokerEnded`). A session with no driver counts as having an agent while it is
+  unreachable or a scan still finds its broker (`hasBrokeredAgent`); a dead broker's journal
+  is collected first.
 
 ## Tests
 
