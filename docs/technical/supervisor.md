@@ -823,7 +823,23 @@ These rules hold for all of them:
 - `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
 - A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, a project path that is empty or over 4 096 bytes, a negative use count, or a life that is not above zero and at most 8 hours.
 
-No code gives, stores or uses a grant. The supervisor still acts only on the user's click.
+**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate below exists and is tested, but nothing calls it. The supervisor still acts only on the user's click.
+
+### The gate
+
+`GrantGate.evaluate(_:project:ownSessions:grants:usage:budget:enabled:now:)` (`Sources/MCHost/Supervisor/Grants/GrantGate.swift`) is a pure function. It returns `.card` or `.perform(grantId:)`.
+
+- Only three actions can be performed, each under one scope:
+  - `.startBrief` under `startSessions`: the brief's mode is one of the grant's modes, the brief runs in a worktree when the grant says `worktreeOnly`, and the grant's `uses` are under its `max`.
+  - `.replyToSession` under `messageOwnSessions`: to a session in `ownSessions`, with fewer uses in the last hour than `maxPerHour`.
+  - `.sessionControl` under `controlOwnSessions`: `interrupt` or `compact` only, of a session in `ownSessions`.
+- Everything else is a card: decision reviews, batches (`.startBriefs`), git actions, notes, plans, clean-ups, grants, `setModel`, `stopTask`, `resume`, `.unknown`.
+- Everything is a card while `enabled` is false, while the budget is not `active`, and for no project.
+- A grant covers an action only in its own project (exact path), from `createdAt` until before `expiresAt`, and never once it has a `revokedAt`.
+- `GrantUsage` holds each grant's use times. A use counts against the rate while it is later than one hour before `now`. A use dated after `now` counts too.
+- `BudgetView` is `active`, `limited` or `stopped`. `SupervisorBudget.State.notConfigured` reads as `stopped`.
+- When several grants cover an action, the one that expires first is used (ties by id).
+- The gate does not know which goal a step or a session belongs to, or whether a Codex folder is trusted. The caller passes `ownSessions` already narrowed to the sessions the Supervisor started.
 
 ## Proposal records
 
