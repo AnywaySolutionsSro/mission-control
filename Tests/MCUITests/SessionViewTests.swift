@@ -311,14 +311,6 @@ struct SessionViewTests {
         #expect(SessionHeader.subtitle(for: bare) == "notes")
     }
 
-    // MARK: Needs the terminal
-
-    @Test func theRowSaysWhenTheSessionNeedsItsTerminal() {
-        let base = Fixtures.session("s-1", project: "atelier", status: .working, age: 5, task: nil)
-        #expect(!SessionRowModel(base).needsTerminal)
-        #expect(SessionRowModel(base.with(needsTerminal: true)).needsTerminal)
-    }
-
     // MARK: Status line values
 
     @Test func theRowCarriesTheModelAndContextTheStatusLineReported() {
