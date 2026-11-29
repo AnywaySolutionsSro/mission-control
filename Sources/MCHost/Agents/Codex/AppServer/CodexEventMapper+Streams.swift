@@ -5,7 +5,7 @@ import MCProtocol
 /// todo list and its diff. The work per delta is bounded and does not grow with the
 /// conversation.
 extension CodexEventMapper {
-    static let maxDeltaCharacters = 64 << 10
+    static let maxDeltaBytes = 64 << 10
     static let maxPlanBytes = 16 << 10
     static let maxPlanStreams = 8
     static let maxPlanSteps = 64
@@ -20,30 +20,24 @@ extension CodexEventMapper {
 
     // MARK: Deltas
 
-    /// A piece of the agent's reply. It is bounded and otherwise passed on as sent:
-    /// `LiveTimeline` cleans the text once joined.
+    /// A piece of the agent's reply. It is cut to `maxDeltaBytes` and otherwise passed on as
+    /// sent: `LiveTimeline` cleans the text once joined.
     mutating func messageGrew(_ params: JSONValue) -> [AgentEvent] {
         guard let delta = Self.delta(params), isStreaming(delta.id, as: .assistant) else { return [] }
-        return [.textDelta(itemId: delta.id, text: String(delta.text.prefix(Self.maxDeltaCharacters)))]
+        return [.textDelta(itemId: delta.id, text: CodexShown.head(delta.text, maxBytes: Self.maxDeltaBytes))]
     }
 
     /// A piece of a plan. A plan is never the assistant's words: its stream is kept here and
-    /// shown as plan steps, each time a line completes.
+    /// shown as plan steps, each time a line completes. Each line is read once. A plan that
+    /// reaches `maxPlanBytes` stops growing there: nothing later is added, so no piece is
+    /// ever missing from the middle. The completed item then carries the plan.
     mutating func planGrew(_ params: JSONValue, at now: Date) -> [AgentEvent] {
         guard let delta = Self.delta(params), isStreaming(delta.id, as: .plan) else { return [] }
-        guard let kept = plans.value(delta.id)?.utf8.count else {
-            plans.set(delta.id, CodexShown.head(delta.text, maxBytes: Self.maxPlanBytes))
-            return planShown(delta, at: now)
-        }
-        guard kept + delta.text.utf8.count <= Self.maxPlanBytes else { return [] }
+        if plans.value(delta.id) == nil { plans.set(delta.id, PlanStream()) }
+        var steps: [PlanStep]?
         // In place: the plan's text is not copied for each delta.
-        plans.update(delta.id) { $0 += delta.text }
-        return planShown(delta, at: now)
-    }
-
-    private mutating func planShown(_ delta: (id: String, text: String), at now: Date) -> [AgentEvent] {
-        guard delta.text.contains(where: \.isNewline), let text = plans.value(delta.id) else { return [] }
-        return show(delta.id, .plan, Self.planKind(text), final: false, at: now)
+        plans.update(delta.id) { steps = $0.grow(by: delta.text) }
+        return steps.map { show(delta.id, .plan, $0.isEmpty ? nil : .plan($0), final: false, at: now) } ?? []
     }
 
     /// A piece of a running command's output: the row's detail is the end of what streamed.
@@ -91,17 +85,14 @@ extension CodexEventMapper {
 
     /// A plan's text as steps, one per line that says something; `nil` when none does.
     static func planKind(_ text: String) -> TimelineItem.Kind? {
-        var steps: [PlanStep] = []
-        for line in CodexShown.head(text, maxBytes: maxPlanBytes).split(whereSeparator: \.isNewline) {
-            guard steps.count < maxPlanSteps else { break }
-            if let step = planStep(line) { steps.append(step) }
-        }
+        var stream = PlanStream()
+        let steps = stream.grow(by: CodexShown.head(text, maxBytes: maxPlanBytes - 1) + "\n") ?? []
         return steps.isEmpty ? nil : .plan(steps)
     }
 
     /// One line of a plan without its Markdown marker: a heading's `#`, a bullet, a number,
     /// a checkbox. A ticked checkbox is a step that is done.
-    private static func planStep(_ line: Substring) -> PlanStep? {
+    static func planStep(_ line: Substring) -> PlanStep? {
         var rest = Substring(TextSanitizer.plain(String(line.prefix(4 * CodexShown.summaryLength)), maxLength: 2 * CodexShown.summaryLength))
         let marker = marker(of: rest)
         if marker > 0, rest.dropFirst(marker).first == " " {
@@ -174,5 +165,33 @@ extension CodexEventMapper {
             rest = rest[rest.index(after: slash)...]
         }
         return files[String(rest)]
+    }
+}
+
+/// A plan as it streams: the steps of its completed lines, and the line still being written.
+struct PlanStream: Sendable {
+    private var steps: [PlanStep] = []
+    private var line = ""
+    private var bytes = 0
+    private var isFull = false
+
+    /// Adds a piece. Returns the steps to show when a line completed (the unfinished line
+    /// is the last step), else `nil`. Nothing is added once the plan is full.
+    mutating func grow(by text: String) -> [PlanStep]? {
+        guard !isFull else { return nil }
+        bytes += text.utf8.count
+        guard bytes <= CodexEventMapper.maxPlanBytes else {
+            isFull = true
+            return nil
+        }
+        line += text
+        guard text.contains(where: \.isNewline) else { return nil }
+        let lines = line.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        for complete in lines.dropLast() where steps.count < CodexEventMapper.maxPlanSteps {
+            if let step = CodexEventMapper.planStep(complete) { steps.append(step) }
+        }
+        line = String(lines.last ?? "")
+        let unfinished = steps.count < CodexEventMapper.maxPlanSteps ? CodexEventMapper.planStep(Substring(line)) : nil
+        return steps + (unfinished.map { [$0] } ?? [])
     }
 }

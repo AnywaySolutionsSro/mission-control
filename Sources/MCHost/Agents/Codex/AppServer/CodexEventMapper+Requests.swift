@@ -3,8 +3,8 @@ import MCProtocol
 
 /// What app-server asks before it goes on, as `ApprovalRequest`s (spec §4.3, §5). Nothing
 /// here allows anything: a request that cannot be read or shown in full is marked
-/// unreadable, so it can only be denied, and a request Octopod does not support is answered
-/// with an error or a decline.
+/// unreadable, so it can only be denied, and a request that is not shown at all is answered
+/// with an error or a decline (`takeReplies`).
 extension CodexEventMapper {
     /// A request the user has not answered yet.
     struct OpenRequest: Sendable {
@@ -34,6 +34,9 @@ extension CodexEventMapper {
     static let mcpApprovalKind = "mcp_tool_call"
     static let unnamedServer = "MCP server"
     static let maxElicitationBytes = 4 << 10
+    /// A request whose params are longer than this as JSON is refused, not kept.
+    static let maxRequestBytes = 64 << 10
+    static let maxQueuedReplies = 256
     static let stringIdPrefix = "s:"
     static let unsupportedCode = -32_601
     static let unsupportedMessage = "not supported by Octopod"
@@ -49,14 +52,21 @@ extension CodexEventMapper {
 
     // MARK: Requests
 
-    /// A request app-server waits on. One whose id is already open is ignored, so what the
-    /// user is looking at never changes under them; past `maxOpenRequests` a request is not
-    /// shown (Codex keeps waiting, and nothing is allowed).
+    /// A request app-server waits on. It is either shown to the user (one `approval`) or
+    /// refused at once (a reply in `takeReplies`): never left unanswered, never allowed.
+    /// Refused at once are a request Octopod does not support, one whose id cannot be shown,
+    /// one past `maxOpenRequests`, and one whose payload is over `maxRequestBytes`. An id
+    /// that is already open is refused too, and the request that was open under it is
+    /// withdrawn: the refusal answers that id, so nothing is left to decide.
     mutating func requested(id: JSONRPCID, method: String, params: JSONValue) -> [AgentEvent] {
         let request = CodexServerRequest.decode(method: method, params: params)
-        guard let key = Self.requestKey(id), !open.contains(where: { $0.key == key }), open.count < Self.maxOpenRequests,
+        guard let key = Self.requestKey(id) else { return refuse(request, id: id) }
+        guard !open.contains(where: { $0.key == key }) else {
+            return refuse(request, id: id) + withdraw { $0.key == key }
+        }
+        guard open.count < Self.maxOpenRequests, CodexShown.json(params).utf8.count <= Self.maxRequestBytes,
               let asked = asked(request, params: params)
-        else { return [] }
+        else { return refuse(request, id: id) }
         open.append(OpenRequest(key: key, id: id, request: request, turnId: asked.turnId))
         return [.approval(ApprovalRequest(
             id: AgentRequestID(raw: key), kind: asked.kind, toolUseId: asked.toolUseId, cwd: asked.cwd,
@@ -64,22 +74,49 @@ extension CodexEventMapper {
             readable: asked.readable))]
     }
 
-    /// The reply to a request the user is never asked about: an error or a decline for one
-    /// Octopod does not support, `nil` for one that went to the user. Never an allow.
-    func automaticReply(to request: CodexServerRequest, id: JSONRPCID) -> JSONRPCMessage? {
-        switch request {
-        case .commandApproval(let approval) where !Self.commandKinds.contains(approval.kind):
-            return .result(id: id, Self.declined)
-        case .unsupported(let method):
-            return Self.refusals[method].map { .result(id: id, $0) }
-                ?? .error(id: id, code: Self.unsupportedCode, message: Self.unsupportedMessage)
-        default:
-            return nil
+    /// What Octopod answers when it does not ask the user: `denied` for the legacy approvals,
+    /// a decline where the request has one, else a JSON-RPC error. Never an allow. `map`
+    /// queues this itself (`takeReplies`); the session does not call it for a request it mapped.
+    func automaticReply(to request: CodexServerRequest, id: JSONRPCID) -> JSONRPCMessage {
+        let refusal: JSONValue? = switch request {
+        case .commandApproval, .fileChangeApproval: Self.declined
+        case .elicitation: Self.refusals["mcpServer/elicitation/request"]
+        case .userInput, .permissionsApproval: nil
+        case .unsupported(let method): Self.refusals[method]
         }
+        return refusal.map { .result(id: id, $0) } ?? .error(id: id, code: Self.unsupportedCode, message: Self.unsupportedMessage)
+    }
+
+    /// The refusals queued since the last call, oldest first. The session writes them after
+    /// every `map`. At most `maxQueuedReplies` wait; past that the oldest is dropped.
+    mutating func takeReplies() -> [JSONRPCMessage] {
+        defer { replies = [] }
+        return replies
+    }
+
+    /// Queues the refusal of a request that is not shown.
+    private mutating func refuse(_ request: CodexServerRequest, id: JSONRPCID) -> [AgentEvent] {
+        replies.append(automaticReply(to: request, id: id))
+        if replies.count > Self.maxQueuedReplies { replies.removeFirst() }
+        return []
+    }
+
+    /// The patch `itemId` changed after its approval was shown: what the user is looking at
+    /// is no longer what would be approved. The approval is refused and withdrawn.
+    mutating func patchChanged(_ itemId: String) -> [AgentEvent] {
+        var events: [AgentEvent] = []
+        for request in open {
+            guard case .fileChangeApproval(let approval) = request.request, approval.itemId == itemId else { continue }
+            events += refuse(request.request, id: request.id) + withdraw { $0.key == request.key }
+        }
+        return events
     }
 
     /// The open request `id`, which is then no longer open: the session answers it once, and
     /// its `serverRequest/resolved` withdraws nothing. `nil` for an id that is not open.
+    /// The request is dropped here, before the answer is written: if the write then fails,
+    /// the request cannot be answered again, and Codex keeps waiting until the turn or the
+    /// process ends.
     mutating func takeRequest(_ id: AgentRequestID) -> (id: JSONRPCID, request: CodexServerRequest)? {
         guard let index = open.firstIndex(where: { $0.key == id.raw }) else { return nil }
         let taken = open.remove(at: index)
@@ -99,8 +136,8 @@ extension CodexEventMapper {
         return gone.map { .approvalCancelled(AgentRequestID(raw: $0.key)) }
     }
 
-    /// The `AgentRequestID` of a JSON-RPC id: the number, or `s:` and the string. A string
-    /// id that is not plain ASCII is not shown.
+    /// The `AgentRequestID` of a JSON-RPC id: the number, or `s:` and the string. `nil` for a
+    /// string id that is not plain ASCII: its request is refused, not shown.
     static func requestKey(_ id: JSONRPCID) -> String? {
         switch id {
         case .number(let number): String(number)
@@ -121,55 +158,71 @@ extension CodexEventMapper {
         }
     }
 
-    /// A command, or a connection to a host. Whatever widens what it may do (more
-    /// permissions, a network host, a kind other than a plain command) is shown with it and
-    /// makes it the user's alone to allow. It can be approved only when Codex offers `accept`.
+    /// A command, or a connection to a host. The working directory is shown with it.
+    /// Whatever widens what it may do (more permissions, a network host, a kind other than a
+    /// plain command) is shown too and makes it the user's alone to allow. It is deny-only
+    /// when Codex does not offer `accept`, or names a working directory that cannot be
+    /// shown exactly as sent. The session is offered only when Codex lists `acceptForSession`.
     private static func asked(_ approval: CodexCommandApproval) -> Asked {
         var input: [String: JSONValue] = [:]
         input["command"] = approval.command.map { .string(CodexShown.command($0)) }
-        if approval.kind != plainCommandKind { input["kind"] = .string(approval.kind) }
+        input["cwd"] = approval.cwd.map(JSONValue.string)
+        var widens = approval.command == nil
+        if approval.kind != plainCommandKind {
+            input["kind"] = .string(approval.kind)
+            widens = true
+        }
         if let network = approval.network {
             input["network"] = .object(["host": .string(network.host), "protocol": .string(network.networkProtocol.rawValue)])
+            widens = true
         }
         if let more = approval.additionalPermissions {
             var members: [String: JSONValue] = [:]
             members["fileSystem"] = more.fileSystem
             members["network"] = more.network.map(JSONValue.bool)
             input["additionalPermissions"] = .object(members)
+            widens = true
         }
-        let offered = approval.availableDecisions
+        let offered = approval.availableDecisions ?? []
+        let cwd = approval.cwd.flatMap(folder)
         return Asked(
             kind: .tool(name: approval.command == nil ? networkTool : commandTool, input: .object(input)),
-            readable: offered?.contains(.accept) ?? true, toolUseId: itemId(approval.itemId), cwd: approval.cwd.flatMap(folder),
-            offersSessionScope: offered?.contains(.acceptForSession) ?? true,
-            alwaysEscalate: input.count > 1 || approval.command == nil, turnId: approval.turnId)
+            readable: (approval.availableDecisions == nil || offered.contains(.accept)) && (approval.cwd == nil) == (cwd == nil),
+            toolUseId: itemId(approval.itemId), cwd: cwd, offersSessionScope: offered.contains(.acceptForSession),
+            alwaysEscalate: widens, turnId: approval.turnId)
     }
 
     /// A patch. The request names only the item, so the changes come from the `fileChange`
-    /// item of this turn; without it, or when it is too long to show whole, deny-only.
+    /// item, and only from one of this session's thread in the turn that runs now: an item
+    /// id alone could name another thread's or an earlier turn's patch. Without it, or when
+    /// it cannot be shown whole, deny-only. Never for the session: Codex does not say it
+    /// offers that.
     private func asked(_ approval: CodexFileChangeApproval) -> Asked {
-        let changes = patches.value(approval.itemId)?.input
+        let isCurrent = approval.threadId == threadId && approval.turnId == activeTurnId
+        let changes = isCurrent ? patches.value(approval.itemId)?.input : nil
         var input: [String: JSONValue] = ["changes": changes ?? .array([])]
         input["grantRoot"] = approval.grantRoot.map(JSONValue.string)
         return Asked(
             kind: .tool(name: Self.patchTool, input: .object(input)), readable: changes != nil, toolUseId: Self.itemId(approval.itemId),
-            offersSessionScope: true, alwaysEscalate: approval.grantRoot != nil, turnId: approval.turnId)
+            alwaysEscalate: approval.grantRoot != nil, turnId: approval.turnId)
     }
 
-    /// A request to widen the sandbox: always the user's, and never for the session.
+    /// A request to widen the sandbox: always the user's, and never for the session. Its
+    /// working directory is shown; one that cannot be shown exactly as sent makes it deny-only.
     private static func asked(_ approval: CodexPermissionsApproval) -> Asked {
-        var input: [String: JSONValue] = ["permissions": approval.permissions]
+        var input: [String: JSONValue] = ["permissions": approval.permissions, "cwd": .string(approval.cwd)]
         input["reason"] = approval.reason.map(JSONValue.string)
+        let cwd = folder(approval.cwd)
         return Asked(
-            kind: .tool(name: permissionsTool, input: .object(input)), toolUseId: itemId(approval.itemId), cwd: folder(approval.cwd),
+            kind: .tool(name: permissionsTool, input: .object(input)), readable: cwd != nil, toolUseId: itemId(approval.itemId), cwd: cwd,
             alwaysEscalate: true, turnId: approval.turnId)
     }
 
     /// An MCP server's form or page, or Codex's approval of an MCP tool call.
     private static func asked(_ elicitation: CodexElicitation) -> Asked {
-        if elicitation.meta?["codex_approval_kind"] == .string(mcpApprovalKind) { return toolAsked(elicitation) }
-        let named = CodexShown.line(elicitation.serverName, maxLength: maxServerNameLength)
         let message = CodexShown.block(elicitation.message, maxBytes: maxElicitationBytes)
+        if elicitation.meta?["codex_approval_kind"] == .string(mcpApprovalKind) { return toolAsked(elicitation, message: message) }
+        let named = CodexShown.line(elicitation.serverName, maxLength: maxServerNameLength)
         var form: FormPrompt?
         var url: String?
         switch elicitation.mode {
@@ -186,18 +239,28 @@ extension CodexEventMapper {
             readable: form != nil, turnId: elicitation.turnId)
     }
 
-    /// An MCP tool call as `mcp__<server>__<tool>`. It can be approved only when both names
-    /// are shown exactly as sent and the request asks for nothing but a yes or a no: one
-    /// with fields to fill in or a page to open is not a tool approval.
-    private static func toolAsked(_ elicitation: CodexElicitation) -> Asked {
+    /// An MCP tool call as `mcp__<server>__<tool>`.
+    ///
+    /// Whether `_meta` is Codex's own or passed through from the MCP server is not verified,
+    /// so a server may be able to tag its own question as a call to a harmless tool. Two
+    /// things keep that from being approved unseen: the request is always the user's to
+    /// allow (never a rule's, never a bypass session's), and the card shows the request's
+    /// own message next to the tool's arguments.
+    ///
+    /// It can be approved only when both names are shown exactly as sent and the request
+    /// asks for nothing but a yes or a no: one with fields to fill in or a page to open is
+    /// not a tool approval.
+    private static func toolAsked(_ elicitation: CodexElicitation, message: String) -> Asked {
         let tool = WireField.string(elicitation.meta, "tool_name") ?? ""
         let names = [elicitation.serverName, tool]
         let exact = names.allSatisfy { CodexShown.isClean($0, maxLength: CodexShown.nameLength) && !$0.contains(where: \.isWhitespace) }
         let fields: Int = if case .object(let all)? = elicitation.requestedSchema?["properties"] { all.count } else { 0 }
         let shown = names.map { CodexShown.line($0, maxLength: CodexShown.nameLength) }
+        let input: JSONValue = .object(["message": .string(message), "arguments": WireField.value(elicitation.meta, "tool_params") ?? .object([:])])
         return Asked(
-            kind: .tool(name: "\(mcpPrefix)\(shown[0])__\(shown[1])", input: WireField.value(elicitation.meta, "tool_params") ?? .object([:])),
-            readable: exact && fields == 0 && elicitation.mode == "form" && elicitation.url == nil, turnId: elicitation.turnId)
+            kind: .tool(name: "\(mcpPrefix)\(shown[0])__\(shown[1])", input: input),
+            readable: exact && fields == 0 && elicitation.mode == "form" && elicitation.url == nil, alwaysEscalate: true,
+            turnId: elicitation.turnId)
     }
 
     /// `request_user_input`. The questions are shown only when every one Codex sent can be:
@@ -240,8 +303,7 @@ extension CodexEventMapper {
         isItemId(id) ? id : nil
     }
 
-    /// An absolute path shown exactly as sent, else `nil`: the phone and the rules then have
-    /// no working directory, which only ever narrows what is allowed.
+    /// An absolute path shown exactly as sent, else `nil`.
     private static func folder(_ path: String) -> String? {
         path.hasPrefix("/") && CodexShown.isClean(path, maxLength: CodexShown.pathLength) ? path : nil
     }

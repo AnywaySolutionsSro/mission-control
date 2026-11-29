@@ -49,8 +49,6 @@ struct CodexEventMapper: Sendable {
         let message: String
     }
 
-    /// Octopod's id for the session this mapper belongs to.
-    let sessionId: String
     /// The thread `threadOpened` read. Until then every thread's notifications are shown.
     private(set) var threadId: String?
     /// The turn that runs now: what `turn/steer` and `turn/interrupt` must name.
@@ -69,13 +67,15 @@ struct CodexEventMapper: Sendable {
     var seen = CodexRecentTable<ItemMark>(limit: maxTrackedItems)
     var running = CodexRecentTable<RunningCall>(limit: maxRunningItems)
     var patches = CodexRecentTable<Patch>(limit: maxPatches)
-    var plans = CodexRecentTable<String>(limit: maxPlanStreams)
+    var plans = CodexRecentTable<PlanStream>(limit: maxPlanStreams)
     var delivered = CodexRecentTable<Bool>(limit: maxDelivered)
     var open: [OpenRequest] = []
+    /// Refusals the session has not written yet (`takeReplies`).
+    var replies: [JSONRPCMessage] = []
 
-    init(sessionId: String) {
-        self.sessionId = sessionId
-    }
+    /// `sessionId` is Octopod's id for the session. The mapper keeps nothing of it: its
+    /// events carry no session, and the engine knows which session's driver sent them.
+    init(sessionId _: String) {}
 
     /// The events one message means, in order. A response is the session's to correlate and
     /// maps to nothing. Nothing follows `processEnded`.
@@ -187,6 +187,9 @@ struct CodexEventMapper: Sendable {
         guard let id = WireField.id(params["turn"], "id"), Self.isItemId(id), id != activeTurnId else { return [] }
         let events = activeTurnId == nil ? [] : endTurn(.interrupted)
         activeTurnId = id
+        // An error reported between turns is not this turn's.
+        failure = nil
+        compactionSaid = false
         return events + [.turnStarted(id: id)]
     }
 

@@ -40,7 +40,7 @@ extension CodexEventMapper {
     static let hostIdPrefix = "octopod-"
     private static let idPunctuation: Set = [UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-")]
     static let shellTool = "Shell"
-    static let editTool = "Edit"
+    static let editTool = "Patch"
     static let searchTool = "WebSearch"
     static let imageTool = "ViewImage"
     static let agentTool = "Agent"
@@ -158,12 +158,15 @@ extension CodexEventMapper {
         let call = Self.call(change, final: final)
         let events = tool(call, at: now)
         guard !readingHistory, accepts(change.id, as: .tool) else { return events }
-        // A change Codex sent that could not be read is missing from `change`: the patch is not whole.
-        let sent = WireField.array(raw, "changes")?.count
+        // A change Codex sent that could not be read is missing from `change`, and one without
+        // a `diff` reads as an empty one: either way the patch is not whole.
+        let sent = WireField.array(raw, "changes") ?? []
+        let isWhole = sent.count == change.changes.count && sent.allSatisfy { WireField.string($0, "diff") != nil }
+        let known = patches.value(change.id)
+        let input = isWhole ? Self.patchInput(change) : nil
         patches.set(change.id, Patch(
-            at: patches.value(change.id)?.at ?? now, call: call, paths: change.changes.prefix(Self.maxPatchFiles).map(\.path),
-            input: sent == change.changes.count ? Self.patchInput(change) : nil))
-        return events
+            at: known?.at ?? now, call: call, paths: change.changes.prefix(Self.maxPatchFiles).map(\.path), input: input))
+        return known.map { $0.input == input } ?? true ? events : events + patchChanged(change.id)
     }
 
     // MARK: Showing rows
