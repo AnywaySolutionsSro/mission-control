@@ -279,10 +279,13 @@ extension AppModel {
         }
         if handleQuestionKey(input) { return true }
         guard let intent = KeyMap.intent(for: input) else { return false }
-        return perform(intent)
+        return perform(intent, isCommandChord: input.modifiers.contains(.command))
     }
 
-    public func perform(_ intent: KeyIntent) -> Bool {
+    /// `isCommandChord`: the intent came from a ⌘ shortcut (a menu item or ⌘-key). Those
+    /// belong to the window, so a focused text field never swallows them; the same intents
+    /// from a plain key (`/`, `n`…) still wait while text is being typed.
+    public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
             return cancel()
         }
@@ -294,7 +297,7 @@ extension AppModel {
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
-        guard !isReplying, !isEditingText else { return false }
+        guard isCommandChord || (!isReplying && !isEditingText) else { return false }
         switch intent {
         case .moveNext: moveCursor(by: 1)
         case .movePrevious: moveCursor(by: -1)

@@ -137,6 +137,29 @@ struct KeyboardTests {
         #expect(!model.isComposingSession)
     }
 
+    /// ⌘ shortcuts are the window's, whatever text field has focus: typing in the composer,
+    /// the search field or a reply never swallows ⌘N, ⌘F or ⌘0…4.
+    @Test func commandShortcutsWorkWhileATextFieldHasFocus() {
+        let model = makeModel()
+        model.setEditing(.search, true)
+        model.setEditing(.threadMessage, true)
+        #expect(press(model, "2", .command))
+        #expect(model.selection.area == .sessions)
+        #expect(press(model, "f", .command))
+        #expect(press(model, "n", .command))
+        #expect(model.isComposingSession)
+        // Plain keys still belong to the field.
+        model.cancelNewSession()
+        model.setEditing(.search, true)
+        #expect(!press(model, "j"))
+        let focusRequests = model.searchFocusToken
+        #expect(!model.perform(.focusSearch))
+        #expect(model.searchFocusToken == focusRequests)
+        // The menu's New Session is a ⌘ chord too.
+        #expect(model.perform(.newSession, isCommandChord: true))
+        #expect(model.isComposingSession)
+    }
+
     @Test func slashFocusesSearchAndEscapeClearsIt() {
         let model = makeModel()
         #expect(press(model, "/"))

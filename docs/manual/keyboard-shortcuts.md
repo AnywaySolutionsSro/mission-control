@@ -1,6 +1,7 @@
 # Keyboard shortcuts
 
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
+⌘ shortcuts work everywhere, also while you are typing in the composer, a reply or the search field.
 
 ## Anywhere
 
