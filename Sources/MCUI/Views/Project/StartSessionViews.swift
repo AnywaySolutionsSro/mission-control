@@ -7,13 +7,15 @@ import SwiftUI
 struct StartSessionPicker: View {
     let model: AppModel
     let target: StartTarget
+    /// The prompt the card showed in full; a pick starts only while it is still the prompt.
+    let approvedPrompt: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             StartNameField(model: model)
             HStack(spacing: Metrics.sm) {
                 ForEach(PermissionModeStyle.startModes, id: \.self) { mode in
-                    StartModePill(model: model, target: target, mode: mode)
+                    StartModePill(model: model, target: target, mode: mode, approvedPrompt: approvedPrompt)
                 }
                 Spacer(minLength: 0)
                 Button(action: cancel) {
@@ -100,6 +102,7 @@ struct StartModePill: View {
     let model: AppModel
     let target: StartTarget
     let mode: PermissionMode
+    let approvedPrompt: String
 
     var body: some View {
         let style = PermissionModeStyle.of(mode)
@@ -126,7 +129,7 @@ struct StartModePill: View {
     }
 
     func start() {
-        model.startFromSupervisor(target, mode: mode)
+        model.startFromSupervisor(target, mode: mode, approvedPrompt: approvedPrompt)
     }
 }
 
@@ -137,7 +140,7 @@ struct StartSessionButton: View {
     let target: StartTarget
     let help: String
     /// False while the card has not drawn all of the prompt: Start is disabled, Dismiss is not.
-    var canStart = true
+    let canStart: Bool
 
     var body: some View {
         switch model.startState(target) {
@@ -199,8 +202,8 @@ struct StartSessionButton: View {
 struct StartKeys: ViewModifier {
     let model: AppModel
     let target: StartTarget
-    /// False while the card has not drawn all of the prompt: no start key is taken.
-    var allowsStart = true
+    /// The prompt the card showed in full, nil until it has: only Escape is taken then.
+    let approvedPrompt: String?
     @FocusState private var focused: Bool
 
     private var isOpen: Bool {
@@ -217,8 +220,7 @@ struct StartKeys: ViewModifier {
     }
 
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
-        guard allowsStart else { return .ignored }
-        return model.handleStartKey(KeyInput(event), target: target) ? .handled : .ignored
+        model.handleStartKey(KeyInput(event), target: target, approvedPrompt: approvedPrompt) ? .handled : .ignored
     }
 
     func focusWhenOpened() {
@@ -266,8 +268,8 @@ struct ProposalCard: View {
             if model.startState(target) != .dismissed {
                 ExpandableText(gate: gate, help: "The prompt the session starts with", expand: expand)
             }
-            if model.projectPage?.startPicker == target, gate.allowsAction {
-                StartSessionPicker(model: model, target: target)
+            if model.projectPage?.startPicker == target, let approved = gate.approvedText {
+                StartSessionPicker(model: model, target: target, approvedPrompt: approved)
             } else {
                 StartSessionButton(
                     model: model, target: target, help: "Pick permissions and start this session now", canStart: gate.allowsAction)
@@ -276,7 +278,7 @@ struct ProposalCard: View {
         }
         .padding(Metrics.lg)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous), stroke: Palette.accent.opacity(0.35))
-        .modifier(StartKeys(model: model, target: target, allowsStart: gate.allowsAction))
+        .modifier(StartKeys(model: model, target: target, approvedPrompt: gate.approvedText))
     }
 
     func expand() {

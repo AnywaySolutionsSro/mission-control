@@ -157,14 +157,110 @@ struct FullTextGateTests {
 
         StartSessionButton(model: model, target: target, help: "", canStart: false).open()
         #expect(model.projectPage?.startPicker == nil)
-        let keys = StartKeys(model: model, target: target, allowsStart: false)
+        let keys = StartKeys(model: model, target: target, approvedPrompt: nil)
         #expect(keys.handle(FakeKeyPress(key: KeyEquivalent("s"), modifiers: [])) == .ignored)
         model.openStartPicker(target)
         #expect(keys.handle(FakeKeyPress(key: KeyEquivalent("1"), modifiers: [])) == .ignored)
         #expect(sent.all.isEmpty)
 
-        let open = StartKeys(model: model, target: target, allowsStart: true)
+        let open = StartKeys(model: model, target: target, approvedPrompt: proposal.prompt)
         #expect(open.handle(FakeKeyPress(key: KeyEquivalent("1"), modifiers: [])) == .handled)
         #expect(sent.all.contains { if case .startSession(_, let prompt, _, _, _, _, _, _, _, _) = $0 { prompt == proposal.prompt } else { false } })
+    }
+}
+
+/// S1 round 2: idea cards are gated, and a start re-checks the prompt the gate approved.
+@MainActor
+struct StartApprovalTests {
+    typealias F = ProjectFixtures
+    let sent = SentMessages()
+
+    func opened(ideas: [SupervisorIdea], thread: [ThreadMessage] = []) -> AppModel {
+        let model = Models.projectPage(state: F.state(ideas: ideas, thread: thread))
+        let sent = sent
+        model.onSend = { sent.record($0) }
+        return model
+    }
+
+    var starts: [String?] {
+        sent.all.compactMap { if case .startSession(_, let prompt, _, _, _, _, _, _, _, _) = $0 { prompt } else { nil } }
+    }
+
+    @Test func anIdeaCardStartsOnlyOnceItsWholePromptWasShown() throws {
+        let long = String(repeating: "step\n", count: 40)
+        let model = opened(ideas: [F.idea(1, title: "Long", prompt: long)])
+        let idea = try #require(model.projectPage?.ideas.first)
+        #expect(!IdeaCard.gate(idea, openedText: nil).allowsAction)
+        #expect(IdeaCard.gate(idea, openedText: idea.startPrompt).allowsAction)
+        #expect(!IdeaCard.gate(idea, openedText: "step").allowsAction)
+        let target = StartTarget.idea(idea.id)
+        #expect(!model.handleStartKey(KeyInput(key: "s", modifiers: []), target: target, approvedPrompt: nil))
+        #expect(model.projectPage?.startPicker == nil)
+        #expect(model.handleStartKey(KeyInput(key: "s", modifiers: []), target: target, approvedPrompt: idea.startPrompt))
+        #expect(!model.handleStartKey(KeyInput(key: "1", modifiers: []), target: target, approvedPrompt: nil))
+        #expect(starts.isEmpty)
+        #expect(model.handleStartKey(KeyInput(key: "1", modifiers: []), target: target, approvedPrompt: idea.startPrompt))
+        #expect(starts == [idea.startPrompt])
+        IdeaCard(model: model, idea: idea, isDiscussing: false).expand()
+    }
+
+    /// Thai, Hindi and zero-width padding: the idea card's gate measures the prompt a start sends.
+    @Test(arguments: [
+        String(repeating: "ก", count: 201), String(repeating: "क्षि", count: 60),
+        "ok" + String(repeating: "\u{200B}", count: 300) + String(repeating: "\nrm -rf ~", count: 9),
+    ])
+    func anIdeasMultiBytePromptIsGatedByWhatIsSent(_ prompt: String) throws {
+        let idea = IdeaCardModel(F.idea(2, title: "t", prompt: prompt))
+        let gate = IdeaCard.gate(idea, openedText: nil)
+        #expect(gate.text == idea.startPrompt)
+        #expect(!gate.allowsAction)
+        #expect(gate.shownText.utf8.count <= FullTextGate.collapsedBytes)
+        #expect(!idea.startPrompt.contains("\u{200B}"))
+        #expect(IdeaCard.gate(idea, openedText: idea.startPrompt).shownText == idea.startPrompt)
+    }
+
+    @Test func anIdeaWithoutAPromptGatesItsTitleAndRationale() {
+        let idea = IdeaCardModel(F.idea(3, title: "Short", rationale: "Why", prompt: nil))
+        #expect(IdeaCard.gate(idea, openedText: nil).text == "Short\n\nWhy")
+        #expect(IdeaCard.gate(idea, openedText: nil).allowsAction)
+    }
+
+    /// The proposal was replaced while its picker was open: the pick starts nothing and says why.
+    @Test func aPromptReplacedWhileThePickerIsOpenIsNotStarted() throws {
+        let model = opened(ideas: [], thread: [F.proposal(1, prompt: "First prompt")])
+        let target = StartTarget.message(Fixtures.id(201))
+        model.openStartPicker(target)
+        let approved = "First prompt"
+        model.apply(.threadMessage(F.proposal(1, prompt: "Second prompt with a hidden tail")))
+        #expect(model.projectPage?.startPicker == target)
+        StartModePill(model: model, target: target, mode: .rules, approvedPrompt: approved).start()
+        #expect(starts.isEmpty)
+        #expect(model.toast?.message == AppModel.changedPromptMessage)
+        #expect(model.projectPage?.startPicker == nil)
+        // The digit keys take the same check.
+        model.openStartPicker(target)
+        #expect(model.handleStartKey(KeyInput(key: "2", modifiers: []), target: target, approvedPrompt: approved))
+        #expect(starts.isEmpty)
+        // Read again, it starts.
+        model.openStartPicker(target)
+        model.startFromSupervisor(target, mode: .rules, approvedPrompt: "Second prompt with a hidden tail")
+        #expect(starts == ["Second prompt with a hidden tail"])
+    }
+
+    @Test func anUnknownTargetStartsNothingAndSaysNothing() {
+        let model = opened(ideas: [])
+        model.startFromSupervisor(.idea(Fixtures.id(999)), mode: .rules, approvedPrompt: "x")
+        #expect(starts.isEmpty && model.toast == nil)
+    }
+}
+
+/// Starts and start keys as a card that has shown the whole live prompt sends them.
+extension AppModel {
+    func startShown(_ target: StartTarget, mode: PermissionMode) {
+        startFromSupervisor(target, mode: mode, approvedPrompt: projectPage?.startRequest(target)?.prompt ?? "")
+    }
+
+    func handleShownStartKey(_ input: KeyInput, target: StartTarget) -> Bool {
+        handleStartKey(input, target: target, approvedPrompt: projectPage?.startRequest(target)?.prompt)
     }
 }

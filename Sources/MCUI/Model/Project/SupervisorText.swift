@@ -12,7 +12,6 @@ enum SupervisorText {
         static let title = 120
         static let rationale = 1_200
         static let prompt = 4_096
-        static let promptPreview = 360
         static let summary = 8_000
         static let message = 4_000
         static let reason = 160

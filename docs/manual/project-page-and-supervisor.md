@@ -108,7 +108,9 @@ A proposed session starts once only. After starting it shows **Session started**
 
 Every proposal card shows the whole text it would send before its button does anything.
 
-- **A long text opens first.** A proposed message, a proposed session's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. This way nothing can hide below the fold.
+- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. This way nothing can hide below the fold.
+- **An idea card shows the prompt Start uses.** For an idea without its own prompt, that is its title and rationale.
+- **A changed prompt is not started.** If a proposal changes while its picker is open, picking a mode starts nothing and says "This prompt changed after you read it. Read it again, then start."
 - **Text is shown as plain text.** Hidden characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
 Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:

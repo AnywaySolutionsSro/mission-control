@@ -434,9 +434,9 @@ struct SessionNameStartTests {
         field.reportFocus()
         // While the name is typed, digits are the name's, not a mode.
         model.setEditing(.startName, true)
-        #expect(!model.handleStartKey(KeyInput(key: "1", modifiers: []), target: .idea(Fixtures.id(102))))
+        #expect(!model.handleShownStartKey(KeyInput(key: "1", modifiers: []), target: .idea(Fixtures.id(102))))
         field.endEditing()
-        model.startFromSupervisor(.idea(Fixtures.id(102)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(102)), mode: .rules)
         guard case .startSession(_, _, _, _, _, _, _, _, _, let title)? = starts.last else {
             Issue.record("no start")
             return
@@ -447,7 +447,7 @@ struct SessionNameStartTests {
         // A name the host would refuse starts the session unnamed.
         model.openStartPicker(.message(Fixtures.id(202)))
         page.startName = "a\tb"
-        model.startFromSupervisor(.message(Fixtures.id(202)), mode: .rules)
+        model.startShown(.message(Fixtures.id(202)), mode: .rules)
         guard case .startSession(_, _, _, _, _, _, _, _, _, let refused)? = starts.last else {
             Issue.record("no start")
             return

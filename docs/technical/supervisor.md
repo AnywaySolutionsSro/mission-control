@@ -359,7 +359,8 @@ The client draws a supervisor message's proposal as a card under it (spec §8). 
 The gate guards these buttons:
 
 - `ReplyProposalCard` (`Views/Project/ConfirmationCards.swift`). `canSend` needs the gate open. `send()` checks it again, and checks that the page's live proposal is still the one drawn.
-- `ProposalCard` (`Views/Project/StartSessionViews.swift`). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open, and `StartKeys.allowsStart` ignores every start key until then.
+- `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
+- A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
 - `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
 
 ### The v2 cards

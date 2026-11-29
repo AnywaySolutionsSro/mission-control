@@ -42,6 +42,11 @@ public struct FullTextGate: Equatable, Sendable {
         !needsExpanding || expanded
     }
 
+    /// The text an action may send: `text` once it is all drawn, else nil.
+    public var approvedText: String? {
+        allowsAction ? text : nil
+    }
+
     /// What the card draws now.
     public var shownText: String {
         allowsAction ? text : collapsedText

@@ -222,14 +222,14 @@ struct ProjectPageModelTests {
 
     @Test func startAndDismissNeedTheHostAndAKnownIdea() {
         let model = opened()
-        model.startFromSupervisor(.idea(Fixtures.id(999)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(999)), mode: .rules)
         model.dismissIdea(Fixtures.id(999))
         model.apply(.reconnecting(attempt: 1))
-        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(101)), mode: .rules)
         model.dismissIdea(Fixtures.id(101))
         #expect(sent.all.filter { $0 != .openProject(projectPath: F.path) }.isEmpty)
         #expect(model.projectPage?.ideas.count == 3)
-        makeModel().startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
+        makeModel().startShown(.idea(Fixtures.id(101)), mode: .rules)
         makeModel().dismissIdea(Fixtures.id(101))
         #expect(sent.all.count == 1)
     }

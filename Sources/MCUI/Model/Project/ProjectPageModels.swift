@@ -22,8 +22,6 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let status: SupervisorIdea.Status
     public let title: String
     public let rationale: String
-    /// The start of the proposed prompt (the New session panel shows all of it).
-    public let promptPreview: String?
     public let businessLogic: Bool
     public let createdAt: Date
     /// What "Start session" starts with: the proposed prompt, else the title and rationale.
@@ -37,9 +35,6 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
         status = idea.status
         title = SupervisorText.line(idea.title, maxLength: SupervisorText.Limits.title)
         rationale = SupervisorText.multiline(idea.rationale, maxLength: SupervisorText.Limits.rationale)
-        promptPreview = idea.proposedPrompt
-            .map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.promptPreview) }
-            .flatMap { $0.isEmpty ? nil : $0 }
         businessLogic = idea.businessLogic
         createdAt = idea.createdAt
         started = idea.started
@@ -124,8 +119,6 @@ public struct ReplyProposalModel: Equatable, Sendable {
 public struct SessionProposalModel: Equatable, Sendable {
     public let ideaId: UUID?
     public let prompt: String
-    /// The start of the prompt, for the card.
-    public let preview: String
 
     /// Nil for an action that is not a session, or one with nothing to start.
     init?(_ action: ThreadAction) {
@@ -134,7 +127,6 @@ public struct SessionProposalModel: Equatable, Sendable {
         guard !prompt.isEmpty else { return nil }
         self.ideaId = ideaId
         self.prompt = prompt
-        preview = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.promptPreview)
     }
 }
 
