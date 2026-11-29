@@ -10,9 +10,11 @@ struct ShortcutCatalogTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let session = Fixtures.sessions[0]
 
-    /// A focus in which `shortcut` works: for a transient's key, a transient that uses it.
+    /// A focus in which `shortcut` works: for a transient's key, a transient that uses it;
+    /// for Jump to latest, the conversation (the only list it works on).
     func sampleFocus(_ shortcut: Shortcut) -> FocusTarget {
         switch shortcut.scope {
+        case .list where shortcut.intent == .jumpToLatest: .conversation(sessionId: "a")
         case .anywhere, .list: .sidebar
         case .session, .composer: .composer(sessionId: "a")
         case .approvalCard: .approval(id)

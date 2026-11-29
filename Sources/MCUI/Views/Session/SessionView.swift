@@ -47,6 +47,8 @@ struct SessionView: View {
         }
         .overlay(alignment: .top) { commandTransients }
         .sheet(isPresented: isPanelShown, content: panelSheet)
+        // Each session has its own view: it cross-fades with the next one, inert as it goes.
+        .crossFadesAsSession()
     }
 
     // MARK: Commands
@@ -123,26 +125,29 @@ struct SessionView: View {
         let store = model.timelines[session.id]
         let banners = isEnded ? [] : model.banners(for: session.id)
         return VStack(spacing: Self.spacing) {
-            if !banners.isEmpty {
-                SessionBanners(
-                    banners: banners, agent: session.agent, now: model.now,
-                    actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp))
+            // An ended session has no banners and no "now" (its last status would mislead);
+            // the header says Ended. The banners are always there, empty or not, so each one
+            // arrives and leaves with its own motion, once.
+            if !isEnded {
+                VStack(spacing: 0) {
+                    SessionBanners(
+                        banners: banners, agent: session.agent, now: model.now,
+                        actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp),
+                        trailingGap: Self.spacing)
+                        .column()
+                        .region(.banners)
+                    NowCard(
+                        now: store?.now ?? NowModel(plan: nil),
+                        session: session,
+                        modelName: session.modelName,
+                        contextUsed: session.contextUsed,
+                        canInterrupt: session.canInterrupt,
+                        onInterrupt: model.interruptSelected,
+                        onStopTask: stopTask
+                    )
                     .column()
                     .region(.banners)
-            }
-            // An ended session has no "now" (its last status would mislead); the header says Ended.
-            if !isEnded {
-                NowCard(
-                    now: store?.now ?? NowModel(plan: nil),
-                    session: session,
-                    modelName: session.modelName,
-                    contextUsed: session.contextUsed,
-                    canInterrupt: session.canInterrupt,
-                    onInterrupt: model.interruptSelected,
-                    onStopTask: stopTask
-                )
-                .column()
-                .region(.banners)
+                }
             }
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,6 +175,7 @@ struct SessionView: View {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
                     .region(.approval)
+                    .arrivesAsCard()
             }
             if let output = model.commandOutputs[session.id] {
                 CommandOutputView(
@@ -417,9 +423,9 @@ struct ConversationBody: View {
             rows: store.visibleRows,
             hasEarlier: store.hiddenCount > 0,
             follow: TailFollowInput(
-                isFollowing: store.follower.isFollowing,
-                unseenCount: store.follower.unseenCount,
-                onUserScroll: scrolled,
+                follower: store.follower,
+                showsKeys: model.focus.current == .conversation(sessionId: session.id),
+                onScroll: scrolled,
                 onJumpToLatest: jumpedToLatest
             ),
             agentName: AgentBadge.style(for: session.agent).label,
@@ -465,8 +471,8 @@ struct ConversationBody: View {
     }
 
     /// The list reports for its own session (it may still report as it goes away).
-    func scrolled(nearBottom: Bool) {
-        model.conversationScrolled(nearBottom: nearBottom, in: session.id)
+    func scrolled(distanceFromBottom: CGFloat, byUser: Bool) {
+        model.conversationScrolled(distanceFromBottom: distanceFromBottom, byUser: byUser, in: session.id)
     }
 
     func jumpedToLatest() {

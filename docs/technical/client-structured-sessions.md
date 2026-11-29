@@ -349,8 +349,9 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   sheet, and a click on it closes them (`tapBackdrop`).
   - On close it lingers, clear, for `backdropLinger` (0.3 s, the exit transition), so the
     rest of a double-click lands nowhere. `lingerBackdrop` runs as the view's task.
-  - Transitions are `CommandMotion`: `Motion.quick` with a slight scale, or a 0.1 s fade
-    under Reduce Motion.
+  - Transitions are `CommandMotion`, which is the `paletteOpen` motion token (see
+    "Motion"). The field takes the keyboard as it is inserted, so keys typed during the
+    spring are kept.
 - **Caret.** `ComposerEditorCoordinator.show` keeps the caret when text is only appended.
   When a completion or a palette row fills the composer, `ComposerEditor.caretRequest` goes
   up (`Composer.acceptedCount`, `AppModel.composerCaretRequest`). `place` then discards and
@@ -707,9 +708,102 @@ animated.
 
 ### Scrolling
 
-`ConversationList.sizeChangeAnchor` anchors the list to its bottom only while it follows. While
-the user reads history there is no size-change anchor, and the list's `ScrollPosition` (by row
-id, with `scrollTargetLayout`) keeps the row in view where it is.
+The rules are `TailFollower`'s (`Sources/MCUI/Model/Timeline/TailFollower.swift`):
+
+- `followDistance` is 40 pt. `scrolled(distanceFromBottom:byUser:)` follows again within
+  it (a bounce past the bottom counts; NaN does not), and away from it only the user's own
+  scroll stops following.
+- `contentGrew(by:aboveViewport:)` returns a `ScrollAdjustment`: `.followToBottom` for growth
+  below while following, `.offsetWithoutAnimation(delta)` for growth above, `.none`
+  otherwise (and for a delta that is not positive and finite). A reading user is never
+  pulled down.
+- `showsJumpToLatest` is true while not following.
+
+`ConversationList` runs them on its geometry (`Sources/MCUI/Views/Session/TailFollow.swift`):
+
+- `onScrollGeometryChange` gives `ListMetrics` (content height and distance from the bottom,
+  in whole points), and `geometryChanged` applies `TailFollowLogic.react(old:new:follower:)`.
+- Crossing the follow line is reported through `TailFollowInput.onScroll` with the distance
+  and whether the user scrolled (`isUserDriven(phase)`); the model applies it with
+  `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)`.
+- Growth that leaves the distance to the bottom unchanged happened above what the user
+  reads, or under a list held at its bottom: `.offsetWithoutAnimation`. The list's
+  `ScrollPosition` (by row id, with `scrollTargetLayout`) has already moved the offset in
+  that layout pass, so the list does nothing more. Growth that moved the distance happened
+  below: while following, and off the bottom, the list scrolls to it (`.followToBottom`),
+  but never while the user scrolls (`userScrolling`), so a slow scroll up during streaming
+  is not snapped back.
+- A fresh list starts at its newest row (`defaultScrollAnchor`); `ConversationList.appeared`
+  tells a reading follower so (`onJumpToLatest`), so a session left while reading history
+  reopens at the bottom with no stale pill. With the turn cursor on a row (the list shown
+  or hidden again), the fresh list scrolls back to that row and keeps reading. Coming back within the cross-fade revives the
+  leaving view, which keeps its place and its pill.
+- `sizeChangeAnchor` anchors the list to its bottom only while it follows.
+- A reset of the timeline (`AppModel.commitTimeline`, a resync after a reconnect) re-arms
+  the follower only when it was following; a reader keeps their place and their unseen count.
+
+`JumpToLatestPill` (`Sources/MCUI/Views/Session/JumpToLatestPill.swift`) shows
+"↓ Jump to latest", with "· N new" when items arrived unseen, while the follower
+`showsJumpToLatest`. A click scrolls to the newest row and calls `onJumpToLatest`. While the
+conversation has the keyboard (`TailFollowInput.showsKeys`), the pill names the keys
+(`TailFollowLogic.pillKeys`, from the catalog: "End ⌘↓").
+
+End and ⌘↓ are `KeyIntent.jumpToLatest`, two `.list` rows of `ShortcutCatalog`
+(`jump-to-latest`, `jump-to-latest-command`). `KeyRouter` gives them only with focus on
+`.conversation`; on the sidebar or a card they mean nothing, and in the composer they are text
+keys, so they keep moving the caret. `ShortcutCatalog.active` lists them only for the
+conversation. `AppModel.jumpToLatestByKey` (`AppModel+SessionView.swift`) re-arms the
+follower; `ConversationList.followingChanged` then scrolls to the bottom, unless the user's
+own scroll re-armed it or the list is already within the follow line
+(`TailFollowLogic.scrollsOnRearm`).
+
+### Motion
+
+`Sources/MCUI/Theme/Motion+Session.swift` names the session view's motion as
+`Motion.Token`s. Each token is a `Spring` (`Motion.spring`); a spring keeps its velocity when
+its target moves, so a second change redirects the first instead of restarting it.
+
+| Token | Spring | Transition | Used by |
+|---|---|---|---|
+| `bubbleArrive` | 0.25 s | fade, rise 8 pt | conversation rows (`Interaction.rowTransition`) |
+| `cardArrive` | 0.25 s | fade, rise 8 pt | approval, plan and form cards, queued rows |
+| `cardResolve` | 0.2 s | fade, scale 0.97 | a card leaving once answered |
+| `paletteOpen` | 0.16 s | fade, scale 0.98 from the top | palette, argument sheet (`CommandMotion`) |
+| `completionOpen` | 0.16 s | fade, scale 0.98 from the bottom | `MentionPickerView`, `SlashSuggestionList` |
+| `sessionSwitch` | 0.16 s | cross-fade | `SessionView`, animated by `SessionsBoard` |
+| `banner` | 0.25 s | fade, drop 8 pt | `SessionBanners` rows (keyed by `SessionBanner.id`, one per kind), `TerminalHandoffBar`, `OpenInTerminalConfirmBar` |
+| `jumpPill` | 0.2 s | fade, scale 0.9 from the bottom | `JumpToLatestPill` |
+
+- `Motion.transition(_:reduceMotion:)` builds the transition from `transitionKind` and
+  `removalKind`. For every token but `bubbleArrive` and `sessionSwitch`
+  (`Motion.carriesAnimation`), it carries the token's animation, so the view moves with its
+  token whatever update inserts it, and no animation spreads to its neighbours.
+  `ArrivalTransition` (`.arrives(_:)`, `.arrivesAsCard()`) applies it under the
+  environment's Reduce Motion setting. A view leaves `Inert` (no hit testing, disabled,
+  hidden from VoiceOver), so the second click of a double-click on an answered card's
+  Approve never lands on the card that takes its place.
+- **Rows** move only when they arrive at the tail. `ConversationList` animates with
+  `TailFollowLogic.rowAnimation(from:to:reduceMotion:)`, keyed on the last row's id. It
+  compares the rows' `Ends` as last drawn: the old last row within the last
+  `arrivalWindow` (64) rows is an arrival (`.token(.bubbleArrive)`); rows added above are
+  `.rowsLoadedAbove`; anything else is `.rowsReplaced`. `MotionPolicy` gives the last two no
+  animation, and an echo taken over in place changes neither end.
+- **Session switches.** `SessionView` cross-fades (`crossFadesAsSession`). The view that
+  leaves is `SessionLeaving`: `Inert`, and `sessionIsLeaving` in its environment, so its `ComposerEditor` never asks for the keyboard.
+  `SessionsBoard` animates only a change of the shown session's id, so showing or hiding the
+  session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
+  (⌃⇥ held down) instant, so at most one fade is in flight.
+- **Banners** are always laid out (an empty `SessionBanners` has no height), so each row
+  arrives and leaves with its own transition, once.
+- The front approval card is keyed by its decision id, so the next card arrives as the
+  answered one resolves.
+- Under Reduce Motion a token is a 0.1 s `easeOut` fade, or nothing (`bubbleArrive`). It never
+  scales or moves anything.
+- `MotionPolicy.animation(for:reduceMotion:)` is nil for `.streamedText`, `.readingLine`,
+  `.caret`, `.contentAboveViewport`, `.rowsLoadedAbove` and `.rowsReplaced`. Streamed text is
+  kept still by `MarkdownBlocksView.still`.
+- Nothing waits for a token: views are inserted at once and take input from their first
+  frame. The palette's `KeyboardTakingField` becomes first responder as it enters the window.
 
 ### Memory
 

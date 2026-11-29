@@ -81,7 +81,7 @@ After a decision moves the keyboard to the next waiting card, and when the windo
 | ⌘⇧R | Rename the session |
 | ⌘K | Open or close the command palette |
 
-On the conversation, `j` and `k` move through the turns and `o` or Return opens or folds a tool strip. Any other letter goes into the composer.
+On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
 
 ## The composer
 

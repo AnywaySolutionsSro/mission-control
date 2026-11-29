@@ -186,8 +186,10 @@ extension AppModel {
             if reset {
                 let keepsPlace = store.isReloadingEarlier
                 store.replaceAll(items)
-                // Rows the user asked for above the window: the reading position stays.
-                if !keepsPlace {
+                // Rows the user asked for above the window: the reading position stays. A
+                // reset (a resync after a reconnect) never pulls a reader down: only a
+                // list that follows starts again at the bottom.
+                if !keepsPlace, store.follower.isFollowing {
                     _ = store.follower.jumpToBottom()
                 }
                 seedPromptHistory(from: items, in: sessionId)

@@ -127,10 +127,10 @@ struct TimelineMemoryTests {
         store.showEarlier()
         #expect(store.windowSize == 600)
         #expect(sent.all.count == before + 1)
-        // An ordinary reset goes back to the tail.
+        // An ordinary reset goes back to the tail window, and never pulls a reader down.
         model.apply(.timeline(sessionId: L.sessionId, items: all, reset: true))
         #expect(store.windowSize == 200)
-        #expect(store.follower.isFollowing)
+        #expect(!store.follower.isFollowing)
     }
 
     @Test func aReloadIsAskedOnlyOfAHostThatIsWatchingTheSession() {

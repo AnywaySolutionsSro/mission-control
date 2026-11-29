@@ -389,6 +389,8 @@ struct SlashSuggestionList: View {
             fill: Palette.surface, stroke: Palette.strokeStrong, floating: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Commands")
+        // Opens and closes with the completion token; keys reach the editor from its first frame.
+        .arrives(.completionOpen)
     }
 }
 

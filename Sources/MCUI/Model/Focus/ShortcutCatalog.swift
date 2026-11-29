@@ -106,6 +106,11 @@ public enum ShortcutCatalog {
         Shortcut("shortcuts-question", plain("?"), "Keyboard shortcuts", .showShortcuts, .list),
         Shortcut("shortcuts-question-shift", KeyInput(key: "?", modifiers: .shift), "Keyboard shortcuts", .showShortcuts, .list),
         Shortcut("leave", .escape, "Close or leave", .cancel, .list),
+        // The conversation's only: in the composer End and ⌘↓ move the caret.
+        Shortcut("jump-to-latest", .end, "Jump to the latest message", .jumpToLatest, .list),
+        Shortcut(
+            "jump-to-latest-command", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .command),
+            "Jump to the latest message", .jumpToLatest, .list),
     ]
 
     static let approvalCard: [Shortcut] = [
@@ -204,9 +209,16 @@ public enum ShortcutCatalog {
             case (.transient, .transient(let transient)):
                 return transientIntents(of: transient).contains(shortcut.intent)
             case (.composer, .conversation): return shortcut.keys == .escape
+            case (.list, _) where shortcut.intent == .jumpToLatest: return isConversation(focus)
             default: return true
             }
         }
+    }
+
+    /// Focus is on a session's conversation list.
+    static func isConversation(_ focus: FocusTarget) -> Bool {
+        if case .conversation = focus { return true }
+        return false
     }
 
     /// The hint of the first key that asks for `intent` ("Y", "⌘↩"), or nil when none does.

@@ -221,15 +221,16 @@ struct CommandBackdropView: View {
     }
 }
 
-/// The palette's and the sheet's motion (spec §8a.5): a short spring with a slight scale,
-/// or under Reduce Motion a fade of 0.1 s.
+/// The palette's and the sheet's motion (spec §8a.5): `Motion.Token.paletteOpen`, a short
+/// spring with a slight scale, or under Reduce Motion a fade of 0.1 s. The field takes the
+/// keyboard as it is inserted, so keys typed while it opens are kept.
 enum CommandMotion {
-    static func animation(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.1) : Motion.quick
+    static func animation(reduceMotion: Bool) -> Animation? {
+        Motion.animation(.paletteOpen, reduceMotion: reduceMotion)
     }
 
     @MainActor
     static func transition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .opacity : .scale(scale: 0.98, anchor: .top).combined(with: .opacity)
+        Motion.transition(.paletteOpen, reduceMotion: reduceMotion)
     }
 }

@@ -36,6 +36,7 @@ public struct KeyInput: Hashable, Sendable {
     public static let up = KeyInput(key: KeyEquivalent.upArrow.character, modifiers: [])
     public static let down = KeyInput(key: KeyEquivalent.downArrow.character, modifiers: [])
     public static let right = KeyInput(key: KeyEquivalent.rightArrow.character, modifiers: [])
+    public static let end = KeyInput(key: KeyEquivalent.end.character, modifiers: [])
     public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
     public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
 
@@ -87,6 +88,7 @@ public struct KeyInput: Hashable, Sendable {
         KeyEquivalent.upArrow.character: "↑",
         KeyEquivalent.downArrow.character: "↓",
         KeyEquivalent.rightArrow.character: "→",
+        KeyEquivalent.end.character: "End",
         KeyEquivalent.pageUp.character: "⇞",
         KeyEquivalent.pageDown.character: "⇟",
     ]
@@ -143,6 +145,8 @@ public enum KeyIntent: Hashable, Sendable {
     case jumpToApproval
     /// `?` on a list, ⌘/ anywhere: the shortcut overlay.
     case showShortcuts
+    /// End or ⌘↓ with the conversation focused: back to its newest row, following again.
+    case jumpToLatest
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -163,7 +167,7 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleSupervisorDoctor,
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
-        .approvalAllowForSession, .jumpToApproval, .showShortcuts,
+        .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

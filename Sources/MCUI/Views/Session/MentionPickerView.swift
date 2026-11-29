@@ -92,6 +92,8 @@ struct MentionPickerView: View {
         .onAppear { say(Self.openedAnnouncement(rows: picker.rows.count)) }
         .onChange(of: picker.selection) { say(highlighted) }
         .onChange(of: note) { say(note) }
+        // Opens and closes with the completion token; the rows take keys from its first frame.
+        .arrives(.completionOpen)
     }
 
     private var rows: some View {

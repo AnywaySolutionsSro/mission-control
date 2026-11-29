@@ -65,6 +65,8 @@ Its buttons:
 | **Reply** | `r` | The same field as `n`: type what the agent should do instead (**Tell Claude what to do instead**, **Tell Codex what to do instead**), then Return to send or Escape to cancel. |
 | **Open live view** | `o` or Return | Opens the session. |
 
+An answered card fades out and takes no more clicks, so a double-click on **Approve** never answers the next card.
+
 The keys act on the card that has the keyboard:
 
 - in the Inbox and on Home, the selected card;
