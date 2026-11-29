@@ -125,14 +125,14 @@ extension AppModel {
     /// Whether Approve may be sent for a pending decision: never when the host cut its
     /// detail, and only after the full detail was opened when the card's well hides anything.
     /// A plan must have been on screen in full (`notePlanShown(id:)`, or its source opened);
-    /// a form must be drawn in full.
+    /// a form must be drawn in full, with no required field this version cannot show.
     public func canApprove(id: UUID) -> Bool {
         guard let decision = sanitized[id], !decision.unapprovable else { return false }
         if let plan = decision.record.plan {
             return openedDetails.contains(id) && PlanCardModel.sourceFits(plan)
         }
         if let form = decision.record.form {
-            return FormCardModel.fits(form)
+            return FormCardModel.fits(form) && form.canBeAccepted
         }
         return !decision.needsFullView || openedDetails.contains(id)
     }

@@ -33,7 +33,8 @@ works. **Decline** answers no.
 If the server wants you to open a page, the card shows its address. Octopod never opens it for
 you: copy it into your browser if you trust it.
 
-A form too large to show in full can only be declined.
+A form too large to show in full can only be declined. So can a form with a required field
+Octopod can't show yet: the card marks the field and explains why there is no Submit.
 
 ## This time, or for this session
 

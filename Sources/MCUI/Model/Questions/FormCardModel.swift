@@ -31,6 +31,8 @@ public struct FormCardModel: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case text, number, boolean
         case choice([Choice])
+        /// A kind from a newer host: shown as unsupported, never filled in or sent.
+        case unsupported
     }
 
     public struct Field: Equatable, Sendable, Identifiable {
@@ -56,6 +58,9 @@ public struct FormCardModel: Equatable, Sendable {
     /// Every field of the server's form is drawn here: not too many, no key twice, no
     /// oversized choice list. Otherwise the form can only be declined.
     public let isComplete: Bool
+    /// No required field is of a kind this version cannot show (`FormPrompt.canBeAccepted`).
+    /// Otherwise the user could not fill it in, and the form can only be declined.
+    public let canBeAccepted: Bool
     public let values: [String: Value]
 
     public init(_ prompt: FormPrompt) {
@@ -64,6 +69,7 @@ public struct FormCardModel: Equatable, Sendable {
         self.url = url?.isEmpty == false ? url : nil
         fields = prompt.fields.prefix(Limits.fields).map(Self.field)
         isComplete = Self.fits(prompt)
+        canBeAccepted = prompt.canBeAccepted
         values = [:]
     }
 
@@ -72,6 +78,7 @@ public struct FormCardModel: Equatable, Sendable {
         url = base.url
         fields = base.fields
         isComplete = base.isComplete
+        canBeAccepted = base.canBeAccepted
         self.values = values
     }
 
@@ -82,6 +89,7 @@ public struct FormCardModel: Equatable, Sendable {
         case .boolean: .boolean
         case .choice(let options):
             .choice(options.prefix(Limits.choices).map { Choice(value: $0, label: CardText.plain($0, maxLength: Limits.label)) })
+        case .unknown: .unsupported
         }
         let label = CardText.plain(field.label, maxLength: Limits.label)
         return Field(key: field.key, label: label.isEmpty ? CardText.plain(field.key, maxLength: Limits.label) : label,
@@ -139,10 +147,11 @@ public struct FormCardModel: Equatable, Sendable {
     // MARK: Answers
 
     /// The values to send, by key, or `nil` while the form cannot be sent: a required field
-    /// is empty, a number does not read as a finite number, or the form is not shown in full.
-    /// A switch always has a value; an optional field left empty is left out.
+    /// is empty, a number does not read as a finite number, the form is not shown in full, or
+    /// a required field is of a kind this version cannot show. A switch always has a value; an
+    /// optional field left empty, or of an unsupported kind, is left out.
     public var answers: [String: JSONValue]? {
-        guard isComplete else { return nil }
+        guard isComplete, canBeAccepted else { return nil }
         var answers: [String: JSONValue] = [:]
         for field in fields {
             switch answer(for: field) {
@@ -171,6 +180,8 @@ public struct FormCardModel: Equatable, Sendable {
             guard !typed.isEmpty else { return .some(nil) }
             guard let number = Double(typed), number.isFinite else { return nil }
             return .some(.number(number))
+        case .unsupported:
+            return .some(nil)
         }
     }
 
@@ -183,7 +194,7 @@ public struct FormCardModel: Equatable, Sendable {
     /// field's kind (a choice among its options), and every required field present. The
     /// model checks this again before anything is sent.
     public static func validates(_ form: [String: JSONValue], against prompt: FormPrompt) -> Bool {
-        guard fits(prompt) else { return false }
+        guard fits(prompt), prompt.canBeAccepted else { return false }
         let fields = Dictionary(uniqueKeysWithValues: prompt.fields.map { ($0.key, $0) })
         guard form.keys.allSatisfy({ fields[$0] != nil }) else { return false }
         return prompt.fields.allSatisfy { field in

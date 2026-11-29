@@ -190,7 +190,8 @@ struct StructuredWireTests {
     @Test func theProtocolIsVersionThreeAndAnnouncesStructuredSessions() {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
-        #expect(HostFeature.current == [.ping, .structuredSessions])
+        // Announced only once the engine drives sessions through the structured drivers.
+        #expect(HostFeature.current == [.ping])
     }
 
     // MARK: Catalog
@@ -240,12 +241,22 @@ struct StructuredWireTests {
     /// out; the rest of the catalog still arrives.
     @Test func aCommandThisVersionCannotReadIsLeftOutOfTheCatalog() throws {
         let known = try json(Self.catalog.commands[0])
+        // `{"native":{"_0":"teleport"}}`: a native command this version cannot run.
         let future = known.replacingOccurrences(of: #""compact""#, with: #""teleport""#)
+        #expect(try decode(AgentCommandInfo.self, future).route == .native(.unknown))
         let text = #"{"sessionId":"s","commands":[\#(future),\#(known),{"name":"x","route":{"hologram":{}}}],"#
             + #""agents":[],"models":[],"modes":["rules","warp","plan","plan"],"mcp":[]}"#
         let catalog = try decode(SessionCatalog.self, text)
         #expect(catalog.commands == [Self.catalog.commands[0]])
         #expect(catalog.modes == [.rules, .plan])
+    }
+
+    @Test func aModelOrServerThatDoesNotDecodeIsLeftOutOfTheCatalog() throws {
+        let text = #"{"sessionId":"s","models":[{"id":7},{"id":"opus","label":"Opus","efforts":[],"defaultEffort":null}],"#
+            + #""mcp":[{"name":"fs","state":"connected","toolCount":2},{"state":"connected"},"x"]}"#
+        let catalog = try decode(SessionCatalog.self, text)
+        #expect(catalog.models == [AgentModelOption(id: "opus", label: "Opus", efforts: [], defaultEffort: nil)])
+        #expect(catalog.mcp == [McpServerInfo(name: "fs", state: .connected, toolCount: 2)])
     }
 
     @Test func aCatalogWithoutItsListsIsEmpty() throws {
@@ -260,7 +271,101 @@ struct StructuredWireTests {
         #expect(try roundTrip(mention) == mention)
     }
 
+    @Test func aMentionOfAnUnknownKindIsDroppedAndTheMessageKept() throws {
+        #expect(try decode(Mention.Kind.self, "\"hologram\"") == .unknown)
+        let line = #"{"sendText":{"sessionId":"s","text":"hi","mentions":[{"kind":"hologram","name":"x"},{"kind":"file","name":"a","path":"a"}]}}"#
+        guard case .sendText("s", "hi", nil, let mentions?, nil) = try decode(ClientMessage.self, line) else {
+            Issue.record("not a sendText"); return
+        }
+        #expect(mentions.count == 2)
+        #expect(mentions.known == [Mention(kind: .file, name: "a", path: "a")])
+    }
+
+    // MARK: Forms
+
+    @Test func everyFieldKindHasTheSynthesizedShape() throws {
+        #expect(try json(FormField.Kind.text) == #"{"text":{}}"#)
+        #expect(try json(FormField.Kind.choice(["a"])) == #"{"choice":{"_0":["a"]}}"#)
+        for kind in [FormField.Kind.text, .number, .boolean, .choice(["a", "b"]), .unknown] {
+            #expect(try roundTrip(kind) == kind)
+        }
+    }
+
+    @Test(arguments: [#"{"date":{}}"#, #"{}"#, #"{"text":{},"number":{}}"#, #"{"choice":{}}"#, #"{"choice":{"_0":7}}"#])
+    func aFieldKindThisVersionCannotReadIsUnknown(_ text: String) throws {
+        #expect(try decode(FormField.Kind.self, text) == .unknown)
+    }
+
+    @Test func aFieldKindThatIsNotAnObjectIsRefused() {
+        #expect(throws: DecodingError.self) { try decode(FormField.Kind.self, "7") }
+    }
+
+    /// A newer host's field kind does not cost the record its form: the fields this version
+    /// reads stay, and the form cannot be accepted when a required field is unreadable.
+    @Test func aFormKeepsItsReadableFields() throws {
+        let fields = #"[{"key":"name","label":"Name","kind":{"text":{}},"required":true},"#
+            + #"{"key":"when","label":"When","kind":{"date":{}},"required":REQUIRED}]"#
+        let text = try json(Fixtures.pendingDecision).dropLast() + #","form":{"message":"m","fields":\#(fields)}}"#
+        let optional = try decodeLine(DecisionRecord.self, text.replacingOccurrences(of: "REQUIRED", with: "false"))
+        #expect(optional.form == FormPrompt(
+            message: "m", fields: [
+                FormField(key: "name", label: "Name", kind: .text, required: true),
+                FormField(key: "when", label: "When", kind: .unknown, required: false),
+            ], url: nil))
+        #expect(optional.form?.canBeAccepted == true)
+        let required = try decodeLine(DecisionRecord.self, text.replacingOccurrences(of: "REQUIRED", with: "true"))
+        #expect(required.form?.fields.map(\.kind) == [.text, .unknown])
+        #expect(required.form?.canBeAccepted == false)
+    }
+
     // MARK: Commands
+
+    @Test func aCommandNameThisVersionDoesNotKnowIsUnknown() throws {
+        #expect(try decode(SessionCommand.Name.self, "\"teleport\"") == .unknown)
+        #expect(try decode(SessionCommand.Name.self, "\"mcpList\"") == .mcpList)
+        #expect(!SessionCommand.Name.allCases.contains(.unknown))
+        #expect(SessionCommand.Name.allCases.count == 27)
+        #expect(Set(SessionCommand.Name.allCases).count == 27)
+        let line = #"{"commandOutput":{"sessionId":"s","command":"teleport","output":{"done":{}}}}"#
+        #expect(try decode(ServerMessage.self, line) == .commandOutput(sessionId: "s", command: .unknown, output: .done))
+    }
+
+    @Test(arguments: [
+        #"{"teleport":{"to":"mars"}}"#, #"{}"#, #"{"compact":{},"status":{}}"#, #"{"rewindFiles":{"itemId":7}}"#,
+        #"{"unknown":{}}"#, #"{"review":{}}"#, #"{"mcpToggle":{"server":"x"}}"#,
+    ])
+    func aCommandThisVersionCannotReadIsUnknown(_ text: String) throws {
+        let command = try decode(SessionCommand.self, text)
+        #expect(command == .unknown)
+        #expect(command.name == .unknown)
+        #expect(command.isUnknown)
+        #expect(try roundTrip(command) == .unknown)
+    }
+
+    @Test func aReviewTargetThisVersionCannotReadIsUnknown() throws {
+        for text in [#"{"pullRequest":{"_0":"7"}}"#, #"{}"#, #"{"commit":{}}"#, #"{"commit":{"_0":"a"},"custom":{"_0":"b"}}"#] {
+            #expect(try decode(ReviewTarget.self, text) == .unknown)
+        }
+        #expect(throws: DecodingError.self) { try decode(ReviewTarget.self, "7") }
+        #expect(try roundTrip(ReviewTarget.unknown) == .unknown)
+        let command = try decode(SessionCommand.self, #"{"review":{"_0":{"pullRequest":{"_0":"7"}}}}"#)
+        #expect(command == .review(.unknown))
+        #expect(command.isUnknown)
+        #expect(!SessionCommand.review(.uncommitted).isUnknown)
+        #expect(throws: DecodingError.self) { try decode(SessionCommand.self, "7") }
+    }
+
+    @Test func aWireKeyIsNeverANumber() {
+        #expect(WireKey(intValue: 0) == nil)
+        #expect(WireKey.value.intValue == nil)
+        #expect(WireKey(stringValue: "a").stringValue == "a")
+    }
+
+    /// What keeps the link: a message this version knows, with a command it does not.
+    @Test func aRunCommandWithANewerCommandStillDecodes() throws {
+        let line = Data(#"{"runCommand":{"sessionId":"s","command":{"teleport":{}}}}"#.utf8)
+        #expect(try LineCodec.decodeKnown(ClientMessage.self, from: line) == .runCommand(sessionId: "s", command: .unknown))
+    }
 
     @Test func everySessionCommandHasItsName() {
         #expect(SessionCommand.compact(instructions: nil).name == .compact)

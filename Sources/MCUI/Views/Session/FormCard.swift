@@ -6,8 +6,9 @@ import SwiftUI
 /// opened by Octopod), its fields, then Submit and Decline.
 ///
 /// Submit stays disabled until every required field has a value that fits it
-/// (`FormCardModel.answers`). A form the card cannot draw in full, or one the host cut, can
-/// only be declined. The card keeps what the user typed as its own state; the keys `y` and
+/// (`FormCardModel.answers`). A form the card cannot draw in full, one the host cut, or one
+/// with a required field of a kind this version cannot show has no Submit: it can only be
+/// declined, and a chip says why. The card keeps what the user typed as its own state; the keys `y` and
 /// `a` only focus it (`AppModel.performApproval(_:)`), and its first field takes the keyboard when
 /// the card is focused.
 struct FormCard: View {
@@ -16,6 +17,8 @@ struct FormCard: View {
     var position: (index: Int, count: Int)?
     @State private var form: FormCardModel
     @FocusState private var focused: String?
+
+    static let unsupportedField = "Octopod can't show this kind of field"
 
     static let submitIntent = ApprovalIntent.allow
     static let declineIntent = ApprovalIntent.deny
@@ -47,8 +50,8 @@ struct FormCard: View {
             ForEach(form.fields) { field in
                 fieldRow(field)
             }
-            if !form.isComplete || card.hostTruncated {
-                Chip(text: "can't be shown in full · decline or answer in the terminal", tone: .danger, symbol: "scissors")
+            if let reason = Self.declineOnlyReason(form, hostTruncated: card.hostTruncated) {
+                Chip(text: reason, tone: .danger, symbol: "scissors")
             }
             actions
         }
@@ -124,9 +127,22 @@ struct FormCard: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+            case .unsupported:
+                Text(verbatim: Self.unsupportedField)
+                    .font(Typography.secondary)
+                    .foregroundStyle(Palette.textTertiary)
             }
         }
         .disabled(!model.canDecide)
+    }
+
+    static let cutReason = "can't be shown in full · decline or answer in the terminal"
+    static let unsupportedReason = "asks for something Octopod can't fill in · decline or answer in the terminal"
+
+    /// Why the form can only be declined, or nil when it can be submitted.
+    static func declineOnlyReason(_ form: FormCardModel, hostTruncated: Bool) -> String? {
+        if !form.isComplete || hostTruncated { return cutReason }
+        return form.canBeAccepted ? nil : unsupportedReason
     }
 
     /// The field's label, with "required" when it must be filled in.

@@ -56,6 +56,15 @@ struct ApprovalCardSnapshotTests {
         assertAppearances(of: stack(model), size: CGSize(width: 760, height: 360), named: "form-card-decline-only")
     }
 
+    @Test func formCardUnsupportedField() {
+        let prompt = FormPrompt(message: "Sign the release", fields: [
+            FormField(key: "name", label: "Release name", kind: .text, required: true),
+            FormField(key: "sig", label: "Signature", kind: .unknown, required: true),
+        ], url: nil)
+        let model = model([ApprovalCardFixtures.form(1, prompt)])
+        assertAppearances(of: stack(model), size: CGSize(width: 760, height: 360), named: "form-card-unsupported")
+    }
+
     @Test func scopeControl() {
         let model = model([ApprovalCardFixtures.scoped(1)])
         assertAppearances(of: stack(model), size: CGSize(width: 760, height: 260), named: "scope-control")

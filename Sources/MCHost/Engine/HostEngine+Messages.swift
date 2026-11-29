@@ -90,6 +90,9 @@ extension HostEngine {
             return await handle(message, client: client?.id ?? ArtifactService.sharedClient)
         case .beginAttachment, .attachmentChunk, .endAttachment, .cancelAttachment:
             return await attachmentReplies(message, client: client?.id ?? ArtifactService.sharedClient)
+        case .runCommand(_, let command, _) where command.isUnknown:
+            // A newer client's command, or one with an argument this host cannot read.
+            return [.error(Self.unsupportedCommand)]
         case .runCommand, .setSessionMode, .searchFiles, .openInTerminal, .returnFromTerminal, .cancelInput:
             // Structured sessions: answered once the engine drives sessions through them.
             return [.error(Self.structuredUnavailable)]
@@ -98,6 +101,8 @@ extension HostEngine {
 
     /// The answer to a structured-session message this engine cannot serve yet.
     static let structuredUnavailable = "not available"
+    /// The answer to a `runCommand` whose command this host does not know.
+    static let unsupportedCommand = "unsupported command"
 
     /// The first decision wins. Deciding again, or deciding a decision that expired, returns
     /// the current record to this client only and creates no event.

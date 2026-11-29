@@ -1,0 +1,82 @@
+# Finding your way around
+
+Octopod's window is the same on the Studio and on the laptop.
+
+## The sidebar
+
+The sidebar on the left lists the areas, then your projects, then the connection to the host.
+
+| Area | Shortcut | What it shows |
+|---|---|---|
+| **Home** | ⌘0 | An overview: what needs you, sessions, usage, housekeeping and projects. |
+| **Inbox** | ⌘1 | Everything waiting on you. Its count turns amber when anything waits. |
+| **Sessions** | ⌘2 | The running sessions, and the open one. |
+| **Decided for you** | ⌘3 | Recent decisions, with who decided and why. |
+| **Dashboard** | ⌘4 | Usage, Studio health, sessions and housekeeping. |
+
+Below the areas, **Projects** lists your projects with a count of live sessions. Click one to open its [project page](project-page-and-supervisor.md).
+
+The sidebar collapses to a narrow rail. Hover it to peek at it, or keep it open with **Keep sidebar open** at its bottom, **View › Keep Sidebar Open**, or ⌃⌘S.
+
+The theme switch in the sidebar picks **System**, **Dark** or **Light**.
+
+![The sidebar](../../Tests/MCUITests/__Snapshots__/SidebarSessionsViewTests/expandedWithTheCurrentProjectOpen.sidebar-current-project-light.png)
+
+## Search
+
+The search field (**Search sessions, commands**) filters the cards and sessions. Press `/` or ⌘F to jump to it, and Escape to clear it.
+
+## Home
+
+Home starts with a row of counts: **Approvals**, **Questions**, **Sessions**, **Working** and **Projects**. Then:
+
+- **Needs you**: the cards waiting on you. When there are many, it ends with "N more in the Inbox".
+- **Sessions**: the running sessions. Click one to open it.
+- **Usage**: the same meters as the Dashboard.
+- **Housekeeping**: the same card as the Dashboard (see [Health and housekeeping](health-and-housekeeping.md)).
+- **Projects**: your projects. Click one to open its page.
+
+When the window is wide enough, the supervisor panel sits docked on the right of Home.
+
+![Home](../../Tests/MCUITests/__Snapshots__/HomeSnapshotTests/homePopulated.home-populated-light.png)
+
+## Inbox
+
+The Inbox lists everything that waits on you, oldest first, with a line such as "3 waiting on you · oldest blocked 4m". When nothing waits it says **All clear**.
+
+The cards are of several kinds:
+
+- approvals: see [Approvals](approvals.md);
+- questions: see [Questions and plans](questions-and-plans.md);
+- other things a session needs: an error, an expired login, a usage limit, a screen only the terminal can answer, a finished turn, or a session that seems stuck. See [Notifications](notifications.md#what-counts-as-needing-you).
+
+The filter at the top shows **All**, **Approvals** or **Other**, each with its count. The x on a card that isn't an approval dismisses it.
+
+Move through the cards with `j` and `k` (or the arrow keys). Press Return or `o` to open the card's session, and `p` for its project page.
+
+## Sessions
+
+The Sessions area lists the running sessions beside the open one. Pick a session to watch it live, send it text or interrupt it. See [Sessions](sessions.md).
+
+## Decided for you
+
+This area shows the recent decisions: the request, the outcome, who decided it and when. The decider reads **rule · NAME** for a rule, **you** for you, and **you · phone** for a phone approval. Requests that the rules allowed without asking appear here too, with the rule's name.
+
+## Dashboard
+
+See [Health and housekeeping](health-and-housekeeping.md#the-dashboard).
+
+## The menu bar
+
+Octopod also has a menu bar item. It shows **All clear** or "N waiting on you", and lists the waiting cards:
+
+- an approval has Deny (x) and Approve (✓) buttons, or **Open** when the command can't be shown in full there;
+- a question has **Answer**, which opens it in the window.
+
+**Open Octopod** brings up the window. While the laptop is locked, the menu shows only "Locked. Open the app to unlock." While offline it says "offline · sent when reconnected" or "offline · decisions paused".
+
+![The menu bar](../../Tests/MCUITests/__Snapshots__/ViewSnapshotTests/menuBar.menubar-light.png)
+
+## Toasts
+
+Short messages appear at the bottom of the window: a confirmation such as "Sent to NAME", or a reason something wasn't done, such as "Not connected to the host — couldn’t send."

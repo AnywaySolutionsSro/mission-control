@@ -251,6 +251,8 @@ struct StartFromSupervisorTests {
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
         #expect(PermissionModeStyle.startModes.map(StartModePill.key) == ["1", "2", "3"])
+        // A mode the pickers do not offer has no key.
+        #expect(StartModePill.key(.plan) == nil)
     }
 }
 

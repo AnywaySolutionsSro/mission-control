@@ -96,6 +96,41 @@ struct FormCardTests {
         #expect(FormCardModel(many).fields.count == FormCardModel.Limits.fields)
     }
 
+    @Test func aRequiredFieldOfAnUnknownKindMakesTheFormDeclineOnly() {
+        let prompt = FormPrompt(message: "Sign", fields: [
+            FormField(key: "name", label: "Name", kind: .text, required: true),
+            FormField(key: "sig", label: "Signature", kind: .unknown, required: true),
+        ], url: nil)
+        #expect(!prompt.canBeAccepted)
+        let form = FormCardModel(prompt).setting("name", text: "x").setting("sig", text: "y")
+        #expect(form.isComplete)
+        #expect(!form.canBeAccepted)
+        #expect(form.fields[1].kind == .unsupported)
+        #expect(form.answers == nil)
+        #expect(!FormCardModel.validates(["name": .string("x")], against: prompt))
+        #expect(FormCard.declineOnlyReason(form, hostTruncated: false) == FormCard.unsupportedReason)
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, prompt)], sent: sent)
+        #expect(!model.canApprove(id: Fixtures.id(1)))
+        model.decide(id: Fixtures.id(1), verdict: .allow, form: ["name": .string("x")])
+        #expect(sent.all.isEmpty)
+        view(model).decline()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+    }
+
+    @Test func anOptionalFieldOfAnUnknownKindIsLeftOut() {
+        let prompt = FormPrompt(message: "", fields: [
+            FormField(key: "name", label: "Name", kind: .text, required: true),
+            FormField(key: "extra", label: "Extra", kind: .unknown, required: false),
+        ], url: nil)
+        let form = FormCardModel(prompt)
+        #expect(form.canBeAccepted)
+        #expect(form.setting("name", text: "x").answers == ["name": .string("x")])
+        #expect(!FormCardModel.validates(["name": .string("x"), "extra": .string("y")], against: prompt))
+        #expect(FormCardModel.validates(["name": .string("x")], against: prompt))
+        #expect(FormCard.declineOnlyReason(form, hostTruncated: false) == nil)
+        #expect(FormCard.declineOnlyReason(form, hostTruncated: true) == FormCard.cutReason)
+    }
+
     @Test func validationChecksEveryKeyAndKind() {
         let prompt = ApprovalCardFixtures.richPrompt
         #expect(FormCardModel.validates(["region": .string("eu-west-1")], against: prompt))

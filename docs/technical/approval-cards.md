@@ -45,6 +45,12 @@ choices are sanitized for display, but keys and choice values are kept exactly a
 sent them. A form is complete (`isComplete`) only when it has at most 24 fields, no duplicate
 keys, and between 1 and 24 choices per choice field. Otherwise it can only be declined.
 
+A field of a kind this version does not know (`FormField.Kind.unknown`) is shown as
+unsupported and never filled in or sent. If it is required (`FormPrompt.canBeAccepted` is
+false), the form is decline-only: there is no Submit, `canApprove` is false, `validates` refuses
+any values, and the card's chip explains why (`FormCard.declineOnlyReason`). An optional one is
+left out of the answers.
+
 `answers` is `nil` while a required field is empty or a number is not finite. A switch always
 has a value, and an empty optional field is left out. The card holds the model as `@State`.
 `submitForm(id:_:)` sends `decide(.allow, form: answers)`.
