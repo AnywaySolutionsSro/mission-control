@@ -4,9 +4,9 @@ import Synchronization
 import Testing
 @testable import MCHost
 
-/// The session ids `SupervisorAppAccess.ports` was asked for.
+/// The session ids `SupervisorAppAccess.ports` (or `health`) was asked for, call by call.
 final class PortsAsked: Sendable {
-    let calls = Mutex<[String?]>([])
+    let calls = Mutex<[[String]]>([])
 }
 
 /// The studio group: the Studio's health and the ports sessions' processes listen on. Both are
@@ -45,13 +45,16 @@ final class PortsAsked: Sendable {
 
     func context(
         sessions: [SessionInfo], thread project: String? = nil, health: StudioHealth? = nil, ports: [SessionPort]? = nil,
-        asked: PortsAsked? = nil
+        skipped: Int = 0, asked: PortsAsked? = nil
     ) -> ToolContext {
         var app = SupervisorAppAccess()
-        app.health = { health }
-        app.ports = { id in
-            asked?.calls.withLock { $0.append(id) }
-            return ports
+        app.health = { ids in
+            asked?.calls.withLock { $0.append(ids) }
+            return health
+        }
+        app.ports = { ids in
+            asked?.calls.withLock { $0.append(ids) }
+            return ports.map { SupervisorPortScan(ports: $0, skipped: skipped) }
         }
         return ToolContext(
             kind: .chat, projectPath: project ?? "", isProjectThread: project != nil, sessions: sessions, app: app)
@@ -116,7 +119,10 @@ final class PortsAsked: Sendable {
         let other = session("o", title: "Other", project: "/p/other")
         let loads = [load("o", cpu: 900, rss: 1)] + (0..<25).map { load("m\($0)", cpu: Double(100 - $0), rss: 1) }
         let sample = health(cpu: 50, used: 8, total: 16, pressure: .normal, free: 10, thermal: .nominal, loads: loads)
-        let answer = text(await call("studio_health", [:], context(sessions: mine + [other], thread: "/p/demo", health: sample)))
+        let asked = PortsAsked()
+        let answer = text(await call("studio_health", [:], context(sessions: mine + [other], thread: "/p/demo", health: sample, asked: asked)))
+        // The host is asked for the loads of the thread's own sessions only.
+        #expect(asked.calls.withLock { $0 } == [mine.map(\.id)])
         let lines = answer.split(separator: "\n").dropFirst(2)
         #expect(lines.count == 20)
         #expect(lines.first == "\"Mine 0\" · cpu 100% · 1.0 GB" && lines.last == "\"Mine 19\" · cpu 81% · 1.0 GB")
@@ -153,7 +159,7 @@ final class PortsAsked: Sendable {
         let ports = [port(3000), port(5173, "vite", .loopbackV6), port(8000, "python3", .any)]
         let answer = text(await call("session_ports", ["sessionId": .string("s")], context(sessions: [session()], ports: ports, asked: asked)))
         #expect(answer == "\"Login fix\" · 3000 · \"node\" · 127.0.0.1\n\"Login fix\" · 5173 · \"vite\" · ::1\n\"Login fix\" · 8000 · \"python3\" · *")
-        #expect(asked.calls.withLock { $0 } == ["s"])
+        #expect(asked.calls.withLock { $0 } == [["s"]])
         #expect(text(await call("session_ports", [:], context(sessions: [session()], ports: []))) == "(no listening ports)")
     }
 
@@ -184,7 +190,7 @@ final class PortsAsked: Sendable {
         let panel = context(sessions: [mine, other], ports: ports, asked: asked)
         #expect(text(await call("session_ports", ["sessionId": .string("o")], panel)) == "\"Other\" · 4000 · \"node\" · 127.0.0.1")
         #expect(text(await call("session_ports", [:], panel)) == "\"Mine\" · 3000 · \"node\" · 127.0.0.1\n\"Other\" · 4000 · \"node\" · 127.0.0.1")
-        #expect(asked.calls.withLock { $0 } == [nil, "o", nil])
+        #expect(asked.calls.withLock { $0 } == [["m"], ["o"], ["m", "o"]])
     }
 
     @Test func portsAreCappedAtSixty() {
@@ -194,5 +200,14 @@ final class PortsAsked: Sendable {
         #expect(lines.count == 61)
         #expect(lines[59] == "\"Login fix\" · 3059 · \"node\" · 127.0.0.1" && lines[60] == "… 10 more left out")
         #expect(answer.utf8.count <= StudioReadTools.maxPortsBytes)
+    }
+
+    @Test func aCutScanSaysSoFirst() async {
+        let cut = context(sessions: [session()], ports: [port(3000)], skipped: 2)
+        #expect(text(await call("session_ports", [:], cut))
+            == "… the scan was cut: sessions not scanned (too many processes): 2\n\"Login fix\" · 3000 · \"node\" · 127.0.0.1")
+        let empty = context(sessions: [session()], ports: [], skipped: 1)
+        #expect(text(await call("session_ports", [:], empty))
+            == "… the scan was cut: sessions not scanned (too many processes): 1\n(no listening ports)")
     }
 }

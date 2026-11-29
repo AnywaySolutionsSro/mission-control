@@ -33,20 +33,21 @@ enum StudioReadTools {
     static let all: [SupervisorTool] = [
         tool(studioHealth, "The Studio now: CPU, memory and its pressure, free disk, thermal state, and the busiest sessions.") {
             _, context in
-            guard let health = await context.app.health() else { return .failure(healthUnavailable) }
-            return .success(describe(health, sessions: context.readableSessions))
+            let sessions = context.readableSessions
+            guard let health = await context.app.health(sessions.map(\.id)) else { return .failure(healthUnavailable) }
+            return .success(describe(health, sessions: sessions))
         },
         tool(
             sessionPorts, "TCP ports a session's processes listen on: port, process name, address. Without sessionId, every session's.",
             ["sessionId": SupervisorTool.string("A session id from list_sessions")]
         ) { input, context in
-            guard input["sessionId"] != nil else {
-                guard let ports = await context.app.ports(nil) else { return .failure(portsUnavailable) }
-                return .success(describe(ports: ports, sessions: context.readableSessions))
+            var sessions = context.readableSessions
+            if input["sessionId"] != nil {
+                guard let session = AppReadTools.session(input, context) else { return .failure(AppReadTools.unknownSession) }
+                sessions = [session]
             }
-            guard let session = AppReadTools.session(input, context) else { return .failure(AppReadTools.unknownSession) }
-            guard let ports = await context.app.ports(session.id) else { return .failure(portsUnavailable) }
-            return .success(describe(ports: ports, sessions: [session]))
+            guard let scan = await context.app.ports(sessions.map(\.id)) else { return .failure(portsUnavailable) }
+            return .success(describe(ports: scan.ports, sessions: sessions, skipped: scan.skipped))
         },
     ]
 
@@ -96,12 +97,14 @@ enum StudioReadTools {
     /// One line per port of a session in `sessions`, in their order, then by port:
     /// `"Login fix" · 3000 · "node" · 127.0.0.1` (the address is `127.0.0.1`, `::1` or `*`
     /// for every address). Ports of other sessions are left out. At most `maxPorts`, then a
-    /// line counting the rest; at most `maxPortsBytes`.
-    static func describe(ports: [SessionPort], sessions: [SessionInfo]) -> String {
+    /// line counting the rest. A first line says how many sessions the scan left out
+    /// (`skipped`). At most `maxPortsBytes`.
+    static func describe(ports: [SessionPort], sessions: [SessionInfo], skipped: Int = 0) -> String {
         let order = Dictionary(sessions.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let shown = ports.compactMap { port in order[port.sessionId].map { (index: $0, port: port) } }
             .sorted { ($0.index, $0.port.port) < ($1.index, $1.port.port) }
-        guard !shown.isEmpty else { return "(no listening ports)" }
+        let cut = skipped > 0 ? ["… the scan was cut: sessions not scanned (too many processes): \(skipped)"] : []
+        guard !shown.isEmpty else { return (cut + ["(no listening ports)"]).joined(separator: "\n") }
         let lines = shown.prefix(maxPorts).map { entry in
             let port = entry.port
             let process = SessionReadTools.touchesSecrets(port.processName) ? SessionReadTools.withheld : quoted(port.processName)
@@ -110,7 +113,7 @@ enum StudioReadTools {
         }
         let rest = shown.count - lines.count
         return SupervisorText.bounded(
-            (lines + (rest > 0 ? ["… \(rest) more left out"] : [])).joined(separator: "\n"), maxBytes: maxPortsBytes)
+            (cut + lines + (rest > 0 ? ["… \(rest) more left out"] : [])).joined(separator: "\n"), maxBytes: maxPortsBytes)
     }
 
     private static func quoted(_ text: String) -> String {

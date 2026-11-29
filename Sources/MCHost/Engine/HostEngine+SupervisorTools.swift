@@ -98,8 +98,8 @@ extension SupervisorAppAccess {
         access.agents = { await engine()?.supervisorAgents() ?? [] }
         access.sessionState = { await engine()?.supervisorSessionState(sessionId: $0) }
         access.sessionActivity = { await engine()?.supervisorSessionActivity(sessionId: $0, limit: $1) ?? [] }
-        access.health = { await engine()?.supervisorHealth(using: studio) }
-        access.ports = { await engine()?.supervisorPorts(sessionId: $0, using: studio) }
+        access.health = { await engine()?.supervisorHealth(sessionIds: $0, using: studio) }
+        access.ports = { await engine()?.supervisorPorts(sessionIds: $0, using: studio) }
         access.sessionWork = { await engine()?.supervisorSessionWork(sessionId: $0) }
         access.sessionGit = { await engine()?.supervisorSessionGit(sessionId: $0) }
         access.attentionFacts = {

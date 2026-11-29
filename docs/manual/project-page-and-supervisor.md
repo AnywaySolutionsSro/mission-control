@@ -307,7 +307,7 @@ It sees file content one file at a time: the changes one commit or one branch ma
 
 It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
 
-One answer reads git at most 24 times.
+One answer reads git, sessions' work and the Studio's health and ports at most 24 times in all.
 
 Its limits:
 
@@ -366,9 +366,9 @@ Looking never changes a session: the supervisor does not send it anything, start
 In the Thread and in the supervisor panel you can ask how the Mac Studio is doing, for example "Why is the Studio slow?" or "Which port is the login session's dev server on?".
 
 - **Health.** Each time it looks, the Studio takes a fresh reading: how busy the processor is, how much memory is used and whether the Mac is short of it (memory pressure), how much disk space is free, and whether it is running hot. It also sees the busiest sessions, at most 20, each with the processor and memory its processes use. A reading the Mac does not give is said as unknown, and free disk space is known once housekeeping is set up.
-- **Ports.** It sees the TCP ports a session's processes listen on (a dev server, for example): the port, the program's name, and whether it listens on this Mac only (`127.0.0.1`, `::1`) or on every address (`*`). Ask about one session, or about all of them. It lists at most 60 ports. It sees program names only, never their command lines; a program name that looks like it holds a secret is shown as "withheld".
+- **Ports.** It sees the TCP ports a session's processes listen on (a dev server, for example): the port, the program's name, and whether it listens on this Mac only (`127.0.0.1`, `::1`) or on every address (`*`). Ask about one session, or about all of them. It lists at most 60 ports. When sessions run very many programs, the look can leave some sessions out, and it is told so. If the Studio cannot tell which programs belong to a session (for example a session still starting), it says ports are not available rather than that there are none. It sees program names only, never their command lines; a program name that looks like it holds a secret is shown as "withheld".
 
-In a project's Thread it sees only that project's sessions, though the processor, memory, disk and heat are the whole Studio's. Each look starts a few small system programs on the Studio (`ps`, `sysctl`, `vm_stat`, `lsof`) and counts as one of the 24 reads an answer may make of git, sessions' work and the Studio. Looking never changes anything: it does not stop a program, free memory or open a port to your laptop.
+In a project's Thread it sees only that project's sessions, though the processor, memory, disk and heat are the whole Studio's. A look gives up after 15 seconds and says it is not available. Each look starts a few small system programs on the Studio (`ps`, `sysctl`, `vm_stat`, `lsof`) and counts as one of the 24 reads an answer may make of git, sessions' work and the Studio. Looking never changes anything: it does not stop a program, free memory or open a port to your laptop.
 
 ### What needs me? Is this ready to ship?
 
