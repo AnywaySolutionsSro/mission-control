@@ -18,12 +18,11 @@ struct ComposerHarness: View {
     @Bindable var box: ComposerBox
     var agent: AgentKind = .claude
     var disabledReason: String?
-    var onSendNow: (() -> Void)?
 
     var body: some View {
         Composer(
             text: $box.text, isFocused: $box.focused, agent: agent, permissionMode: .rules,
-            disabledReason: disabledReason, onSendNow: onSendNow
+            disabledReason: disabledReason
         ) {
             box.sent.append(box.text)
             box.text = ""
@@ -255,6 +254,24 @@ struct ComposerActionTests {
         #expect(ComposerChips.contextLabel(-1) == "0% context")
         #expect(ComposerChips.tone(for: .bypass) == .danger)
         #expect(ComposerChips.tone(for: .acceptEdits) == .neutral)
+    }
+
+    /// The text view outlives its coordinator (the view goes while it resigns the keyboard).
+    @Test func aFocusChangeAfterTheCoordinatorIsGoneIsIgnored() {
+        let box = ComposerBox()
+        let editor = ComposerEditor(
+            text: Binding(get: { box.text }, set: { box.text = $0 }),
+            isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+            onSubmit: {}, onCommand: { _ in false })
+        weak var gone: ComposerEditorCoordinator?
+        let textView = autoreleasepool {
+            let coordinator = ComposerEditorCoordinator(parent: editor)
+            gone = coordinator
+            return coordinator.textView
+        }
+        #expect(gone == nil)
+        textView.onFocusChange?(false)
+        #expect(box.focused == ComposerBox().focused)
     }
 
     @Test func theEditorCoordinatorIsSafeOutsideAWindow() {

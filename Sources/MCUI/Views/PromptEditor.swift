@@ -43,8 +43,9 @@ final class PromptEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommand
         super.init()
         textView.string = model.newSessionPrompt
         textView.delegate = self
-        textView.onFocusChange = { [unowned self] focused in
-            self.model.promptFocusChanged(focused)
+        // Weak: the text view can outlive its coordinator, and report focus as it goes.
+        textView.onFocusChange = { [weak self] focused in
+            self?.model.promptFocusChanged(focused)
         }
     }
 
@@ -72,7 +73,7 @@ final class PromptEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommand
             model.moveNewSessionStep(by: -1)
         case .cancel:
             _ = model.perform(.cancel)
-        case .up, .down, .newline, .sendNow:
+        case .up, .down, .newline:
             return false
         }
         return true

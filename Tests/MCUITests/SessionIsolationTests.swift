@@ -39,7 +39,7 @@ struct SessionIsolationTests {
             switch row {
             case .user(_, _, let text): text
             case .assistant(_, _, let text): text
-            case .tools: nil
+            case .tools, .notice: nil
             }
         }
     }
@@ -110,7 +110,8 @@ struct SessionIsolationTests {
         // The drop loads in the background; the user opens the other session meanwhile.
         model.select(session: Self.live.id)
         model.addComposerAttachments([.file(file)], to: Self.ended.id)
-        #expect(await until { !model.attachments.attachments(for: Self.ended.id).isEmpty })
+        await model.attachments.intakeFinished(Self.ended.id)
+        #expect(!model.attachments.attachments(for: Self.ended.id).isEmpty)
         #expect(model.composerAttachments.isEmpty)
         let attached = try #require(model.attachments.attachments(for: Self.ended.id).first)
         model.removeComposerAttachment(attached.id, from: Self.live.id)
@@ -133,13 +134,13 @@ struct SessionIsolationTests {
         #expect(model.turnCursorId == "b-u1")
     }
 
-    @Test func queuedBubblesStayWithTheirSession() {
+    @Test func pendingMessagesStayWithTheirSession() {
         let model = makeModel()
         model.setComposerDraft("for the first", for: Self.ended.id)
         model.sendComposer()
         model.select(session: Self.live.id)
-        #expect(model.queuedBubbles(for: Self.live.id).isEmpty)
-        #expect(model.queuedBubbles(for: Self.ended.id).map(\.text) == ["for the first"])
+        #expect(model.pendingInputs(for: Self.live.id).isEmpty)
+        #expect(model.pendingInputs(for: Self.ended.id).map(\.text) == ["for the first"])
     }
 
     /// The session view's own actions name its session, whatever is selected by then.
@@ -153,7 +154,8 @@ struct SessionIsolationTests {
         model.select(session: Self.live.id)
         view.addAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
         // Files are read off the main actor: the chip appears once that is done.
-        #expect(await until { !model.attachments.attachments(for: row.id).isEmpty })
+        await model.attachments.intakeFinished(row.id)
+        #expect(!model.attachments.attachments(for: row.id).isEmpty)
         let attached = try #require(model.attachments.attachments(for: row.id).first)
         view.removeAttachment(attached.id)
         #expect(model.attachments.attachments(for: row.id).isEmpty)

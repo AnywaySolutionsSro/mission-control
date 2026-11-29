@@ -43,8 +43,8 @@ struct ReviewFixTests {
         #expect(!press(model, "a"))
         #expect(!press(model, "d"))
         #expect(!press(model, "j"))
-        #expect(!press(model, "n", .command))
-        #expect(!press(model, "2", .command))
+        // ⌘ chords are the window's (they never decide anything): they still work.
+        #expect(press(model, "f", .command))
         #expect(sent.all.isEmpty)
         model.setEditing(input, false)
         #expect(!model.isEditingText)
@@ -325,13 +325,17 @@ struct ReviewFixTests {
         #expect(model.decidedRows.map(\.status) == [.expired])
     }
 
-    // MARK: M4 — ⌘N respects the guards
+    // MARK: M4 — ⌘N while replying keeps the reply
 
-    @Test func newSessionIsRefusedWhileReplying() {
+    @Test func newSessionWhileReplyingKeepsTheReply() {
         let model = makeModel()
         model.beginReply()
-        #expect(!press(model, "n", .command))
-        #expect(!model.isComposingSession)
+        model.replyDraft = "half a sentence"
+        #expect(press(model, "n", .command))
+        #expect(model.isComposingSession)
+        model.cancelNewSession()
+        #expect(model.isReplying)
+        #expect(model.replyDraft == "half a sentence")
     }
 }
 

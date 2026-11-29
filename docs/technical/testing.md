@@ -4,11 +4,12 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 
 ## The gate: scripts/check.sh
 
-`scripts/check.sh` runs three steps and stops at the first failure.
+`scripts/check.sh` runs four steps and stops at the first failure.
 
 1. `swift build`.
 2. `scripts/coverage.sh`: the whole test suite with coverage.
-3. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
+3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays every `.agentscript` fixture against itself, plus each way a process ends.
+4. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
 It prints `check: OK` at the end.
 
@@ -103,13 +104,15 @@ Most host tests drive the engine without a real tmux, git or agent. The process 
 
 Harnesses build a whole engine around them:
 
-- `EngineHarness.swift` also has `PostRecorder` (ntfy posts), `TestDate` (a settable clock), `StreamRecorder` (collects a subscription's events) and `eventually` (polls a condition for about 5 s).
+- `EngineHarness.swift` also has `PostRecorder` (ntfy posts), `TestDate` (a settable clock), `StreamRecorder` (collects a subscription's events) and `eventually` (polls a condition, see [Timing in tests](#timing-in-tests)).
 - `LifecycleHarness` builds an engine with the agent lifecycle wired to fakes, a temporary home with a `codex` executable, and one scanned project, `demo`.
 - `GitRepo.swift` and `GitFixture.swift` make real, throwaway git repositories in temporary directories. Git tests run the real `git` against them.
 
 ### Fixtures
 
 `Tests/MCHostTests/Fixtures/` holds recorded files: Claude transcripts (`claude-transcript-*.jsonl`), Codex rollouts (`codex-rollout-*.jsonl`) and `ps` and `lsof` output for the port scanner. They are read from disk by path (`#filePath`), not bundled. `Package.swift` excludes the folder from the target.
+
+`Fixtures/agentscript/` holds `.agentscript` replays of the `claude` and `codex` protocols for the structured drivers. Their format and redaction rule are in that folder's `README.md`. `ScriptedTransport` replays them in-process, `ScriptedRuntime` builds an `AgentRuntime` from them, and `HomeGuard` fails any scripted spawn that reaches the real `~/.claude`, `~/.codex` or app data (see [session-engine-structured.md](session-engine-structured.md#scripted-agents)). `python3 -I scripts/fake-agent.py` replays the same files as an executable.
 
 ### The client's fakes
 
@@ -119,6 +122,23 @@ Harnesses build a whole engine around them:
 - `ChannelScript`: hands out scripted channels or failures in order.
 - `SleepRecorder`: records requested delays and returns at once.
 - `TestSocketServer`: a real Unix socket server in a temporary directory.
+
+## Timing in tests
+
+The gate runs on a machine that is often busy, and Swift Testing runs a whole target's tests at once in one process. A test that passes alone can then wait minutes for its turn. So no test may fail because time passed. These are the patterns in use:
+
+- **Waits are bounded by polls, not by a deadline.** `eventually` (`Tests/MCHostTests/Support/EngineHarness.swift`, and its copies in `MCClientTests` and `MCSocketTests`) polls a condition up to 6 000 times, 10 ms apart. A condition that holds returns at once. A busy machine stretches every poll, so the wait grows with the load.
+- **Main-actor waits give the actor away.** In `MCUITests`, `eventually` and `waitUntil` (`Tests/MCUITests/AppCoordinatorTests.swift`, `ArtifactsUITests.swift`) are the same poll loop on the main actor. Every `@MainActor` test and every snapshot render share that one actor, and the renders of a full run can hold it for minutes. A wall-clock deadline can pass during a single suspension, before the awaited work had a turn; a poll count cannot.
+- **A wait that fails stops the test.** When later lines index what the wait was for, the wait is `try #require(await waitUntil { … })`, not `#expect`.
+- **Read timeouts only end a hang.** `readMessage` and `readUntil` (`Tests/MCHostTests/Support/SocketHelpers.swift`) give up after 120 s by throwing `ReadTimeout`. `nil` always means the peer closed the stream.
+- **Speed is tested as a ratio.** `TimelineStoreTests` compares the same work at two sizes (the fastest of 25 timings each): merging 4 000 items against 500, and appending to a store of 4 000 against one of 250. The machine's speed cancels out. Linear work can never exceed the size ratio (8×), and an append costs the same at both sizes, so quadratic work or an append that redoes work per stored item fails.
+- **"Stopped early" is relative to the child.** `SystemProcessRunnerLimitsTests` starts children that would run for an hour and expects the run back within ten minutes. The escalation test's child ignores SIGTERM and never ends, so its run returning proves the SIGKILL; a lower bound proves the grace came first.
+- **"Sooner than" is tested by order.** `ControlServerTests.aSilentHookConnectionIsClosed` has a second `HookIntake` that waits an hour for the first line. The connection to it is older than the one the 200 ms intake closes, and is still served afterwards.
+- **Fake hosts answer pings.** `ScriptedChannel` answers every `ping` with its `pong`, as a host that announces pings does. Otherwise `HostConnection`'s heartbeat declares the link dead after 30 s, which a busy run can spend inside one test.
+- **Time limits are hang guards.** A `.timeLimit` also counts the time a test waits for its turn, so on `MCUITests` suites it is far above the test's own duration.
+- **Ports are taken by binding.** Tests that need a loopback port bind one directly (`boundLoopbackListener` in `Tests/MCClientTests/RelayPortForwarderTests.swift`), so no other run can take it between a check and the bind.
+
+Test rigs hold themselves weakly in the closures they hand to the app (`[weak self]`, never `[unowned self]`): a closure called after its rig is gone must do nothing, not trap the whole test process.
 
 ## Snapshot tests
 

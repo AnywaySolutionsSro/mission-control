@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts and the wire types are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire, launch policy and event mapper are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -17,7 +17,7 @@ The engine that runs today is described in [session-engine-tmux.md](session-engi
 
 ## Driver contracts
 
-This part is in `Sources/`. No transport or driver implements the contracts yet, and `HostEngine` does not use them.
+This part is in `Sources/`. `SubprocessTransport` implements `AgentTransport` (see below). No driver implements the contracts yet, and `HostEngine` does not use them.
 
 The contracts are in `Sources/MCHost/Drive/`. They are immutable, `Sendable` value types and
 two protocols.
@@ -67,6 +67,612 @@ version, passed through `TextSanitizer.plain` and cut to 64 characters.
   checks the value types and the failure messages.
 - `Tests/MCProtocolTests/StructuredWireTests.swift` covers the wire types (see
   [wire-protocol.md](wire-protocol.md#structured-sessions-version-3)).
+- `Tests/MCHostTests/Drive/AgentScriptTests.swift` covers the scripted agents below.
+
+### Scripted agents
+
+Drivers and the engine are tested against recorded protocol lines, never against a real
+`claude` or `codex`. The pieces live in `Tests/MCHostTests/Support/Drive/`.
+
+- **Fixtures.** `AgentScript.swift` parses `.agentscript` fixtures from
+  `Tests/MCHostTests/Fixtures/agentscript/`. They are JSON Lines, one step per line: `expect`
+  (with `capture`), `expectAny`, `send`, `sendRaw`, `oversized`, `exit` and `signal`. The
+  folder's `README.md` describes the format and the redaction rule. The parser is strict: an
+  unknown key, two actions on one line, or a step after `exit` is an error that names its line.
+- **Transport.** `ScriptedTransport.swift` is an `AgentTransport` that replays a script.
+  `written` holds every client line; `unmetExpectations` is empty once the script has run to
+  its end; `stopCalls` counts stops. `delayMs` is virtual time (`virtualElapsed`), so nothing
+  sleeps. A mismatch records a test issue that prints both lines, unless the transport was
+  made with `recordsIssues: false`. An idle script (past its last step) exits on `closeInput`.
+- **Runtime.** `ScriptedRuntime.swift` builds an `AgentRuntime`. Scripts are keyed by the
+  executable's file name, and every spawn gets a fresh replay. A `Recorder` keeps every launch
+  spec, transport spec and transport. A guard failure is reported at the caller's location.
+- **Home guard.** `HomeGuard.swift` follows spec §7.4. It fails a test when a spawn's
+  executable, working directory, arguments, environment or extra directories reach the real
+  `~/.claude`, `~/.codex` or `~/Library/Application Support/Octopod`. Each value is searched
+  for those roots anywhere in its text (inline JSON, `--flag=path`, `~/.codex`) and read as a
+  path, relative ones against the working directory. `HOME`, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `XDG_CONFIG_HOME` may not lie under the real home at all, and the working
+  directory may not be the real home; for those variables a plain word is a folder relative
+  to the working directory. Escaped slashes (`\/`) in inline JSON are read too. Paths are
+  folded in string code, with no URL or file-system call, and symlinks are followed with
+  `readlink` one component at a time, stopping at the home: the guard never touches
+  anything inside the real home. `ScriptedRuntime` applies it to every spec.
+- **Fake executable.** `scripts/fake-agent.py` replays the same format as a real process,
+  for the end-to-end script. It always runs isolated (`python3 -I`, also in its shebang).
+  `python3 -I scripts/fake-agent.py --self-test` replays every fixture against itself, plus
+  an exit status, SIGTERM and SIGKILL, and `scripts/check.sh` runs it.
+- **JSON literals.** `Tests/MCHostTests/Support/JSONValue+Literals.swift` lets tests write
+  `JSONValue` as string, number, Boolean, array and dictionary literals. There is no nil
+  literal; JSON null is `.null`.
+
+## Claude: launch and wire codec
+
+`Sources/MCHost/Agents/Claude/Stream/` holds the pure parts of the Claude driver. No session
+uses them yet.
+
+**`ClaudeLaunch.swift`** builds the `claude -p` line:
+
+```
+-p --input-format stream-json --output-format stream-json --verbose
+--include-partial-messages --replay-user-messages --permission-prompt-tool stdio
+--permission-mode <mode> (--session-id <uuid> | --resume <id> [--fork-session [--resume-session-at <msg>]])
+[--model <m>] [--effort <e>] [--add-dir <d>]…
+```
+
+- Modes: `rules` is `default`, then `acceptEdits`, `plan`, and `bypass` is `bypassPermissions`.
+  A bypass session gets that mode alone. `--allow-dangerously-skip-permissions` is never passed
+  (spec §13), so nothing in the stream can move another session into bypass.
+- A session loads what terminal `claude` loads: user and project settings, plugins, skills,
+  agents, hooks, MCP servers and CLAUDE.md. The line never has `--bare`, `--settings`,
+  `--setting-sources`, `--strict-mcp-config`, `--disable-slash-commands` or
+  `--dangerously-skip-permissions`. Tests check this for every mode and conversation kind.
+- Checked values:
+  - Conversation and message ids must be UUIDs.
+  - Model and effort must pass `LaunchRecord.isSafeOption`.
+  - Each folder, the executable and the working directory must be an absolute file path with
+    no control character (Unicode Cc). There may be at most 64 folders.
+- If any value fails, `arguments` returns `[]`. `transportSpec` throws `launchFailed`, naming
+  the field and quoting the value (cleaned, at most 80 characters).
+- `transportSpec` drops every `CLAUDE*` and `ANTHROPIC*` variable, including `CLAUDECODE` and
+  `CLAUDE_CODE_*`, but keeps `CLAUDE_CONFIG_DIR`, as the terminal does.
+- `terminalResume` gives the hand-off command: `claude --resume <id> --permission-mode <mode>`.
+- `minimumVersion` is 2.1.332.
+
+**`ClaudeWire.swift`, `ClaudeWire+Control.swift`**: `ClaudeInbound.decode(_:)` reads one stdout
+line, and it never throws.
+- A line that is not a JSON object with a string `type` is `nil`.
+- A type Octopod does not read, or a known type that lacks the fields it needs, is
+  `unknown(type:)`.
+- A line over 8 MiB is dropped, the same bound the transport applies.
+- Ids are kept only as 1 to 128 bytes of `[A-Za-z0-9._:-]`. Session ids must be UUIDs, and a
+  `system/init` without one is `unknown`. Lists stop at 512 items.
+- Every success payload of a `control_response` passes through `ClaudePrivacy.scrubbed`:
+  - `account` keeps only `subscriptionType` and `apiProvider`.
+  - Email, organisation and account-id members are removed at any depth.
+- Free text is kept as the agent wrote it, for the mapper to bound and sanitize.
+- `ClaudeInitializeReply` keeps the catalog, the subscription type and the API provider.
+- A refused control request's CLI text is never logged. Only its code may be.
+
+**`ClaudeOutbound.swift`** lists every message Octopod can write, as one closed enum.
+- `line(requestId:)` returns one JSON line. `ClaudeJSONWriter` writes it with sorted keys and
+  every control character escaped, so the line never holds a newline. It cannot fail.
+- Effort is set with `apply_flag_settings {settings:{effortLevel}}`.
+- An allow sends back only the permission suggestions whose destination is `session`. A
+  suggestion that sets the mode to `bypassPermissions` is never sent: bypass is a mode the user
+  picks.
+- `update_settings` and `mcp_set_servers` are not cases.
+
+Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
+`ClaudeOutboundTests`), against redacted lines from the spike in
+`Tests/MCHostTests/Fixtures/agentscript/claude/`. The recorded lines carry placeholder ids
+(`00000000-0000-4000-8000-…`), the same id for the same thing in every file.
+
+## Claude: event mapper
+
+`ClaudeEventMapper` (`Sources/MCHost/Agents/Claude/Stream/ClaudeEventMapper.swift`, `+Tools`,
+`+Approvals`) turns decoded lines into `AgentEvent`s. It is a pure value, one per session:
+`map(_:at:)` takes one `ClaudeInbound` and the time, and `processEnded(_:at:)` takes the exit.
+No session uses it yet.
+
+| Line | Events |
+|---|---|
+| `system/init` | `turnStarted`; `ready` the first time (unless the session called `readyAnnounced(model:)`), otherwise `metrics` when the model changed; `mcp` when the servers changed; `notice(.warning("api-key"))` first when `apiKeySource` is not `none` |
+| `stream_event` `text_delta` | `textDelta` on the text item of that message block; a delta without a message id belongs to the main thread's last `message_start` |
+| `assistant` text | `item(.assistantText)` |
+| `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)` |
+| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
+| `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
+| `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
+| `control_request` | `approval` (see below) |
+| `control_cancel_request` | `approvalCancelled`, for an open request |
+| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it |
+| `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
+| `hook_response` with `outcome: "error"` or a non-zero `exit_code` | `notice(.warning("hook-failed: <name>"))`, never the hook's output. The CLI writes `hook_started` and `hook_response` lines without `--include-hook-events` too |
+| `rate_limit_event` | `limits` |
+| `result` | `metrics`, then `turnEnded` |
+| assistant `error`, `auth_status` | `notice(.authRequired)` for a sign-in error |
+
+Anything else adds no event: control responses, unknown lines, `commands_changed`, `task_started`.
+
+**Turns.** A turn runs from a `system/init` to the next `result`.
+- `turnEnded` is `completed` for `success` without `is_error`.
+- An assistant `error` earlier in the turn makes it `failed`: `auth` for `authentication_failed`
+  and `oauth_org_not_allowed`, `usageLimit` for `rate_limit`, else `other`.
+- Otherwise `error_during_execution` is `interrupted`, and any other result is `failed(.other)`.
+  The failure text is the result's text, cleaned and cut to 300 characters, or the subtype.
+- An interrupted turn first reports every message still queued as `dropped`.
+- `startedByAgent` is true when a background task ended (or any named task ended while no
+  turn ran) and no message of Octopod's arrived before the turn said anything.
+- At `result` the mapper forgets the calls still waiting for a result, except a subagent's
+  (one with a parent), which may finish after the turn.
+- `metrics` carries the model and the list-price cost. It carries no context share:
+  `modelUsage` adds up every request of the session, so it is not the context in use.
+
+**When the process ends,** `processEnded` returns `approvalCancelled` for each open request,
+`dropped` for each queued message, `turnEnded(interrupted)` if a turn ran, `background([])` if
+tasks were listed, and `exited` last, with the stderr tail cleaned. After that `map` returns
+nothing. Running tool calls are not closed here: `LiveTimeline` closes them.
+
+**Text and ids.** Every string is the agent's.
+- Text passes through `TextSanitizer` and a bound: replies 256 KiB, messages 16 KiB, tool
+  detail 4 KiB, summaries 200 characters, names 128.
+- A streamed delta is cut to 65 536 characters and otherwise passed on as sent, because an
+  escape sequence may span two deltas. `LiveTimeline` cleans the joined text.
+- A subagent's lines (`parent_tool_use_id` set) show only its tool calls, each with its
+  parent. Its text and its task list are dropped. A call whose parent is not a tool id (see
+  below) is dropped.
+- Item ids have one shape per kind: the message's UUID for a message of Octopod's,
+  `<message id>:t<n>` for the n-th text block of a message (streamed and final blocks are
+  counted alike), `plan`, `notice:claude:<n>`, and the tool id for a call. A tool id that is a
+  UUID, contains `:` or is `plan` is not mapped.
+- The model and the CLI version must pass `LaunchRecord.isSafeOption`. The working directory
+  (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character
+  and no `.` or `..` component.
+- Bounds: 1 024 calls waiting for a result, 256 open requests, 256 queued messages, 128 MCP
+  servers, 64 background tasks, 512 streamed text blocks per message.
+
+**Approvals** (`ClaudeEventMapper+Approvals.swift`). `readable` is false when a request cannot
+be shown in full, so it can only be denied.
+- `AskUserQuestion` is `.question`, readable when `QuestionPrompt.parse` reads it.
+- `ExitPlanMode` is `.plan` with the cleaned plan text. It is readable when the plan is not
+  empty, is at most 64 KiB, and the input has no member other than `plan` and `planFilePath`.
+  Approving sends the whole input back, so a member the card does not show (`allowedPrompts`)
+  makes the plan deny-only.
+- Any other tool is `.tool` with its input as sent. It is readable only when its name needed
+  no cleaning, because a cleaned name could match a rule written for another tool.
+- `offersSessionScope` is true for a readable tool request with a suggestion whose destination
+  is `session` and that does not set the mode to `bypassPermissions` (`ClaudeOutbound.isEchoable`,
+  the same test the allow uses).
+- An elicitation in `url` mode is readable when the URL is `http` or `https`, has a host, no
+  user or password part and no hidden character, and is at most 2 048 characters.
+- An elicitation form is readable when the schema has `properties`, at most 32 of them, and
+  every property name is clean. Fields are text, number, boolean or choice (an `enum` of 1 to
+  64 clean strings); any other kind is `unknown`.
+- A request whose id is already open is ignored. Past 256 open requests a new one is not shown.
+- `resolved(_:)` tells the mapper the session answered a request.
+
+**`ClaudeUsage.swift`.** `limits` reads a `rate_limit_event` into `AgentLimits`.
+- `five_hour` is the 300-minute window and `seven_day` the 10 080-minute one. Any other window
+  changes none. Earlier windows are kept.
+- The share used is `utilization` times 100, or 100 for a rejected window without one.
+- A reset time that is not in the future, or more than 31 days ahead, is left out.
+- `rejected` is true when the status is `rejected` and overage is not in use.
+
+Tests: `ClaudeEventMapperTests`, `ClaudeToolMappingTests`, `ClaudeApprovalMappingTests` and
+`ClaudeUsageTests` in `Tests/MCHostTests/Claude/`, with `ClaudeMapperHarness.swift`.
+`lines-live-turn.jsonl` is one recorded turn, redacted: it shows that a turn's deltas and its
+final `assistant` line carry the same message id. `theRecordedLinesNameNoPersonalData` scans
+every `.jsonl` and `.json` fixture of the folder.
+
+## Subprocess transport
+
+`SubprocessTransport` (`Sources/MCHost/Drive/Transport/`) is the only transport that starts a
+real process. The session broker will run the agents through it.
+
+| File | What it holds |
+|---|---|
+| `SubprocessTransport.swift` | the transport: start, write, close input, stop, identity |
+| `Spawn.swift` | the system calls: `posix_spawn`, pipes, waiting, reading, the kernel start time |
+| `BoundedLineReader.swift` | cuts stdout into lines with a size limit |
+| `LineQueue.swift` | the bounded queue between the reading thread and the driver |
+| `AgentEnvironment.swift` | builds the environment an agent gets |
+
+### Starting
+
+`Spawn.process` calls `posix_spawn` with the executable's path and an argument array. It never
+runs a shell.
+
+- The child leads a new process group (`POSIX_SPAWN_SETPGROUP`, group 0), so `pgid == pid`.
+- `POSIX_SPAWN_CLOEXEC_DEFAULT` closes every descriptor of the host in the child. Only the three
+  pipes remain, as descriptors 0, 1 and 2.
+- The child's environment is `TransportSpec.environment` and nothing else. Its working
+  directory is set with `posix_spawn_file_actions_addchdir`.
+- No signal is ignored or blocked in the child because the host ignores or blocks it.
+- The host's end of stdin is set to fail with `EPIPE` instead of raising `SIGPIPE`, and not to
+  block. If that cannot be set, the start fails before anything is spawned.
+- `start()` throws `notExecutable` when the path is not a regular file the user may execute.
+  It throws `spawnFailed(errno:)` when the spawn fails, and with `EINVAL` when an argument, the
+  environment or the folder holds a NUL byte, or a variable's name is empty or holds `=`.
+- A transport starts once. A second `start()`, or a `start()` after a failed one, throws
+  `notRunning`.
+
+### Reading
+
+Three threads serve a running process: one reads stdout, one reads stderr and one waits for
+the exit.
+
+- **Lines.** `BoundedLineReader` passes each line on as `Data`, without its newline and without
+  decoding it. A line over `maxLineBytes` (8 MiB) is dropped up to its newline and reported as
+  `oversizedLine(bytes:)`. A line that never ends costs a counter, not memory. Bytes after the
+  last newline arrive as a last line when the output ends.
+- **Back-pressure.** `LineQueue` holds at most `maxQueuedLines` (1 024) lines or
+  `maxQueuedBytes` (32 MiB). When it is full the stdout thread blocks, the pipe fills and the
+  agent's own writes block. One line always fits an empty queue.
+- **The stream** from `start()` is the only reader. When the task that reads it is cancelled,
+  or the stream is dropped (read or not), the queue drops what it holds and everything that
+  follows. The agent is then never held back by lines nobody reads. Neither ends the agent:
+  see "Ending".
+- **What a running process holds:** three threads, four descriptors (stdin, stdout, stderr and
+  the exit signal) and the transport itself. They are freed when the process has exited and
+  its output was read, discarded or dropped with the stream.
+- **stderr** is kept as a tail of `stderrTailBytes` (16 KiB). At the exit it is decoded
+  leniently, passed through `LogRedaction` and returned in `AgentExit.stderrTail`. When stderr
+  was longer than the tail, the tail starts inside a line, and half a key or token is not
+  recognised as a secret. That first partial line is left out. A tail without a newline is
+  left out whole.
+
+### Writing
+
+`write(_:)` writes one line and adds the newline. Writes run in order on a queue of their own.
+
+| Case | Result |
+|---|---|
+| The line is longer than `maxLineBytes` | throws `lineTooLong(bytes:)` |
+| The line holds a newline | throws `writeFailed(errno: EINVAL)` |
+| Not started, exited, or stdin already closed | throws `notRunning` |
+| The agent closed its stdin and runs on | throws `writeFailed(errno: EPIPE)`, after waiting 500 ms to see whether it exited |
+| The pipe is closed because the agent exited | throws `notRunning` |
+| The pipe is full | waits until the agent reads, or throws `notRunning` when it exits first |
+
+`closeInput()` closes stdin after the writes made before it.
+
+### Ending
+
+When the process exits, by itself or after `stop`:
+
+1. The waiting thread sees the exit without collecting the process (`waitid` with `WNOWAIT`).
+   The process is still a zombie, so its group id cannot belong to another process.
+2. It sends `SIGKILL` to the group, then collects the process.
+3. Each reading thread reads what is already in its pipe, at most 1 MiB, and stops. A
+   descendant that left the group and still holds a pipe cannot keep the stream open.
+4. `exited(AgentExit)` is the last event of the stream.
+
+`AgentExit.reason` is `requested` when `stop` was called before the exit, `endOfStream` when
+the process returned an exit status, and `crashed` when a signal ended it or its status could
+not be read.
+
+`stop(grace:)` closes stdin and waits `grace`. If the process still runs, it sends `SIGTERM`
+and waits `grace` again, then sends `SIGKILL` every `grace` until the exit. Each signal goes to
+the group and to the process itself, because an agent may have left its group. Each wait is at
+least 10 ms. It never signals a process or group that was already collected. On a process that
+already exited it returns the recorded exit.
+
+**Whoever starts a transport stops it.** A process ends by itself or through `stop(grace:)`.
+A driver whose task is cancelled, or that gives up on the stream, must still call `stop`.
+
+### Identity
+
+`identity()` returns the pid, the group id and the time the kernel started the process
+(`Spawn.startTime(of:)`, from `proc_pidinfo`). The transport's `clock` is used only when the
+kernel has no start time. It returns nil before the start and after the exit.
+
+### Environment
+
+`AgentEnvironment.scrubbed(_:path:)` removes every variable whose name starts with `CLAUDE`,
+`ANTHROPIC` or `MC_`, and `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`. One name is kept
+although its prefix matches: `CLAUDE_CONFIG_DIR`, so a session reads the same Claude files as
+`claude` in the user's terminal. `CLAUDECODE` and every `CLAUDE_CODE_*` go. It sets `PATH`
+to the given login-shell path when there is one. The transport does not call it: whoever
+builds the `TransportSpec` does.
+
+### Tests
+
+- `Tests/MCHostTests/Drive/SubprocessTransportTests.swift` runs throwaway `/bin/sh` scripts
+  from a temp folder through the transport, and covers each system-call failure path alone.
+- `Tests/MCHostTests/Drive/BoundedLineReaderTests.swift` covers the line reader and `LineQueue`.
+- `Tests/MCHostTests/Drive/AgentEnvironmentTests.swift` covers the scrubbing.
+
+## Codex wire layer
+
+This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, the subset of the
+app-server schema Octopod uses, the closed list of requests it can send, and the launch line
+with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
+default. The part also holds the `0.172` version gate, and `CodexEventMapper`, which turns
+app-server's messages into `AgentEvent`s. No driver uses them yet. The details are in
+[codex-app-server.md](codex-app-server.md).
+
+## Approval broker
+
+`HostEngine` does not call the broker yet. Until it does, approvals run through the hook path
+described in `rules-and-decisions.md`.
+
+The broker decides what happens to a request a structured agent sends before it goes on
+(`ApprovalRequest`, see Driver contracts above). It is three pure value types in
+`Sources/MCHost/Drive/`. None of them touches the store, the clock or a session, and none
+writes anything. They do read the file system: the rules engine and the card of an edit tool
+resolve paths and links, and `cwdInside` resolves the checkout.
+
+| File | Types | Job |
+|---|---|---|
+| `ApprovalBroker.swift` | `ApprovalBroker`, `ApprovalDisposition`, `DecisionDraft` | Answer a request at once or ask the user; say what a resolved decision sends back |
+| `PendingApprovals.swift` | `PendingApprovals` | Hold the requests the live agents wait on |
+| `FormSchema.swift` | `FormSchema` | Read an MCP form's schema; check a filled-in form |
+
+The rule that binds all three: nothing produces an allow that the rules engine or the user did
+not give. Anything unreadable, unknown or ill-fitting is asked, denied, or left unanswered (the
+agent then waits until its turn ends).
+
+### When a request arrives: `ApprovalBroker.dispose`
+
+`dispose(_:session:checkout:rules:)` returns an `ApprovalDisposition`:
+
+- `.answer(answer, rule:)`: decided now. The engine records it in "Decided for you" under `rule`.
+- `.ask(DecisionDraft)`: pending for the user. The draft holds the parts of a `DecisionRecord`
+  the broker decides. The engine adds the ids and dates.
+
+| Request | Disposition |
+|---|---|
+| A tool the rules allow (`RuleEngine.evaluate`) | `.answer(.allow(scope: .once, switchMode: nil), rule:)` with the engine's own rule name, for example `read-only-tool` |
+| A tool the rules escalate | `.ask`, `ruleReason` is the escalate rule (`git push`) |
+| A tool no rule covers | `.ask`, `ruleReason` is `HostEngine.undecidedReason` |
+| A tool named `mcp__…` in a Codex session in `bypass` | `.answer(.allow(.once), rule: "bypass-mode")` |
+| A request with `alwaysEscalate` (Codex asking for more permissions) | `.ask`, `ruleReason` is `ApprovalBroker.escalationReason`. Neither the rules nor bypass are consulted |
+| A question | `.ask` with `question` set, in every mode |
+| A plan | `.ask` with `plan` set, in every mode |
+| A form (`elicitation` with a `FormPrompt`) | `.ask` with `form` set, in every mode |
+| An elicitation without a form (its schema was not flat) | `.answer(.form(accepted: false, values: [:]), rule: "form not supported")`: declined |
+| Anything that cannot be shown in full | `.ask` with `denyOnly` |
+
+Details that matter:
+
+- **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
+  the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
+  and only for a tool whose name starts with `mcp__`.
+- **Order of the tool checks:** unreadable, then `alwaysEscalate`, then Codex bypass, then the
+  rules. An unreadable or always-escalate request is asked even when a rule would allow it.
+- **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
+  tool name and detail of its card and whether it can be read in full. `dispose` builds the
+  draft from it, and `answer` computes it again from the live request. A request is deny-only
+  when:
+  - the driver marked it unreadable (`ApprovalRequest.readable == false`);
+  - the tool name is empty, longer than `ApprovalBroker.maxToolName` or changed by
+    `TextSanitizer.plain` (a name with hidden characters would be shown as another tool than
+    the one that runs);
+  - the detail or the plan was cut to `Headline.maxDetailBytes`;
+  - a question could not be parsed;
+  - a form is not one `FormSchema.prompt` could have made (`isShownInFull`), or its message
+    or page differ from the request's own (`carries`).
+- **Session scope.** `DecisionDraft.offersSessionScope` is true only for a tool the agent
+  offered it for, that is shown in full and is not always-escalate.
+- **Working directory.** `ApprovalRequest.cwd` reaches the rules only when it is absolute.
+- **Rule allows are once.** A rule's allow never carries session scope or a mode switch.
+
+### When a decision is resolved: `ApprovalBroker.answer`
+
+`answer(for:request:scope:form:switchMode:)` takes the resolved `DecisionRecord`, the live
+request from `PendingApprovals.take`, and what the client asked for. It returns the
+`ApprovalAnswer` to send, or `nil` when nothing may be sent.
+
+| Record | Request | Answer |
+|---|---|---|
+| pending or expired | any | `nil` |
+| denied | tool, plan | `.deny(message: record.reason)` |
+| denied | question | `.skipQuestion` |
+| denied | elicitation | `.form(accepted: false, values: [:])` |
+| allowed, but the request is deny-only (judged again by `shown`; `record.detailTruncated` is not trusted) | any | `nil` |
+| allowed, but `record.toolName` or `record.detail` differ from what `shown` gives for the request | any | `nil` |
+| allowed with `decidedBy` `nil` or `.rule` | any | `nil`. A rule's allow is the answer `dispose` returned and is sent as that, never through a record |
+| allowed by the phone, request is always-escalate | any | `nil` |
+| allowed by the user or the phone | tool | `.allow`. The scope is `.session` only when the user at the laptop chose it, the agent offered it and the request is not always-escalate; otherwise `.once`. `switchMode` is always `nil` |
+| allowed by the user | question | `.answers`, only when `record.question.answers` fit the question the agent asked (`QuestionPrompt.validated`); otherwise `nil`. An approve without answers answers nothing |
+| allowed by the user | plan | `.allow(scope: .once, switchMode:)`. The mode is kept only when it is `rules` or `acceptEdits`; `bypass` and `plan` are dropped and the plan is still approved |
+| allowed by the user | elicitation | `.form(accepted: true, values:)`, only when the values fit the form (`FormSchema.validated`); otherwise `nil` |
+| allowed by the phone | question, plan, elicitation | `nil` |
+
+The engine must store `DecisionDraft.toolName` and `DecisionDraft.detail` unchanged in the
+record: `answer` compares them with the live request, so a record of another request (for
+example after an agent reused a request id) allows nothing.
+
+A deny is always possible, also for a request that could not be shown.
+
+### The requests in flight: `PendingApprovals`
+
+`HostEngine` will own one `PendingApprovals`. It maps a decision id to the live request and
+its session, and a session's request id back to the decision.
+
+- `add(_:decision:sessionId:)` remembers a request and returns `PendingApprovals.Added`:
+  - `.kept`: held as a new pending decision.
+  - `.replaced(decision)`: held; the agent reused a request id that was still pending, and the
+    earlier decision was removed. The caller expires it: what the user read under it must not
+    be answered into the new request.
+  - `.alreadyHeld`: not held. A decision id is never rebound to another request.
+  - `.full`: not held. The session already has `PendingApprovals.maxPerSession` (64) pending.
+  - `.invalid`: not held. The request id is empty or longer than 128 bytes, or the session
+    id is empty.
+  After `.alreadyHeld`, `.full` or `.invalid` the request must not be shown as decidable; the engine denies
+  it or leaves it unanswered.
+- `holds(_:sessionId:)` says whether a request id of a session is pending. The engine checks
+  it before sending an immediate answer (a rule's allow), so nothing answers an id the user
+  is being asked about.
+- `take(decision:)` removes and returns the request. This is what makes an answer go out once.
+  A second `take`, or one after a cancel, returns `nil` ("unknown decision").
+- `cancel(_:sessionId:)` removes one request the agent withdrew and returns its decision.
+  It only reaches the session named.
+- `cancelAll(sessionId:)` removes every request of a session (turn ended, process ended) and
+  returns the decisions, oldest first.
+- `cwdInside(decision:checkout:)` is the phone's first condition for an approve: the request's
+  working directory is the checkout or below it. The checkout is resolved with `realpath`
+  first. The working directory must be absolute and have no `.` or `..` part, and
+  `PathGuard.staysInside` refuses a symlink that leads out. It may be named through the real
+  path or through the checkout's own path. No known directory or checkout means outside.
+
+### Forms: `FormSchema`
+
+`prompt(message:schema:url:)` turns an MCP elicitation into a `FormPrompt`, or `nil` when it
+cannot be shown in full. The schema comes from an MCP server and is untrusted.
+
+- A form is an object schema (`"type": "object"`) with at most 12 properties. No schema, or no
+  `properties`, is a form without fields.
+- The schema itself must not have `oneOf`, `anyOf`, `allOf`, `not`, `$ref`, `if`, `then`,
+  `else`, `patternProperties`, `dependentSchemas`, `dependentRequired`, `dependencies` or
+  `default`, and
+  `additionalProperties` must be absent or `false`.
+- A property is `string` (text), `number` or `integer` (number), `boolean`, or an `enum` of up
+  to 50 distinct strings (choice). Anything else is not a form: a nested object, an array, a
+  missing or list-valued `type`, or one of `oneOf`, `anyOf`, `allOf`, `not`, `const`, `$ref`,
+  `items`, `properties`, `pattern`, `default`, `dependencies`. A `default` is refused because the server may
+  fill it in for a field the user left empty and never saw.
+- Limits on a value that the form does not show (`format`, `minimum`, `maximum`, `minLength`,
+  `maxLength`) are accepted and left to the server to enforce. What is sent is
+  always exactly what the user typed or picked. An `integer` property is a number field: the
+  wire's `FormField.Kind` has no integer kind, so a fraction is not refused here.
+- Keys and choices must be non-empty, within their length limits, and unchanged by
+  `TextSanitizer.plain`, because they are sent back exactly as shown. A `title` becomes the
+  label, cleaned; without one the key is the label. A title that would have to be cut (over
+  120 characters or 480 bytes after cleaning) makes the schema not a form.
+- `required` must be a list of names of these properties.
+- Fields come in key order.
+- A `url` must be an `http` or `https` address with a host and no user part, at most 2048
+  characters, with no spaces or hidden characters. It is shown, never opened by the host.
+
+`validated(_:for:)` checks a filled-in form: no key the form did not show, every required
+field present (a required text not empty), every value of its field's kind, text at most
+10 000 characters. It returns the values unchanged or `nil`. No values at all (`nil`: the
+client sent no form) fit only a form without fields. A form with fields needs the values the
+user saw, even when all are optional and none is filled in (`[:]`).
+
+`isShownInFull(_:)` is true only for a form `prompt` could have made: a plain message of at
+most 1000 characters, at most 12 fields, plain and distinct keys, plain labels of at most 120
+characters, no field of an unknown kind, valid choices, and a page that is a web address.
+`carries(_:message:url:)` is true when the form's message and page are those of the request
+(an elicitation names both twice) and the message was not cut to fit. `TextSanitizer.plain`
+cuts at the character limit and also at four times as many UTF-8 bytes; `carries` compares
+with the message cleaned and not cut at all, so either cut shows. A form that fails either
+is deny-only and is never accepted.
+
+`plainText(_:)` is the form as lines of text, used as the `detail` of the decision.
+
+### Tests
+
+`Tests/MCHostTests/Drive/ApprovalBrokerTests.swift`, `ApprovalAnswerTests.swift`,
+`PendingApprovalsTests.swift` and `FormSchemaTests.swift`. They use a
+throwaway project folder and a `RuleEngine` whose home is inside it.
+
+## Live timeline and session reducer
+
+This part is in `Sources/`, but nothing calls it yet. The engine's event pump, a later task,
+will. Two pure values in `Sources/MCHost/Drive/` turn a driver's `AgentEvent`s into what the
+UI renders.
+
+### `LiveTimeline`
+
+`LiveTimeline` (`LiveTimeline.swift`) is one per session. It turns `item` and `textDelta`
+events into the `TimelineItem`s to store. The caller passes the clock in, so a replay of the
+same events at the same times rebuilds the same items with the same ids.
+
+- **Coalescing.** The first delta of an item is returned at once. Later deltas grow the item
+  and are returned at most every `flushInterval` (50 ms, spec §8a.2): from `apply` when one is
+  due, else from `flush(at:)`, which the caller runs on a timer. A delta is appended in place,
+  so each delta costs only its own length.
+- **Sanitizing.** Streamed text is kept raw and passed whole through `TextSanitizer.multiline`
+  before it is returned, so an escape sequence split across two deltas is still removed. The
+  text of `userMessage`, `assistantText` and `notice` items is sanitized the same way.
+- **Bounds.**
+  - A message is cut at `maxTextBytes` (256 KiB) with `…`.
+  - Raw text is kept up to `maxRawBytes` (1 MiB) per stream. The delta that crosses it keeps
+    the whole scalars that fit.
+  - The shown text is sanitized in full and then cut at the cap on a Character boundary
+    (`fitBytesReportingCut`), so whether it was cut is known exactly, even before a grapheme
+    cluster of many bytes. A stream that is cut, at its raw bound or at the cap, never
+    changes again and is not returned again.
+  - A text equal to the one last returned is not returned again: a delta of escapes or
+    hidden scalars only changes nothing shown. The stream keeps the hash of the last text,
+    not a copy.
+  - All open streams together hold at most `maxSessionRawBytes` (32 MiB). Past that, the
+    oldest other streams are closed as they stand.
+- **Replacement.** An `item` with a streamed item's id is the final version. It replaces the
+  streamed one, and later deltas for that id are dropped. An item may replace one of another
+  kind.
+- **Tracking.** At most `maxTracked` (1 024) open streams, running tool calls and finished
+  streams are followed. A stream that ends for any reason (final item, close, budget,
+  tracking limit) is marked finished. Its unsent text is returned, and a late delta cannot
+  overwrite the stored item with a fragment.
+- **A turn that died.** `closeOpenItems(reason:at:)` returns, in order:
+  - unsent text;
+  - every running tool call as `failed`, through `ToolCall.with(status:)`, which keeps every
+    other field;
+  - one `notice` with `reason` as plain text (at most 200 characters, or "The turn ended
+    early." when blank). Notice ids come from a per-session counter in their own namespace
+    (`octopod-notice-1`, `-2`, …).
+
+  The engine calls it only when a turn died.
+
+### `SessionReducer`
+
+`SessionReducer` (`SessionReducer.swift`) maps one event to a `SessionDelta`. A delta holds
+only what differs from the stored `SessionInfo`, so an empty delta means nothing to save.
+`SessionInfo` carries no conversation id, so the caller passes the known one
+(`knownConversationId`, required; `nil` when none is bound yet).
+
+| Event | Delta |
+|---|---|
+| `ready` | `conversationId` when it differs from the known one; `mode` and the model when they differ; `idle` after `errored` or `interrupted` |
+| `turnStarted` | `working`, or `waitingOnMe` while a decision is pending |
+| `turnEnded` | `idle`, `finishedTurn`; `needsLogin` for a `failed(.auth, …)` turn |
+| `approvalCancelled` | `working` when the session waited and no decision is pending any more |
+| `metrics` | merged into the session's metrics: context clamped to 0…100, non-finite values and negative costs ignored, the model name plain text of at most 80 characters |
+| `background` | the full set, at most `BackgroundTaskInfo.maxTasks`; `.some(nil)` when it became empty |
+| `notice(.authRequired)` | `needsLogin` |
+| `exited` | `crashed` → `errored`; `endOfStream` mid-turn → `interrupted`; `requested` → no status (the host sets it). `finishedTurn` when a turn ran |
+
+A pending decision does not keep a session waiting past its turn. A turn's end expires pending
+decisions (spec §5), so `turnEnded` always idles.
+
+### Feeding the timeline service
+
+`TimelineService` (`Sources/MCHost/Timeline/TimelineService.swift`) takes the items through its
+push API.
+
+- `ingest(sessionId:items:reset:)` stores the items. With `reset` it forgets every stored item
+  first.
+- `seed(sessionId:history:)` replaces the store with the conversation so far. Watchers get it
+  with `reset`, and live items ingested later follow it in order.
+- **Fed sessions.** Either call marks the session fed. Its tailer is dropped, a later watch
+  reads no transcript, and `move` refuses it. The transcript tail loop stays for the tmux
+  engine until that engine is removed.
+- **Pacing.** Apart from the answer to its watch, a watcher gets at most one message per
+  `pushInterval` (50 ms) and session:
+  - `ingest` pushes at once only to a watcher that got nothing within `pushInterval`;
+  - the others get their items on the tick (`interval`, 100 ms);
+  - a tick within `pushInterval` of an `ingest` push skips that watcher.
+
+  `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
+  each session's store, flag and watchers, and each watcher's pacing.
+
+  A burst never fills a slow client's outbox. Past `maxItems` pending ids, the watcher is reset
+  instead.
+- **Bounds.** The usual bounds apply: at most `maxItems` (5 000) items per session, and unknown
+  or oversized items are dropped. `maxMessageBytes` is 768 KiB, so a message at
+  `maxTextBytes` fits even when each character encodes as two bytes.
+
+### Tests
+
+- `Tests/MCHostTests/Drive/LiveTimelineTests.swift` covers coalescing, sanitizing, every bound,
+  the cost of many small deltas, eviction and closing.
+- `Tests/MCHostTests/Drive/SessionReducerTests.swift` covers every row of the table.
+- `Tests/MCHostTests/TimelineServicePushTests.swift` covers the push API and pacing, with a
+  manual clock: a 10 000-item burst against a slow client, and fed versus tailed sessions.
 
 ## Updating this page
 

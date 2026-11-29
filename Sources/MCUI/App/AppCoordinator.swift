@@ -170,11 +170,8 @@ public final class AppCoordinator {
             if wasConnected, state != .connected {
                 await cache?.save(model)
             }
-            // Each connection asks for the agents (New session, Settings → Agents) and the
-            // projects (the sidebar lists them all, each with its logo).
             if state == .connected {
-                enqueue(.listAgents)
-                enqueue(.listProjects)
+                AppModel.connectRequests.forEach { enqueue($0) }
             }
         }
     }

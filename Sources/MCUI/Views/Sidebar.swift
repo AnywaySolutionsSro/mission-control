@@ -111,6 +111,7 @@ struct Sidebar: View {
             HStack(spacing: 0) {
                 SectionLabel(title: "Projects")
                 Spacer(minLength: Metrics.sm)
+                ProjectSuggestionsButton(model: model)
                 AddProjectSourceButton(model: model, style: .icon)
             }
             .padding(.leading, Metrics.md)

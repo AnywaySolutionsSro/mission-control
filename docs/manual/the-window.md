@@ -70,7 +70,7 @@ See [Health and housekeeping](health-and-housekeeping.md#the-dashboard).
 
 ## The menu bar
 
-Octopod also has a menu bar item. It shows **All clear** or "N waiting on you", and lists the waiting cards:
+Octopod also has a menu bar item: the small octopus mark, the same one beside the app's name in the window. It takes the menu bar's colours in light and dark mode. When something waits on you, the number of waiting cards appears next to it. Click it to open the menu. It shows **All clear** or "N waiting on you", and lists the waiting cards:
 
 - an approval has Deny (x) and Approve (✓) buttons, or **Open** when the command can't be shown in full there;
 - a question has **Answer**, which opens it in the window.

@@ -82,7 +82,7 @@ public struct SettingsView: View {
         .onChange(of: shell.model.projectSources.pendingOpen, initial: true, openRequested)
     }
 
-    /// "Add project source…" elsewhere in the app opens Projects with the add flow.
+    /// "Add project…" or "N suggestions" elsewhere in the app opens Projects with the add flow.
     func openRequested() {
         if shell.model.projectSources.consumeOpenRequest() {
             section = .projects

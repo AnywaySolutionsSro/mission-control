@@ -121,7 +121,7 @@ public struct HomeModel: Equatable, Sendable {
                 if let call = calls.last {
                     return call.summary.isEmpty ? call.name : call.name + " " + call.summary
                 }
-            case .user:
+            case .user, .notice:
                 continue
             }
         }

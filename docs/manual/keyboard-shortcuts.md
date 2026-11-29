@@ -1,6 +1,7 @@
 # Keyboard shortcuts
 
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
+⌘N, ⌘F and ⌘0–⌘4 also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
 
 ## Anywhere
 

@@ -20,7 +20,7 @@ struct HostEngineGitTests {
             let logs = logs
             h = try EngineHarness(respond: respond, log: logs.append, git: { root in
                 GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh), log: logs.append)
-            })
+            }, alsoProjects: ["real"])
             repo = h.base.appendingPathComponent("projects/real").path
             try FileManager.default.moveItem(atPath: fixture.repo, toPath: repo)
         }
@@ -208,6 +208,9 @@ struct HostEngineGitTests {
             let engine = r.h.engine
             #expect(await engine.handle(.gitStatus(target: .session(id: "nope"))) == [.error("unknown session")])
             #expect(await engine.handle(.gitStatus(target: .project(path: "/etc"))) == [.error("unknown project")])
+            // P1: a repository the source only suggests is no project.
+            let suggested = try r.h.makeFolder("projects/suggested", git: true)
+            #expect(await engine.handle(.gitStatus(target: .project(path: suggested))) == [.error("unknown project")])
             #expect(await engine.handle(.previewGitAction(target: .project(path: r.repo + "/../real"), action: .push))
                 == [.error("unknown project")])
             #expect(await engine.handle(.previewGitAction(target: .session(id: "nope"), action: .push)) == [.error("unknown session")])

@@ -175,9 +175,21 @@ struct UndoToastTests {
         // A Cyrillic layout (or Caps Lock) types something else on the Z key.
         let cyrillic = try Self.key("я")
         #expect(UndoKeyMonitor.input(of: cyrillic) == KeyInput(key: "z", modifiers: .command))
-        // Another position typing "z" (Dvorak) counts by its character.
+        // Dvorak: the key typing "z" counts; the Z position, typing ";", does not.
         let dvorak = try Self.key("z", keyCode: 44)
         #expect(UndoKeyMonitor.input(of: dvorak) == KeyInput(key: "z", modifiers: .command))
+        let semicolon = try Self.key(";")
+        #expect(UndoKeyMonitor.input(of: semicolon) == KeyInput(key: ";", modifiers: .command))
+        // Caps Lock types "Z": still ⌘Z.
+        let capital = try Self.key("Z")
+        #expect(UndoKeyMonitor.input(of: capital) == KeyInput(key: "z", modifiers: .command))
+        // Another Latin letter on the Z position (QWERTZ's "y") is that letter.
+        let qwertz = try Self.key("y")
+        #expect(UndoKeyMonitor.input(of: qwertz) == KeyInput(key: "y", modifiers: .command))
+        // A non-ASCII key elsewhere is read as typed.
+        let elsewhere = try Self.key("ф", keyCode: 0)
+        #expect(UndoKeyMonitor.input(of: elsewhere) == KeyInput(key: "ф", modifiers: .command))
+        #expect(UndoKeyMonitor.handle(semicolon, model: model) === semicolon)
         #expect(UndoKeyMonitor.handle(cyrillic, model: model) == nil)
         #expect(model.toast == nil)
     }
@@ -244,6 +256,8 @@ struct UndoToastTests {
         let shell = try SettingsViewTests().shell(rig, role: .both)
         await SettingsViewTests().settle(shell)
         let model = shell.model
+        // The sources list each connection asks for has come, so the next answer is the removal's.
+        #expect(await eventually { model.projectSources.statuses != nil })
         model.removeProjectSource("~/not-a-source")
         #expect(model.toast?.canUndo == true)
         // A generous limit: the real host answers in milliseconds, but a loaded machine is slow.
@@ -327,7 +341,7 @@ struct UndoToastTests {
         model.removeProjectSource("~/old")
         model.flushHeldAction()
         model.sendFailed(.removeProjectSource(path: "~/old", proof: nil))
-        #expect(model.projectSources.shownStatuses?.count == 2)
+        #expect(model.projectSources.shownFolderSources.count == 2)
         #expect(model.projectSources.removalsInFlight.isEmpty)
         model.dismissIdea(Fixtures.id(102))
         model.flushHeldAction()
@@ -343,7 +357,7 @@ struct UndoToastTests {
         model.apply(.projectSources(Self.listed))
         model.apply(.reconnecting(attempt: 1))
         model.holdSourceRemoval("~/old", proof: nil)
-        #expect(model.projectSources.shownStatuses?.count == 2)
+        #expect(model.projectSources.shownFolderSources.count == 2)
         #expect(model.projectSources.submitError == AppModel.sourcesOfflineMessage)
         #expect(model.toast?.canUndo != true)
     }
@@ -352,11 +366,11 @@ struct UndoToastTests {
         let model = makeModel()
         model.apply(.projectSources(Self.listed))
         model.removeProjectSource("~/old")
-        #expect(model.projectSources.shownStatuses?.count == 1)
+        #expect(model.projectSources.shownFolderSources.count == 1)
         model.apply(.reconnecting(attempt: 1))
         model.flushHeldAction()
         #expect(removals == 0)
-        #expect(model.projectSources.shownStatuses?.count == 2)
+        #expect(model.projectSources.shownFolderSources.count == 2)
         #expect(model.projectSources.submitError == AppModel.sourcesOfflineMessage)
     }
 
@@ -369,8 +383,11 @@ struct UndoToastTests {
         model.flushHeldAction()
         #expect(removals == 1)
         #expect(sources.removalsInFlight == ["~/old"])
+        // A list that still has it (asked for by something else) is not the answer.
+        model.apply(.projectSources(Self.listed))
+        #expect(sources.removalsInFlight == ["~/old"])
         model.apply(.error("not a project source"))
-        #expect(sources.shownStatuses?.count == 2)
+        #expect(sources.shownFolderSources.count == 2)
         #expect(sources.removalsInFlight.isEmpty)
         #expect(sources.submitError == "not a project source")
         // The error is not swallowed: it may be about something else.

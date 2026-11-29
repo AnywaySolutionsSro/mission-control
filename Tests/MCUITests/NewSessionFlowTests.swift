@@ -340,6 +340,19 @@ struct NewSessionFlowTests {
 
     // MARK: Prompt editor
 
+    /// The text view outlives its coordinator (the view goes while it resigns the keyboard).
+    @Test func aFocusChangeAfterTheEditorIsGoneIsIgnored() {
+        let model = makeModel()
+        weak var gone: PromptEditorCoordinator?
+        let textView = autoreleasepool {
+            let editor = PromptEditorCoordinator(model: model)
+            gone = editor
+            return editor.textView
+        }
+        #expect(gone == nil)
+        textView.onFocusChange?(true)
+    }
+
     @Test func theEditorTurnsReturnTabAndEscapeIntoSteps() {
         let model = makeModel()
         model.beginNewSession()

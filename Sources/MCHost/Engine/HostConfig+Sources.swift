@@ -3,7 +3,8 @@ import MCProtocol
 
 /// Project sources (W4-ROOTS) in the config file: `projectRoots` keeps every source's
 /// path in order, and `projectSourceDetails` the kind and depth of those that differ from
-/// a folder one level deep.
+/// a folder one level deep. Since P1 the `.project` sources are the explicit projects, the
+/// only projects there are; folders only suggest.
 extension HostConfig {
     /// Every configured source, in the order the user added them.
     public var projectSources: [ProjectSource] {
@@ -12,7 +13,8 @@ extension HostConfig {
         }
     }
 
-    /// Replaces the sources, keeping only the details that differ from the default.
+    /// Replaces the sources, keeping only the details that differ from the default. The
+    /// explicit-projects flag is left as it is: the writers set it (P1).
     public mutating func setProjectSources(_ sources: [ProjectSource]) {
         projectRoots = sources.map(\.path)
         let special = sources.filter { $0.kind != .folder || $0.depth != ProjectSourceLimits.depths.lowerBound }
@@ -24,11 +26,16 @@ extension HostConfig {
         projectSources.map { ($0, URL(fileURLWithPath: Self.expand($0.path, home: home))) }
     }
 
-    /// At most `ProjectSourceLimits.maxSources`, each an absolute or `~` path of bounded
-    /// length without control characters, and details only for listed roots.
+    /// At most `ProjectSourceLimits.maxSources` folders and `maxProjects` explicit projects,
+    /// each an absolute or `~` path of bounded length without control characters, and
+    /// details only for listed roots.
     func validateSources() throws {
-        guard projectRoots.count <= ProjectSourceLimits.maxSources else {
+        let projects = projectSources.filter { $0.kind == .project }.count
+        guard projectRoots.count - projects <= ProjectSourceLimits.maxSources else {
             throw HostConfigError.invalidSource("more than \(ProjectSourceLimits.maxSources) project sources")
+        }
+        guard projects <= ProjectSourceLimits.maxProjects else {
+            throw HostConfigError.invalidSource("more than \(ProjectSourceLimits.maxProjects) projects")
         }
         for root in projectRoots where !Self.isStorablePath(root) {
             throw HostConfigError.notAbsolute(root)

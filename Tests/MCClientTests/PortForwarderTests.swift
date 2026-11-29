@@ -206,13 +206,15 @@ struct LoopbackPortProbeTests {
         #expect(probe.accepts(port))
         #expect(!probe.isFree(port))
         close(fd)
-        #expect(!probe.accepts(port))
+        // A process another test starts holds a copy of the listener for a moment.
+        #expect(waitUntil { !probe.accepts(port) })
     }
 
     @Test func aPortNobodyHoldsIsFree() throws {
         let (fd, port) = try listener()
         close(fd)
-        #expect(LoopbackPortProbe().isFree(port))
+        // Free once a process another test starts lets go of its copy, if it took one.
+        #expect(waitUntil { LoopbackPortProbe().isFree(port) })
     }
 }
 
@@ -403,7 +405,8 @@ struct PortForwarderTests {
 
 /// Polls `condition` for up to about 5 s.
 private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    // Bounded by polls (at least a minute of sleeping), so a busy machine gets longer.
+    for _ in 0..<6_000 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

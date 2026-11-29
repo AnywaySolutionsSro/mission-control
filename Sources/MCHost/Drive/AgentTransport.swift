@@ -19,9 +19,9 @@ public struct AgentExit: Sendable, Equatable {
     public enum Reason: String, Sendable {
         /// The host stopped it.
         case requested
-        /// It closed its output by itself.
+        /// It ended by itself with an exit status, zero or not.
         case endOfStream
-        /// It died: a signal, or a non-zero status nobody asked for.
+        /// A signal nobody asked for ended it, or how it ended could not be read.
         case crashed
     }
 

@@ -30,10 +30,15 @@ enum UndoKeyMonitor {
     /// The Z key position (`kVK_ANSI_Z`).
     nonisolated static let zKeyCode: UInt16 = 6
 
-    /// The key as the model reads it. The Z key position counts as "z" whatever it types,
-    /// so ⌘Z works on non-Latin layouts and with Caps Lock.
+    /// The key as the model reads it. A key that types ASCII is read as typed, a letter
+    /// lowercased (Caps Lock): so on Dvorak ⌘Z is the key that types "z", and the Z position,
+    /// which types ";", is not. Only a key that types no ASCII (a Cyrillic or Greek layout)
+    /// counts as "z" by the Z position.
     nonisolated static func input(of event: NSEvent) -> KeyInput? {
         guard let input = KeyInput(event: event) else { return nil }
+        if input.key.isASCII {
+            return KeyInput(key: Character(input.key.lowercased()), modifiers: input.modifiers)
+        }
         return event.keyCode == zKeyCode ? KeyInput(key: "z", modifiers: input.modifiers) : input
     }
 

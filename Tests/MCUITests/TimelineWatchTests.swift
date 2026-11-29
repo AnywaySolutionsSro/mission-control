@@ -257,7 +257,7 @@ struct TimelineWatchTests {
         model.select(session: "s-9b10")
         #expect(model.composerDraft == "  run the tests\n")
         model.sendComposer()
-        #expect(sent.all == [.sendText(sessionId: "s-9b10", text: "run the tests")])
+        #expect(sent.all.map(\.withoutClientId) == [.sendText(sessionId: "s-9b10", text: "run the tests")])
         #expect(model.composerDraft.isEmpty)
         #expect(model.composerDrafts == ["s-21c9": "other draft"])
         model.composerDraft = "x"
