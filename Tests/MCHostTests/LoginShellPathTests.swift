@@ -191,10 +191,9 @@ private let end = LoginShellPath.endMarker
         try "#!/bin/sh\necho 'profile noise'\nPATH=/opt/tools/bin:/usr/bin:/bin\nexport PATH\nexec /bin/sh -c \"$4\"\n"
             .write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
-        // Both deadlines only have to catch a hang; the probe's own is tested above. In a full
-        // parallel run the shell can wait seconds before it starts: the runner's blocking body
-        // queues for a Dispatch global-queue thread behind other suites' processes, while the
-        // probe's 5 s deadline is already running. So the probe gets the long deadline too.
+        // Both deadlines only have to catch a hang; the probe's own is tested above. A full
+        // parallel run can keep two shells from starting and ending for seconds (it once held
+        // every thread of Dispatch's shared pool), and the probe's 5 s would then fire first.
         let probe = LoginShellPath(
             runner: SystemProcessRunner(timeout: .seconds(120), outputLimit: LoginShellPath.outputLimit),
             shell: shell.path, currentPath: nil, timeout: .seconds(120)

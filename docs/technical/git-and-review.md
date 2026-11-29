@@ -39,7 +39,7 @@ It has four entry points:
 - A git older than the May 2024 security releases is refused (`GitInstall.Version.isSafe`, `GitToolError.gitTooOld`): it would ignore `GIT_NO_LAZY_FETCH`. The floors are 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 and 2.45.1.
 - `GitCommands` (`Sources/MCHost/Git/GitCommands.swift`) holds the argument vectors of the panel and the worktrees.
 - Reads time out after 15 s (`GitService.readTimeout`). Writes time out after 120 s. Output is capped at 1 MiB. The listing of a whole index for the worktree check is not held at all: it is streamed (`HiddenChangeScan`, at most 256 MiB and 60 s).
-- Each call is three short processes. `SystemProcessRunner` lets go of a process and its pipes as soon as it has ended; a queued deadline no longer keeps them open until the timeout passes.
+- Each call is three short processes. `SystemProcessRunner` lets go of a process and its pipes as soon as it has ended; a queued deadline no longer keeps them open until the timeout passes. Each run waits for its process on a thread of its own, which ends with the run, and its deadline and SIGKILL grace fire on the runner's own serial queue, `deadlines` (`Sources/MCHost/Process/SystemProcessRunner.swift`). So many long-running children never hold up a later run: Dispatch's shared pool (`DispatchQueue.global()`) is not used.
 
 ### A local git: `run`
 

@@ -52,7 +52,10 @@ public struct SystemProcessRunner: ProcessRunning {
         let makePipe = makePipe
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global().async {
+                // A thread of its own for the blocking wait, ending with the run: on
+                // Dispatch's shared pool, many long children would hold every thread, and a
+                // later run (git included) would start only after one of them ended.
+                Thread.detachNewThread {
                     continuation.resume(with: Result {
                         try Self.runBlocking(
                             executable, args, stdin: stdin, supervisor: supervisor,
@@ -84,7 +87,7 @@ public struct SystemProcessRunner: ProcessRunning {
         supervisor.attach(process)
 
         let deadline = DispatchWorkItem { supervisor.stop(.timedOut) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
+        deadlines.asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
 
         let group = DispatchGroup()
         let outBox = DataBox()
@@ -131,6 +134,11 @@ public struct SystemProcessRunner: ProcessRunning {
         }
     }
 }
+
+/// Where deadlines and kill graces fire. A queue of its own is served by a thread of its
+/// own when Dispatch's shared pool is busy, so a held pool never delays a run's clock. Its
+/// work is a signal or a flag, never a wait.
+private let deadlines = DispatchQueue(label: "octopod.process-runner.deadlines")
 
 private extension Duration {
     var seconds: Double {
@@ -184,7 +192,7 @@ private final class Supervisor: @unchecked Sendable {
     private func terminate(_ target: Process) {
         target.terminate()
         let pid = target.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + killGrace.seconds) {
+        deadlines.asyncAfter(deadline: .now() + killGrace.seconds) {
             if target.isRunning { kill(pid, SIGKILL) }
         }
     }
