@@ -14,13 +14,14 @@ struct TomlLines {
         case continuation(opener: [String]?)
         case unknown
 
-        /// The only keys a proposal may change: `features.*` and `mcp_servers.*.enabled`
-        /// (and the `[features]` header). Blank lines and comments too.
+        /// The only lines a proposal may write or remove: a key `features.*` or
+        /// `mcp_servers.*.enabled`, the `[features]` header, a blank line or a comment. A line
+        /// inside a value of several lines never is.
         var isEditable: Bool {
             switch self {
             case .blank, .comment: true
             case .table(let path): path == ["features"]
-            case .pair(let path?, _), .continuation(let path?): Self.isEditable(path)
+            case .pair(let path?, _): Self.isEditable(path)
             case .pair, .continuation, .unknown: false
             }
         }
@@ -58,9 +59,20 @@ struct TomlLines {
     static let probe = "__octopod_probe__"
 
     let lines: [String]
+    /// The whole file as the scanner reads it.
+    let scan: TomlScan
+    /// The scanner read the whole file and no value is still open at its end.
+    let endsClosed: Bool
 
     init(_ text: String) {
         lines = UnifiedDiff.lines(text).map(\.text)
+        scan = TomlScanner.scan(text)
+        let probed = TomlScanner.scan(lines.joined(separator: "\n") + "\n" + Self.probe + " = 0")
+        guard case .pair(_, [Self.probe], _)? = probed.items.last else {
+            endsClosed = false
+            return
+        }
+        endsClosed = !probed.cut
     }
 
     func kind(_ index: Int) -> Kind {

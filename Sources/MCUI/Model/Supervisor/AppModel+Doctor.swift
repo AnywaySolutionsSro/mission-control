@@ -23,16 +23,23 @@ extension AppModel {
     }
 
     func applyConfigChange(messageId: UUID) {
-        guard canChangeConfig, configChangeState(messageId) == nil else { return }
-        sendProven(.configChange(messageId: messageId, undo: false), reason: Self.configChangeReason) { proof in
+        guard canChangeConfig, configChangeState(messageId) == nil, let proposal = configChangeProposal(messageId) else { return }
+        let statement = PresenceStatement.configChange(messageId: messageId, undo: false, newHashes: proposal.newHashes)
+        sendProven(statement, reason: Self.configChangeReason) { proof in
             .applyConfigChange(messageId: messageId, proof: proof)
         }
     }
 
     func undoConfigChange(messageId: UUID) {
-        guard canChangeConfig, configChangeState(messageId) == .applied else { return }
-        sendProven(.configChange(messageId: messageId, undo: true), reason: Self.configChangeReason) { proof in
+        guard canChangeConfig, configChangeState(messageId) == .applied, let proposal = configChangeProposal(messageId) else { return }
+        let statement = PresenceStatement.configChange(messageId: messageId, undo: true, newHashes: proposal.newHashes)
+        sendProven(statement, reason: Self.configChangeReason) { proof in
             .undoConfigChange(messageId: messageId, proof: proof)
         }
+    }
+
+    /// The change of the panel's message `messageId`, as the card shows it.
+    func configChangeProposal(_ messageId: UUID) -> ConfigChangeProposalModel? {
+        supervisorPanel.thread.first { $0.id == messageId }?.actions.configChange
     }
 }

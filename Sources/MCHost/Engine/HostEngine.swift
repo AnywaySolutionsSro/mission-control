@@ -134,6 +134,8 @@ public actor HostEngine {
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
+    /// `gitTools` is the host's git: what the git service, the change review and the
+    /// artifact lister run when `git` or `review` is not given. It has no default.
     public init(
         store: Store,
         rules: RuleEngine,
@@ -149,6 +151,7 @@ public actor HostEngine {
         dialogTiming: DialogTiming = .standard,
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
+        gitTools: GitTools,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
         review: ChangeReview? = nil,
@@ -159,15 +162,15 @@ public actor HostEngine {
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
-        self.review = review ?? ChangeReview()
+        self.review = review ?? ChangeReview(tools: gitTools)
         self.agentHome = home
         self.projectHome = home ?? Self.noHome
-        self.artifacts = ArtifactService(.live(home: home ?? Self.noHome))
+        self.artifacts = ArtifactService(.live(home: home ?? Self.noHome, git: gitTools))
         self.runtime = runtime
         self.agentEnvironment = agentEnvironment
         self.orphanProbe = orphanProbe
         self.newSessionId = newSessionId
-        self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
+        self.git = git ?? GitService(hostRoot: paths.root, tools: gitTools, clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
@@ -223,16 +226,16 @@ public actor HostEngine {
     /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
     public var supervisorConfig: SupervisorConfig { config.supervisor }
 
-    /// Runs before any client can start a session. Kills the agents an earlier run left
-    /// behind (`reapOrphans`), marks the sessions whose turn that run cut short as
-    /// interrupted and expires every pending decision (`recoverSessions`): no process is
-    /// left that could be answered. No agent is started here; a session's agent starts on
-    /// its first input or a resume (`ensureRunning`). Then the housekeeping: worktrees and
-    /// settings files nobody owns, old attachments and old resolved decisions.
+    /// Runs before any client can start a session. Finds the agents that outlived the last
+    /// run under their brokers and re-attaches to them, collects what dead brokers left,
+    /// kills the agents a crashed run left without one, and marks every other session whose
+    /// turn that run cut short as interrupted (`reattachSessions`). No agent is started
+    /// here; a cold session's agent starts on its first input or a resume
+    /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
+    /// old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
         await tmux.relock()
-        reapOrphans()
-        try await recoverSessions(after: cause)
+        try await reattachSessions(after: cause)
         await sweepWorktrees()
         removeOrphanSettings()
         await sweepAttachmentsIfDue()

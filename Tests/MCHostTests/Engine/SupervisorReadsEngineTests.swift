@@ -19,7 +19,7 @@ import Testing
         }
         let clock = h.clock
         var config = ArtifactService.Configuration(
-            gitRunner: ArtifactRunner.standard(paths: files.keys.sorted()), packRunner: ArtifactRunner.standard(),
+            gitRunner: ArtifactRunner.standard(paths: files.keys.sorted()), git: .fake, packRunner: ArtifactRunner.standard(),
             tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path, clock: { clock.now })
         config.burst = burst
         config.readsPerSecond = 1
@@ -119,7 +119,7 @@ import Testing
             let runner = ArtifactRunner.standard(paths: ["id_rsa", "secrets.pem", "ok.md"])
             let clock = h.clock
             await h.engine.useArtifacts(ArtifactService(.init(
-                gitRunner: runner, packRunner: runner, tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path,
+                gitRunner: runner, git: .fake, packRunner: runner, tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path,
                 clock: { clock.now })))
             for path in ["id_rsa", ".env", "keys/id_rsa/notes.md", "a/.ENV", String(repeating: "a", count: 1_025) + ".md"] {
                 #expect(await h.engine.supervisorArtifactText(sessionId: "s-1", relativePath: path, maxBytes: Self.limit) == nil)
@@ -166,7 +166,7 @@ import Testing
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
             let clock = h.clock
             await h.engine.useArtifacts(ArtifactService(.init(
-                gitRunner: ArtifactRunner.standard(paths: ["real.md", "link.md"]), packRunner: ArtifactRunner.standard(),
+                gitRunner: ArtifactRunner.standard(paths: ["real.md", "link.md"]), git: .fake, packRunner: ArtifactRunner.standard(),
                 tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path, clock: { clock.now })))
             #expect(await h.engine.supervisorArtifactText(sessionId: "s-1", relativePath: "real.md", maxBytes: Self.limit) == "real\n")
             #expect(await h.engine.supervisorArtifactText(sessionId: "s-1", relativePath: "link.md", maxBytes: Self.limit) == nil)

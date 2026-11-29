@@ -14,6 +14,7 @@ extension HostEngine {
     static let configChangeUndone = "Already undone."
     static let configChangeNotApplied = "Not undone: this change was never applied."
     static let configChangeBackupFailed = "Not done: the backup could not be written. Nothing was changed."
+    static let configChangeExpired = "This change is more than 30 days old and its backup is gone. Ask the doctor again."
 
     /// Where config changes keep their backups.
     var configBackups: ConfigBackups {
@@ -29,11 +30,14 @@ extension HostEngine {
         }
         let stored: (files: [ConfigFileChange], backupFolder: String, projectPath: String?)?
         do {
-            stored = try await supervisor?.configChange(messageId: id)
+            stored = try supervisor?.configChange(messageId: id)
         } catch {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let stored, let folder = configBackups.folder(named: stored.backupFolder) else { return [.error(Self.configChangeUnknown)] }
+        guard !isExpired(stored.backupFolder) else {
+            return [.configChangeState(messageId: id, state: .expired), .error(Self.configChangeExpired)]
+        }
         let roots: AgentConfigRoots
         switch configRoots(project: stored.projectPath) {
         case .success(let found): roots = found
@@ -87,20 +91,22 @@ extension HostEngine {
         guard !record.undone else {
             return [.configChangeState(messageId: change.id, state: .undone), .error(Self.configChangeUndone)]
         }
-        let skipped: [String]
         do {
             let located = try ConfigChangeReplay.located(change.files, roots: change.roots)
-            skipped = try writer.undo(located, backups: backups, folder: change.folder)
+            try writer.undo(located, backups: backups, folder: change.folder)
             try backups.save(ConfigBackups.Manifest(messageId: change.id, appliedAt: record.appliedAt, undone: true), in: change.folder)
         } catch {
             log("host: a config change was not undone: \(error)")
-            return [.error(Self.undoText(of: error))]
+            return [.error(Self.undoText(of: error, folder: change.folder))]
         }
         log("host: undid config change \(change.id)")
-        let state = ServerMessage.configChangeState(messageId: change.id, state: .undone)
-        guard !skipped.isEmpty else { return [state] }
-        return [state, .error("Changed since, so left as it is: restore by hand from the backup (\(Self.shown(change.folder))): "
-            + skipped.joined(separator: ", "))]
+        return [.configChangeState(messageId: change.id, state: .undone)]
+    }
+
+    /// Whether the change named its backup folder more than `ConfigBackups.keptFor` ago: its
+    /// backup is pruned (or soon will be), so it is neither applied nor undone any more.
+    func isExpired(_ folderName: String) -> Bool {
+        ConfigBackups.date(of: folderName).map { clock().timeIntervalSince($0) > ConfigBackups.keptFor } ?? true
     }
 
     /// The backup folder as the user finds it: in the app's data folder.
@@ -108,15 +114,16 @@ extension HostEngine {
         "config-backups/" + folder.lastPathComponent + " in Octopod's data folder"
     }
 
-    /// The config change states of the global thread's messages that were applied or undone,
-    /// for a client that just opened the thread.
+    /// The config change states of the global thread's messages that were applied, undone or
+    /// are too old, for a client that just opened the thread.
     func configChangeStates(in replies: [ServerMessage]) -> [ServerMessage] {
         let backups = configBackups
         return replies.flatMap { reply -> [ServerMessage] in
             guard case .supervisorThread(let messages) = reply else { return [] }
             return messages.compactMap { message in
-                guard case .configChange(_, let name, _)? = message.action, let folder = backups.folder(named: name),
-                      let record = backups.manifest(in: folder), record.messageId == message.id else { return nil }
+                guard case .configChange(_, let name, _)? = message.action, let folder = backups.folder(named: name) else { return nil }
+                if isExpired(name) { return .configChangeState(messageId: message.id, state: .expired) }
+                guard let record = backups.manifest(in: folder), record.messageId == message.id else { return nil }
                 return .configChangeState(messageId: message.id, state: record.undone ? .undone : .applied)
             }
         }
@@ -139,10 +146,13 @@ extension HostEngine {
         }
     }
 
-    private static func undoText(of error: any Error) -> String {
+    private static func undoText(of error: any Error, folder: URL) -> String {
         switch error {
         case let failure as ConfigChangeReplay.Failure: text(of: failure).replacingOccurrences(of: "Not done", with: "Not undone")
-        case ConfigWriter.Failure.writeFailed(let path): "Not undone: \(path) could not be written back."
+        case ConfigWriter.Failure.changedSince(let paths):
+            "Not undone: \(paths) changed since the change was applied, so nothing was restored. Restore by hand from the "
+                + "backup (\(shown(folder)))."
+        case ConfigWriter.Failure.writeFailed(let path): "Not undone: \(path) could not be written back. Every file is as it was."
         default: "Not undone: the backup could not be read or recorded."
         }
     }

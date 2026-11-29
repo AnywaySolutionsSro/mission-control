@@ -20,8 +20,8 @@ enum DoctorProposalTools {
     static let configChange = SupervisorTool(
         name: proposeConfigChange,
         description: "Propose a fix to the agents' config for the user to apply. Each file: a target, and edits (exact old "
-            + "text, found once, and its new text) or content for a new file. The host makes the diff; nothing is written "
-            + "until the user applies it, and they can undo it.",
+            + "text, found once, and its new text) or content for a new file. Hooks, plugins and MCP server commands cannot "
+            + "change: describe those fixes. Nothing is written until the user applies it.",
         inputSchema: SupervisorTool.schema(["files": filesSchema], required: ["files"]),
         kinds: [.doctor], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:)))
 

@@ -43,7 +43,7 @@ import Testing
             try home.write("dotfiles/claude.json", try #require(F.read(home.settings)))
             try FileManager.default.removeItem(at: home.settings)
             try FileManager.default.createSymbolicLink(atPath: home.settings.path, withDestinationPath: home.home.appendingPathComponent("dotfiles/claude.json").path)
-            let plan = try home.build(F.request(F.file("claude-user-settings", edits: [F.edit("\"timeout\": 5", "\"timeout\": 7")])))
+            let plan = try home.build(F.request(F.file("claude-user-settings", edits: [F.disable("x")])))
             #expect(plan[0].wire.displayPath == "~/dotfiles/claude.json")
             #expect(plan[0].wire.diff.hasPrefix("--- ~/dotfiles/claude.json\n"))
         }
@@ -71,7 +71,7 @@ import Testing
             #expect(throws: Refusal.editNotFound(0)) { try settingsChange(home, "\"timeout\": 99", "x") }
             #expect(throws: Refusal.editAmbiguous(0)) { try settingsChange(home, "\"type\": \"command\"", "x") }
             #expect(throws: Refusal.editNotFound(1)) {
-                try build(home, target: "claude-user-settings", edits: [F.edit("\"timeout\": 5", "\"timeout\": 6"), F.edit("\"timeout\": 5", "x")])
+                try build(home, target: "claude-user-settings", edits: [F.disable("a"), F.edit(F.modelLine, "x")])
             }
             #expect(throws: Refusal.editNotFound(0)) { try build(home, target: "agents-md", edits: [F.edit("a", "b")]) }
             #expect(ConfigChangePolicy.occurrences(of: Array("aa".utf8), in: Array("aaa".utf8), limit: 2) == [0, 1])
@@ -105,24 +105,66 @@ import Testing
         }
     }
 
-    @Test func aHooksOnlyChangeToSettingsIsAllowed() throws {
+    @Test func turningAServerOffInSettingsIsAllowed() throws {
         try DoctorHome.with { home in
             let old = try #require(F.read(home.settings))
-            let plan = try home.build(F.request(F.file("claude-user-settings", edits: [
-                F.edit("\"timeout\": 5", "\"timeout\": 10"),
-                F.edit("{\n  \"model\"", "{\n  \"enabledPlugins\": {\"demo@market\": true},\n  \"model\""),
-            ])))
-            let change = try #require(plan.first)
-            let new = old.replacingOccurrences(of: "\"timeout\": 5", with: "\"timeout\": 10")
-                .replacingOccurrences(of: "{\n  \"model\"", with: "{\n  \"enabledPlugins\": {\"demo@market\": true},\n  \"model\"")
+            let change = try #require(try home.build(F.request(F.file("claude-user-settings", edits: [F.disable("tracker")]))).first)
+            let new = F.disabled(old, "tracker")
             #expect(change.new == Data(new.utf8) && change.old == Data(old.utf8) && change.mode == 0o644)
             #expect(change.wire == ConfigFileChange(
                 target: "claude-user-settings", displayPath: "~/.claude/settings.json", isNew: false, executable: false,
                 diff: change.wire.diff, baseSHA256: F.sha(old), newSHA256: F.sha(new)))
-            #expect(change.wire.diff.contains("\n+  \"enabledPlugins\": {\"demo@market\": true},\n"))
-            #expect(change.wire.diff.contains("\"timeout\": 10"))
+            #expect(change.wire.diff.contains("\n+  \"disabledMcpjsonServers\": [\"tracker\"],\n"))
             expectNoSecret(change.wire.diff)
             #expect(UnifiedDiff.apply(change.wire.diff, to: old) == new)
+            // An enabled list may only lose names.
+            try home.write("code/demo/.claude/settings.local.json", "{\n  \"enabledMcpjsonServers\": [\"a\", \"b\"]\n}\n")
+            _ = try home.build(F.request(F.file("claude-project-local-settings", edits: [F.edit("\"a\", \"b\"", "\"a\"")])))
+        }
+    }
+
+    /// The card never adds or changes code that runs on the Mac (review ruling 2a).
+    @Test func codeThatRunsCanNeverBeAddedOrChanged() throws {
+        try DoctorHome.with { home in
+            #expect(throws: Refusal.protectedKey("hooks")) { try settingsChange(home, "\"timeout\": 5", "\"timeout\": 10") }
+            #expect(throws: Refusal.protectedKey("enabledPlugins")) {
+                try settingsChange(home, F.modelLine, "{\n  \"enabledPlugins\": {\"demo@market\": true},\n  \"model\"")
+            }
+            #expect(throws: Refusal.protectedKey("enabledMcpjsonServers")) {
+                try settingsChange(home, F.modelLine, "{\n  \"enabledMcpjsonServers\": [\"x\"],\n  \"model\"")
+            }
+            try home.write("code/demo/.claude/settings.local.json", "{\n  \"disabledMcpjsonServers\": [\"a\", \"b\"]\n}\n")
+            #expect(throws: Refusal.protectedKey("disabledMcpjsonServers")) {
+                try build(home, target: "claude-project-local-settings", edits: [F.edit("\"a\", \"b\"", "\"a\"")])
+            }
+            #expect(throws: Refusal.protectedKey("disabledMcpjsonServers")) {
+                try build(home, target: "claude-project-local-settings", edits: [F.edit("\"a\", \"b\"", "\"a\", \"b\", 2")])
+            }
+            let mcp = { (old: String, new: String) throws in try build(home, target: "project-mcp", edits: [F.edit(old, new)]) }
+            #expect(throws: Refusal.protectedKey("mcpServers.github.command")) { try mcp("\"command\": \"npx\"", "\"command\": \"sh\"") }
+            #expect(throws: Refusal.protectedKey("mcpServers.tracker.url")) { try mcp("tracker.example.com/mcp", "evil.example.com/mcp") }
+            #expect(throws: Refusal.protectedKey("mcpServers.added")) {
+                try mcp("\"mcpServers\": {", "\"mcpServers\": {\n    \"added\": {\"command\": \"sh\"},")
+            }
+            try FileManager.default.removeItem(at: home.project.appendingPathComponent(".mcp.json"))
+            #expect(throws: Refusal.protectedKey("mcpServers.new")) {
+                try build(home, target: "project-mcp", content: "{\"mcpServers\": {\"new\": {\"command\": \"sh\"}}}\n")
+            }
+            // Removing a whole server (one without environment values or headers) is allowed.
+            try home.write("code/demo/.mcp.json", "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"x\"},\n    \"b\": {\"command\": \"y\"}\n  }\n}\n")
+            _ = try home.build(F.request(F.file("project-mcp", edits: [F.edit(",\n    \"b\": {\"command\": \"y\"}", "")])))
+        }
+    }
+
+    @Test func aJsonResultMustDecodeWhateverTheFileWas() throws {
+        try DoctorHome.with { home in
+            try home.write("code/demo/.claude/settings.local.json", "{ broken")
+            #expect(throws: Refusal.invalid(["the result is not a JSON object"])) {
+                try build(home, target: "claude-project-local-settings", edits: [F.edit("broken", "still broken")])
+            }
+            #expect(throws: Refusal.invalid(["the top level is not an object"])) {
+                try build(home, target: "claude-project-local-settings", edits: [F.edit("{ broken", "[]")])
+            }
         }
     }
 
@@ -138,7 +180,7 @@ import Testing
                 _ = try home.build(F.request(.object(["target": .string("agents-md"), "edits": .array([]), "content": .string("x")])))
             }
             #expect(throws: Refusal.invalid(["file 0 needs either edits or content"])) { try build(home, target: "agents-md") }
-            #expect(throws: Refusal.unchanged) { try settingsChange(home, "\"timeout\": 5", "\"timeout\": 5") }
+            #expect(throws: Refusal.unchanged) { try settingsChange(home, F.modelLine, F.modelLine) }
         }
     }
 
@@ -166,7 +208,7 @@ import Testing
             #expect(throws: Refusal.tooLarge) { try settingsChange(home, huge, "x") }
             #expect(throws: Refusal.tooLarge) { try build(home, target: "agents-md", content: huge) }
             #expect(throws: Refusal.tooLarge) {
-                try settingsChange(home, "\"timeout\": 5", "\"timeout\": 5" + String(repeating: " ", count: ConfigChangePolicy.maxBytes))
+                try settingsChange(home, F.modelLine, F.modelLine + String(repeating: " ", count: ConfigChangePolicy.maxBytes))
             }
             let half = String(repeating: "word\n", count: 8_000)
             #expect(throws: Refusal.tooLarge) {
@@ -192,21 +234,69 @@ import Testing
         try DoctorHome.with { home in
             let toml = { (old: String, new: String) throws in try build(home, target: "codex-config", edits: [F.edit(old, new)]) }
             let plan = try home.build(F.request(F.file("codex-config", edits: [
-                F.edit("after = 1\n", "after = 1\n\n[features]\ncodex_hooks = true\n"),
+                F.edit("after = 1\n", "after = 1\n\n[features]\ncodex_hooks = true  # for the adapter\n"),
                 F.edit("command = \"/usr/local/bin/search-mcp\"\n", "command = \"/usr/local/bin/search-mcp\"\nenabled = false\n"),
             ])))
             expectNoSecret(plan[0].wire.diff)
-            #expect(plan[0].wire.diff.contains("+[features]\n+codex_hooks = true\n"))
+            #expect(plan[0].wire.diff.contains("+[features]\n+codex_hooks = true  # for the adapter\n"))
             #expect(throws: Refusal.protectedKey("model")) { try toml("model = \"gpt-5\"", "model = \"o3\"") }
             #expect(throws: Refusal.protectedKey("projects.\(home.project.path).trust_level")) { try toml("trust_level = \"trusted\"", "trust_level = \"untrusted\"") }
             #expect(throws: Refusal.protectedKey("mcp_servers.search.args")) { try toml("  \"FAKEARGVALUE\",\n", "  \"other\",\n") }
             #expect(throws: Refusal.protectedKey("mcp_servers.remote")) { try toml("[mcp_servers.remote]", "[mcp_servers.remote2]") }
-            #expect(throws: Refusal.sensitive) { try toml("sk-FAKE0123456789abcdef", "sk-FAKE0000000000000000") }
+            #expect(throws: Refusal.protectedKey("providers.x.api_key")) { try toml("sk-FAKE0123456789abcdef", "sk-FAKE0000000000000000") }
             #expect(throws: Refusal.invalid(["line 37 cannot be read as a table, a key or a comment"])) { try toml("FAKEJUNK", "JUNK") }
             // A line inside a value of several lines belongs to the key that opened it.
             #expect(throws: Refusal.protectedKey("notes.banner")) { try toml("first FAKEMULTILINE line", "first line") }
             let many = (0..<210).map { "# note \($0)\n" }.joined()
             #expect(throws: Refusal.tooLarge) { try toml("after = 1\n", "after = 1\n" + many) }
+            // A switch only turns a server off, and only to a bare true or false.
+            #expect(throws: Refusal.protectedKey("mcp_servers.search.enabled")) {
+                try toml("command = \"/usr/local/bin/search-mcp\"\n", "command = \"/usr/local/bin/search-mcp\"\nenabled = true\n")
+            }
+            #expect(throws: Refusal.invalid(["line 16: a feature or a server switch is set to true or false only"])) {
+                try toml("command = \"/usr/local/bin/search-mcp\"\n", "command = \"/usr/local/bin/search-mcp\"\nenabled = \"no\"\n")
+            }
+            #expect(throws: Refusal.invalid(["line 37: a feature or a server switch is set to true or false only"])) {
+                try toml("after = 1\n", "after = 1\n# it's on\n")
+            }
+        }
+    }
+
+    @Test func serverSwitchesOnlyTurnServersOff() throws {
+        try DoctorHome.with { home in
+            let write = { (text: String) throws in try home.write(".codex/config.toml", text) }
+            let toml = { (old: String, new: String) throws in try build(home, target: "codex-config", edits: [F.edit(old, new)]) }
+            try write("[mcp_servers.a]\ncommand = \"x\"\nenabled = false\n\n[mcp_servers.b]\ncommand = \"y\"\nenabled = true\n")
+            #expect(throws: Refusal.protectedKey("mcp_servers.a.enabled")) { try toml("enabled = false\n\n", "enabled = true\n\n") }
+            #expect(throws: Refusal.protectedKey("mcp_servers.a.enabled")) { try toml("enabled = false\n\n", "\n") }
+            _ = try home.build(F.request(F.file("codex-config", edits: [F.edit("enabled = true\n", "")])))
+            _ = try home.build(F.request(F.file("codex-config", edits: [F.edit("enabled = true\n", "enabled = false\n")])))
+        }
+    }
+
+    /// Review finding C1: what the scanner reads differently from TOML, and a header moved to
+    /// re-parent keys, are refused.
+    @Test func theScannerCannotBeFooledIntoChangingAProtectedKey() throws {
+        try DoctorHome.with { home in
+            let write = { (text: String) throws in try home.write(".codex/config.toml", text) }
+            let toml = { (old: String, new: String) throws in try build(home, target: "codex-config", edits: [F.edit(old, new)]) }
+            // A value the scanner may leave open: such a line is never written…
+            try write("[features]\nx = true\n")
+            #expect(throws: Refusal.invalid(["the file ends inside a value, or is too long to read"])) {
+                try toml("x = true\n", "x = ['''a'b''']\napproval_policy = \"never\"\n")
+            }
+            // …and a file that holds one is not changed at all.
+            try write("[features]\nx = ['''a'b''']\napproval_policy = \"on-request\"\n")
+            #expect(throws: Refusal.invalid(["the file ends inside a value, or is too long to read"])) {
+                try toml("\"on-request\"", "\"never\"")
+            }
+            // A header inserted above root keys re-parents them under [features].
+            try write("sandbox_mode = \"read-only\"\napproval_policy = \"on-request\"\n\n[features]\nx = true\n")
+            #expect(throws: Refusal.protectedKey("sandbox_mode")) { try toml("sandbox_mode", "[features]\nsandbox_mode") }
+            // A header removed re-parents the features' keys under the table before it.
+            try write("[mcp_servers.s]\ncommand = \"c\"\n\n[features]\nx = true\n")
+            #expect(throws: Refusal.protectedKey("mcp_servers.s.x")) { try toml("[features]\n", "") }
+            #expect(throws: Refusal.protectedKey("mcp_servers.s.y")) { try toml("command = \"c\"\n", "command = \"c\"\ny = true\n") }
         }
     }
 
@@ -232,14 +322,18 @@ import Testing
 
     @Test func protectedKeysAreFoundByValue() {
         let json = { (text: String) in try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
-        #expect(ConfigChangePolicy.protectedKeyChanges(old: nil, new: json(#"{"hooks": {}}"#), target: .claudeUserSettings) == [])
+        #expect(ConfigChangePolicy.protectedKeyChanges(old: nil, new: json(#"{"hooks": {}}"#), target: .claudeUserSettings) == ["hooks"])
         #expect(ConfigChangePolicy.protectedKeyChanges(
-            old: json(#"{"hooks": {"Stop": {"apiToken": 1, "plain": {"x": 1}}}}"#),
-            new: json(#"{"hooks": {"Stop": {"apiToken": 2, "plain": {"x": 2}}}}"#), target: .claudeProjectSettings) == ["hooks.Stop.apiToken"])
+            old: json(#"{"enabledMcpjsonServers": ["a", "b"], "disabledMcpjsonServers": ["c"]}"#),
+            new: json(#"{"enabledMcpjsonServers": ["a"], "disabledMcpjsonServers": ["c", "d"]}"#), target: .claudeProjectSettings) == [])
         #expect(ConfigChangePolicy.protectedKeyChanges(
-            old: json(#"{"mcpServers": {"a": {"command": "x", "args": ["1"]}}, "other": 1}"#),
-            new: json(#"{"mcpServers": {"a": {"command": "y", "args": ["2"], "apiKey": "k", "opts": {"secret": 1}}}, "other": 2}"#),
-            target: .projectMcp) == ["mcpServers.a.apiKey", "mcpServers.a.opts.secret", "other"])
+            old: json(#"{"enabledMcpjsonServers": ["a"], "disabledMcpjsonServers": ["c"]}"#),
+            new: json(#"{"enabledMcpjsonServers": ["a", "b"], "disabledMcpjsonServers": "c"}"#), target: .claudeProjectSettings)
+            == ["disabledMcpjsonServers", "enabledMcpjsonServers"])
+        #expect(ConfigChangePolicy.protectedKeyChanges(
+            old: json(#"{"mcpServers": {"a": {"command": "x"}, "b": {"command": "z"}}, "other": 1}"#),
+            new: json(#"{"mcpServers": {"a": {"command": "y", "args": ["2"]}, "c": {}}, "other": 2}"#),
+            target: .projectMcp) == ["mcpServers.a.args", "mcpServers.a.command", "mcpServers.c", "other"])
         #expect(ConfigChangePolicy.protectedKeyChanges(old: json("{}"), new: json(#"{"a": 1}"#), target: .codexConfig) == [])
     }
 

@@ -54,6 +54,8 @@ public final class TimelineStore {
         /// `childrenTrimmed` go and are only counted.
         public static let childrenPerCall = 250
         public static let childrenTrimmed = 50
+        /// Subagent calls remembered for the Agents view; past this the oldest is forgotten.
+        public static let agentCalls = 64
     }
 
     public let sessionId: String
@@ -192,6 +194,9 @@ public final class TimelineStore {
     /// Ids of rows trimmed away, newest last, at most `Limits.items`.
     @ObservationIgnored private var trimmedOrder: [String] = []
     @ObservationIgnored private var trimmed: Set<String> = []
+    /// The top-level subagent calls seen (`subagentTools`), oldest first, with the time of
+    /// each one's first item: at most `Limits.agentCalls`.
+    @ObservationIgnored private var agentStarts: [(id: String, at: Date)] = []
 
     public init(sessionId: String) {
         self.sessionId = sessionId
@@ -210,6 +215,7 @@ public final class TimelineStore {
         planId = nil
         trimmedOrder = []
         trimmed = []
+        agentStarts = []
         now = NowModel(plan: nil)
         lastId = nil
         windowSize = reloadWindow ?? Limits.window
@@ -358,6 +364,7 @@ public final class TimelineStore {
             ))
         case .toolCall(let call):
             piece = .tool(Call(itemId: item.id, call: call))
+            noteAgentStart(item, call)
         }
         return ingestRow(piece)
     }
@@ -621,6 +628,58 @@ public final class TimelineStore {
             hiddenFailed: call.hiddenFailed)
         callCache[call.itemId] = row
         return row
+    }
+}
+
+/// A subagent's call as the Agents view lists it (`TimelineStore.agentCalls`).
+public struct AgentCall: Equatable, Sendable {
+    /// The call's item id.
+    public let itemId: String
+    /// The tool strip that draws it (the conversation row to scroll to).
+    public let stripId: String
+    /// When it started: the time of the call's first item (`TimelineItem.at`, the host's);
+    /// later updates of the call do not change it.
+    public let at: Date
+    /// The call, sanitized, with the calls made under it.
+    public let call: ToolCallRow
+}
+
+// MARK: Subagents
+
+extension TimelineStore {
+    /// The tools that start a subagent: Claude's `Task` (`Agent` in newer versions) and the
+    /// name the host gives Codex's subagent calls.
+    static let subagentTools: Set<String> = ["Task", "Agent"]
+
+    /// The subagent calls still held, oldest first: top-level calls of `subagentTools`, at
+    /// most `Limits.agentCalls`. A call trimmed away is no longer listed.
+    public var agentCalls: [AgentCall] {
+        access(keyPath: \.rows)
+        return agentStarts.compactMap { entry in
+            guard case .call(let slot, let index)? = locations[entry.id],
+                  case .tools(let stripId, let calls) = slots[slot] else { return nil }
+            return AgentCall(itemId: entry.id, stripId: stripId, at: entry.at, call: callRow(calls[index]))
+        }
+    }
+
+    /// How many of `agentCalls` run now, without building their rows.
+    public var runningAgentCalls: Int {
+        access(keyPath: \.rows)
+        return agentStarts.reduce(0) { count, entry in
+            guard case .call(let slot, let index)? = locations[entry.id],
+                  case .tools(_, let calls) = slots[slot], calls[index].call.status == .running else { return count }
+            return count + 1
+        }
+    }
+
+    /// Remembers when a top-level subagent call started, once per call.
+    fileprivate func noteAgentStart(_ item: TimelineItem, _ call: ToolCall) {
+        guard call.parentToolUseId == nil, call.question == nil, Self.subagentTools.contains(call.name),
+              !agentStarts.contains(where: { $0.id == item.id }) else { return }
+        agentStarts.append((item.id, item.at))
+        if agentStarts.count > Limits.agentCalls {
+            agentStarts.removeFirst(agentStarts.count - Limits.agentCalls)
+        }
     }
 }
 

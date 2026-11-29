@@ -19,6 +19,8 @@ public actor SupervisorService {
     public static let maxThreadMessageBytes = 16 << 10
     public static let maxSummaryBytes = 16 << 10
     static let maxDismissReasonBytes = 500
+    /// The answer to an `addSupervisorNote` whose text is over `SupervisorNoteLimits.maxBytes`.
+    static let longNoteRefusal = "a note is at most \(SupervisorNoteLimits.maxBytes) bytes"
     static let maxStateThreadBytes = 192 << 10
     static let maxStateIdeas = 24
     static let minBackoff: TimeInterval = 60
@@ -57,18 +59,29 @@ public actor SupervisorService {
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
+    /// Runs a suggested update on the user's click (`SupervisorService+Initiative`); nil when
+    /// the service runs no checks. `updateChecks` are the checks it runs again first.
+    let updates: UpdateRunner?
+    let updateChecks: [any InitiativeCheck]
+    /// The id of the update running now, and its task.
+    var updating: String?
+    var updateTask: Task<Void, Never>?
+    /// The whole feed last sent to the clients that opened it (`openSuggestions`).
+    var sentHome: ServerMessage?
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
     /// With `initiativeFolder` the service runs its initiative checks there (the app's own
     /// host); without it, none run and the feed only reads the store. `home` is the user's
-    /// home folder for the run's tools; it has no default that looks one up.
+    /// home folder for the run's tools; it has no default that looks one up. `git` is the
+    /// host's git (`GitTools`), which `runner` runs; it has no default either.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
         timeline: @escaping @Sendable (String) async -> [String] = { _ in [] },
         app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning = SystemProcessRunner(),
+        git: GitTools,
         clock: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
         log: @escaping @Sendable (String) -> Void = { _ in },
@@ -77,7 +90,7 @@ public actor SupervisorService {
     ) {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
-            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
+            git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
             initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
     }
 
@@ -85,7 +98,7 @@ public actor SupervisorService {
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
-        runner: any ProcessRunning,
+        runner: any ProcessRunning, git: GitTools,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
         log: @escaping @Sendable (String) -> Void, home: String = "", initiative setup: InitiativeSetup? = nil,
         brain: (any SupervisorBrain)? = nil
@@ -95,7 +108,7 @@ public actor SupervisorService {
         sessions = store
         self.brain = brain ?? APIBrain(agent: SupervisorAgent(client: AnthropicClient(http: http), keys: keys))
         self.keys = keys
-        gatherer = ProjectContextGatherer(runner: runner)
+        gatherer = ProjectContextGatherer(runner: runner, tools: git)
         self.projects = projects
         self.timeline = timeline
         self.app = app
@@ -105,6 +118,8 @@ public actor SupervisorService {
         config = budget
         initiative = Self.initiativeState(setup, store: store, now: clock(), log: log)
         initiativeLoop = InitiativeLoop(groups: setup?.groups ?? ProcessGroups())
+        updates = setup.map { UpdateRunner.standard(checks: $0.runner, tools: $0.tools) }
+        updateChecks = setup?.checks ?? []
         do {
             try ledger.abandonInFlight(at: clock())
         } catch {
@@ -164,9 +179,19 @@ public actor SupervisorService {
             return dismissProposal(id, projectPath: path)
         case .sendThreadMessage(let path, let text, let ideaId):
             return await send(text, path: path, ideaId: ideaId, client: client)
+        case .addSupervisorNote(let path, let text):
+            // The user's own words: bounded here, cleaned by the store (`SupervisorNotesStore`).
+            guard text.utf8.count <= SupervisorNoteLimits.maxBytes else { return [.error(Self.longNoteRefusal)] }
+            return await addNote(text, projectPath: path)
+        case .deleteSupervisorNote(let path, let id):
+            return await deleteNote(id, projectPath: path)
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
+             .runSuggestedUpdate, .openSoftwareUpdate:
+            // The suggestions feed (`SupervisorService+Initiative`).
+            return await handleSuggestions(message, client: client)
         default:
             return [.error("not a supervisor message")]
         }
@@ -246,7 +271,7 @@ public actor SupervisorService {
     /// The config change the supervisor proposed in message `messageId` of the global thread
     /// (where the doctor answers), as the host stored it; nil for an unknown message, one of
     /// a project's thread, the user's, or one proposing anything else.
-    public func configChange(messageId: UUID) throws -> (files: [ConfigFileChange], backupFolder: String, projectPath: String?)? {
+    public nonisolated func configChange(messageId: UUID) throws -> (files: [ConfigFileChange], backupFolder: String, projectPath: String?)? {
         guard let message = try ledger.message(id: messageId, projectPath: Self.globalKey), message.role == .supervisor,
               case .configChange(let files, let folder, let projectPath)? = message.action else { return nil }
         return (files, folder, projectPath)
@@ -291,7 +316,7 @@ public actor SupervisorService {
         }
     }
 
-    private func dismiss(_ id: UUID, reason: String?) -> [ServerMessage] {
+    func dismiss(_ id: UUID, reason: String?) -> [ServerMessage] {
         do {
             guard let idea = try ledger.idea(id: id) else { return [.error("unknown idea")] }
             let cleaned = reason.map { SupervisorText.line($0, maxBytes: Self.maxDismissReasonBytes) }

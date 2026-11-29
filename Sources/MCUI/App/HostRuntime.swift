@@ -28,6 +28,7 @@ public final class HostRuntime {
     private let home: String
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
+    private let git: GitTools
     /// Runs the port scanner's `ps` and `lsof` (`PortScanner.timeout`, `outputLimit`).
     private let portRunner: any ProcessRunning
     private let http: any HTTPPosting
@@ -46,7 +47,7 @@ public final class HostRuntime {
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
     private var sessionShutdown: Task<Void, Never>?
     /// The supervisor made at the last `start()`, whose initiative checks `stop()` ends.
-    private var supervisor: SupervisorService?
+    private(set) var supervisor: SupervisorService?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
     /// Keeps the Studio awake while sessions run (`KeepAwake`), following the engine.
@@ -65,7 +66,8 @@ public final class HostRuntime {
     /// unless asked, so no test or e2e run starts them.
     ///
     /// Nothing here has a default that reaches the real system: the tmux server, the home,
-    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the process runners, git (`GitTools`, which the engine, its reviews and artifacts,
+    /// and the supervisor all run), the network, the Keychain, the login shell, power assertions,
     /// the agent runtime and the process probe are all named by the caller. The app's own
     /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
@@ -75,6 +77,7 @@ public final class HostRuntime {
         home: String,
         runner: any ProcessRunning,
         updateRunner: any ProcessRunning,
+        git: GitTools,
         portRunner: any ProcessRunning,
         http: any HTTPPosting,
         replies: any NtfyStreaming,
@@ -102,6 +105,7 @@ public final class HostRuntime {
         self.home = home
         self.runner = runner
         self.updateRunner = updateRunner
+        self.git = git
         self.portRunner = portRunner
         self.http = http
         self.replies = replies
@@ -110,6 +114,9 @@ public final class HostRuntime {
         // By default the unified log and the host's own rotating file under its folder.
         self.log = log ?? AppLog.host(writingTo: paths.logsDir)
     }
+
+    /// The running engine; nil while the host is stopped.
+    var runningEngine: HostEngine? { servers?.engine }
 
     public var controlSocketPath: String { paths.controlSocket.path }
 
@@ -271,6 +278,7 @@ public final class HostRuntime {
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
             app: .reading { link.engine },
             runner: runner,
+            git: git,
             log: log,
             initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
             // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
@@ -294,15 +302,46 @@ public final class HostRuntime {
             sessionPath: searchPath,
             timeline: .agents(home: home, log: log),
             supervisor: supervisor,
+            gitTools: git,
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
             home: home,
-            runtime: agentRuntime,
+            runtime: Self.prepared(agentRuntime, dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, log: log),
             orphanProbe: orphanProbe
         )
         link.engine = engine
         return (engine, config)
+    }
+
+    /// The app's build, which names its broker program's installed copy.
+    public static var appBuild: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
+    }
+
+    /// The runtime the engine gets. One with brokers needs the broker program
+    /// (`octopod-agentd`, beside `mc-hook`) installed into `<root>/bin` before it launches
+    /// one; when it is missing or cannot be installed, new agents run as the app's own
+    /// processes, and the log says so. The brokers that run are still scanned, attached,
+    /// drained and reaped by identity: nothing that runs under a broker is killed for it.
+    /// A runtime without brokers is used as it is.
+    static func prepared(
+        _ runtime: AgentRuntime, dataRoot: URL, nextTo hook: URL?, build: String, log: @Sendable (String) -> Void
+    ) -> AgentRuntime {
+        guard runtime.broker != nil else { return runtime }
+        var direct = runtime
+        direct.broker?.launches = false
+        guard let bundled = hook?.deletingLastPathComponent().appendingPathComponent(BrokerArguments.program) else {
+            log("host: no broker program; agents run as the app's own processes")
+            return direct
+        }
+        do {
+            try BrokerLauncher(paths: BrokerPaths(dataRoot: dataRoot)).install(bundled: bundled, build: build)
+            return runtime
+        } catch {
+            log("host: could not install the broker program (\(error)); agents run as the app's own processes")
+            return direct
+        }
     }
 
     /// "Approve from phone" when the config turns it on and its Keychain secret is usable.
@@ -353,8 +392,9 @@ public final class HostRuntime {
     }
 
     /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
-    /// the run as cleanly ended, and begins stopping every session's agent
-    /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
+    /// the run as cleanly ended, and begins letting go of every session's agent
+    /// (`HostEngine.shutdownSessions`: an agent under a broker is detached and runs on, any
+    /// other is stopped; `sessionsStopped()` waits for it).
     public func stop() {
         if servers != nil {
             do {

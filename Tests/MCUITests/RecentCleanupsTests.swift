@@ -11,11 +11,14 @@ enum CleanupFixtures {
     static func record(
         _ n: Int, _ path: String, _ cleanupClass: String, _ outcome: CleanupRecord.Outcome, bytes: Int64 = 1_000_000_000,
         trashPath: String? = nil, note: String = "", automatic: Bool = true, ago: TimeInterval = 3_600, restorable: Bool? = nil,
-        mergedInto: String? = nil
+        mergedInto: String? = nil, identified: Bool = true
     ) -> CleanupRecord {
-        CleanupRecord(
+        // A record in the Trash keeps which folder it was, unless told otherwise.
+        let identity = trashPath != nil && identified ? CleanupRecord.TrashIdentity(device: 1, inode: UInt64(1_000 + n)) : nil
+        return CleanupRecord(
             id: Fixtures.id(600 + n), at: Fixtures.ago(ago), path: path, bytes: bytes, cleanupClass: cleanupClass, outcome: outcome,
-            trashPath: trashPath, note: note, automatic: automatic, restorable: restorable, mergedInto: mergedInto)
+            trashPath: trashPath, note: note, automatic: automatic, restorable: restorable, mergedInto: mergedInto,
+            trashIdentity: identity)
     }
 
     static let trashed = record(
@@ -143,8 +146,9 @@ struct RecentCleanupsTests {
         #expect(row(C.record(12, "/c", "appCache", .deleted)).outcomeLabel == "Deleted (can be rebuilt)")
         #expect(row(C.byGit).outcomeLabel == "Worktree removed · its commits are in main")
         #expect(row(C.trashed).canRestore && !row(C.deleted).canRestore && !row(C.byGit).canRestore)
-        #expect(row(C.trashed).hint == "Restore it from the Trash in Finder")
-        #expect(row(C.deleted).hint == nil)
+        // A restorable row has its button; one in the Trash that cannot be restored from here says how.
+        #expect(row(C.trashed).hint == nil && row(C.trashed).canDelete)
+        #expect(row(C.deleted).hint == nil && !row(C.deleted).canDelete && !row(C.byGit).canDelete)
         #expect(row(C.trashed).detail == "Build folder · removed automatically")
         #expect(row(C.trashed).size == "820 MB" && row(C.trashed).at == C.trashed.at && row(C.trashed).id == C.trashed.id)
         // The branch is the host's field, never read out of the note.
@@ -161,6 +165,14 @@ struct RecentCleanupsTests {
         #expect(!row(C.record(7, "/x", "scratchpad", .unknown, trashPath: "/t", restorable: true)).canRestore)
         #expect(!row(C.record(7, "/x", "scratchpad", .trashed, trashPath: "/t")).canRestore)
         #expect(!row(C.record(7, "/x", "scratchpad", .trashed, trashPath: "/t", restorable: false)).canRestore)
+        #expect(row(C.record(7, "/x", "scratchpad", .trashed, trashPath: "/t", restorable: false)).canDelete)
+        #expect(row(C.record(7, "/x", "scratchpad", .trashed, trashPath: "/t")).hint == "Restore it from the Trash in Finder")
+        #expect(!row(C.record(7, "/x", "brokerJournal", .trashed, trashPath: "/t", restorable: true)).canDelete)
+        #expect(!row(C.record(8, "/x", "scratchpad", .trashed, restorable: true)).canDelete)
+        #expect(!row(C.record(9, "/x", "scratchpad", .trashed, trashPath: "relative", restorable: true)).canDelete)
+        // A record that does not say which folder it was (an older host or log): no button, the Finder hint.
+        let unidentified = row(C.record(15, "/x", "scratchpad", .trashed, trashPath: "/t", restorable: true, identified: false))
+        #expect(!unidentified.canDelete && !unidentified.canRestore && unidentified.hint == "Restore it from the Trash in Finder")
         #expect(!row(C.record(7, "/x", "brokerJournal", .trashed, trashPath: "/t", restorable: true)).canRestore)
         #expect(!row(C.record(7, "/x", "appCache", .trashed, trashPath: "/t", restorable: true)).canRestore)
         #expect(!row(C.record(8, "/x", "scratchpad", .trashed, restorable: true)).canRestore)
@@ -183,7 +195,8 @@ struct RecentCleanupsTests {
         let cut = String(repeating: "a", count: 1_000) + "…/node_modules"
         let record = C.record(14, "/" + cut, "buildFolder", .trashed, trashPath: "/t", restorable: false)
         let row = CleanupRowModel(record)
-        #expect(!row.canRestore && row.hint == nil && row.outcomeLabel == "Moved to the Trash on the Studio")
+        #expect(!row.canRestore && row.canDelete && row.outcomeLabel == "Moved to the Trash on the Studio")
+        #expect(row.hint == "Restore it from the Trash in Finder")
         #expect(row.title.count <= AppModel.Limits.path)
     }
 
@@ -265,6 +278,124 @@ struct RecentCleanupsTests {
             #expect(title("/Users/someone/a/b", shown) == "/Users/someone/a/b")
         }
         #expect(title("/a/b", "~/a/b") == "/a/b")
+    }
+
+    // MARK: Restore and delete
+
+    @Test func theButtonsSendTheirRequestOnce() throws {
+        let sent = SentMessages()
+        let model = Models.typical()
+        model.onSend = { sent.record($0) }
+        let cut = C.record(30, "/x", "scratchpad", .trashed, trashPath: "/t", restorable: false)
+        model.apply(.housekeeping(C.report(records: [C.trashed, C.deleted, cut])))
+        let rows = try #require(model.housekeeping.card?.recent.allRows)
+        let actions = CleanupRowActions(model: model, row: rows[0])
+        actions.restore()
+        actions.restore()
+        #expect(sent.all == [.restoreCleanup(id: C.trashed.id)])
+        #expect(model.housekeeping.changing == [C.trashed.id])
+        // Asked once: no deletion either until the Studio answers.
+        actions.beginPurge()
+        #expect(model.housekeeping.confirmingPurge == nil)
+        // A row that is not in the Trash, or not restorable, or not received, sends nothing.
+        model.restoreCleanup(C.deleted.id)
+        model.beginPurge(C.deleted.id)
+        model.restoreCleanup(cut.id)
+        model.restoreCleanup(UUID())
+        #expect(sent.all.count == 1 && model.housekeeping.confirmingPurge == nil)
+
+        // The Studio's report: the row can be asked about again. Delete asks first, then sends once.
+        model.apply(.housekeeping(C.report(records: [C.trashed, C.deleted, cut])))
+        #expect(model.housekeeping.changing.isEmpty)
+        let cutActions = CleanupRowActions(model: model, row: rows[2])
+        cutActions.beginPurge()
+        #expect(model.housekeeping.confirmingPurge == cut.id && sent.all.count == 1)
+        cutActions.cancelPurge()
+        #expect(model.housekeeping.confirmingPurge == nil)
+        model.confirmPurge()
+        #expect(sent.all.count == 1)
+        cutActions.beginPurge()
+        cutActions.confirmPurge()
+        cutActions.confirmPurge()
+        #expect(sent.all == [.restoreCleanup(id: C.trashed.id), .purgeCleanup(id: cut.id)])
+        #expect(model.housekeeping.confirmingPurge == nil && model.housekeeping.changing == [cut.id])
+
+        // Restore closes an open confirmation of its own row.
+        actions.beginPurge()
+        #expect(model.housekeeping.confirmingPurge == C.trashed.id)
+        actions.restore()
+        #expect(model.housekeeping.confirmingPurge == nil && sent.all.last == .restoreCleanup(id: C.trashed.id))
+
+        // A confirmation whose row no longer offers deletion closes with the next report.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        actions.beginPurge()
+        model.apply(.housekeeping(C.report(records: [C.record(1, C.trashed.path, "buildFolder", .restored)])))
+        #expect(model.housekeeping.confirmingPurge == nil)
+        // One that still does stays open.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        actions.beginPurge()
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        #expect(model.housekeeping.confirmingPurge == C.trashed.id)
+
+        // An error from the Studio gives a waiting row its buttons back.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        actions.restore()
+        #expect(model.housekeeping.changing == [C.trashed.id])
+        model.apply(.error("something is already at that path"))
+        #expect(model.housekeeping.changing.isEmpty && model.toast?.message == "something is already at that path")
+
+        // A dropped link: nothing is waiting, nothing is open, and nothing is sent while it is down.
+        actions.restore()
+        model.apply(.failed("no route"))
+        #expect(model.housekeeping.changing.isEmpty && model.housekeeping.confirmingPurge == nil)
+        let before = sent.all.count
+        actions.restore()
+        actions.beginPurge()
+        model.confirmPurge()
+        #expect(sent.all.count == before && model.housekeeping.confirmingPurge == nil)
+    }
+
+    @Test func aDeletionIsProvenOnALaptopAndDecliningSendsNothing() async throws {
+        let sent = SentMessages()
+        let model = Models.typical()
+        model.onSend = { sent.record($0) }
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        // Declined (Touch ID cancelled): nothing is sent, and the row has its buttons again.
+        signer.declines = true
+        model.beginPurge(C.trashed.id)
+        model.confirmPurge()
+        #expect(await waitUntil { model.housekeeping.changing.isEmpty })
+        #expect(sent.all.isEmpty && signer.signed == [.purgeCleanup(id: C.trashed.id)])
+        // Signed: sent once, with the proof for this record.
+        signer.declines = false
+        model.beginPurge(C.trashed.id)
+        model.confirmPurge()
+        #expect(await waitUntil { !sent.all.isEmpty })
+        guard case .purgeCleanup(let id, let proof?)? = sent.all.first else { Issue.record("no proof: \(sent.all)"); return }
+        #expect(id == C.trashed.id && sent.all.count == 1)
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        // A restore asks for nothing.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        model.restoreCleanup(C.trashed.id)
+        #expect(signer.signed.count == 2 && sent.all.last == .restoreCleanup(id: C.trashed.id))
+    }
+
+    @Test func theRowsInTheTrashShowTheirButtons() {
+        let model = Models.typical()
+        model.onSend = { _ in }
+        let cut = C.record(30, C.home + "/code/a-very-long-path/that/was/cut", "scratchpad", .trashed, trashPath: "/t", restorable: false)
+        let other = C.record(31, C.home + "/code/atelier/.build", "buildFolder", .trashed, trashPath: "/t2", restorable: true)
+        let asked = C.record(32, C.home + "/scratch/s-4", "scratchpad", .trashed, trashPath: "/t3", restorable: true)
+        let older = C.record(33, C.home + "/scratch/s-5", "scratchpad", .trashed, trashPath: "/t4", restorable: true, identified: false)
+        model.apply(.housekeeping(C.report(records: [C.trashed, cut, other, asked, older, C.deleted])))
+        model.beginPurge(other.id)
+        model.restoreCleanup(asked.id)
+        let view = Canvas(alignment: .top) {
+            HousekeepingCard(model: model).frame(width: 600)
+        }
+        assertAppearances(of: view, size: CGSize(width: 640, height: 720), named: "recent-cleanups-actions")
     }
 
     // MARK: Toasts and notifications

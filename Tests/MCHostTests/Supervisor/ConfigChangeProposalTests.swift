@@ -25,7 +25,7 @@ struct ConfigChangeRig {
         let clock = clock
         supervisor = SupervisorService(
             store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { [project] },
-            timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(), clock: { clock.now }, calendar: TestCalendar.utc,
+            timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { clock.now }, calendar: TestCalendar.utc,
             log: { _ in }, home: doctor.home.path)
         let config = HostConfig(
             projectRoots: [], ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "t", enabled: false),
@@ -35,7 +35,7 @@ struct ConfigChangeRig {
             tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: paths, config: listsProject ? config.addingProjects([doctor.project.path]) : config,
             hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, supervisor: supervisor,
-            git: .none(hostRoot: paths.root), review: .none, home: home ?? doctor.home.path)
+            gitTools: .none, git: .none(hostRoot: paths.root), review: .none, home: home ?? doctor.home.path)
     }
 
     func cleanup() {
@@ -47,11 +47,12 @@ struct ConfigChangeRig {
         var allowance = RunAllowance(kind: .doctor)
         let outcome = await SupervisorTools.registry.call(
             DoctorProposalTools.proposeConfigChange, input: request, context: doctor.context(), allowance: &allowance)
-        guard case .proposal(let action) = outcome else {
+        guard case .proposal(.configChange(let files, _, let project)) = outcome else {
             Issue.record("expected a proposal, got \(outcome)")
             throw CancellationError()
         }
-        return action
+        // The tool names the folder by the real time; this host's clock is fixed.
+        return .configChange(files: files, backupFolder: ConfigBackups.name(for: UUID(), at: clock.now), projectPath: project)
     }
 
     /// The doctor's reply carrying `action`, stored in the global thread (or `projectPath`'s).
@@ -93,7 +94,7 @@ struct ConfigChangeRig {
             #expect(files.map(\.displayPath) == ["~/.claude/settings.json", "~/code/demo/AGENTS.md", "~/code/demo/CLAUDE.md"])
             #expect(ConfigBackups.date(of: folder) != nil)
             #expect(projectPath == rig.doctor.project.path)
-            let userOnly = try await rig.propose(F.request(F.file("claude-user-settings", edits: [F.edit("\"timeout\": 5", "\"timeout\": 9")])))
+            let userOnly = try await rig.propose(F.request(F.file("claude-user-settings", edits: [F.disable("a")])))
             if case .configChange(_, _, let path) = userOnly { #expect(path == nil) }
         }
     }
@@ -118,7 +119,7 @@ struct ConfigChangeRig {
             let id = try rig.store(action)
             let old = try #require(F.read(rig.doctor.settings))
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.configChangeState(messageId: id, state: .applied)])
-            #expect(F.read(rig.doctor.settings) == old.replacingOccurrences(of: "\"timeout\": 5", with: "\"timeout\": 10"))
+            #expect(F.read(rig.doctor.settings) == F.disabled(old, "tracker"))
             #expect(F.read(rig.doctor.agentsMd) == "# Agents\nUse the test suite.\n")
             // The thread, when a client opens it, says which changes were applied.
             let client = ClientOutbox()
@@ -164,17 +165,23 @@ struct ConfigChangeRig {
 
     @Test func aLaptopNeedsPresenceToApplyOrUndo() async throws {
         try await Rig.with { rig in
-            let id = try rig.store(try await rig.propose(F.threeFiles()))
+            let action = try await rig.propose(F.threeFiles())
+            guard case .configChange(let files, _, _) = action else { return }
+            let hashes = files.map(\.newSHA256)
+            let id = try rig.store(action)
             let laptop = LaptopKey()
             let client = ClientOutbox()
             client.setPresence(.remote(key: laptop.raw))
             let before = rig.doctor.snapshot()
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id), client: client) == [.error(PresenceGate.Refusal.missing.message)])
-            let undoProof = try laptop.proof(.configChange(messageId: id, undo: true), at: rig.clock.now)
+            let undoProof = try laptop.proof(.configChange(messageId: id, undo: true, newHashes: hashes), at: rig.clock.now)
+            let otherContent = try laptop.proof(.configChange(messageId: id, undo: false, newHashes: ["x"]), at: rig.clock.now)
+            #expect(await rig.engine.handle(.applyConfigChange(messageId: id, proof: otherContent), client: client)
+                == [.error(PresenceGate.Refusal.invalid.message)])
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id, proof: undoProof), client: client)
                 == [.error(PresenceGate.Refusal.invalid.message)])
             #expect(rig.doctor.snapshot() == before)
-            let proof = try laptop.proof(.configChange(messageId: id, undo: false), at: rig.clock.now)
+            let proof = try laptop.proof(.configChange(messageId: id, undo: false, newHashes: hashes), at: rig.clock.now)
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id, proof: proof), client: client)
                 == [.configChangeState(messageId: id, state: .applied)])
             #expect(await rig.engine.handle(.undoConfigChange(messageId: id), client: client) == [.error(PresenceGate.Refusal.missing.message)])
@@ -247,19 +254,33 @@ struct ConfigChangeRig {
         }
     }
 
-    @Test func undoLeavesWhatChangedSinceAndSaysWhereTheBackupIs() async throws {
+    @Test func undoIsAllOrNoneAndSaysWhereTheBackupIs() async throws {
         try await Rig.with { rig in
             let id = try rig.store(try await rig.propose(F.threeFiles()))
             _ = await rig.engine.handle(.applyConfigChange(messageId: id))
+            let applied = try #require(F.read(rig.doctor.settings))
             try Data("# edited\n".utf8).write(to: rig.doctor.claudeMd)
             let replies = await rig.engine.handle(.undoConfigChange(messageId: id))
-            #expect(replies.first == .configChangeState(messageId: id, state: .undone))
-            guard case .error(let text)? = replies.last else {
-                Issue.record("expected the files left alone")
+            guard case .error(let text)? = replies.first, replies.count == 1 else {
+                Issue.record("expected one refusal, got \(replies)")
                 return
             }
-            #expect(text.hasPrefix("Changed since, so left as it is: restore by hand from the backup (config-backups/"))
-            #expect(text.hasSuffix("in Octopod's data folder): ~/code/demo/CLAUDE.md"))
+            #expect(text.hasPrefix("Not undone: ~/code/demo/CLAUDE.md changed since the change was applied, so nothing was restored. "
+                + "Restore by hand from the backup (config-backups/"))
+            #expect(F.read(rig.doctor.settings) == applied)
+        }
+    }
+
+    @Test func aChangeOlderThanItsBackupIsNeitherAppliedNorUndone() async throws {
+        try await Rig.with { rig in
+            let action = try await rig.propose(F.threeFiles())
+            guard case .configChange(let files, _, let project) = action else { return }
+            let old = ConfigBackups.name(for: UUID(), at: rig.clock.now.addingTimeInterval(-ConfigBackups.keptFor - 60))
+            let id = try rig.store(.configChange(files: files, backupFolder: old, projectPath: project))
+            let expired: [ServerMessage] = [.configChangeState(messageId: id, state: .expired), .error(HostEngine.configChangeExpired)]
+            #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == expired)
+            #expect(await rig.engine.handle(.undoConfigChange(messageId: id)) == expired)
+            #expect(await rig.engine.handle(.openSupervisor, client: ClientOutbox()).last == .configChangeState(messageId: id, state: .expired))
         }
     }
 
@@ -276,7 +297,7 @@ struct ConfigChangeRig {
             defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.doctor.project.path) }
             try Data(try #require(F.read(rig.doctor.settings)).utf8).write(to: folder.appendingPathComponent("0-settings.json"))
             #expect(await rig.engine.handle(.undoConfigChange(messageId: id))
-                == [.error("Not undone: ~/code/demo/AGENTS.md could not be written back.")])
+                == [.error("Not undone: ~/code/demo/AGENTS.md could not be written back. Every file is as it was.")])
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.doctor.project.path)
             try FileManager.default.removeItem(at: rig.doctor.settings)
             try FileManager.default.createSymbolicLink(atPath: rig.doctor.settings.path, withDestinationPath: "/etc/hosts")
@@ -296,7 +317,7 @@ struct ConfigChangeRig {
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.error(HostEngine.configChangeNoProject)])
         }
         try await Rig.with(home: "/nonexistent-octopod-home") { rig in
-            let id = try rig.store(try await rig.propose(F.request(F.file("claude-user-settings", edits: [F.edit("\"timeout\": 5", "\"timeout\": 6")]))))
+            let id = try rig.store(try await rig.propose(F.request(F.file("claude-user-settings", edits: [F.disable("b")]))))
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.error(HostEngine.configChangeNoHome)])
         }
     }
@@ -309,7 +330,7 @@ struct ConfigChangeRig {
                 tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: rig.paths, config: HostConfig(projectRoots: [], ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "t", enabled: false), claudePath: "/c", tmuxPath: "/t"),
                 hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { Date() }, supervisor: rig.supervisor,
-                git: .none(hostRoot: rig.paths.root), review: .none)
+                gitTools: .none, git: .none(hostRoot: rig.paths.root), review: .none)
             #expect(await homeless.handle(.applyConfigChange(messageId: id)) == [.error(HostEngine.configChangeNoHome)])
             try rig.store.withDatabase { try $0.execute("DROP TABLE supervisor_message_actions") }
             #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.error(HostErrorText.storeFailure)])

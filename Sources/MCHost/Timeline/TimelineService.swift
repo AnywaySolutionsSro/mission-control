@@ -196,6 +196,16 @@ public actor TimelineService {
         return timeline.store.all.map(\.item)
     }
 
+    /// Every item of a timeline the service already holds, oldest first; nil when it holds
+    /// none for `sessionId`. It never creates a timeline, so nothing is located or opened for
+    /// a session no one fed or watched. A held timeline with a tailer reads the transcript's
+    /// new lines first, as any read of it does.
+    public func heldItems(_ sessionId: String) -> [TimelineItem]? {
+        guard let timeline = sessions[sessionId] else { return nil }
+        ingest(timeline)
+        return timeline.store.all.map(\.item)
+    }
+
     static func excerpt(_ item: TimelineItem) -> String? {
         switch item.kind {
         case .userMessage(let text): "User: " + text

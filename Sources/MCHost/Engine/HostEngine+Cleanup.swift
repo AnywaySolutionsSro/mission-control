@@ -113,6 +113,8 @@ extension HostEngine {
         do {
             let cutoff = clock().addingTimeInterval(-Self.decisionRetention)
             let pruned = try store.pruneDecisions(resolvedBefore: cutoff)
+            // The agent requests of decisions that are gone go with them (`Store+Durable`).
+            try store.pruneRequestLinks()
             if pruned > 0 {
                 log("host: pruned \(pruned) decisions resolved before \(cutoff)")
             }

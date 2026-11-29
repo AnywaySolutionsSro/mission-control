@@ -65,7 +65,7 @@ let package = Package(
                 "MCAccess",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],
-            exclude: ["__Snapshots__"]
+            exclude: ["__Snapshots__", "Feel/__Snapshots__"]
         ),
     ],
     swiftLanguageModes: [.v6]

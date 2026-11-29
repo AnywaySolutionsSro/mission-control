@@ -25,6 +25,16 @@ public struct ConfigChangeProposalModel: Equatable, Sendable {
     public let diff: String
     /// No hidden character and within its bound; otherwise the change is shown, never applied.
     public let intact: Bool
+    /// Each file's `newSHA256`, in order: a laptop's proof is bound to them.
+    public let newHashes: [String]
+    /// It changes `AGENTS.md` or `CLAUDE.md`, which every agent working in the project reads.
+    public let changesInstructions: Bool
+    /// It changes a file of the project that is usually committed, so it reaches the repository.
+    public let sharedWithRepository: Bool
+
+    /// The targets of instructions, and of a project's committed files.
+    static let instructionTargets: Set<String> = ["agents-md", "claude-md"]
+    static let committedTargets: Set<String> = ["claude-project-settings", "project-mcp", "agents-md", "claude-md"]
 
     /// Nil for another action, a change of no file, or a path or folder name a card would
     /// have to change to show.
@@ -38,6 +48,9 @@ public struct ConfigChangeProposalModel: Equatable, Sendable {
         let joined = changes.map(\.diff).joined()
         diff = joined.hasSuffix("\n") ? String(joined.dropLast()) : joined
         intact = diff.utf8.count <= Self.maxDiffBytes && !Self.hasHiddenScalars(diff)
+        newHashes = changes.map(\.newSHA256)
+        changesInstructions = changes.contains { Self.instructionTargets.contains($0.target) }
+        sharedWithRepository = changes.contains { Self.committedTargets.contains($0.target) }
     }
 
     static func summary(_ change: ConfigFileChange) -> String {

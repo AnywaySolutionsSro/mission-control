@@ -47,7 +47,7 @@ struct HousekeepingCard: View {
                     }
                 }
                 if !card.recent.isEmpty {
-                    RecentCleanupsView(recent: card.recent, now: model.now)
+                    RecentCleanupsView(model: model, recent: card.recent, now: model.now)
                 }
             } else {
                 Text("Looks for what AI work left behind on the Studio: spare git worktrees, build folders and old scratchpads. The scan runs on the Studio and costs nothing.")

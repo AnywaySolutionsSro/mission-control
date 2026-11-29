@@ -74,7 +74,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         func service(_ runner: ArtifactRunner, maxBytes: Int64 = ArtifactLimits.maxDownloadBytes, burst: Double = 32) -> ArtifactService {
             let clock = clock
             var config = ArtifactService.Configuration(
-                gitRunner: runner, packRunner: runner, tempRoot: temp, home: home, clock: { clock.now })
+                gitRunner: runner, git: .fake, packRunner: runner, tempRoot: temp, home: home, clock: { clock.now })
             config.maxBytes = maxBytes
             config.burst = burst
             config.readsPerSecond = 1
@@ -174,7 +174,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
             #expect(result.status == 0)
         }
         try box.write("src/edited.md", "# changed")
-        let paths = await ArtifactLister(runner: git, home: box.home, maxBytes: 1 << 30)
+        let paths = await ArtifactLister(runner: git, tools: GitFixture.tools(), home: box.home, maxBytes: 1 << 30)
             .list(project: project, pins: []).filter { $0.origin == .changedInGit }.map(\.relativePath)
         // Everything untracked or modified, but never the .env.
         #expect(Set(paths) == [
@@ -397,7 +397,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         let box = try Box()
         defer { box.remove() }
         var config = ArtifactService.Configuration(
-            gitRunner: ArtifactRunner.standard(), packRunner: SystemProcessRunner(timeout: .seconds(30)),
+            gitRunner: ArtifactRunner.standard(), git: .fake, packRunner: SystemProcessRunner(timeout: .seconds(30)),
             tempRoot: box.temp, home: box.home, clock: { Date() })
         config.maxPreparedPerClient = 1
         let service = ArtifactService(config)
@@ -415,7 +415,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         for refusal in [ArtifactScope.Refusal.invalidPath, .outside, .sensitive, .notFound, .notServable, .tooLarge] {
             #expect(!ArtifactService.describe(refusal).isEmpty)
         }
-        let live = ArtifactService.Configuration.live(home: "/Users/tester")
+        let live = ArtifactService.Configuration.live(home: "/Users/tester", git: .fake)
         #expect(live.home == "/Users/tester")
         #expect(live.tempRoot.lastPathComponent.hasPrefix("mc-artifacts-"))
         #expect(abs(live.clock().timeIntervalSinceNow) < 60)
@@ -447,7 +447,7 @@ final class BlockingGate: Sendable {
             try Data("p".utf8).write(to: app.appendingPathComponent("Info.plist"))
             let clock = h.clock
             await h.engine.useArtifacts(ArtifactService(.init(
-                gitRunner: runner, packRunner: runner, tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path,
+                gitRunner: runner, git: .fake, packRunner: runner, tempRoot: h.base.appendingPathComponent("artifacts"), home: h.base.path,
                 clock: { clock.now })))
             let control = try ControlServer(engine: h.engine, path: h.paths.controlSocket.path)
             try control.start()
@@ -476,7 +476,7 @@ final class BlockingGate: Sendable {
             let temp = h.base.appendingPathComponent("artifacts")
             let clock = h.clock
             await h.engine.useArtifacts(ArtifactService(.init(
-                gitRunner: ArtifactRunner.standard(paths: ["a.txt"]), packRunner: ArtifactRunner.standard(), tempRoot: temp,
+                gitRunner: ArtifactRunner.standard(paths: ["a.txt"]), git: .fake, packRunner: ArtifactRunner.standard(), tempRoot: temp,
                 home: h.base.path, clock: { clock.now })))
             let id = ArtifactInfo.id(for: "a.txt")
             #expect(await h.engine.handle(.listArtifacts(sessionId: "nope")) == [.error("unknown session")])

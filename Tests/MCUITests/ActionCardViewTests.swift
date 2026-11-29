@@ -92,7 +92,7 @@ struct ActionCardViewTests {
         ReplyProposalCard(model: model, messageId: Fixtures.id(1), proposal: reply).expand()
         let start = try #require(SessionProposalModel(.startSession(ideaId: nil, prompt: long)))
         ProposalCard(model: model, messageId: Fixtures.id(2), proposal: start, ideaTitle: nil).expand()
-        NoteCard(proposal: try #require(NoteProposalModel(.saveNote(projectPath: F.path, text: long), projectPath: F.path))).expand()
+        NoteCard(model: model, messageId: Fixtures.id(3), proposal: try #require(NoteProposalModel(.saveNote(projectPath: F.path, text: long), projectPath: F.path))).expand()
         for control in [SessionControl.compact(instructions: long), .interrupt] {
             let proposal = try #require(SessionControlProposalModel(.sessionControl(sessionId: "s", control: control, reason: "")))
             SessionControlCard(model: model, proposal: proposal).expand()
@@ -101,13 +101,14 @@ struct ActionCardViewTests {
     }
 }
 
-/// The four cards in a project thread and in the panel, and a long reply before "Show all".
+/// The four cards in a project thread and in the panel, and a long reply before "Show all". The note and
+/// session cards are inert; the review card holds the Inbox's own card.
 @MainActor
 @Suite(.serialized, .snapshots(record: .missing))
 struct ActionCardSnapshotTests {
     typealias F = ProjectFixtures
 
-    @Test func inertCardsShowTheFactsAndNoButton() throws {
+    @Test func eachCardShowsItsFactsAndTheReviewCardItsRequest() throws {
         let model = Models.projectPage(state: F.state(ideas: [], thread: []))
         let session = try #require(model.projectPageSessions.first).id
         let messages = F.actionMessages(session: session, decision: Fixtures.decisions[0].id)

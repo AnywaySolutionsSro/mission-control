@@ -47,13 +47,13 @@ struct NoProcessRunner: ProcessRunning {
 extension GitService {
     /// A git service that runs nothing.
     static func none(hostRoot: URL) -> GitService {
-        GitService(hostRoot: hostRoot, tools: GitTools(git: nil, gh: nil), reader: NoProcessRunner(), writer: NoProcessRunner())
+        GitService(hostRoot: hostRoot, tools: .none, reader: NoProcessRunner(), writer: NoProcessRunner())
     }
 }
 
 extension ChangeReview {
     /// A change review that runs nothing.
-    static let none = ChangeReview(git: nil, runner: NoProcessRunner())
+    static let none = ChangeReview(tools: .none, runner: NoProcessRunner())
 }
 
 /// Records ntfy posts.
@@ -248,7 +248,7 @@ struct EngineHarness {
             dialogTiming: dialogTiming,
             timeline: timeline,
             // No git runs unless the test brings its own service (and opts in to real processes).
-            git: git?(paths.root) ?? .none(hostRoot: paths.root),
+            gitTools: .none, git: git?(paths.root) ?? .none(hostRoot: paths.root),
             review: review,
             home: agentHome,
             runtime: given ?? runtime,
@@ -339,7 +339,7 @@ struct EngineHarness {
 
     /// The real git, for a suite about it (which opts in with `.realProcesses`).
     static func realGit(_ root: URL) -> GitService {
-        GitService(hostRoot: root, tools: .locate())
+        GitService(hostRoot: root, tools: GitFixture.tools())
     }
 
     /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
@@ -427,7 +427,7 @@ func withHarness(
     let service: ((URL) -> GitService)? = realGit ? { EngineHarness.realGit($0) } : nil
     let harness = try EngineHarness(
         eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond, git: service,
-        review: realGit ? ChangeReview() : .none, agents: StubPool())
+        review: realGit ? ChangeReview(tools: GitFixture.tools()) : .none, agents: StubPool())
     defer { harness.cleanup() }
     try await body(harness)
 }

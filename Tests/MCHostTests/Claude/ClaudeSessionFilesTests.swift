@@ -225,7 +225,7 @@ struct ClaudeSessionFilesTests {
     @Test func historyIsTheLaunchedConversationsTranscript() async throws {
         let scratch = try ScratchHome()
         try scratch.write("tools")
-        let expected = TranscriptFixtures.timeline(try TranscriptFixtures.items("tools"))
+        let expected = try TranscriptFixtures.history("tools")
         // Read without the process: a session that was never started, or has ended.
         let (session, transport) = H.make(H.script(), spec: C.spec(in: scratch, conversation: .resume(id: ScratchHome.conversation)))
         #expect(try await session.history() == expected)
@@ -246,7 +246,8 @@ struct ClaudeSessionFilesTests {
         try await session.start()
         _ = try await session.perform(.newConversation)
         #expect(await H.events(session, until: H.isTurnEnd).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
-        #expect(try await session.history() == TranscriptFixtures.timeline(try TranscriptFixtures.items("normal")))
+        let normal = try TranscriptFixtures.history("normal")
+        #expect(try await session.history() == normal)
     }
 
     @Test func withoutAHomeThereIsNoHistory() async throws {

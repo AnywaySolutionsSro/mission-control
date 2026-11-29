@@ -62,8 +62,8 @@ struct CleanupLog: Sendable {
 
     /// The record with its text cut to the log's limits (a path keeps its last component,
     /// `HousekeepingWire.cutKeepingLeaf`). A Trash path or branch too long to keep whole is
-    /// dropped: a cut one would name something else. It stays `restorable` only while its
-    /// path and Trash path are whole; `displayPath` is never stored.
+    /// dropped: a cut one would name something else, and its `trashIdentity` goes with it. It
+    /// stays `restorable` only while its path and Trash path are whole; `displayPath` is never stored.
     static func fitted(_ record: CleanupRecord) -> CleanupRecord {
         let trashPath = record.trashPath.flatMap { $0.utf8.count <= maxPathBytes ? $0 : nil }
         let isWhole = record.path.utf8.count <= maxPathBytes && trashPath != nil
@@ -72,7 +72,8 @@ struct CleanupLog: Sendable {
             bytes: max(record.bytes, 0), cleanupClass: SupervisorText.bounded(record.cleanupClass, maxBytes: maxClassBytes),
             outcome: record.outcome, trashPath: trashPath, note: SupervisorText.bounded(record.note, maxBytes: maxNoteBytes),
             automatic: record.automatic, restorable: record.restorable.map { $0 && isWhole },
-            mergedInto: record.mergedInto.flatMap { $0.utf8.count <= maxBranchBytes ? $0 : nil })
+            mergedInto: record.mergedInto.flatMap { $0.utf8.count <= maxBranchBytes ? $0 : nil },
+            trashIdentity: trashPath == nil ? nil : record.trashIdentity)
     }
 
     /// Puts `record` in the place of the one with its id; changes nothing when there is none.

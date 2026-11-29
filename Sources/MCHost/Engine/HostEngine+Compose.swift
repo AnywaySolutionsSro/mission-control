@@ -52,6 +52,9 @@ extension HostEngine {
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        // A session the old engine runs that still waits on its terminal (a Codex session
+        // before its first hook) gets nothing: it could answer a dialog there.
+        if session.drive == nil, needsTerminal(sessionId: session.id) { return [.error(Self.needsTerminalReason)] }
         if let clientId = message.clientId, let known = compose.sent[clientId] {
             // A resend after a reconnect, or a second press: acknowledged, never sent twice.
             guard known.sessionId == session.id else { return [.error("invalid message")] }

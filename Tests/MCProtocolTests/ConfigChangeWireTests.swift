@@ -40,11 +40,18 @@ import Testing
         #expect(try roundTrip(state) == state)
     }
 
-    @Test func aProofForOneMessageOrForApplyNeverFitsAnother() {
+    @Test func aProofForOneMessageOneContentOrForApplyNeverFitsAnother() {
         let at = Date(timeIntervalSince1970: 1_800_000_000)
-        let apply = PresenceStatement.configChange(messageId: Self.id, undo: false).message(signedAt: at)
-        #expect(String(decoding: apply, as: UTF8.self) == "mc-presence-1|config-change|apply|00000000-0000-0000-0000-000000000018|1800000000")
-        #expect(apply != PresenceStatement.configChange(messageId: Self.id, undo: true).message(signedAt: at))
-        #expect(apply != PresenceStatement.configChange(messageId: UUID(), undo: false).message(signedAt: at))
+        let statement = { (id: UUID, undo: Bool, hashes: [String]) in
+            PresenceStatement.configChange(messageId: id, undo: undo, newHashes: hashes).message(signedAt: at)
+        }
+        let apply = statement(Self.id, false, ["aa", "bb"])
+        let filesHash = PresenceStatement.hash("aa\nbb")
+        #expect(String(decoding: apply, as: UTF8.self)
+            == "mc-presence-1|config-change|apply|00000000-0000-0000-0000-000000000018|\(filesHash)|1800000000")
+        #expect(apply != statement(Self.id, true, ["aa", "bb"]))
+        #expect(apply != statement(UUID(), false, ["aa", "bb"]))
+        #expect(apply != statement(Self.id, false, ["aa", "bc"]))
+        #expect(try! JSONDecoder().decode(ConfigChangeState.self, from: Data("\"expired\"".utf8)) == .expired)
     }
 }

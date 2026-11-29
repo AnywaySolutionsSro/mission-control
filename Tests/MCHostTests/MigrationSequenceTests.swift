@@ -18,11 +18,11 @@ import Testing
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 19
+    static let last: Int64 = 20
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "clients", "decision_questions",
         "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
-        "supervisor_ideas_heads",
+        "supervisor_ideas_heads", "decision_requests", "session_policies",
     ]
 
     @Test func theSequenceOnlyEverGrows() {
@@ -457,5 +457,29 @@ struct MigrationSequenceTests {
         // The migration can run again on its own result: what was pending expires, as the first time.
         for statement in Store.driveMigration { try store.rawDatabase.execute(statement) }
         #expect(try store.decision(id: plain.id)?.status == .expired)
+    }
+
+    @Test func aDatabaseThatRanTheFirstFormOfVersion20GetsTheAgentColumns() throws {
+        try withDatabase("durable20") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                // The first form of 20: links without the agent that asked.
+                try raw.execute("DROP TABLE decision_requests")
+                try raw.execute("""
+                    CREATE TABLE decision_requests (
+                        decision_id TEXT PRIMARY KEY NOT NULL, session_id TEXT NOT NULL,
+                        agent_request_id TEXT NOT NULL, digest TEXT
+                    ) STRICT
+                    """)
+                try raw.execute("INSERT INTO decision_requests VALUES ('11111111-1111-4111-8111-111111111111', 's', 'r1', NULL)")
+            }
+            let store = try Store(path: path)
+            let columns = try store.rawDatabase.query("SELECT name FROM pragma_table_info('decision_requests')") { try $0.text(0) }
+            #expect(Set(Store.agentColumns).isSubset(of: Set(columns)))
+            // The old link is kept and names no process, so it matches nothing.
+            #expect(try store.rawDatabase.query("SELECT agent_pid FROM decision_requests") { $0.optionalInt(0) } == [nil])
+            // Opening it again changes nothing.
+            #expect(try Store(path: path).rawDatabase.query("SELECT COUNT(*) FROM decision_requests") { $0.int(0) } == [1])
+        }
     }
 }

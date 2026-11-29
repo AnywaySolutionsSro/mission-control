@@ -38,18 +38,31 @@ import Testing
 
     @Test func aCheckGetsOnlyTheFixedEnvironmentAndItsOwnFolder() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let poison = ["PYTHONPATH": "/nonexistent-g5", "NODE_OPTIONS": "--g5", "NPM_CONFIG_G5_MARKER": "1", "PIP_G5_MARKER": "1"]
-        for (name, value) in poison { setenv(name, value, 1) }
-        defer { for name in poison.keys { unsetenv(name) } }
+        // The test runner's own variables are what must not reach the check. They are not
+        // added to here: `setenv` races every other test's spawn (EFAULT, FLK8).
+        let inherited = ProcessInfo.processInfo.environment.filter { Self.environment[$0.key] != $0.value }
+        #expect(inherited.keys.contains("HOME"))
         let result = try await runner().run(URL(fileURLWithPath: "/usr/bin/env"), [], stdin: nil)
         #expect(result.status == 0)
         let lines = text(result.stdout).split(separator: "\n").map(String.init).sorted()
         #expect(lines == Self.environment.map { "\($0.key)=\($0.value)" }.sorted())
         #expect(lines.contains("HOMEBREW_NO_AUTO_UPDATE=1") && lines.contains("PATH=" + CheckEnvironment.path))
-        #expect(!lines.contains { $0.hasPrefix("PYTHONPATH") || $0.hasPrefix("NODE_OPTIONS") || $0.hasPrefix("NPM_CONFIG_") || $0.hasPrefix("PIP_") })
+        #expect(Set(lines).isDisjoint(with: inherited.map { "\($0.key)=\($0.value)" }))
         let directory = try await runner().run(URL(fileURLWithPath: "/bin/pwd"), ["-P"], stdin: nil)
         let real = try #require(DiskScope.realPath(folder.path))
         #expect(text(directory.stdout) == real + "\n")
+    }
+
+    @Test func outputIsHandedOverAsItArrivesInOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chunks = SupervisorLogs.Box<[String]>([])
+        let result = try await runner().run(
+            URL(fileURLWithPath: "/bin/sh"), ["-c", "echo one; sleep 0.3; echo two >&2; sleep 0.3; echo three"], stdin: nil
+        ) { pipe, data in
+            chunks.withLock { $0.append("\(pipe == .stdout ? "out" : "err"):\(String(decoding: data, as: UTF8.self))") }
+        }
+        #expect(chunks.withLock { $0 } == ["out:one\n", "err:two\n", "out:three\n"])
+        #expect(text(result.stdout) == "one\nthree\n" && text(result.stderr) == "two\n")
     }
 
     @Test func aTimeoutEndsTheWholeGroup() async throws {

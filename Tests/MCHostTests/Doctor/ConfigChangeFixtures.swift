@@ -22,10 +22,27 @@ enum ConfigChangeFixtures {
         .object(["files": .array(files)])
     }
 
-    /// A hooks-only change to the user's Claude settings, a new `AGENTS.md` and a new `CLAUDE.md`.
+    /// The start of the fixture's Claude settings.
+    static let modelLine = "{\n  \"model\""
+
+    /// An edit that turns off the project's MCP server `name` in the fixture's Claude settings.
+    static func disable(_ name: String) -> JSONValue {
+        edit(modelLine, disabling(name))
+    }
+
+    static func disabling(_ name: String) -> String {
+        "{\n  \"disabledMcpjsonServers\": [\"\(name)\"],\n  \"model\""
+    }
+
+    /// The fixture's settings once `disable(name)` was applied.
+    static func disabled(_ old: String, _ name: String) -> String {
+        old.replacingOccurrences(of: modelLine, with: disabling(name))
+    }
+
+    /// A server turned off in the user's Claude settings, a new `AGENTS.md` and a new `CLAUDE.md`.
     static func threeFiles() -> JSONValue {
         request(
-            file("claude-user-settings", edits: [edit("\"timeout\": 5", "\"timeout\": 10")]),
+            file("claude-user-settings", edits: [disable("tracker")]),
             file("agents-md", content: "# Agents\nUse the test suite.\n"),
             file("claude-md", content: "# Notes\n"))
     }

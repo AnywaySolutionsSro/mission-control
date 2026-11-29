@@ -7,17 +7,25 @@ import MCProtocol
 /// at the click. The host builds the change, not the model: it reads the file, applies the
 /// model's exact edits, checks the result and makes the diff.
 ///
-/// Refused: a file that is not a `WritableTarget` or does not resolve to its allowlisted
-/// place; a result over `maxBytes` or one that fails the file's check; an edit that does not
-/// match exactly once; any change under a permission or credential key (in Claude settings
-/// only `editableSettingsKeys` may change; in `.mcp.json` a server's `env` and `headers`
-/// never; in `config.toml` only `features.*` and `mcp_servers.*.enabled`); and a changed
-/// line that holds anything shaped like a secret or a hidden character.
+/// The card may never add or change code that runs on the Mac, nor loosen a permission, a
+/// credential or an environment value. What may change is an allowlist:
+/// - Claude settings: only `enabledMcpjsonServers` (entries removed) and
+///   `disabledMcpjsonServers` (entries added);
+/// - `.mcp.json`: only whole servers removed;
+/// - `config.toml`: only `features.*` and `mcp_servers.*.enabled` (to `false`), set to a
+///   bare `true` or `false` (`ConfigChangeToml`);
+/// - `AGENTS.md` and `CLAUDE.md`: any text without a secret.
+/// Refused besides: a file that is not a `WritableTarget` or does not resolve to its place;
+/// a result over `maxBytes`, one that fails the file's check, or a JSON file that does not
+/// decode; an edit that does not match exactly once; a changed line that holds anything
+/// shaped like a secret or a hidden character.
 enum ConfigChangePolicy {
     static let maxFiles = ThreadAction.maxConfigFiles, maxEdits = 8, maxBytes = 64 << 10
     /// All the diffs of one change together.
     static let maxDiffBytes = 64 << 10
-    static let editableSettingsKeys: Set<String> = ["hooks", "enabledPlugins", "enabledMcpjsonServers", "disabledMcpjsonServers"]
+    /// The only keys of a Claude settings file a change may touch (`enabledMcpjsonServers`
+    /// only to remove entries, `disabledMcpjsonServers` only to add them).
+    static let editableSettingsKeys: Set<String> = ["enabledMcpjsonServers", "disabledMcpjsonServers"]
     /// A server's fields in `.mcp.json` that never change.
     static let protectedServerFields: Set<String> = ["env", "headers"]
 
@@ -103,10 +111,14 @@ enum ConfigChangePolicy {
             let introduced = introducedProblems(before, ConfigValidity.problems(in: Data(new.utf8), target: configTarget))
             guard introduced.isEmpty else { throw .invalid(introduced) }
         }
-        if target.format == .json, let after = try? JSONDecoder().decode(JSONValue.self, from: Data(new.utf8)) {
+        if target.format == .json {
+            guard let after = try? JSONDecoder().decode(JSONValue.self, from: Data(new.utf8)), case .object = after else {
+                throw .invalid(["the result is not a JSON object"])
+            }
             let before = old.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
             if let key = protectedKeyChanges(old: before, new: after, target: target).first { throw .protectedKey(key) }
         }
+        if target.format == .toml { try ConfigChangeToml.check(old: old ?? "", new: new) }
         try ConfigChangeLines.check(target, old: old ?? "", new: new)
     }
 
@@ -131,20 +143,34 @@ enum ConfigChangePolicy {
     }
 
     /// The key paths a change touches that no proposal may change, in order. In Claude
-    /// settings every top-level key but `editableSettingsKeys`, and below those any key
-    /// named like a secret; in `.mcp.json` every top-level key but `mcpServers`, and a
-    /// server's `env`, `headers` or a field named like a secret.
+    /// settings every top-level key but `editableSettingsKeys`, and those two when a server
+    /// is enabled (added to `enabledMcpjsonServers`, removed from `disabledMcpjsonServers`);
+    /// in `.mcp.json` every top-level key but `mcpServers`, every added server and every field
+    /// of a server that stays. Removing a whole server is the one change it allows there.
     static func protectedKeyChanges(old: JSONValue?, new: JSONValue, target: WritableTarget) -> [String] {
         let before = members(old), after = members(new)
         var found: [String] = []
         for key in Set(before.keys).union(after.keys).sorted() where before[key] != after[key] {
             if target.isClaudeSettings {
-                found += editableSettingsKeys.contains(key) ? secretKeys(before[key], after[key], path: [key]) : [key]
+                found += allowsServerListChange(key, before[key], after[key]) ? [] : [key]
             } else if target == .projectMcp {
                 found += key == "mcpServers" ? serverChanges(before[key], after[key]) : [key]
             }
         }
         return found
+    }
+
+    /// `enabledMcpjsonServers` may only lose names and `disabledMcpjsonServers` only gain them.
+    private static func allowsServerListChange(_ key: String, _ old: JSONValue?, _ new: JSONValue?) -> Bool {
+        guard editableSettingsKeys.contains(key), let after = names(new), let before = names(old ?? .array([])) else { return false }
+        return key == "enabledMcpjsonServers" ? after.isSubset(of: before) : before.isSubset(of: after)
+    }
+
+    /// The names of a list of strings; nil for anything else.
+    private static func names(_ value: JSONValue?) -> Set<String>? {
+        guard case .array(let items)? = value else { return nil }
+        let names = items.compactMap(\.stringValue)
+        return names.count == items.count ? Set(names) : nil
     }
 
     private static func members(_ value: JSONValue?) -> [String: JSONValue] {
@@ -155,30 +181,14 @@ enum ConfigChangePolicy {
     private static func serverChanges(_ old: JSONValue?, _ new: JSONValue?) -> [String] {
         let before = members(old), after = members(new)
         var found: [String] = []
-        for name in Set(before.keys).union(after.keys).sorted() where before[name] != after[name] {
+        for name in Set(before.keys).union(after.keys).sorted() where before[name] != after[name] && after[name] != nil {
+            guard before[name] != nil else {
+                found.append("mcpServers." + name)
+                continue
+            }
             let fields = members(before[name]), changed = members(after[name])
             for field in Set(fields.keys).union(changed.keys).sorted() where fields[field] != changed[field] {
-                let path = ["mcpServers", name, field]
-                if protectedServerFields.contains(field) || ConfigRedactor.isSecretName(field) {
-                    found.append(path.joined(separator: "."))
-                } else {
-                    found += secretKeys(fields[field], changed[field], path: path)
-                }
-            }
-        }
-        return found
-    }
-
-    /// The keys named like a secret, below the first level under `path`, whose values differ.
-    private static func secretKeys(_ old: JSONValue?, _ new: JSONValue?, path: [String]) -> [String] {
-        let before = members(old), after = members(new)
-        var found: [String] = []
-        for key in Set(before.keys).union(after.keys).sorted() where before[key] != after[key] {
-            let deeper = path + [key]
-            if deeper.count > 2, ConfigRedactor.isSecretName(key) {
-                found.append(deeper.joined(separator: "."))
-            } else {
-                found += secretKeys(before[key], after[key], path: deeper)
+                found.append(["mcpServers", name, field].joined(separator: "."))
             }
         }
         return found
@@ -197,8 +207,8 @@ extension ConfigChangePolicy.Refusal {
         case .editAmbiguous(let index): "edit \(index) matches more than once; include more of the text around it"
         case .invalid(let problems): "the result fails its check: " + problems.joined(separator: "; ")
         case .protectedKey(let path):
-            "\(path) cannot be changed: permissions, credentials and environment values never change through a proposal; "
-                + "describe such a fix in words instead"
+            "\(path) cannot be changed: a proposal never changes code that runs, permissions, credentials or "
+                + "environment values; describe such a fix in words instead"
         case .unchanged: "the change changes nothing"
         }
     }

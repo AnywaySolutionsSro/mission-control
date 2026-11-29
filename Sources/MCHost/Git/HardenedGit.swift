@@ -34,7 +34,19 @@ struct HardenedGit: Sendable {
 
     let runner: any ProcessRunning
     let git: URL?
-    var installs: GitInstalls = .shared
+    /// Where what `git` is made of is learned (`GitTools.installs`).
+    let installs: GitInstalls
+
+    init(runner: any ProcessRunning, git: URL?, installs: GitInstalls) {
+        self.runner = runner
+        self.git = git
+        self.installs = installs
+    }
+
+    /// `tools`' git, run by `runner`.
+    init(runner: any ProcessRunning, tools: GitTools) {
+        self.init(runner: runner, git: tools.git, installs: tools.installs)
+    }
 
     /// What the repository's config says that the command line has to answer.
     struct Facts: Equatable, Sendable {

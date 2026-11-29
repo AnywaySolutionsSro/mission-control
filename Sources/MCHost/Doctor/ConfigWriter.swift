@@ -7,8 +7,9 @@ import Foundation
 /// 1. every file must still be what the diff was made from (its SHA-256), checked before
 ///    anything is written;
 /// 2. every backup is written first, then the folder's record (`ConfigBackups`);
-/// 3. each file is written to a temporary sibling and renamed over it, with the mode the
-///    file had (a new file: 644, or 755 when it is executable);
+/// 3. each file's hash is checked once more, then it is written to a temporary sibling and
+///    renamed over it, with the mode, owner and group the file had (a new file: 644, or 755
+///    when it is executable); temporary siblings an earlier crash left are removed first;
 /// 4. when one write fails, every file already written is put back and the backup folder
 ///    is removed.
 ///
@@ -46,11 +47,35 @@ struct ConfigWriter: Sendable {
             if error != .exists { backups.remove(folder) }
             throw .backupFailed
         }
-        for (index, change) in changes.enumerated() where !Self.replace(change.path, with: change.new, mode: change.mode) {
-            restore(changes.prefix(index))
-            backups.remove(folder)
-            throw .writeFailed(change.wire.displayPath)
+        Self.sweep(changes)
+        for (index, change) in changes.enumerated() {
+            // Checked again just before the rename: an agent may have rewritten the file meanwhile.
+            let unchanged = Self.sha256(Self.readRegular(change.path, maxBytes: ConfigChangePolicy.maxBytes)?.data) == change.wire.baseSHA256
+            guard unchanged, Self.replace(change.path, with: change.new, mode: change.mode) else {
+                restore(changes.prefix(index))
+                backups.remove(folder)
+                throw unchanged ? .writeFailed(change.wire.displayPath) : .changedSince(change.wire.displayPath)
+            }
         }
+    }
+
+    /// Removes the temporary siblings an earlier write of these files left behind (a crash
+    /// between the write and the rename): only names `replace` makes for them.
+    static func sweep(_ changes: [PlannedChange]) {
+        for change in changes {
+            let url = URL(fileURLWithPath: change.path)
+            let folder = url.deletingLastPathComponent()
+            let prefix = "." + url.lastPathComponent + ".octopod-"
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in names where name.hasPrefix(prefix) && isTemporary(String(name.dropFirst(prefix.count))) {
+                unlink(folder.appendingPathComponent(name).path)
+            }
+        }
+    }
+
+    /// Eight lowercase hex digits and ".tmp".
+    private static func isTemporary(_ rest: String) -> Bool {
+        rest.count == 12 && rest.hasSuffix(".tmp") && rest.prefix(8).allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
     /// Puts back the files of `written`: an old file's bytes, or no file where it was new.
@@ -66,26 +91,36 @@ struct ConfigWriter: Sendable {
 
     // MARK: - Undo
 
-    /// Restores each file still exactly as the change wrote it (its `newSHA256`): the backup
-    /// is written back, a file the change made is removed. Returns the files left alone
-    /// because they changed since. Undoing twice is refused by the caller (the record).
-    func undo(_ changes: [PlannedChange], backups: ConfigBackups, folder: URL) throws(Failure) -> [String] {
+    /// Restores every file, all or none, and only when each is still exactly as the change
+    /// wrote it (its `newSHA256`): else nothing is written and the files changed since are
+    /// named (`changedSince`). A backup is written back; a file the change made is removed.
+    /// When one write fails, the files already restored get the change's content back.
+    /// Undoing twice is refused by the caller (the record).
+    func undo(_ changes: [PlannedChange], backups: ConfigBackups, folder: URL) throws(Failure) {
         try refuseGuarded(changes)
-        var skipped: [String] = []
+        let current = changes.map { Self.readRegular($0.path, maxBytes: ConfigChangePolicy.maxBytes) }
+        let changed = zip(changes, current).filter { Self.sha256($1?.data) != $0.wire.newSHA256 }.map(\.0.wire.displayPath)
+        guard changed.isEmpty else { throw .changedSince(changed.joined(separator: ", ")) }
+        var olds: [Data?] = []
         for (index, change) in changes.enumerated() {
-            let current = Self.readRegular(change.path, maxBytes: ConfigChangePolicy.maxBytes)
-            guard let current, Self.sha256(current.data) == change.wire.newSHA256 else {
-                skipped.append(change.wire.displayPath)
+            guard !change.wire.isNew else {
+                olds.append(nil)
                 continue
             }
-            if change.wire.isNew {
-                guard unlink(change.path) == 0 else { throw .writeFailed(change.wire.displayPath) }
-            } else {
-                guard let old = backups.read(named: Self.backupName(index, change), in: folder) else { throw .backupFailed }
-                guard Self.replace(change.path, with: old, mode: current.mode) else { throw .writeFailed(change.wire.displayPath) }
+            guard let old = backups.read(named: Self.backupName(index, change), in: folder) else { throw .backupFailed }
+            olds.append(old)
+        }
+        for (index, change) in changes.enumerated() {
+            // `current` is non-nil here: a missing file has no hash to match.
+            let now = current[index]!
+            let restored = olds[index].map { Self.replace(change.path, with: $0, mode: now.mode) } ?? (unlink(change.path) == 0)
+            guard restored else {
+                for earlier in 0..<index {
+                    _ = Self.replace(changes[earlier].path, with: current[earlier]!.data, mode: current[earlier]!.mode)
+                }
+                throw .writeFailed(change.wire.displayPath)
             }
         }
-        return skipped
     }
 
     static func backupName(_ index: Int, _ change: PlannedChange) -> String {
@@ -139,14 +174,19 @@ struct ConfigWriter: Sendable {
     }
 
     /// Writes `data` to a new temporary sibling of `path` with `mode`, flushes it and
-    /// renames it over `path`. False when any step fails; the sibling is then removed.
+    /// renames it over `path`; a file already there keeps its owner and group. False when
+    /// any step fails; the sibling is then removed.
     static func replace(_ path: String, with data: Data, mode: mode_t) -> Bool {
         let url = URL(fileURLWithPath: path)
         let temporary = url.deletingLastPathComponent()
             .appendingPathComponent("." + url.lastPathComponent + ".octopod-" + UUID().uuidString.prefix(8).lowercased() + ".tmp").path
+        var existing = stat()
+        let owner = lstat(path, &existing) == 0 ? (existing.st_uid, existing.st_gid) : nil
         let descriptor = Darwin.open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { return false }
-        let written = fchmod(descriptor, mode) == 0 && writeAll(data, to: descriptor) && fsync(descriptor) == 0
+        // The file keeps its owner and group; a file this user cannot give them to is not written.
+        let owned = owner.map { fchown(descriptor, $0.0, $0.1) == 0 } ?? true
+        let written = owned && fchmod(descriptor, mode) == 0 && writeAll(data, to: descriptor) && fsync(descriptor) == 0
         close(descriptor)
         guard written, rename(temporary, path) == 0 else {
             unlink(temporary)

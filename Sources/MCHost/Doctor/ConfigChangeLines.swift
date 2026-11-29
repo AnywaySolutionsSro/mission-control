@@ -9,9 +9,6 @@ import Foundation
 /// change that only moves or re-indents a protected value, or a file written on one line,
 /// is caught here.
 enum ConfigChangeLines {
-    /// A TOML change may touch at most this many lines (each costs a scan of the file).
-    static let maxTomlLines = 200
-
     static func check(_ target: WritableTarget, old: String, new: String) throws(ConfigChangePolicy.Refusal) {
         let (deleted, inserted) = UnifiedDiff.changed(old: old, new: new)
         let before = UnifiedDiff.lines(old).map(\.text), after = UnifiedDiff.lines(new).map(\.text)
@@ -19,15 +16,12 @@ enum ConfigChangeLines {
             throw .sensitive
         }
         switch target.format {
-        case .text:
+        case .text, .toml:
+            // TOML has its own rules (`ConfigChangeToml`).
             return
         case .json:
             try checkJson(target, JsonLinePaths.paths(old), lines: deleted)
             try checkJson(target, JsonLinePaths.paths(new), lines: inserted)
-        case .toml:
-            guard deleted.count + inserted.count <= maxTomlLines else { throw .tooLarge }
-            try checkToml(TomlLines(old), lines: deleted)
-            try checkToml(TomlLines(new), lines: inserted)
         }
     }
 
@@ -39,15 +33,6 @@ enum ConfigChangeLines {
     private static func checkJson(_ target: WritableTarget, _ paths: [[[String]]], lines: [Int]) throws(ConfigChangePolicy.Refusal) {
         for index in lines {
             if let path = paths[index].first(where: { !isEditable($0, target) }) { throw .protectedKey(path.joined(separator: ".")) }
-        }
-    }
-
-    private static func checkToml(_ file: TomlLines, lines: [Int]) throws(ConfigChangePolicy.Refusal) {
-        for index in lines {
-            let kind = file.kind(index)
-            guard !kind.isEditable else { continue }
-            guard let path = kind.path else { throw .invalid(["line \(index + 1) cannot be read as a table, a key or a comment"]) }
-            throw .protectedKey(path.joined(separator: "."))
         }
     }
 

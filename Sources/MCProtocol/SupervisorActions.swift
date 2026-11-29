@@ -100,4 +100,6 @@ public enum ConfigChangeState: String, Codable, Sendable, Hashable {
     case applied
     /// Undone: every file is as it was before.
     case undone
+    /// More than 30 days old: its backup is gone, so it is neither applied nor undone any more.
+    case expired
 }

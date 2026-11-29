@@ -130,7 +130,7 @@ private func cold(_ id: String, _ status: SessionStatus, agent: AgentKind) -> Se
         #expect(await h.engine.watchTimeline(sessionId: "claude-1", after: nil, client: claude.client) == [])
         #expect(await h.engine.watchTimeline(sessionId: "codex-1", after: nil, client: codex.client) == [])
         #expect(await h.engine.watchTimeline(sessionId: "bare", after: nil, client: bare.client) == [])
-        let expected = TranscriptFixtures.timeline(try TranscriptFixtures.items("normal")).map(\.id)
+        let expected = try TranscriptFixtures.history("normal").map(\.id)
         #expect(claude.batches.flatMap(\.ids) == expected)
         #expect(!codex.batches.flatMap(\.ids).isEmpty)
         // A session with no conversation yet has none to show, and nothing was started for any.
@@ -156,7 +156,7 @@ private func cold(_ id: String, _ status: SessionStatus, agent: AgentKind) -> Se
             try home.saveClaude(cwd: h.project)
         }
         defer { h.cleanup() }
-        let expected = TranscriptFixtures.timeline(try TranscriptFixtures.items("normal")).map(\.id)
+        let expected = try TranscriptFixtures.history("normal").map(\.id)
         #expect(await h.timelineIds("claude-1") == expected + [LiveTimeline.noticePrefix + "1"])
         // A conversation that left nothing on disk still gets its notice.
         #expect(await h.timelineIds("gone") == [LiveTimeline.noticePrefix + "1"])

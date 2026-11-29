@@ -111,10 +111,27 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
     public let restorable: Bool?
     /// For a worktree git removed: the branch that holds its commits. Absent from older hosts.
     public let mergedInto: String?
+    /// For an item moved to the Trash: the folder's device and inode, which a move to the
+    /// Trash keeps. A restore or a deletion acts only on the folder that still has them, so
+    /// another folder that took the same name there is never touched. Absent from older
+    /// hosts and older records, which a client offers no button for.
+    public let trashIdentity: TrashIdentity?
+
+    /// The device and inode of a folder (`stat`'s `st_dev` and `st_ino`).
+    public struct TrashIdentity: Codable, Sendable, Hashable {
+        public let device: Int64
+        public let inode: UInt64
+
+        public init(device: Int64, inode: UInt64) {
+            self.device = device
+            self.inode = inode
+        }
+    }
 
     public init(
         id: UUID = UUID(), at: Date, path: String, bytes: Int64, cleanupClass: String, outcome: Outcome, trashPath: String? = nil,
-        note: String, automatic: Bool, displayPath: String? = nil, restorable: Bool? = nil, mergedInto: String? = nil
+        note: String, automatic: Bool, displayPath: String? = nil, restorable: Bool? = nil, mergedInto: String? = nil,
+        trashIdentity: TrashIdentity? = nil
     ) {
         self.id = id
         self.at = at
@@ -128,6 +145,7 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
         self.displayPath = displayPath
         self.restorable = restorable
         self.mergedInto = mergedInto
+        self.trashIdentity = trashIdentity
     }
 
     /// This record with `displayPath`: `path` with `home` (that folder only, not one that
@@ -142,7 +160,7 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
         CleanupRecord(
             id: id, at: at, path: path, bytes: bytes, cleanupClass: cleanupClass, outcome: outcome, trashPath: trashPath, note: note,
             automatic: automatic, displayPath: displayPath, restorable: restorable ?? self.restorable,
-            mergedInto: mergedInto ?? self.mergedInto)
+            mergedInto: mergedInto ?? self.mergedInto, trashIdentity: trashIdentity)
     }
 }
 

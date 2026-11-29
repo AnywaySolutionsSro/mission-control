@@ -20,7 +20,7 @@ import Testing
             let old = try #require(F.read(home.settings))
             let plan = try home.build(F.threeFiles())
             try ConfigWriter().apply(plan, backups: home.backups, folder: folder(home), messageId: Self.id, at: Self.at)
-            #expect(F.read(home.settings) == old.replacingOccurrences(of: "\"timeout\": 5", with: "\"timeout\": 10"))
+            #expect(F.read(home.settings) == F.disabled(old, "tracker"))
             #expect(F.read(home.agentsMd) == "# Agents\nUse the test suite.\n")
             #expect(F.read(folder(home).appendingPathComponent("0-settings.json")) == old)
             #expect(!FileManager.default.fileExists(atPath: folder(home).appendingPathComponent("1-AGENTS.md").path))
@@ -81,7 +81,7 @@ import Testing
     @Test func aFailureAfterANewFileRemovesIt() throws {
         try DoctorHome.with { home in
             let plan = try home.build(F.request(
-                F.file("agents-md", content: "a\n"), F.file("claude-user-settings", edits: [F.edit("\"timeout\": 5", "\"timeout\": 6")])))
+                F.file("agents-md", content: "a\n"), F.file("claude-user-settings", edits: [F.disable("b")])))
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: home.settings.deletingLastPathComponent().path)
             defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.settings.deletingLastPathComponent().path) }
             #expect(throws: ConfigWriter.Failure.writeFailed("~/.claude/settings.json")) {
@@ -111,41 +111,71 @@ import Testing
         }
     }
 
-    @Test func undoRestoresOnlyWhatIsStillAsWrittenAndRemovesANewFile() throws {
+    @Test func undoIsAllOrNoneAndRemovesANewFile() throws {
         try DoctorHome.with { home in
             let old = try #require(F.read(home.settings))
             let plan = try home.build(F.threeFiles())
             let writer = ConfigWriter()
             try writer.apply(plan, backups: home.backups, folder: folder(home), messageId: Self.id, at: Self.at)
+            let applied = try #require(F.read(home.settings))
             try Data("# Notes, edited by hand\n".utf8).write(to: home.claudeMd)
-            let skipped = try writer.undo(plan, backups: home.backups, folder: folder(home))
-            #expect(skipped == ["~/code/demo/CLAUDE.md"])
+            #expect(throws: ConfigWriter.Failure.changedSince("~/code/demo/CLAUDE.md")) {
+                try writer.undo(plan, backups: home.backups, folder: folder(home))
+            }
+            #expect(F.read(home.settings) == applied && FileManager.default.fileExists(atPath: home.agentsMd.path))
+            try Data("# Notes\n".utf8).write(to: home.claudeMd)
+            try writer.undo(plan, backups: home.backups, folder: folder(home))
             #expect(F.read(home.settings) == old)
-            #expect(!FileManager.default.fileExists(atPath: home.agentsMd.path))
-            #expect(F.read(home.claudeMd) == "# Notes, edited by hand\n")
+            #expect(!FileManager.default.fileExists(atPath: home.agentsMd.path) && !FileManager.default.fileExists(atPath: home.claudeMd.path))
         }
     }
 
-    @Test func undoFailsWhenTheBackupIsGoneOrTheFileCannotBeWritten() throws {
+    @Test func undoFailsWhenTheBackupIsGoneOrAFileCannotBeWrittenAndPutsBackWhatItRestored() throws {
         try DoctorHome.with { home in
             let plan = try home.build(F.threeFiles())
             let writer = ConfigWriter()
             try writer.apply(plan, backups: home.backups, folder: folder(home), messageId: Self.id, at: Self.at)
+            let applied = try #require(F.read(home.settings))
+            let backup = try #require(F.read(folder(home).appendingPathComponent("0-settings.json")))
             try FileManager.default.removeItem(at: folder(home).appendingPathComponent("0-settings.json"))
             #expect(throws: ConfigWriter.Failure.backupFailed) { try writer.undo(plan, backups: home.backups, folder: folder(home)) }
-            let projectFolder = home.project.path
-            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: projectFolder)
-            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projectFolder) }
+            try home.backups.write(Data(backup.utf8), named: "0-settings.json", in: folder(home))
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: home.project.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.project.path) }
             #expect(throws: ConfigWriter.Failure.writeFailed("~/code/demo/AGENTS.md")) {
-                try writer.undo(Array(plan.dropFirst()), backups: home.backups, folder: folder(home))
-            }
-            let settings = home.settings.deletingLastPathComponent().path
-            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: settings)
-            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: settings) }
-            try home.backups.write(Data("{}".utf8), named: "0-settings.json", in: folder(home))
-            #expect(throws: ConfigWriter.Failure.writeFailed("~/.claude/settings.json")) {
                 try writer.undo(plan, backups: home.backups, folder: folder(home))
             }
+            // The settings were restored first, then given the change's content back.
+            #expect(F.read(home.settings) == applied)
+        }
+    }
+
+    /// An agent that rewrites a file between the first check and the rename: the hash is
+    /// checked again just before each rename.
+    @Test func aFileRewrittenDuringTheApplyIsNotOverwritten() throws {
+        try DoctorHome.with { home in
+            let plan = try home.build(F.request(F.file("claude-user-settings", edits: [F.disable("a")])))
+            // The same file twice: once the first is written, the second no longer has its base.
+            let twice = [plan[0], PlannedChange(path: plan[0].path, old: plan[0].old, new: Data("{}".utf8), mode: 0o644, wire: plan[0].wire)]
+            let old = try #require(F.read(home.settings))
+            #expect(throws: ConfigWriter.Failure.changedSince("~/.claude/settings.json")) {
+                try ConfigWriter().apply(twice, backups: home.backups, folder: folder(home), messageId: Self.id, at: Self.at)
+            }
+            #expect(F.read(home.settings) == old && !FileManager.default.fileExists(atPath: folder(home).path))
+        }
+    }
+
+    @Test func temporaryFilesAnEarlierWriteLeftAreSwept() throws {
+        try DoctorHome.with { home in
+            let ours = ".settings.json.octopod-0123abcd.tmp"
+            let kept = [".settings.json.octopod-4567ABCD.tmp", ".settings.json.octopod-xyz.tmp", ".other.json.octopod-0123abcd.tmp",
+                        ".settings.json.octopod-0123abcd.tmpx"]
+            for name in [ours] + kept { try home.write(".claude/" + name, "left") }
+            let plan = try home.build(F.request(F.file("claude-user-settings", edits: [F.disable("a")])))
+            try ConfigWriter().apply(plan, backups: home.backups, folder: folder(home), messageId: Self.id, at: Self.at)
+            let names = try FileManager.default.contentsOfDirectory(atPath: home.home.appendingPathComponent(".claude").path)
+            #expect(!names.contains(ours))
+            #expect(kept.filter { !names.contains($0) } == [])
         }
     }
 

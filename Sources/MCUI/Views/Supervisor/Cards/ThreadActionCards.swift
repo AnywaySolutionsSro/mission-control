@@ -52,7 +52,7 @@ struct ThreadActionCards: View {
         case .gitAction:
             proposals.gitAction.map { GitActionCard(model: model, messageId: messageId, proposal: $0) }
         case .note:
-            proposals.note.map { NoteCard(proposal: $0) }
+            proposals.note.map { NoteCard(model: model, messageId: messageId, proposal: $0) }
         case .sessionControl:
             proposals.sessionControl.map { SessionControlCard(model: model, proposal: $0) }
         case .decisionReview:

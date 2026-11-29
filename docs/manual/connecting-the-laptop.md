@@ -63,7 +63,8 @@ With the approval key in place, the Studio accepts some requests from the laptop
 - switching a running session to **Allow everything**;
 - **Approve for this session** on any request;
 - opening a session in a terminal (**Open in terminal**);
-- adding or removing a project source.
+- adding or removing a project source;
+- **Delete for good** on a recent cleanup (deleting a folder from the Studio's Trash).
 
 The laptop asks for Touch ID (or the password) at the moment you do it. A confirmation is good for that one request, for two minutes. If you cancel, the toast says "Not sent: confirming it with Touch ID is required." or "Not approved: authentication is required."
 

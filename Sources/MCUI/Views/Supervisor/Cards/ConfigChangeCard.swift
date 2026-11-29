@@ -18,11 +18,17 @@ struct ConfigChangeCard: View {
         ActionCardFrame {
             HStack(spacing: Metrics.sm) {
                 Chip(text: Self.title(proposal), tone: .accent, symbol: "wrench.and.screwdriver")
-                if model.configChangeNeedsPresence, state != .undone {
+                if model.configChangeNeedsPresence, state == nil || state == .applied {
                     Text(verbatim: Self.presenceNote)
                         .font(Typography.small)
                         .foregroundStyle(Palette.textTertiary)
                 }
+            }
+            if proposal.changesInstructions {
+                Chip(text: Self.instructionsNote, tone: .signal, symbol: "text.bubble")
+            }
+            if proposal.sharedWithRepository {
+                Chip(text: Self.repositoryNote, tone: .signal, symbol: "arrow.triangle.branch")
             }
             ForEach(proposal.files, id: \.displayPath) { file in
                 CardFact(text: file.displayPath + "  ·  " + file.summary)
@@ -60,11 +66,16 @@ struct ConfigChangeCard: View {
             }
         case .undone?:
             Chip(text: "Undone", tone: .neutral, symbol: "arrow.uturn.backward")
+        case .expired?:
+            Chip(text: Self.expiredNote, tone: .neutral, symbol: "clock")
         }
     }
 
     static let presenceNote = "from a laptop: needs your presence"
     static let sessionsNote = "Sessions pick this up when they next start."
+    static let instructionsNote = "Changes instructions every agent reads"
+    static let repositoryNote = "Shared with the project's repository"
+    static let expiredNote = "Too old to apply or undo"
 
     static func title(_ proposal: ConfigChangeProposalModel) -> String {
         "Proposed change · " + (proposal.files.count == 1 ? "1 file" : "\(proposal.files.count) files")

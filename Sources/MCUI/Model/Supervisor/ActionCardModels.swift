@@ -33,16 +33,20 @@ public struct NoteProposalModel: Equatable, Sendable {
     public let text: String
     /// No sanitizer limit changed `text`; else it is never saved.
     public let intact: Bool
+    /// The supervisor proposed it for every project (`MemoryScope.global`): this build
+    /// shows it but saves project notes only.
+    public let isGlobal: Bool
 
     /// Nil for another action, another project's note, or one with nothing left to save.
     init?(_ action: ThreadAction, projectPath: String) {
-        guard case .saveNote(projectPath, let raw, _, _, _) = action else { return nil }
+        guard case .saveNote(projectPath, let raw, _, _, let scope) = action else { return nil }
         let result = ActionCardText.paragraphResult(raw, maxBytes: SupervisorNoteLimits.maxBytes)
         let text = result.text
         guard !text.isEmpty else { return nil }
         self.projectPath = projectPath
         self.text = text
         intact = !result.capped
+        isGlobal = scope == .global
     }
 }
 

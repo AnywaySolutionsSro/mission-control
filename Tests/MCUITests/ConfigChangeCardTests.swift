@@ -8,9 +8,11 @@ import Testing
 enum ConfigChangeFixtures {
     static let folder = "2026-11-29T10-42-07Z-1a2b3c4d"
 
-    static func file(_ path: String, isNew: Bool = false, executable: Bool = false, diff: String? = nil) -> ConfigFileChange {
+    static func file(
+        _ path: String, target: String = "claude-user-settings", isNew: Bool = false, executable: Bool = false, diff: String? = nil
+    ) -> ConfigFileChange {
         ConfigFileChange(
-            target: "claude-user-settings", displayPath: path, isNew: isNew, executable: executable,
+            target: target, displayPath: path, isNew: isNew, executable: executable,
             diff: diff ?? "--- \(path)\n+++ \(path)\n@@ -1,2 +1,2 @@\n {\n-  \"timeout\": 5\n+  \"timeout\": 10\n",
             baseSHA256: isNew ? nil : String(repeating: "a", count: 64), newSHA256: String(repeating: "b", count: 64))
     }
@@ -82,7 +84,7 @@ struct ConfigChangeCardTests {
         #expect(model.configChangeNeedsPresence)
         model.applyConfigChange(messageId: message.id)
         for _ in 0..<200 where sent.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(signer.signed == [.configChange(messageId: message.id, undo: false)])
+        #expect(signer.signed == [.configChange(messageId: message.id, undo: false, newHashes: [String(repeating: "b", count: 64)])])
         guard case .applyConfigChange(message.id, let proof?)? = sent.all.first else {
             Issue.record("expected a signed apply")
             return
@@ -91,13 +93,15 @@ struct ConfigChangeCardTests {
         model.apply(.configChangeState(messageId: message.id, state: .applied))
         model.undoConfigChange(messageId: message.id)
         for _ in 0..<200 where sent.all.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(signer.signed.last == .configChange(messageId: message.id, undo: true))
+        #expect(signer.signed.last == .configChange(messageId: message.id, undo: true, newHashes: [String(repeating: "b", count: 64)]))
     }
 
     @Test func applyWorksOnlyOnceTheWholeDiffWasOpened() throws {
         let message = C.message(5, [C.file("~/.codex/config.toml", diff: C.long)])
         let model = model([message])
         let proposal = try proposal(model, message.id)
+        // "Show all" on the card keeps the opened text (its state); the gate below is what it checks.
+        ConfigChangeCard(model: model, messageId: message.id, proposal: proposal).expand()
         var gate = FullTextGate(proposal.diff, intact: proposal.intact, layout: .fits)
         #expect(gate.needsExpanding && !ConfigChangeCard.canApply(gate: gate, model: model))
         gate.expand()
@@ -129,6 +133,31 @@ struct ConfigChangeCardTests {
         #expect(!big.intact)
     }
 
+    @Test func aChangeToInstructionsOrToTheRepositorySaysSo() throws {
+        let user = try #require(ConfigChangeProposalModel(.configChange(files: [C.file("~/.claude/settings.json")], backupFolder: C.folder)))
+        #expect(!user.changesInstructions && !user.sharedWithRepository && user.newHashes == [String(repeating: "b", count: 64)])
+        let local = try #require(ConfigChangeProposalModel(.configChange(
+            files: [C.file("~/p/.claude/settings.local.json", target: "claude-project-local-settings")], backupFolder: C.folder)))
+        #expect(!local.sharedWithRepository)
+        let mcp = try #require(ConfigChangeProposalModel(.configChange(files: [C.file("~/p/.mcp.json", target: "project-mcp")], backupFolder: C.folder)))
+        #expect(mcp.sharedWithRepository && !mcp.changesInstructions)
+        let agents = try #require(ConfigChangeProposalModel(.configChange(files: [C.file("~/p/AGENTS.md", target: "agents-md")], backupFolder: C.folder)))
+        #expect(agents.sharedWithRepository && agents.changesInstructions)
+    }
+
+    @Test func aChangeWithoutItsMessageOrTooOldSendsNothing() throws {
+        let message = C.message(7, [C.file("~/.claude/settings.json")])
+        let model = model([message])
+        model.applyConfigChange(messageId: UUID())
+        model.apply(.configChangeState(messageId: message.id, state: .expired))
+        model.applyConfigChange(messageId: message.id)
+        model.undoConfigChange(messageId: message.id)
+        #expect(sent.all.isEmpty)
+        model.supervisorPanel.configChanges[UUID()] = .applied
+        model.undoConfigChange(messageId: UUID())
+        #expect(sent.all.isEmpty)
+    }
+
     @Test func theCardIsDrawnInThePanelOnly() throws {
         let message = C.message(6, [C.file("~/.claude/settings.json")])
         let model = model([message])
@@ -152,10 +181,13 @@ struct ConfigChangeCardSnapshotTests {
         let long = C.message(11, [C.file("~/.codex/config.toml", diff: C.long)])
         let applied = C.message(12, [C.file("~/.claude/settings.json")])
         let undone = C.message(13, [C.file("~/.claude/settings.json")])
+        let expired = C.message(14, [C.file("~/.claude/settings.json")])
+        let instructions = C.message(15, [C.file("~/code/demo/CLAUDE.md", target: "claude-md", diff: "--- ~/code/demo/CLAUDE.md\n+++ ~/code/demo/CLAUDE.md\n@@ -1 +1,2 @@\n # Notes\n+Run the tests first.\n")])
         let signer = FakePresenceSigner()
-        let model = Models.supervisorPanel(thread: [proposed, long, applied, undone]) { $0.presenceSigner = signer }
+        let model = Models.supervisorPanel(thread: [proposed, long, applied, undone, expired, instructions]) { $0.presenceSigner = signer }
         model.apply(.configChangeState(messageId: applied.id, state: .applied))
         model.apply(.configChangeState(messageId: undone.id, state: .undone))
+        model.apply(.configChangeState(messageId: expired.id, state: .expired))
         let view = Canvas(alignment: .top) {
             VStack(spacing: 12) {
                 ForEach(model.supervisorPanel.thread) { message in
@@ -164,6 +196,6 @@ struct ConfigChangeCardSnapshotTests {
             }
             .frame(width: 520)
         }
-        assertAppearances(of: view, size: CGSize(width: 580, height: 1_500), named: "config-change-cards")
+        assertAppearances(of: view, size: CGSize(width: 580, height: 2_200), named: "config-change-cards")
     }
 }
