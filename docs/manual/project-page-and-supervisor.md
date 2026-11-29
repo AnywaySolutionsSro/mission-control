@@ -99,10 +99,28 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed message** | **Send to session** sends the text to that session, as if you typed it there. It then reads **Sent**. |
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
+| **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
 
 ![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
+
+### A git action
+
+Ask the supervisor to push, to open a draft pull request, or to remove a kept worktree, and it proposes it as a **Proposed git action** card. The card shows:
+
+- the action: push, draft pull request or remove worktree, with the branch when Octopod knows it;
+- where: **Project:** and its name, **Session:** and its name, or "Kept worktree of an ended session".
+
+It never shows a command. To go ahead:
+
+1. Press **Review and confirm…**. The Git sheet opens: the project's own for a kept worktree, else the project's or the session's.
+2. The confirmation sheet shows the folder on the Studio, the exact command and where it publishes to, as in [Push and create a draft pull request](git-and-review.md#push-and-create-a-draft-pull-request).
+3. Press **Run** to run it, or **Cancel**.
+
+**Review and confirm…** is disabled while the laptop is not connected, when the session has ended, or when the worktree is no longer kept. The supervisor can only propose an action for this project, its sessions and its kept worktrees, and only when it can read the project's git state.
+
+![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
 ### Cards
 
@@ -114,18 +132,18 @@ Every proposal card shows the whole text it would send before its button does an
 - **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled.
 - **An idea card shows the prompt Start uses.** For an idea without its own prompt, that is its title and rationale.
 - **A changed prompt is not started.** If a proposal changes while its picker is open, picking a mode starts nothing and says "This prompt changed after you read it. Read it again, then start."
+- **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
 Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
 
 | Card | What it shows |
 |---|---|
-| **Proposed git action** | The action (push, draft pull request, remove worktree) and its project or session. Never a command. |
 | **Proposed note** | The whole note for this project. |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
 | **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
 
-The supervisor panel shows the session and review cards only; the git and note cards appear in a project's Thread.
+The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
 
 ![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
 

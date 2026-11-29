@@ -223,6 +223,25 @@ struct FullTextRenderTests {
         #expect(sent.all.isEmpty)
         #expect(model.toast?.message == AppModel.cutPromptMessage)
     }
+
+    /// A verdict the store no longer keeps is measured again; until it is back the start
+    /// says it is still checking, then the new verdict decides.
+    @Test func aStartWaitsWhileItsPromptIsCheckedAgain() async throws {
+        let model = Models.projectPage(state: F.state(ideas: [], thread: [F.proposal(1, prompt: "Fix the typo.")]))
+        let page = try #require(model.projectPage)
+        let target = StartTarget.message(Fixtures.id(201))
+        func refusal(_ store: CardLayoutStore) -> String? {
+            AppModel.startRefusal(target, prompt: "Fix the typo.", approvedPrompt: "Fix the typo.", in: page, layout: store)
+        }
+        let overflowing = CardLayoutStore(measure: { _, _ in .overflows })
+        #expect(refusal(overflowing) == AppModel.stillCheckingMessage)
+        #expect(AppModel.stillCheckingMessage.hasPrefix("Still checking…"))
+        await overflowing.settle()
+        #expect(refusal(overflowing) == AppModel.layoutPromptMessage)
+        let fitting = CardLayoutStore(measure: { _, _ in .fits })
+        fitting.measuresInline = true
+        #expect(refusal(fitting) == nil)
+    }
 }
 
 /// The layout authority, and the widths it is measured at.

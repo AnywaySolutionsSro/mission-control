@@ -533,7 +533,20 @@ Input rules, checked before the engine is asked:
 
 ### Git proposal tools
 
-`Tools/GitProposalTools.swift`, group `gitProposal`. No tools in this group yet.
+`Tools/GitProposalTools.swift`, group `gitProposal`: `propose_git_action` (chat, needs a project, project threads only: never `worksInPanel`). It costs `.external`, because it reads the project's git state through `SupervisorAppAccess.git`, the Git panel's status read.
+
+- Input: `action`, one of `push`, `createDraftPR`, `removeWorktree` (`GitAction`'s raw values, matched exactly), and an optional `sessionId`.
+- It returns `ThreadAction.gitAction(target:action:)`. It runs nothing and builds no command.
+- No `sessionId` (absent or null): the target is `.project(path: context.projectPath)`. `removeWorktree` without one is refused with "refused: give the session whose kept worktree to remove".
+- With one, the id must be 1–128 UTF-8 bytes and match exactly:
+  - `push` and `createDraftPR`: a session in `context.sessions` whose `projectPath` is the run's project, else "refused: no session of this project has that id";
+  - `removeWorktree`: a `sessionId` among the first 512 of the project's `GitInfo.keptWorktrees`, else "refused: that session has no kept worktree".
+- A `sessionId` that is not a string is refused the same way.
+- An action outside the three is refused with "refused: the action must be push, createDraftPR or removeWorktree".
+- When the git state is nil or has a `problem`, the call is refused with "refused: the project's git state can't be read".
+- Guidance: "When the user asks to push, open a draft pull request or remove a kept worktree, call propose_git_action. The user reviews the exact command before anything runs."
+
+The host checks the target again when the click asks for a preview (`HostEngine.gitPlace`, `GitService.preview`): a project the scan lists, a session it runs, or a worktree it kept for an ended session.
 
 ### Note tools
 
@@ -582,7 +595,7 @@ The client draws a supervisor message's proposal as a card under it (spec §8). 
 - `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
 - `layout` is the verdict of `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it, every line's typographic width and ink stay within the width (1 point of tolerance), and no line's ink reaches more than a quarter of its height above or below its own line box, where it would overprint a neighbour.
 - `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). A text that is not intact is never measured.
-- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict and refuses with "This prompt can't be started: it can't be shown whole on a card."
+- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict (`AppModel.startRefusal`) and refuses with "This prompt can't be started: it can't be shown whole on a card." A verdict the store no longer keeps (it was cleared at 512) reads as `.pending`, which starts a new measurement; that start is refused with "Still checking… Try again in a moment." (`stillCheckingMessage`), and the next try uses the new verdict.
 - No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
 - Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
 - `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
@@ -607,10 +620,20 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+`NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
 
 - the session's name and status (`SessionRowModel`), or "Session ended";
 - the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
+#### Git action
+
+`Views/Supervisor/Cards/GitActionCard.swift` and `Model/Supervisor/AppModel+SupervisorGit.swift` (spec §8.2).
+
+- The card shows the action ("push", "draft pull request", "remove worktree"), the branch the client last read for the target (`GitPanelModel.info`; a kept worktree's from the project's `keptWorktrees`), sanitized with `CardText.plain`, and the target: "Project: <name>", "Session: <name>" ("session ended" once unlisted), or "Kept worktree of an ended session". It never shows a command.
+- **Review and confirm…** calls `AppModel.reviewProposedGitAction(messageId:)`. It finds the live proposal on the open project page, checks `canReviewGitAction` again, opens the Git sheet (`GitPanelModel.sheet`: the project's for `removeWorktree`, where kept worktrees are listed, else the target's), and calls `GitPanelModel.requestPreview(_:for:)`, which sends `previewGitAction(target:action:)`. That is all it sends.
+- The host's `gitActionPreview` opens `GitConfirmSheet`, which shows the directory, the exact command and the push destination. Only its **Run** sends `confirmGitAction` with the host's single-use token. The card never sends it.
+- `canReviewGitAction` needs `connection == .connected` and the proposal's project page open, and the target still there: the page's own project; a session in `projectPageSessions`; or, for `removeWorktree`, a session in the project's last `GitInfo.keptWorktrees`. A session the host reported gone (`isGone`) never qualifies. The button is disabled otherwise.
+- Facts sit in truncating `CardFact`s. The action does not depend on them: the confirmation sheet shows the host's own facts in full.
 
 ## Sessions started from proposals
 
