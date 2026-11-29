@@ -57,7 +57,9 @@ extension AppModel {
 
     func finishAttachmentSend(_ sessionId: String, draft: String, paths: [String]) {
         guard sessions.contains(where: { $0.id == sessionId }) else { return }
-        sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths))
+        // Refused (a full offline queue): the draft and the uploaded attachments stay, and
+        // the next Send tries again without uploading them twice.
+        guard sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths)) else { return }
         attachments.finishSend(sessionId)
         // Text typed while the upload ran stays in the composer.
         if composerDrafts[sessionId] == draft {

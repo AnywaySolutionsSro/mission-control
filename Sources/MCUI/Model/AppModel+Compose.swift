@@ -19,6 +19,8 @@ public enum PendingPhase: Equatable, Sendable {
 public struct PendingChip: Equatable, Identifiable, Sendable {
     public let input: SentInput
     public let phase: PendingPhase
+    /// "Send again" would act now (`AppModel.canSendAgain`).
+    public var offersSendAgain = false
 
     public var id: UUID { input.id }
 }
@@ -44,7 +46,8 @@ extension AppModel {
         guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
         let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        sendText(sessionId: id, text: text)
+        // Refused (a full offline queue): the draft stays.
+        guard sendText(sessionId: id, text: text) else { return }
         composerDrafts[id] = nil
         conversationJumpedToLatest()
     }
@@ -59,7 +62,19 @@ extension AppModel {
     public func pendingChips(for sessionId: String) -> [PendingChip] {
         let inputs = sentInputs.pending(for: sessionId)
         let clock = inputs.contains { $0.state == nil } ? now : .distantPast
-        return inputs.map { PendingChip(input: $0, phase: Self.phase(of: $0, now: clock)) }
+        return inputs.map { input in
+            let phase = Self.phase(of: input, now: clock)
+            return PendingChip(input: input, phase: phase, offersSendAgain: canSendAgain(phase))
+        }
+    }
+
+    /// "Send again" acts on a chip in `phase`: a dropped message (sent under a new id), or
+    /// an unconfirmed one only when the host is known to confirm messages and take a
+    /// repeated id once (`hostConfirmsInputs`); a host that does neither would type it
+    /// twice. Never while nothing can be sent or queued.
+    func canSendAgain(_ phase: PendingPhase) -> Bool {
+        guard canWriteToSession else { return false }
+        return phase == .dropped || (phase == .unconfirmed && hostConfirmsInputs)
     }
 
     static func phase(of input: SentInput, now: Date) -> PendingPhase {
@@ -112,7 +127,7 @@ extension AppModel {
     public func sendAgain(_ id: UUID, sessionId: String) {
         guard canWriteToSession, let input = sentInputs.input(id, in: sessionId) else { return }
         let phase = Self.phase(of: input, now: clock())
-        guard phase == .dropped || phase == .unconfirmed else { return }
+        guard canSendAgain(phase) else { return }
         let before = sentInputs
         sentInputs = sentInputs.removing(id, from: sessionId)
         if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id) {
@@ -126,6 +141,7 @@ extension AppModel {
     /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
     /// that the host dropped comes back into the composer, after what is there.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
+        hostConfirmsInputs = true
         guard let input = sentInputs.input(clientId, in: sessionId) else { return }
         guard input.isTakingBack, state == .dropped else {
             sentInputs = sentInputs.applying(state, clientId: clientId, in: sessionId)
@@ -134,6 +150,18 @@ extension AppModel {
         sentInputs = sentInputs.removing(clientId, from: sessionId)
         let draft = composerDraft(for: sessionId)
         setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
+    }
+
+    /// The link dropped or a snapshot replaced what the client knew: answers in flight may
+    /// be lost. Mode switches go back, take-backs can be asked again, and whether the host
+    /// confirms messages is learnt anew.
+    func linkReset() {
+        dropModeChanges()
+        hostConfirmsInputs = false
+        let next = sentInputs.withoutTakeBacks()
+        if next != sentInputs {
+            sentInputs = next
+        }
     }
 
     /// Items received for `sessionId` take the chips of the messages they show (a reset

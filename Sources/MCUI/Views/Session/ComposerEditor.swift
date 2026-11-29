@@ -206,11 +206,19 @@ extension EditorCommandHandling {
         return handle(command)
     }
 
-    /// Shows `text` unless the view already does (keeps the caret while typing).
+    /// Shows `text` unless the view already does (keeps the caret while typing). Text added
+    /// after what the view shows (a taken-back message) is appended, so the caret, the
+    /// selection and an input method's composition stay where they are.
     func show(_ text: String) {
-        if textView.string != text {
+        let shown = textView.string
+        guard shown != text else { return }
+        guard !shown.isEmpty, text.hasPrefix(shown) else {
             textView.string = text
+            return
         }
+        let selection = textView.selectedRanges
+        textView.textStorage?.append(NSAttributedString(string: String(text.dropFirst(shown.count)), attributes: textView.typingAttributes))
+        textView.selectedRanges = selection
     }
 
     /// Gives `textView` the keyboard when `isActive`, and takes it back when not.

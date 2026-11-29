@@ -53,6 +53,23 @@ struct SentInputsTests {
         #expect(allDropped.pending(for: "a").last?.text == "new")
     }
 
+    @Test func aChipBeingTakenBackIsEvictedLast() {
+        var inputs = SentInputs().adding(Self.input(100, "back"), to: "a")
+            .applying(.queued, clientId: Fixtures.id(100), in: "a").takingBack(Fixtures.id(100), in: "a")
+        for n in 0..<SentInputs.perSession {
+            inputs = inputs.adding(Self.input(n, "m\(n)"), to: "a")
+        }
+        #expect(inputs.pending(for: "a").first?.text == "back")
+    }
+
+    @Test func forgettingTakeBacksKeepsEverythingElse() {
+        let inputs = SentInputs().adding(Self.input(1), to: "a").adding(Self.input(2), to: "b")
+            .applying(.queued, clientId: Fixtures.id(1), in: "a").takingBack(Fixtures.id(1), in: "a")
+        let reset = inputs.withoutTakeBacks()
+        #expect(reset.input(Fixtures.id(1), in: "a") == SentInput(id: Fixtures.id(1), text: "go on", sentAt: Self.t0, state: .queued))
+        #expect(reset.pending(for: "b") == inputs.pending(for: "b"))
+    }
+
     @Test func aTakeBackLastsUntilTheHostDecides() {
         let inputs = SentInputs().adding(Self.input(1), to: "a").applying(.queued, clientId: Fixtures.id(1), in: "a")
             .takingBack(Fixtures.id(1), in: "a")

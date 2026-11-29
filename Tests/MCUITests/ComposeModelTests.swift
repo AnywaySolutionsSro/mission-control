@@ -130,22 +130,70 @@ struct ComposeModelTests {
 
     /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed" with "Send
     /// again", which resends under the same `clientId` (the host takes it once).
-    @Test func aChipWithoutAnAnswerSaysSoAndOffersSendAgain() throws {
+    /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed". A host that
+    /// has confirmed a message on this link gets "Send again" under the same `clientId`
+    /// (it takes a repeated id once).
+    @Test func aConfirmingHostGetsSendAgainUnderTheSameId() throws {
         let clock = TestClock()
         let model = makeModel(clock: clock)
+        let first = try send("hello", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: first, state: .delivered))
+        #expect(model.hostConfirmsInputs)
         let id = try send("are you there", on: model)
-        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.fresh])
+        #expect(model.pendingChips(for: Self.working).last?.phase == .fresh)
         clock.advance(AppModel.sendingAfter)
         model.tick()
-        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.sending])
+        #expect(model.pendingChips(for: Self.working).last?.phase == .sending)
+        #expect(model.pendingChips(for: Self.working).last?.offersSendAgain == false)
         model.sendAgain(id, sessionId: Self.working)
         #expect(sent.all.filter { $0.sentClientId == id }.count == 1)
         clock.advance(AppModel.unconfirmedAfter)
         model.tick()
-        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.unconfirmed])
+        let chip = try #require(model.pendingChips(for: Self.working).last)
+        #expect(chip.phase == .unconfirmed && chip.offersSendAgain)
+        #expect(PendingInputText.action(for: chip) == "Send again")
         model.sendAgain(id, sessionId: Self.working)
         #expect(sent.all.filter { $0.sentClientId == id }.count == 2)
-        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.fresh])
+        #expect(model.pendingChips(for: Self.working).last?.phase == .fresh)
+    }
+
+    /// CRITICAL (review round 2): a host that never answers with `inputState` (today's
+    /// engine) ignores `clientId`, so sending again would type the message twice.
+    @Test func anOldHostGetsNoSendAgainForAnUnconfirmedMessage() throws {
+        let clock = TestClock()
+        let model = makeModel(clock: clock)
+        let id = try send("are you there", on: model)
+        clock.advance(AppModel.unconfirmedAfter)
+        model.tick()
+        let chip = try #require(model.pendingChips(for: Self.working).first)
+        #expect(chip.phase == .unconfirmed && !chip.offersSendAgain)
+        #expect(PendingInputText.action(for: chip) == nil)
+        #expect(PendingInputText.status(for: chip.phase, agentName: "Codex") == "Not confirmed")
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(sent.all.filter { $0.sentClientId == id }.count == 1)
+    }
+
+    /// What the host showed on one link is learnt anew on the next.
+    @Test func confirmingIsLearntPerLink() throws {
+        let model = makeModel()
+        let id = try send("x", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
+        #expect(model.hostConfirmsInputs)
+        model.apply(.reconnecting(attempt: 1))
+        #expect(!model.hostConfirmsInputs)
+        // A state for a message this client no longer shows still proves it.
+        model.apply(.connected)
+        model.apply(.inputState(sessionId: Self.working, clientId: Fixtures.id(77), state: .queued))
+        #expect(model.hostConfirmsInputs)
+    }
+
+    @Test func aFailedLinkHidesSendAgain() throws {
+        let model = makeModel()
+        let id = try send("again", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        #expect(model.pendingChips(for: Self.working).first?.offersSendAgain == true)
+        model.apply(.failed("gone"))
+        #expect(model.pendingChips(for: Self.working).first?.offersSendAgain == false)
     }
 
     @Test func aMessageToAnUnwatchedSessionGoesUnconfirmedToo() throws {
@@ -217,6 +265,36 @@ struct ComposeModelTests {
         model.apply(.inputState(sessionId: Self.working, clientId: id, state: .delivered))
         #expect(model.pendingChips(for: Self.working).map(\.phase) == [.delivered])
         #expect(model.composerDraft.isEmpty)
+    }
+
+    /// A take-back whose answer was lost with the link can be asked again.
+    @Test func aTakeBackIsForgottenWhenTheLinkDropsOrASnapshotArrives() throws {
+        let model = makeModel()
+        let id = try send("never mind", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
+        model.cancelSent(id, sessionId: Self.working)
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.queued])
+        model.apply(.connected)
+        model.cancelSent(id, sessionId: Self.working)
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.takingBack])
+        model.apply(.event(seq: 2, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.queued])
+        #expect(sent.all.filter { $0 == .cancelInput(sessionId: Self.working, clientId: id) }.count == 2)
+    }
+
+    /// Review round 2: a refused send (a full offline queue) never loses the text.
+    @Test func aFullOfflineQueueKeepsTheDraft() throws {
+        let model = makeModel()
+        model.apply(.reconnecting(attempt: 1))
+        for n in 0..<OfflineQueue.capacity {
+            model.sendText(sessionId: Self.waiting, text: "m\(n)")
+        }
+        model.composerDraft = "keep me"
+        model.sendComposer()
+        #expect(model.composerDraft == "keep me")
+        #expect(!model.sendText(sessionId: Self.working, text: "x"))
+        #expect(!model.sendText(sessionId: Self.working, text: "  "))
     }
 
     @Test func takingBackNeedsAQueuedMessageAndALiveLink() throws {
@@ -291,10 +369,15 @@ struct ComposeModelTests {
         #expect(PendingInputText.status(for: .delivered, agentName: "Claude") == "Delivered into the current step")
         #expect(PendingInputText.status(for: .dropped, agentName: "Claude") == "Not delivered: the turn was stopped")
         #expect(PendingInputText.status(for: .takingBack, agentName: "Claude") == "Taking back…")
-        #expect(PendingInputText.action(for: .queued) == "Take back")
-        #expect(PendingInputText.action(for: .dropped) == "Send again")
-        #expect(PendingInputText.action(for: .unconfirmed) == "Send again")
-        #expect([PendingPhase.fresh, .sending, .delivered, .takingBack].allSatisfy { PendingInputText.action(for: $0) == nil })
+        let chip = { (phase: PendingPhase, offers: Bool) in
+            PendingChip(input: SentInput(id: Fixtures.id(1), text: "x", sentAt: Fixtures.now), phase: phase, offersSendAgain: offers)
+        }
+        #expect(PendingInputText.action(for: chip(.queued, false)) == "Take back")
+        #expect(PendingInputText.action(for: chip(.dropped, true)) == "Send again")
+        #expect(PendingInputText.action(for: chip(.dropped, false)) == nil)
+        #expect(PendingInputText.action(for: chip(.unconfirmed, true)) == "Send again")
+        #expect(PendingInputText.action(for: chip(.unconfirmed, false)) == nil)
+        #expect([PendingPhase.fresh, .sending, .delivered, .takingBack].allSatisfy { PendingInputText.action(for: chip($0, true)) == nil })
     }
 }
 
@@ -320,5 +403,63 @@ struct PendingInputViewTests {
         body.takeBack(again)
         #expect(base.sent.all.last == .cancelInput(sessionId: ComposeModelTests.working, clientId: again))
         #expect(model.pendingChips(for: ComposeModelTests.working).map(\.phase) == [.takingBack])
+    }
+}
+
+/// Review round 2: the other senders keep their text when the offline queue refuses it.
+@MainActor
+struct RefusedSendTests {
+    /// Fills the offline queue while the link comes back.
+    func fill(_ model: AppModel, session: String) {
+        model.apply(.reconnecting(attempt: 1))
+        for n in 0..<OfflineQueue.capacity {
+            model.sendText(sessionId: session, text: "m\(n)")
+        }
+    }
+
+    @Test func theReviewAskKeepsItsTextAndStaysOpen() throws {
+        let model = ReviewFixtures.openModel(sent: SentMessages())
+        let review = try #require(model.review)
+        fill(model, session: ReviewFixtures.session)
+        review.askDraft = "rename this"
+        model.sendReviewAsk()
+        #expect(model.review != nil)
+        #expect(review.askDraft == "rename this")
+    }
+
+    @Test func anAttachmentMessageKeepsItsDraft() {
+        let base = ComposeModelTests()
+        let model = base.makeModel()
+        model.composerDraft = "look"
+        fill(model, session: ComposeModelTests.waiting)
+        model.finishAttachmentSend(ComposeModelTests.working, draft: "look", paths: ["/studio/att/x.png"])
+        #expect(model.composerDraft == "look")
+    }
+}
+
+/// Text a take-back adds while the user types keeps their caret and selection.
+@MainActor
+struct ComposerAppendTests {
+    func coordinator(_ text: String) -> ComposerEditorCoordinator {
+        let editor = ComposerEditor(text: .constant(text), isFocused: .constant(false), onSubmit: {}, onCommand: { _ in false })
+        return ComposerEditorCoordinator(parent: editor)
+    }
+
+    @Test func appendedTextKeepsTheSelection() {
+        let coordinator = coordinator("hello world")
+        coordinator.textView.setSelectedRange(NSRange(location: 2, length: 3))
+        coordinator.show("hello world\nnever mind")
+        #expect(coordinator.textView.string == "hello world\nnever mind")
+        #expect(coordinator.textView.selectedRange() == NSRange(location: 2, length: 3))
+    }
+
+    @Test func otherTextReplacesWhatIsShown() {
+        let coordinator = coordinator("hello")
+        coordinator.show("bye")
+        #expect(coordinator.textView.string == "bye")
+        coordinator.show("bye")
+        let empty = self.coordinator("")
+        empty.show("first")
+        #expect(empty.textView.string == "first")
     }
 }

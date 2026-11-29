@@ -45,7 +45,8 @@ extension AppModel {
         guard let review, let text = review.askDraft?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return
         }
-        sendText(sessionId: review.sessionId, text: text)
+        // Refused (a full offline queue): the ask bar keeps the text.
+        guard sendText(sessionId: review.sessionId, text: text) else { return }
         showToast(.info, "Sent to " + review.sessionName)
         closeReview()
     }

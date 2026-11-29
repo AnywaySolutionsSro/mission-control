@@ -30,15 +30,17 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 |---|---|---|
 | (nothing) | Just sent. | Nothing needed. |
 | Sending… | No answer from the host after 2 seconds. | Wait. |
-| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**. The agent never gets it twice. |
+| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**, when the host has confirmed messages on this connection. Octopod then sends it under the same name, which such a host takes only once. A host that never confirms messages gets no **Send again** here, because it might type the message twice. |
 | Claude reads it after the current step | The agent is holding it for its next step. | **Take back**. |
-| Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing. |
+| Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
 
+**Send again** is hidden while the connection has failed. When too many actions are already waiting for the connection, a message is not taken, and its text stays where you typed it: in the composer or the review's ask bar.
+
 ### Permission mode
 
-- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, or the connection drops before the host confirms it, the chip goes back to the session's mode, and a refusal says why.
+- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why.
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 

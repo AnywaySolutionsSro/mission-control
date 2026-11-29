@@ -135,6 +135,9 @@ public final class AppModel {
     public internal(set) var modeChanges: [String: ModeChange] = [:]
     /// The session whose switch to "Allow everything" waits for the user's yes, if any.
     public internal(set) var pendingBypassConfirmation: String?
+    /// The host has answered a sent message with `inputState` on this link: it confirms
+    /// messages and takes a repeated `clientId` once, so "Send again" may reuse an id.
+    public internal(set) var hostConfirmsInputs = false
     /// The row of a removed session whose ended conversation is still shown.
     public internal(set) var endedSessions: [String: SessionRowModel] = [:]
     /// The session whose timeline the host is streaming to us, if any.
@@ -445,7 +448,7 @@ public final class AppModel {
     public func apply(_ event: HostEvent) {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
-            dropModeChanges()
+            linkReset()
             let listed = Set(newSessions.map(\.id))
             noteGone(sessions.map(\.id).filter { !listed.contains($0) })
             listed.forEach(noteBack)
@@ -513,7 +516,7 @@ public final class AppModel {
         } else {
             linkLost()
             housekeepingLinkLost()
-            dropModeChanges()
+            linkReset()
         }
     }
 
@@ -608,6 +611,7 @@ public final class AppModel {
 
     public func tick() {
         now = clock()
+        expireModeChanges()
         pruneQueue()
         rebuildAttention()
     }

@@ -15,6 +15,8 @@ public struct MenuChoices: Equatable, Sendable {
 public struct ModeChange: Equatable, Sendable {
     public let from: PermissionMode
     public let to: PermissionMode
+    /// When it was sent: unconfirmed after `AppModel.modeConfirmWindow`, it goes back.
+    public let sentAt: Date
 }
 
 /// What each structured session offers (`sessionCatalog`) and the composer's permission
@@ -23,6 +25,9 @@ public struct ModeChange: Equatable, Sendable {
 /// feels instant; an error reply puts it back. "Allow everything" is never one keypress
 /// away: cycling into it, or choosing it, asks first (`pendingBypassConfirmation`).
 extension AppModel {
+    /// How long a mode switch may go unconfirmed before the chip goes back.
+    public static let modeConfirmWindow: TimeInterval = 5
+
     // MARK: Catalog
 
     /// A session's latest catalog; one naming a session this client does not know is dropped.
@@ -117,7 +122,7 @@ extension AppModel {
 
     /// The chip moves first, then the message goes: one model update.
     private func sendMode(_ mode: PermissionMode, from: PermissionMode, sessionId: String) {
-        modeChanges[sessionId] = ModeChange(from: from, to: mode)
+        modeChanges[sessionId] = ModeChange(from: from, to: mode, sentAt: clock())
         onSend(.setSessionMode(sessionId: sessionId, mode: mode))
     }
 
@@ -137,6 +142,16 @@ extension AppModel {
     func dropModeChanges() {
         if !modeChanges.isEmpty {
             modeChanges = [:]
+        }
+    }
+
+    /// The backstop for a refusal that names no session (or never comes): a switch the
+    /// session has not reported within `modeConfirmWindow` goes back (`tick`).
+    func expireModeChanges() {
+        let now = clock()
+        let open = modeChanges.filter { now.timeIntervalSince($0.value.sentAt) < Self.modeConfirmWindow }
+        if open != modeChanges {
+            modeChanges = open
         }
     }
 

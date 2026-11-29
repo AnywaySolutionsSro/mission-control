@@ -238,8 +238,8 @@ struct StreamingSnapshotTests {
         assertAppearances(of: Self.list(Self.streamingItems), size: Self.size, named: "streaming")
     }
 
-    static func chip(_ n: Int, _ text: String, _ phase: PendingPhase) -> PendingChip {
-        PendingChip(input: SentInput(id: Fixtures.id(n), text: text, sentAt: Fixtures.now), phase: phase)
+    static func chip(_ n: Int, _ text: String, _ phase: PendingPhase, offers: Bool = true) -> PendingChip {
+        PendingChip(input: SentInput(id: Fixtures.id(n), text: text, sentAt: Fixtures.now), phase: phase, offersSendAgain: offers)
     }
 
     @Test func pendingInput() {
@@ -269,7 +269,8 @@ struct StreamingSnapshotTests {
         var again: [UUID] = []
         let actions = PendingInputActions(takeBack: { taken.append($0) }, sendAgain: { again.append($0) })
         for chip in [Self.chip(1, "x", .queued), Self.chip(2, "y", .dropped), Self.chip(3, "z", .unconfirmed),
-                     Self.chip(4, "w", .delivered), Self.chip(5, "v", .takingBack)] {
+                     Self.chip(4, "w", .delivered), Self.chip(5, "v", .takingBack),
+                     Self.chip(8, "s", .unconfirmed, offers: false)] {
             PendingInputBubble(chip: chip, agentName: "Claude", actions: actions).act()
         }
         PendingInputBubble(chip: Self.chip(6, "u", .dropped), agentName: "Claude", actions: nil).act()

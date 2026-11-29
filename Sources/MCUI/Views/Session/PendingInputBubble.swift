@@ -34,11 +34,11 @@ enum PendingInputText {
         }
     }
 
-    /// The bubble's one button, if its phase has one.
-    static func action(for phase: PendingPhase) -> String? {
-        switch phase {
+    /// The chip's one button, if it has one now.
+    static func action(for chip: PendingChip) -> String? {
+        switch chip.phase {
         case .queued: "Take back"
-        case .dropped, .unconfirmed: "Send again"
+        case .dropped, .unconfirmed: chip.offersSendAgain ? "Send again" : nil
         case .fresh, .sending, .delivered, .takingBack: nil
         }
     }
@@ -88,7 +88,7 @@ struct PendingInputBubble: View {
             Image(systemName: PendingInputText.symbol(for: chip.phase))
                 .font(.system(size: 11, weight: .semibold))
             Text(verbatim: status).font(Typography.small)
-            if actions != nil, let title = PendingInputText.action(for: chip.phase) {
+            if actions != nil, let title = PendingInputText.action(for: chip) {
                 Button(action: act) {
                     PillLabel(title: title, symbol: chip.phase == .queued ? "arrow.uturn.backward" : "arrow.clockwise", key: nil)
                 }
@@ -103,11 +103,11 @@ struct PendingInputBubble: View {
 
     /// The button: "Take back" while the agent holds it, otherwise "Send again".
     func act() {
-        guard let actions else { return }
-        switch chip.phase {
-        case .queued: actions.takeBack(chip.input.id)
-        case .dropped, .unconfirmed: actions.sendAgain(chip.input.id)
-        case .fresh, .sending, .delivered, .takingBack: return
+        guard let actions, PendingInputText.action(for: chip) != nil else { return }
+        if chip.phase == .queued {
+            actions.takeBack(chip.input.id)
+        } else {
+            actions.sendAgain(chip.input.id)
         }
     }
 }

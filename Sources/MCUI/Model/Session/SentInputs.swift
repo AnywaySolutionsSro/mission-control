@@ -43,8 +43,8 @@ public struct SentInput: Equatable, Identifiable, Sendable {
 ///   message (`shown(by:)`), or the turn ends (`settled(in:)`).
 /// - `dropped`: an interrupt ended the turn first; the chip stays, with "Send again".
 public struct SentInputs: Equatable, Sendable {
-    /// Pending messages kept per session; past that the oldest go, a dropped one (which
-    /// still offers "Send again") last.
+    /// Pending messages kept per session; past that the oldest go, but a dropped one (which
+    /// still offers "Send again") or one being taken back only when nothing else can.
     public static let perSession = 20
     /// How much earlier than the send a user item may be stamped and still match by text:
     /// the host's clock and this one need not agree to the second.
@@ -66,7 +66,7 @@ public struct SentInputs: Equatable, Sendable {
     public func adding(_ input: SentInput, to sessionId: String) -> SentInputs {
         var inputs = pending(for: sessionId)
         while inputs.count >= Self.perSession {
-            inputs.remove(at: inputs.firstIndex { $0.state != .dropped } ?? 0)
+            inputs.remove(at: inputs.firstIndex { $0.state != .dropped && !$0.isTakingBack } ?? 0)
         }
         return replacing(sessionId, with: inputs + [input])
     }
@@ -75,6 +75,16 @@ public struct SentInputs: Equatable, Sendable {
     /// the timeline shows the message (`shown(by:)`); an unknown message changes nothing.
     public func applying(_ state: InputState, clientId: UUID, in sessionId: String) -> SentInputs {
         updating(clientId, in: sessionId) { $0.with(state: state) }
+    }
+
+    /// Every take-back forgotten: its answer may have been lost with the link, so "Take
+    /// back" can be asked again.
+    public func withoutTakeBacks() -> SentInputs {
+        var next = self
+        next.bySession = bySession.mapValues { inputs in
+            inputs.map { $0.isTakingBack ? SentInput(id: $0.id, text: $0.text, sentAt: $0.sentAt, state: $0.state) : $0 }
+        }
+        return next
     }
 
     /// With one message marked as being taken back.

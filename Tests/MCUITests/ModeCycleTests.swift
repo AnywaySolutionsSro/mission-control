@@ -27,10 +27,11 @@ struct ModeCycleTests {
     }
 
     func makeModel(
-        mode: PermissionMode = .rules, modes: [PermissionMode] = [.rules, .acceptEdits, .plan]
+        mode: PermissionMode = .rules, modes: [PermissionMode] = [.rules, .acceptEdits, .plan],
+        clock: TestClock = TestClock()
     ) -> AppModel {
         let sent = sent
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let model = AppModel(now: clock.date, clock: { clock.date })
         model.onSend = { sent.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
@@ -100,6 +101,35 @@ struct ModeCycleTests {
     }
 
     /// A switch whose confirmation was lost with the link does not stick.
+    @Test func aDroppedLinkAloneRevertsTheChip() {
+        let model = makeModel()
+        model.cycleMode(sessionId: Self.id)
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.permissionMode(for: Self.id) == .rules)
+        #expect(model.modeChanges.isEmpty)
+    }
+
+    /// The backstop for a refusal that names no session: unconfirmed after 5 s, the chip
+    /// goes back (driven by the clock's tick).
+    @Test func anUnconfirmedSwitchGoesBackAfterTheWindow() {
+        let clock = TestClock()
+        let model = makeModel(clock: clock)
+        model.cycleMode(sessionId: Self.id)
+        model.apply(.error("refused"))
+        clock.advance(AppModel.modeConfirmWindow - 1)
+        model.tick()
+        #expect(model.permissionMode(for: Self.id) == .acceptEdits)
+        clock.advance(1)
+        model.tick()
+        #expect(model.permissionMode(for: Self.id) == .rules)
+        // A confirmed switch is settled before the window ends and stays.
+        model.cycleMode(sessionId: Self.id)
+        model.apply(.event(seq: 3, .sessionUpdated(Self.session(.acceptEdits))))
+        clock.advance(AppModel.modeConfirmWindow)
+        model.tick()
+        #expect(model.permissionMode(for: Self.id) == .acceptEdits)
+    }
+
     @Test func aSwitchLostWithTheLinkShowsTheHostsModeAgain() {
         let model = makeModel()
         model.cycleMode(sessionId: Self.id)
