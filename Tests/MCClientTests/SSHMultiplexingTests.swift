@@ -110,9 +110,11 @@ struct ScratchDirectory {
         #expect(launched.prefix(2) == ["-i", "/k/id"])
         #expect(launched.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
         await channel.close()
-        // The `identity:` shorthand is the same thing.
-        let short = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: personal, identity: identity)
-        #expect(launcher.launches.last?.arguments == launched)
+        // The `identity:` shorthand is the same thing. A launcher of its own: each channel
+        // closes the descriptors its launch handed out.
+        let other = FakeLauncher()
+        let short = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: other, options: personal, identity: identity)
+        #expect(other.launches.first?.arguments == launched)
         await short.close()
 
         #expect(SSHMaster(host: host, options: personal, launcher: launcher).with(identity: identity).options == app)
