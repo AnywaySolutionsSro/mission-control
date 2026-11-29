@@ -19,7 +19,11 @@ extension AppModel {
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
            let sessionId = subject.sessionId {
             // The refusal stays on the task's row; the toast below says it too.
-            agentStopAnswered(in: sessionId, refusal: CardText.plain(error.message, maxLength: Limits.toast))
+            agentStopAnswered(in: sessionId, requestId: nil, refusal: CardText.plain(error.message, maxLength: Limits.toast))
+        }
+        if subject.answers(RequestName.interrupt), let sessionId = subject.sessionId {
+            // Nothing was interrupted: the toast that said it was sent is replaced by why.
+            return showToast(.error, interruptRefused(sessionId, CardText.plain(error.message, maxLength: Limits.toast)))
         }
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
             revertModeChange(of: sessionId)
@@ -66,5 +70,11 @@ extension AppModel {
         guard !logos.noteError(text) else { return }
         guard !applyTimelineError(text), !isQuietError(text) else { return }
         showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+    }
+
+    /// "Couldn't interrupt atelier-a11c: no turn is running".
+    func interruptRefused(_ sessionId: String, _ reason: String) -> String {
+        let name = sessions.first { $0.id == sessionId }.map { SessionRowModel($0).name } ?? "the session"
+        return "Couldn't interrupt " + name + ": " + reason
     }
 }

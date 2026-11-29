@@ -66,6 +66,13 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
         state == .running
     }
 
+    /// The same row with nothing to stop.
+    var withoutStop: AgentRow {
+        AgentRow(
+            id: id, kind: kind, title: title, state: state, startedAt: startedAt, elapsed: elapsed, steps: steps,
+            opening: opening, stop: nil, stopNote: stopNote)
+    }
+
     // MARK: Text
 
     public var kindLabel: String {
@@ -127,22 +134,30 @@ public enum AgentRows {
         public var tasks: [AgentTaskRecord] = []
         public var stops: [AgentStopRecord] = []
         public var now: Date
+        /// False while the conversation is in a terminal: no row offers a stop.
+        public var canStop = true
 
-        public init(calls: [AgentCall] = [], tasks: [AgentTaskRecord] = [], stops: [AgentStopRecord] = [], now: Date) {
+        public init(
+            calls: [AgentCall] = [], tasks: [AgentTaskRecord] = [], stops: [AgentStopRecord] = [], now: Date,
+            canStop: Bool = true
+        ) {
             self.calls = calls
             self.tasks = tasks
             self.stops = stops
             self.now = now
+            self.canStop = canStop
         }
     }
 
     /// The main agent first, then its subagents, then its background tasks, each oldest first.
+    /// Without `canStop` no row has a stop.
     public static func rows(session: SessionInfo, from sources: Sources) -> [AgentRow] {
         let canInterrupt = SessionRowModel(session).canInterrupt
         let shells = sources.tasks.filter { $0.isLive && $0.kind == .shell }.count
-        return [main(session, shells: shells, canInterrupt: canInterrupt)]
+        let rows = [main(session, shells: shells, canInterrupt: canInterrupt)]
             + sources.calls.map { subagent($0, now: sources.now, canInterrupt: canInterrupt) }
             + sources.tasks.map { task($0, agent: session.agent, stops: sources.stops, now: sources.now) }
+        return sources.canStop ? rows : rows.map(\.withoutStop)
     }
 
     static func main(_ session: SessionInfo, shells: Int, canInterrupt: Bool) -> AgentRow {

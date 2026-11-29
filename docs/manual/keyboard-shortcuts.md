@@ -123,7 +123,7 @@ On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O ope
 | ↑ ↓ or `j` `k` | Move through the rows |
 | Return | Open the highlighted row: a subagent's steps in the conversation, a Claude task's output, or the newest message for the main agent. While "Stop every subagent and background task?" asks: stop them all |
 | `x` | Stop the highlighted background task, or interrupt the turn for a subagent or the main agent |
-| ⌃X, then ⌃K | Ask to stop every subagent and background task (within 1.5 seconds) |
+| ⌃X, then ⌃K | Ask to stop every subagent and background task (within 1.5 seconds); the question says what will stop |
 | Escape, or a click outside | Take back the "Stop all?" question; otherwise close the view, the keyboard goes back where it was |
 
 ## New session panel

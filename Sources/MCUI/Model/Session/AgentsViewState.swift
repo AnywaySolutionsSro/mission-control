@@ -31,20 +31,35 @@ public struct AgentStopRecord: Equatable, Sendable {
     public let outcome: Outcome
 }
 
+/// A `stopTask` this client sent and the host has not answered: one per request, in the
+/// order sent. What a list update shows on the row never removes one; only an answer does.
+public struct PendingStop: Equatable, Sendable {
+    public let taskId: String
+    /// Echoed by a host that names its answers (`commandOutput.requestId`).
+    public let requestId: UUID
+}
+
 /// The Agents view's state: which session it is open over, the highlighted row, the
 /// "Stop all?" question, and per session the background tasks seen and the stops asked for.
 /// A value: every change returns the state after it.
 public struct AgentsViewState: Equatable, Sendable {
     public struct Open: Equatable, Sendable {
         public let sessionId: String
-        /// The highlighted row's id; nil means the first row.
+        /// The highlighted row's id; nil with no row.
         public internal(set) var selectedId: String?
+        /// Where the highlighted row was: when it goes, its nearest neighbour is highlighted.
+        var selectedIndex = 0
         /// ⌃X ⌃K asked "Stop all?"; Return confirms, Escape keeps everything running.
         public internal(set) var confirmingStopAll = false
+        /// Until then `x` and Return are taken and do nothing: a repeated `x` never interrupts
+        /// twice, and the Return after "Stop all?" never opens a row.
+        var settleUntil: Date?
     }
 
     /// How long after ⌃X a ⌃K still completes the chord.
     public static let chordWindow: TimeInterval = 1.5
+    /// How long `x` and Return rest after an interrupt or "Stop all".
+    public static let settleDuration: TimeInterval = 0.6
     /// Task ids longer than this are not sent back to the host.
     static let maxIdBytes = 128
 
@@ -53,6 +68,8 @@ public struct AgentsViewState: Equatable, Sendable {
     var chordStartedAt: Date?
     public private(set) var tasks: [String: [AgentTaskRecord]] = [:]
     public private(set) var stops: [String: [AgentStopRecord]] = [:]
+    /// Per session, the stops sent and not yet answered, oldest first.
+    public private(set) var pending: [String: [PendingStop]] = [:]
 
     public init() {}
 
@@ -67,6 +84,7 @@ public struct AgentsViewState: Equatable, Sendable {
         let ids = Set(sessions.map(\.id))
         next.tasks = tasks.filter { ids.contains($0.key) }
         next.stops = stops.filter { ids.contains($0.key) }
+        next.pending = pending.filter { ids.contains($0.key) }
         for session in sessions {
             let listed = Self.listed(session.backgroundTasks ?? [])
             guard !listed.isEmpty || next.tasks[session.id] != nil else { continue }
@@ -109,49 +127,77 @@ public struct AgentsViewState: Equatable, Sendable {
 
     // MARK: Stops
 
-    /// A stop of `taskId` was sent: it is the newest record for that task.
-    func stopping(_ taskId: String, in sessionId: String) -> AgentsViewState {
-        var next = self
-        var records = (stops[sessionId] ?? []).filter { $0.taskId != taskId }
-        records.append(AgentStopRecord(taskId: taskId, outcome: .stopping))
-        next.stops[sessionId] = Array(records.suffix(BackgroundTaskInfo.maxTasks))
+    /// A stop of `taskId` was sent as `requestId`: its row says "Stopping…" and its answer is
+    /// awaited. At most `BackgroundTaskInfo.maxTasks` are awaited; past that the oldest is
+    /// forgotten.
+    func stopping(_ taskId: String, in sessionId: String, requestId: UUID) -> AgentsViewState {
+        var next = self.showing(.stopping, for: taskId, in: sessionId)
+        let queue = (pending[sessionId] ?? []) + [PendingStop(taskId: taskId, requestId: requestId)]
+        next.pending[sessionId] = Array(queue.suffix(BackgroundTaskInfo.maxTasks))
         return next
     }
 
-    /// The host answered a stop of `sessionId`: the oldest still waiting is stopped, or
-    /// refused with `refusal`. The host answers a session's commands in order.
-    func stopAnswered(in sessionId: String, refusal: String?) -> AgentsViewState {
-        guard let index = stops[sessionId]?.firstIndex(where: { $0.outcome == .stopping }),
-              let stop = stops[sessionId]?[index] else { return self }
-        var next = self
-        next.stops[sessionId]?[index] = AgentStopRecord(taskId: stop.taskId, outcome: refusal.map { .refused($0) } ?? .stopped)
+    /// A stop of `taskId` is sent and not answered yet.
+    func isAwaiting(_ taskId: String, in sessionId: String) -> Bool {
+        pending[sessionId]?.contains { $0.taskId == taskId } == true
+    }
+
+    /// The host answered a stop of `sessionId`: done (`refusal` nil) or refused. An answer that
+    /// names its request settles that one; an unknown id settles nothing. One that names none
+    /// (an error, or an older host) settles the oldest awaited: the host answers a session's
+    /// commands in order.
+    func stopAnswered(in sessionId: String, requestId: UUID?, refusal: String?) -> AgentsViewState {
+        guard var queue = pending[sessionId], !queue.isEmpty else { return self }
+        let index = requestId.map { id in queue.firstIndex { $0.requestId == id } } ?? 0
+        guard let index else { return self }
+        let answered = queue.remove(at: index)
+        var next = self.showing(refusal.map { .refused($0) } ?? .stopped, for: answered.taskId, in: sessionId)
+        next.pending[sessionId] = queue.isEmpty ? nil : queue
         return next
     }
 
-    /// An error that names no request (an older host): every stop still waiting is refused.
+    /// An error that names no request (an older host): every stop awaited is refused.
     func stopsFailed(_ reason: String) -> AgentsViewState {
         var next = self
-        next.stops = stops.mapValues { records in
-            records.map { $0.outcome == .stopping ? AgentStopRecord(taskId: $0.taskId, outcome: .refused(reason)) : $0 }
+        for (sessionId, queue) in pending {
+            for stop in queue {
+                next = next.showing(.refused(reason), for: stop.taskId, in: sessionId)
+            }
         }
+        next.pending = [:]
+        return next
+    }
+
+    /// `outcome` is what `taskId`'s row shows, as its newest record.
+    private func showing(_ outcome: AgentStopRecord.Outcome, for taskId: String, in sessionId: String) -> AgentsViewState {
+        var next = self
+        let records = (stops[sessionId] ?? []).filter { $0.taskId != taskId } + [AgentStopRecord(taskId: taskId, outcome: outcome)]
+        next.stops[sessionId] = Array(records.suffix(BackgroundTaskInfo.maxTasks))
         return next
     }
 
     // MARK: Selection
 
-    /// The highlighted row among `rows`: the one selected, or the first.
+    /// The highlighted row among `rows`: the one selected; when it went, its nearest
+    /// neighbour (the row now in its place, or the last); nil with no rows or none selected.
     func selectedIndex(in rows: [AgentRow]) -> Int? {
-        guard !rows.isEmpty else { return nil }
-        return open?.selectedId.flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
+        guard let open, let id = open.selectedId, !rows.isEmpty else { return nil }
+        return rows.firstIndex { $0.id == id } ?? min(open.selectedIndex, rows.count - 1)
+    }
+
+    /// The highlight on `rows[index]`.
+    func selecting(_ index: Int, in rows: [AgentRow]) -> AgentsViewState {
+        guard var open, rows.indices.contains(index) else { return self }
+        open.selectedId = rows[index].id
+        open.selectedIndex = index
+        var next = self
+        next.open = open
+        return next
     }
 
     /// The highlight moved by `offset` among `rows`, stopping at both ends.
     func moving(by offset: Int, in rows: [AgentRow]) -> AgentsViewState {
-        guard var open, let index = selectedIndex(in: rows) else { return self }
-        let target = min(max(index + offset, 0), rows.count - 1)
-        open.selectedId = rows[target].id
-        var next = self
-        next.open = open
-        return next
+        guard let index = selectedIndex(in: rows) else { return self }
+        return selecting(min(max(index + offset, 0), rows.count - 1), in: rows)
     }
 }

@@ -78,7 +78,10 @@ struct AgentsKeyboardTests {
         #expect(model.handle(KeyInput(key: "k", modifiers: .command)))
         #expect(model.agentsView.open == nil && model.palette != nil)
         #expect(model.focus.current == .transient(.palette))
+        // The palette closes: focus goes back where the view took it from, the composer.
         model.closePalette()
+        #expect(model.focus.current == .composer(sessionId: F.claudeId))
+        #expect(model.isComposerFocused)
         #expect(model.toggleAgents())
         model.closeAgents()
         model.togglePalette()
@@ -92,17 +95,14 @@ struct AgentsKeyboardTests {
         #expect(model.focus.current == .transient(.agents))
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func theMenuCommandOpensTheViewAndCommandShiftAIsItsKey() async throws {
+    /// The menu item performs `.openAgents` as a ⌘ chord; ⌘⇧A is its key.
+    @Test func theMenuCommandOpensTheViewAndCommandShiftAIsItsKey() {
         #expect(KeyMap.intent(for: Self.openKey) == .openAgents)
-        let rig = try ShellRig()
-        rig.store.save(role: .both, clientConfig: nil)
-        let model = SwitchFixtures.model()
-        let shell = AppShell(environment: rig.environment(), model: model)
-        model.openLiveView(sessionId: "s-a111")
-        CommandActions(shell: shell).openAgents()
-        #expect(model.agentsView.open?.sessionId == "s-a111")
-        await shell.shutdown()
+        let model = F.model(sent: sent)
+        #expect(model.perform(.openAgents, isCommandChord: true))
+        #expect(model.agentsView.open?.sessionId == F.claudeId)
+        #expect(model.perform(.openAgents, isCommandChord: true))
+        #expect(model.agentsView.open == nil)
     }
 
     // MARK: Moving
@@ -118,9 +118,21 @@ struct AgentsKeyboardTests {
         #expect(model.handle(.up))
         #expect(model.handle(.up))
         #expect(model.selectedAgentRow?.id == "main")
-        // A highlighted row that went falls back to the first.
-        model.agentsView.open?.selectedId = "call:gone"
-        #expect(model.selectedAgentRow?.id == "main")
+    }
+
+    /// A highlighted row that goes hands the highlight to its nearest neighbour, never to
+    /// the top; with no rows, nothing is highlighted.
+    @Test func aStaleHighlightGoesToTheNearestNeighbour() {
+        let model = opened(sessions: [F.session(tasks: [F.shell, F.watcher])])
+        #expect(model.handle(.down))
+        #expect(model.handle(.down))
+        #expect(model.selectedAgentRow?.id == "task:b7")
+        // The rows before it shrink: the conversation is answered afresh without subagents.
+        model.apply(.timeline(sessionId: F.claudeId, items: [], reset: true))
+        #expect(model.selectedAgentRow?.id == "task:b7")
+        model.agentsView.open?.selectedId = "task:gone"
+        #expect(model.selectedAgentRow?.id == "task:b7")
+        #expect(AgentsViewState().selectedIndex(in: model.agentRows(for: F.claudeId)) == nil)
     }
 
     @Test func jAndXDoNothingInOtherTransients() {
@@ -243,6 +255,19 @@ struct AgentsKeyboardTests {
         #expect(model.handle(.character("x")))
         #expect(sent.interrupts == 1)
         #expect(sent.commands.isEmpty)
+        // A second `x` (or Return) right after is taken and does nothing; later it works again.
+        #expect(model.handle(.character("x")))
+        #expect(model.handle(.return))
+        #expect(sent.interrupts == 1 && model.agentsView.open != nil)
+    }
+
+    @Test func afterTheSettleTimeXWorksAgain() {
+        let clock = TestClock()
+        let model = opened(clock: clock)
+        #expect(model.handle(.character("x")))
+        clock.advance(AgentsViewState.settleDuration + 0.1)
+        #expect(model.handle(.character("x")))
+        #expect(sent.interrupts == 2)
     }
 
     @Test func aFinishedSubagentHasNothingToStop() {
@@ -267,6 +292,20 @@ struct AgentsKeyboardTests {
         #expect(sent.commands == [.stopTask(id: "bk2wftbu9"), .stopTask(id: "a8319d")])
         #expect(sent.interrupts == 1)
         #expect(model.agentsView.open?.confirmingStopAll == false)
+        // A Return right after the yes opens nothing.
+        #expect(model.handle(.return))
+        #expect(model.agentsView.open != nil && model.turnCursorId == nil)
+    }
+
+    @Test func theQuestionSaysWhatWillHappen() {
+        func question(_ tasks: [BackgroundTaskInfo], status: SessionStatus, items: [TimelineItem]) -> String {
+            let model = F.model(sessions: [F.session(status: status, tasks: tasks)], items: items, sent: sent)
+            return AppModel.stopAllQuestion(model.agentRows(for: F.claudeId))
+        }
+        #expect(question([F.shell, F.reviewer], status: .working, items: F.conversation)
+            == "Stop 2 background tasks and interrupt the turn?")
+        #expect(question([F.shell], status: .idle, items: []) == "Stop 1 background task?")
+        #expect(question([], status: .working, items: []) == "Interrupt the turn?")
     }
 
     @Test func escapeWhileItAsksKeepsEverythingRunningAndTheViewOpen() {

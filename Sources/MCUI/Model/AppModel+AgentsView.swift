@@ -10,19 +10,32 @@ import MCProtocol
 /// background task; a subagent the agent cannot stop alone interrupts the turn, and its row
 /// says so. A stop the host or agent refuses stays on its row with the reason.
 extension AppModel {
-    static let stopAllQuestion = "Stop every subagent and background task?"
+    /// What the view says while its session's conversation is in a terminal: nothing stops here.
+    static let inTerminalNote = "Open in a terminal — stop it there."
+
+    /// "Stop all?" saying what will happen: "Stop 2 background tasks and interrupt the turn?",
+    /// "Stop 1 background task?", "Interrupt the turn?".
+    static func stopAllQuestion(_ rows: [AgentRow]) -> String {
+        let tasks = rows.filter { if case .task = $0.stop { true } else { false } }.count
+        let interrupts = rows.contains { $0.stop == .interrupt }
+        let stops = tasks == 0 ? nil : "stop \(tasks) background task" + (tasks == 1 ? "" : "s")
+        let phrase = [stops, interrupts ? "interrupt the turn" : nil].compactMap { $0 }.joined(separator: " and ")
+        return phrase.prefix(1).uppercased() + phrase.dropFirst() + "?"
+    }
 
     /// The rows of `sessionId`'s Agents view, built from what this client holds.
     public func agentRows(for sessionId: String) -> [AgentRow] {
         guard let session = liveSession(sessionId) else { return [] }
         let sources = AgentRows.Sources(
             calls: timelines[sessionId]?.agentCalls ?? [], tasks: agentsView.tasks[sessionId] ?? [],
-            stops: agentsView.stops[sessionId] ?? [], now: clock())
+            stops: agentsView.stops[sessionId] ?? [], now: clock(), canStop: session.drive != .terminal)
         return AgentRows.rows(session: session, from: sources)
     }
 
-    /// Subagents and background tasks of `sessionId` that run now: the strip's count.
+    /// Subagents and background tasks of `sessionId` that run now: the strip's count. None
+    /// while the conversation is in a terminal (the strip is hidden there).
     public func runningAgents(in sessionId: String) -> Int {
+        guard liveSession(sessionId)?.drive != .terminal else { return 0 }
         let tasks = agentsView.tasks[sessionId]?.filter(\.isLive).count ?? 0
         return (timelines[sessionId]?.runningAgentCalls ?? 0) + tasks
     }
@@ -48,7 +61,8 @@ extension AppModel {
         guard isShowingSession, let session = selectedSession, liveSession(session.id) != nil else { return false }
         closePalette()
         let rows = agentRows(for: session.id)
-        agentsView.open = AgentsViewState.Open(sessionId: session.id, selectedId: (rows.first { $0.isRunning && $0.kind != .main } ?? rows.first)?.id)
+        agentsView.open = AgentsViewState.Open(sessionId: session.id)
+        agentsView = agentsView.selecting(rows.firstIndex { $0.isRunning && $0.kind != .main } ?? 0, in: rows)
         raiseBackdrop(for: session.id)
         reconcileFocus()
         if isComposerFocused {
@@ -85,22 +99,35 @@ extension AppModel {
     }
 
     /// Return with the view focused: confirms "Stop all?", or opens the highlighted row.
+    /// Right after an interrupt or "Stop all" it is taken and does nothing.
     func confirmAgentsByKey() -> Bool {
         guard let open = agentsView.open, focus.current == .transient(.agents) else { return false }
         if open.confirmingStopAll {
             confirmStopAll()
-        } else if let row = selectedAgentRow {
+        } else if !isAgentsSettling, let row = selectedAgentRow {
             openAgent(row)
         }
         return true
     }
 
-    /// `x`: stops the highlighted row, when it can be stopped.
+    /// `x`: stops the highlighted row, when it can be stopped. Right after an interrupt or
+    /// "Stop all" it is taken and does nothing, so a repeated `x` never interrupts twice.
     func stopSelectedAgent() -> Bool {
         guard focus.current == .transient(.agents), agentsView.open?.confirmingStopAll == false,
               let row = selectedAgentRow else { return false }
-        stopAgent(row)
+        if !isAgentsSettling {
+            stopAgent(row)
+        }
         return true
+    }
+
+    /// `x` and Return rest (`AgentsViewState.settleDuration`).
+    var isAgentsSettling: Bool {
+        agentsView.open?.settleUntil.map { clock() < $0 } ?? false
+    }
+
+    private func settleAgentKeys() {
+        agentsView.open?.settleUntil = clock().addingTimeInterval(AgentsViewState.settleDuration)
     }
 
     /// ⌃X: the next ⌃K within `AgentsViewState.chordWindow` asks to stop all.
@@ -169,7 +196,9 @@ extension AppModel {
         guard let sessionId = agentsView.open?.sessionId else { return }
         switch row.stop {
         case .task(let taskId): stopBackgroundTask(taskId, sessionId: sessionId)
-        case .interrupt: interrupt(sessionId: sessionId)
+        case .interrupt:
+            interrupt(sessionId: sessionId)
+            settleAgentKeys()
         case nil: return
         }
     }
@@ -179,6 +208,7 @@ extension AppModel {
     public func confirmStopAll() {
         guard let open = agentsView.open, open.confirmingStopAll else { return }
         agentsView.open?.confirmingStopAll = false
+        settleAgentKeys()
         let rows = agentRows(for: open.sessionId)
         for row in rows {
             if case .task(let taskId) = row.stop {
@@ -200,8 +230,12 @@ extension AppModel {
         }
     }
 
-    /// The host answered a stop of `sessionId`: done (`refusal` nil) or refused.
-    func agentStopAnswered(in sessionId: String, refusal: String?) {
-        agentsView = agentsView.stopAnswered(in: sessionId, refusal: refusal)
+    /// The host answered a stop of `sessionId`: done (`refusal` nil) or refused; by its
+    /// request id when the host names it.
+    func agentStopAnswered(in sessionId: String, requestId: UUID?, refusal: String?) {
+        let next = agentsView.stopAnswered(in: sessionId, requestId: requestId, refusal: refusal)
+        if next != agentsView {
+            agentsView = next
+        }
     }
 }

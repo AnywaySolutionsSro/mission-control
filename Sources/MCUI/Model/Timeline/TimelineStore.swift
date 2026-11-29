@@ -194,8 +194,8 @@ public final class TimelineStore {
     /// Ids of rows trimmed away, newest last, at most `Limits.items`.
     @ObservationIgnored private var trimmedOrder: [String] = []
     @ObservationIgnored private var trimmed: Set<String> = []
-    /// The top-level subagent calls seen (`isSubagentTool`), oldest first, with when each
-    /// started: at most `Limits.agentCalls`.
+    /// The top-level subagent calls seen (`subagentTools`), oldest first, with the time of
+    /// each one's first item: at most `Limits.agentCalls`.
     @ObservationIgnored private var agentStarts: [(id: String, at: Date)] = []
 
     public init(sessionId: String) {
@@ -637,7 +637,8 @@ public struct AgentCall: Equatable, Sendable {
     public let itemId: String
     /// The tool strip that draws it (the conversation row to scroll to).
     public let stripId: String
-    /// When the call was first seen.
+    /// When it started: the time of the call's first item (`TimelineItem.at`, the host's);
+    /// later updates of the call do not change it.
     public let at: Date
     /// The call, sanitized, with the calls made under it.
     public let call: ToolCallRow

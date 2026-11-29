@@ -345,8 +345,9 @@ An older or newer peer:
 
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
 tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and
-`runCommand(.taskOutput(id:))`. A `commandOutput` names its command but not the task: the
-client matches each answer to the oldest stop still waiting in that session
+`runCommand(.taskOutput(id:))`. Each stop carries a `requestId`; a `commandOutput` that echoes
+it settles that stop. An answer without one (an older host, or a `failure`, which names the
+command but no request id) settles the oldest stop still awaited in that session
 ([client-structured-sessions.md](client-structured-sessions.md#agents-view)).
 
 Two existing messages gained optional fields:

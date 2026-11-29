@@ -12,6 +12,8 @@ struct AgentsView: View {
     let confirmingStopAll: Bool
     let now: Date
     let actions: AgentsActions
+    /// A line above the keys: why nothing can be stopped here (`AppModel.inTerminalNote`).
+    var note: String?
 
     static let width: CGFloat = 600
     static let listHeight: CGFloat = 360
@@ -36,8 +38,16 @@ struct AgentsView: View {
             .frame(maxHeight: Self.listHeight)
             Divider()
             if confirmingStopAll {
-                StopAllBar(onConfirm: actions.confirmStopAll, onCancel: actions.close)
+                StopAllBar(question: AppModel.stopAllQuestion(rows), onConfirm: actions.confirmStopAll, onCancel: actions.close)
             } else {
+                if let note {
+                    Text(verbatim: note)
+                        .font(Typography.small.weight(.semibold))
+                        .foregroundStyle(Palette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Metrics.md)
+                        .padding(.top, Metrics.sm)
+                }
                 footer
             }
         }
@@ -212,14 +222,15 @@ struct AgentRowView: View {
     }
 }
 
-/// "Stop every subagent and background task?" with Stop all (Return) and Keep running (esc).
+/// "Stop 2 background tasks and interrupt the turn?" with Stop all (Return) and Keep running (esc).
 struct StopAllBar: View {
+    let question: String
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         HStack(spacing: Metrics.md) {
-            Text(verbatim: AppModel.stopAllQuestion)
+            Text(verbatim: question)
                 .font(Typography.secondary.weight(.semibold))
                 .foregroundStyle(Palette.textPrimary)
             Spacer(minLength: Metrics.sm)

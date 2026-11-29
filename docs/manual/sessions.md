@@ -129,10 +129,14 @@ Each row shows the title (the subagent's task, or the command), what it is (**Ma
   - a Claude background task: its output appears in a card above the composer. Codex does not report a task's output;
   - the main agent: the conversation goes to its newest message.
 - `x` stops the highlighted row. A background task is stopped on its own: the row says "Stopping…" until the agent answers. A subagent can't be stopped on its own, so `x` interrupts the turn, which stops the subagents with it; its row says **Interrupt turn** before you press it.
-- ⌃X then ⌃K asks "Stop every subagent and background task?". Return (or **Stop all**) stops each background task, and interrupts the turn once when a subagent or the main agent runs. Escape (or **Keep running**) takes the question back.
+- ⌃X then ⌃K asks what it will do, for example "Stop 2 background tasks and interrupt the turn?" or "Interrupt the turn?". Return (or **Stop all**) does it: each background task is stopped, and the turn is interrupted once when a subagent or the main agent runs. Escape (or **Keep running**) takes the question back. For a moment after an interrupt or **Stop all**, `x` and Return do nothing, so a key pressed twice acts once.
 - Escape, ⇧⌘A again or a click outside closes the view. The keyboard goes back where it was.
 
-If the agent refuses to stop a task, the row says so in red ("Didn't stop: not running"), and `x` can try again.
+If the agent refuses to stop a task, the row says so in red ("Didn't stop: not running"), and `x` can try again. Pressing Stop again while a stop waits for its answer does nothing.
+
+If an interrupt reaches no running agent, the toast says why: "Couldn't interrupt atelier-a11c: no turn is running".
+
+While the session is open in a terminal, the view still lists everything, but nothing can be stopped from it: it says "Open in a terminal — stop it there." The strip above the composer is hidden.
 
 ## End a session
 

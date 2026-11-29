@@ -120,8 +120,9 @@ extension AppModel {
             return true
         }
         guard isShowingSession, let session = selectedSession else { return false }
-        let returnTo: FocusReturn = isComposerFocused ? .composer : (editingFields.contains(.search) ? .search : .none)
-        // The palette takes the Agents view's place; focus goes back where that one took it from.
+        // In place of the Agents view, focus goes back where the view took it from.
+        let fromComposer = isComposerFocused || (agentsView.open != nil && focus.underlying == .composer(sessionId: session.id))
+        let returnTo: FocusReturn = fromComposer ? .composer : (editingFields.contains(.search) ? .search : .none)
         agentsView.open = nil
         raiseBackdrop(for: session.id)
         palette = PaletteState(

@@ -80,13 +80,16 @@ extension AppModel {
         sendCommand(.fork(itemId: itemId), sessionId: sessionId)
     }
 
-    /// Background work's Stop on one task the session reports. The Agents view shows it as
-    /// stopping until the host answers.
+    /// Background work's Stop on one task the session reports, not in a terminal. The Agents
+    /// view shows it as stopping until the host answers; a second Stop while one is awaited
+    /// sends nothing.
     public func stopBackgroundTask(_ taskId: String, sessionId: String) {
-        guard connection == .connected,
-              liveSession(sessionId)?.backgroundTasks?.contains(where: { $0.id == taskId }) == true else { return }
-        agentsView = agentsView.stopping(taskId, in: sessionId)
-        sendCommand(.stopTask(id: taskId), sessionId: sessionId)
+        guard connection == .connected, let session = liveSession(sessionId), session.drive != .terminal,
+              session.backgroundTasks?.contains(where: { $0.id == taskId }) == true,
+              !agentsView.isAwaiting(taskId, in: sessionId) else { return }
+        let requestId = UUID()
+        agentsView = agentsView.stopping(taskId, in: sessionId, requestId: requestId)
+        sendCommand(.stopTask(id: taskId), sessionId: sessionId, requestId: requestId)
     }
 
     // MARK: State

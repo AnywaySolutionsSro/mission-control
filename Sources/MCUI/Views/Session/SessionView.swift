@@ -83,7 +83,8 @@ struct SessionView: View {
         let rows = model.agentRows(for: session.id)
         return AgentsView(
             rows: rows, selectedId: model.agentsView.selectedIndex(in: rows).map { rows[$0].id },
-            confirmingStopAll: open.confirmingStopAll, now: model.now, actions: AgentsActions(model: model))
+            confirmingStopAll: open.confirmingStopAll, now: model.now, actions: AgentsActions(model: model),
+            note: model.isInTerminal(session.id) ? AppModel.inTerminalNote : nil)
     }
 
     // MARK: Panels

@@ -171,13 +171,19 @@ struct AgentsModelTests {
     // MARK: Safe text
 
     @Test func hostileTitlesAreSanitizedAndBounded() {
-        let title = "\u{1B}[31mrm -rf /\u{1B}[0m \u{202E}gnp.exe\u{202C}\nnext line" + String(repeating: "é", count: 400)
+        let hiddenSet = "\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{2060}\u{FEFF}\u{061C}\u{00AD}\u{7F}\u{85}\u{9B}"
+            + "\u{202A}\u{202B}\u{202D}\u{2066}\u{2067}\u{2068}\u{2069}"
+        let title = "\u{1B}[31mrm -rf /\u{1B}[0m \u{202E}gnp.exe\u{202C}\nnext line" + hiddenSet + String(repeating: "é", count: 400)
         let task = BackgroundTaskInfo(id: "h1", kind: .agent, summary: "\u{07}beep\u{200B}" + title)
         let model = F.model(
             sessions: [F.session(tasks: [task])], items: [F.task("t1", title)], sent: sent)
         let rows = model.agentRows(for: F.claudeId)
+        // Controls, DEL and C1, bidi embeddings, overrides, isolates and marks, zero-width and
+        // other hidden characters: none survive.
+        let hidden: Set<UInt32> = Set([0x7F, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2060, 0xFEFF, 0x061C, 0x00AD])
+            .union(0x00...0x1F).union(0x80...0x9F).union(0x202A...0x202E).union(0x2066...0x2069)
         for row in rows {
-            #expect(!row.title.unicodeScalars.contains { $0.value < 0x20 || $0 == "\u{202E}" || $0 == "\u{1B}" })
+            #expect(!row.title.unicodeScalars.contains { hidden.contains($0.value) }, "\(row.id)")
             #expect(row.title.count <= AgentRow.titleLimit + 1)
         }
         #expect(rows[1].title.hasPrefix("rm -rf /"))
@@ -252,9 +258,64 @@ struct AgentsModelTests {
 
     @Test func answersWithoutAStopWaitingChangeNothing() {
         let state = AgentsViewState()
-        #expect(state.stopAnswered(in: F.claudeId, refusal: nil) == state)
+        #expect(state.stopAnswered(in: F.claudeId, requestId: nil, refusal: nil) == state)
         #expect(state.moving(by: 1, in: []) == state)
         #expect(state.selectedIndex(in: []) == nil)
+        #expect(state.selecting(0, in: []) == state)
+    }
+
+    /// Review: answers are matched to what is awaited, never to what the row shows. A list
+    /// update that ends A changes A's row, not the queue: the done is A's, the refusal B's.
+    @Test func twoStopsAListUpdateThenDoneThenARefusalLandsOnB() {
+        let model = F.model(sessions: [F.session(tasks: [F.shell, F.watcher])], sent: sent)
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        model.stopBackgroundTask(F.watcher.id, sessionId: F.claudeId)
+        model.apply(.event(seq: 2, .sessionUpdated(F.session(tasks: [F.watcher]))))
+        #expect(model.agentsView.pending[F.claudeId]?.map(\.taskId) == [F.shell.id, F.watcher.id])
+        model.apply(.commandOutput(sessionId: F.claudeId, command: .stopTask, output: .done))
+        model.apply(.failure(HostError(.failed, message: "not running", subject: HostErrorSubject(
+            request: RequestName.runCommand, sessionId: F.claudeId, itemId: "stopTask"))))
+        let rows = model.agentRows(for: F.claudeId)
+        #expect(rows[3].state == .stopped)
+        #expect(rows[4].state == .running && rows[4].stopNote == .refused("not running"))
+        #expect(model.agentsView.pending[F.claudeId] == nil)
+    }
+
+    @Test func anAnswerThatNamesItsRequestSettlesThatStop() throws {
+        let model = F.model(sessions: [F.session(tasks: [F.shell, F.watcher])], sent: sent)
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        model.stopBackgroundTask(F.watcher.id, sessionId: F.claudeId)
+        let second = try #require(sent.commandRequests.last ?? nil)
+        // An id this client never sent settles nothing.
+        model.apply(.commandOutput(sessionId: F.claudeId, command: .stopTask, output: .done, requestId: UUID()))
+        #expect(model.agentsView.pending[F.claudeId]?.count == 2)
+        model.apply(.commandOutput(sessionId: F.claudeId, command: .stopTask, output: .done, requestId: second))
+        #expect(model.agentsView.pending[F.claudeId]?.map(\.taskId) == [F.shell.id])
+        #expect(model.agentsView.stops[F.claudeId]?.last == AgentStopRecord(taskId: F.watcher.id, outcome: .stopped))
+        #expect(model.agentRows(for: F.claudeId)[3].stopNote == .stopping)
+    }
+
+    /// The Now card's Stop pressed twice sends one stop while the first is awaited.
+    @Test func aSecondStopWhileOneIsAwaitedSendsNothing() {
+        let model = F.model(sent: sent)
+        let view = BackgroundWorkView(
+            tasks: SessionRowModel(F.session(status: .idle, tasks: [F.shell])).backgroundTasks, agent: .claude,
+            isExpanded: true, onToggle: {}, onStop: { model.stopBackgroundTask($0, sessionId: F.claudeId) })
+        view.onStop?(F.shell.id)
+        view.onStop?(F.shell.id)
+        #expect(sent.commands == [.stopTask(id: F.shell.id)])
+        model.apply(.commandOutput(sessionId: F.claudeId, command: .stopTask, output: .done))
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        #expect(sent.commands.count == 2)
+    }
+
+    @Test func awaitedStopsAreBounded() {
+        var state = AgentsViewState()
+        for index in 0..<70 {
+            state = state.stopping("t\(index)", in: "s", requestId: UUID())
+        }
+        #expect(state.pending["s"]?.count == BackgroundTaskInfo.maxTasks)
+        #expect(state.pending["s"]?.first?.taskId == "t6")
     }
 
     @Test func aStopForATaskTheSessionNoLongerListsIsNotSent() {
@@ -264,8 +325,36 @@ struct AgentsModelTests {
         #expect(model.agentsView.stops[F.claudeId] == nil)
     }
 
-    @Test func askingTwiceKeepsOneRecordPerTask() {
-        let state = AgentsViewState().stopping("a", in: "s").stopping("a", in: "s").stopping("b", in: "s")
+    @Test func askingTwiceKeepsOneRecordPerTaskOnTheRow() {
+        let state = AgentsViewState().stopping("a", in: "s", requestId: UUID()).stopping("a", in: "s", requestId: UUID())
+            .stopping("b", in: "s", requestId: UUID())
         #expect(state.stops["s"]?.map(\.taskId) == ["a", "b"])
+        #expect(state.pending["s"]?.map(\.taskId) == ["a", "a", "b"])
+    }
+
+    // MARK: Terminal
+
+    /// I4: while the conversation is in a terminal nothing stops from here, the strip is
+    /// hidden, and a stop is never sent.
+    @Test func inATerminalNoRowHasAStopAndTheStripIsHidden() {
+        let model = F.model(sent: sent)
+        let session = F.session(tasks: [F.shell]).with(drive: .terminal)
+        model.apply(.event(seq: 2, .sessionUpdated(session)))
+        #expect(model.agentRows(for: F.claudeId).allSatisfy { $0.stop == nil })
+        #expect(model.agentRows(for: F.claudeId).count == 4)
+        #expect(model.runningAgents(in: F.claudeId) == 0)
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        #expect(sent.commands.isEmpty)
+    }
+
+    @Test func aRefusedInterruptSaysWhyInsteadOfThatItWasSent() {
+        let model = F.model(sent: sent)
+        model.interrupt(sessionId: F.claudeId)
+        model.apply(.failure(HostError(.failed, message: "no turn is running\u{1B}[0m", subject: HostErrorSubject(
+            request: RequestName.interrupt, sessionId: F.claudeId))))
+        #expect(model.toast?.message == "Couldn't interrupt " + SessionRowModel(F.session()).name + ": no turn is running")
+        model.apply(.failure(HostError(.failed, message: "gone", subject: HostErrorSubject(
+            request: RequestName.interrupt, sessionId: "s-unknown"))))
+        #expect(model.toast?.message == "Couldn't interrupt the session: gone")
     }
 }

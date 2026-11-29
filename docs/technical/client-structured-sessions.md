@@ -1024,7 +1024,8 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   - each subagent: a top-level call named `Task` or `Agent` (`TimelineStore.subagentTools`;
     Codex's subagent calls are named `Agent` by the host) that `TimelineStore.agentCalls`
     still holds. The store remembers when each was first seen (`noteAgentStart`, at most
-    `Limits.agentCalls`, 64), so a later update keeps its start. State from the call's
+    `Limits.agentCalls`, 64) with the time of its first item (`TimelineItem.at`, set by
+    the host), so a later update keeps its start. State from the call's
     status; steps are the calls nested under it, kept or only counted; elapsed is
     `durationMs` when finished, else now minus the start;
   - each background task the session listed in `SessionInfo.backgroundTasks`, kept in
@@ -1041,29 +1042,51 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   `runCommand(.taskOutput(id:))`, whose answer is the command card above the composer; a
   Codex task has nothing to open; the main agent jumps to the newest row.
 - **Stop** (`x`; `stopAgent`): a background task goes through `stopBackgroundTask`, which
-  records `AgentStopRecord(.stopping)` and sends `runCommand(.stopTask(id:))` (the driver's
-  `stop_task` for Claude, `thread/backgroundTerminals/terminate` for Codex; no presence, as
-  the host's `needsPresence` says). A subagent or the main agent is stopped with
-  `interrupt(sessionId:)`, labelled "Interrupt turn". The answer ends the oldest stop still
-  waiting in that session: `commandOutput(… .stopTask, .done)` makes it stopped; a `failure`
-  answering `runCommand` with item `stopTask` refuses it with the host's text (sanitized),
-  shown on the row in red; an older host's `error` refuses every stop still waiting. A task
-  that stops being listed while its stop waits is stopped.
+  sends `runCommand(.stopTask(id:), requestId:)` (the driver's `stop_task` for Claude,
+  `thread/backgroundTerminals/terminate` for Codex; no presence, as for ⌘.). It sends
+  nothing while a stop of that task is awaited (the Now card's Stop pressed twice), nor for
+  a session in a terminal. A subagent or the main agent is stopped with
+  `interrupt(sessionId:)`, labelled "Interrupt turn".
+- **Answers.** Two things are kept apart. `AgentsViewState.pending` is, per session, the
+  stops sent and not answered (`PendingStop`: task id and request id, oldest first, at most
+  64); only an answer removes one. `stops` is what each task's row shows (stopping,
+  stopped, refused). A `commandOutput(… .stopTask, .done, requestId:)` settles the stop
+  with that id (an id never sent settles nothing); one without an id (an older host) settles
+  the oldest. A `failure` answering `runCommand` with item `stopTask` names no request id,
+  so it settles the oldest, refused with the host's text (sanitized, shown in red). An older
+  host's `error` refuses every stop awaited. A list update that ends a task shows it
+  stopped but leaves its awaited answer in the queue, so the next answer still lands on the
+  right stop.
+- **Interrupt refused.** A `failure` answering `interrupt` (the host has no driver for the
+  session: "no turn is running") replaces the "Interrupt sent" toast with "Couldn't
+  interrupt <session>: <reason>" (`interruptRefused`).
+- **In a terminal** (`SessionInfo.drive == .terminal`): `AgentRows.Sources.canStop` is
+  false, so no row has a stop; the view says "Open in a terminal — stop it there."
+  (`AppModel.inTerminalNote`); `runningAgents(in:)` is 0, so the strip is hidden.
 - **Stop all** (⌃X ⌃K): `.armStopAll` stamps `chordStartedAt`; ⌃K within
   `AgentsViewState.chordWindow` (1.5 s) sets `confirmingStopAll` when any row can be
-  stopped. Return (`confirmStopAll`) stops every task that can be stopped and interrupts
-  once when any row's stop is an interrupt. Escape takes the question back.
+  stopped. The bar says what will happen (`AppModel.stopAllQuestion`: "Stop 2 background
+  tasks and interrupt the turn?", "Stop 1 background task?", "Interrupt the turn?"). Return
+  (`confirmStopAll`) stops every task that can be stopped and interrupts once when any row's
+  stop is an interrupt. Escape takes the question back.
+- **Settling.** After an interrupt from the view or "Stop all", `x` and Return are taken and
+  do nothing for `AgentsViewState.settleDuration` (0.6 s): a repeated `x` never interrupts
+  twice, and the Return after the yes never opens a row.
+- **Highlight.** `Open` keeps the highlighted row's id and index. When that row goes, the
+  row now at its index (or the last) is highlighted, never the first; with no rows, none.
 - **Focus.** `toggleAgents()` (⌘⇧A, the palette row, the strip, `Session › Agents…`)
   opens only over a live shown session, closes the palette, raises the backdrop and gives up
   the composer's keyboard; the coordinator remembers where focus was (`.transient(.agents)`).
   `closeAgents()` (Escape, ⌘⇧A, a click on the backdrop) returns it there. A switch to
   another session, area or project closes it (`closeCommandTransients`). Moves are taken but
-  do nothing while "Stop all?" asks, so they never reach the conversation behind.
+  do nothing while "Stop all?" asks, so they never reach the conversation behind. ⌘K
+  replaces the view; the palette then returns focus where the view took it from.
 - **Strip.** `AgentsStrip` sits above the composer while `runningAgents(in:)` (running
   subagent calls, counted without building rows, plus live tasks) is above 0.
 - **Not shown.** Token use: no message on the wire carries a subagent's or a task's tokens.
-  A Claude agent run in the background can appear twice, as the subagent call that
-  launched it (done once launched) and as a background agent.
+  A background task's start is when this client first saw it listed. A Claude agent run in
+  the background can appear twice, as the subagent call that launched it (done once
+  launched) and as a background agent. A subagent stops only with its turn.
 
 ## Plan mode at start
 

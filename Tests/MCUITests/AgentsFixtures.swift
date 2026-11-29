@@ -65,7 +65,12 @@ enum AgentsFixtures {
 
 extension SentMessages {
     var commands: [SessionCommand] {
-        all.compactMap { if case .runCommand(_, let command, _) = $0 { command } else { nil } }
+        all.compactMap { if case .runCommand(_, let command, _, _) = $0 { command } else { nil } }
+    }
+
+    /// The request id each `runCommand` went with.
+    var commandRequests: [UUID?] {
+        all.compactMap { if case .runCommand(_, _, _, let requestId) = $0 { requestId } else { nil } }
     }
 
     var interrupts: Int {

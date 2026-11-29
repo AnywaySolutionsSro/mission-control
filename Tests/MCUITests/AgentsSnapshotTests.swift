@@ -19,8 +19,23 @@ struct AgentsSnapshotTests {
         return Canvas(alignment: .top) {
             AgentsView(
                 rows: rows, selectedId: selected, confirmingStopAll: open.confirmingStopAll, now: Fixtures.now,
-                actions: AgentsActions(model: model))
+                actions: AgentsActions(model: model),
+                note: model.isInTerminal(open.sessionId) ? AppModel.inTerminalNote : nil)
         }
+    }
+
+    /// Only the main agent runs: the question is only about the turn.
+    @Test func agentsViewAsksToInterruptTheMainAgentOnly() {
+        let model = opened(tasks: [], items: [])
+        model.agentsView.open?.confirmingStopAll = true
+        assertAppearances(of: view(model), size: CGSize(width: 720, height: 220), named: "agents-stop-main-only")
+    }
+
+    /// In a terminal: no row offers a stop, and the view says where to stop it.
+    @Test func agentsViewInATerminal() {
+        let model = opened()
+        model.apply(.event(seq: 5, .sessionUpdated(F.session(tasks: [F.shell, F.reviewer]).with(drive: .terminal))))
+        assertAppearances(of: view(model), size: Self.size, named: "agents-in-terminal")
     }
 
     func opened(tasks: [BackgroundTaskInfo] = [F.shell, F.reviewer], items: [TimelineItem] = F.conversation) -> AppModel {

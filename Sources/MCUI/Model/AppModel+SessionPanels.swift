@@ -104,7 +104,7 @@ extension AppModel {
             return true
         case .done:
             if command == .stopTask {
-                agentStopAnswered(in: sessionId, refusal: nil)
+                agentStopAnswered(in: sessionId, requestId: requestId, refusal: nil)
             }
             if let message = Self.doneMessage(command) {
                 showToast(.info, message)
