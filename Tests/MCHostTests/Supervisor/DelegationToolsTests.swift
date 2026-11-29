@@ -3,8 +3,13 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// `propose_session` and `propose_sessions`: briefs the host checks, proposed as cards.
+/// `propose_session` and `propose_sessions`: briefs the host checks, proposed as cards. The
+/// chat registry does not offer them yet (`DelegationTools.isOffered`), so they are tested
+/// through a registry with the switch on.
 @Suite struct DelegationToolsTests {
+    /// The registry with the delegation tools switched on.
+    static let registry = SupervisorToolRegistry(tools: DelegationTools.group(enabled: true).tools)
+
     static let idea = SupervisorIdea(
         id: UUID(uuidString: "00000000-0000-0000-0000-00000000C001")!, projectPath: BriefFixtures.path, kind: .idea,
         title: "Cache it", rationale: "Reads are slow.", proposedPrompt: "Add a cache", businessLogic: false, status: .new,
@@ -30,9 +35,11 @@ import Testing
             ideas: [idea], allowsProposals: proposals, reads: reads)
     }
 
-    func call(_ name: String, _ input: [String: JSONValue], context: ToolContext = context()) async -> ToolOutcome {
+    func call(
+        _ name: String, _ input: [String: JSONValue], context: ToolContext = context(), registry: SupervisorToolRegistry = registry
+    ) async -> ToolOutcome {
         var allowance = RunAllowance(kind: .chat)
-        return await SupervisorTools.registry.call(name, input: .object(input), context: context, allowance: &allowance)
+        return await registry.call(name, input: .object(input), context: context, allowance: &allowance)
     }
 
     func call(_ name: String, briefs count: Int) async -> ToolOutcome {
@@ -66,11 +73,15 @@ import Testing
 
     // MARK: propose_session
 
-    @Test func theV1PromptOnlyInputStillWorks() async {
+    @Test(.timeLimit(.minutes(1))) func theV1PromptOnlyInputStillWorks() async {
+        // What the chat calls today: v1's tool, whose card starts a session.
+        #expect(await call("propose_session", ["prompt": .string("Fix login")], registry: SupervisorTools.registry)
+            == .proposal(.startSession(ideaId: nil, prompt: "Fix login")))
+        // With the switch on, the same input is a free brief.
         #expect(await call("propose_session", ["prompt": .string("Fix login")]) == .proposal(.startBrief(freeBrief)))
     }
 
-    @Test func anIdeaIsStillProposedTheV1Way() async {
+    @Test(.timeLimit(.minutes(1))) func anIdeaIsStillProposedTheV1Way() async {
         #expect(await call("propose_session", ["ideaId": .string(Self.idea.id.uuidString)])
             == .proposal(.startSession(ideaId: Self.idea.id, prompt: "Add a cache")))
         #expect(await call("propose_session", [:]) == .refused("refused: give an ideaId or a prompt"))
@@ -164,7 +175,7 @@ import Testing
         #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), noStep])])
             == .refused("each session of a batch carries a step of the plan"))
         #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), .string("x")])])
-            == .refused("each session of a batch carries a step of the plan"))
+            == .refused("session 2: not a brief"))
         #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.otherStep)])])
             == .refused("the steps are of more than one plan"))
         #expect(await call("propose_sessions", ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.step1)])])
@@ -180,29 +191,58 @@ import Testing
             == .refused("session 1: a proposed session runs in plan or rules mode"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func atMostOneSessionOfABatchChangesTheProjectsCheckout() async {
+        let shared = ["isolation": JSONValue.string("sameCheckout")]
+        #expect(await call("propose_sessions", ["briefs": .array([
+            stepBrief(BriefFixtures.step1, extra: shared), stepBrief(BriefFixtures.step2, extra: shared),
+        ])]) == .refused("at most one session of a batch may change the project's checkout"))
+        // A reading session in plan mode does not count, nor one in a worktree.
+        let reading = ["isolation": JSONValue.string("sameCheckout"), "mode": .string("plan")]
+        for (first, second) in [
+            (stepBrief(BriefFixtures.step1, workflow: "review", extra: reading), stepBrief(BriefFixtures.step2, extra: shared)),
+            (stepBrief(BriefFixtures.step1, extra: shared), stepBrief(BriefFixtures.step2)),
+        ] {
+            guard case .proposal(.startBriefs(let briefs)) = await call("propose_sessions", ["briefs": .array([first, second])])
+            else { Issue.record("no batch"); continue }
+            #expect(briefs.count == 2)
+        }
+        // A plan-mode session of a writing workflow still counts.
+        let planImplement = ["isolation": JSONValue.string("sameCheckout"), "mode": .string("plan")]
+        #expect(await call("propose_sessions", ["briefs": .array([
+            stepBrief(BriefFixtures.step1, extra: planImplement), stepBrief(BriefFixtures.step2, extra: shared),
+        ])]) == .refused("at most one session of a batch may change the project's checkout"))
+    }
+
     // MARK: The group
+
+    @Test func theSwitchIsOffAndTheChatKeepsV1() {
+        #expect(!DelegationTools.isOffered)
+        #expect(SupervisorToolGroup.delegation.name == "delegation")
+        #expect(SupervisorToolGroup.delegation.tools.isEmpty && SupervisorToolGroup.delegation.guidance.isEmpty)
+        #expect(DelegationTools.group(enabled: false).tools.isEmpty && DelegationTools.group(enabled: false).guidance.isEmpty)
+        #expect(SupervisorTools.registry.tool(named: DelegationTools.proposeSessions) == nil)
+        #expect(SupervisorTools.registry.tools.filter { $0.name == DelegationTools.proposeSession }.count == 1)
+        #expect(ProposalTools.group.tools.contains { $0.name == SessionProposal.tool })
+    }
 
     @Test func theToolsAreChatOnlyAndNeedAProjectThread() {
         let names = [DelegationTools.proposeSession, DelegationTools.proposeSessions]
-        #expect(DelegationTools.group.name == "delegation")
-        #expect(SupervisorToolGroup.delegation.tools.map(\.name) == names)
-        #expect(DelegationTools.group.tools.allSatisfy { !$0.isReadOnly && $0.needsProject && $0.kinds == [.chat] })
-        #expect(SupervisorTools.registry.offered(in: Self.context()).map(\.name).filter(names.contains) == names)
+        let group = DelegationTools.group(enabled: true)
+        #expect(group.name == "delegation" && group.tools.map(\.name) == names && !group.guidance.isEmpty)
+        #expect(group.tools.allSatisfy { !$0.isReadOnly && $0.needsProject && $0.kinds == [.chat] })
+        #expect(Self.registry.offered(in: Self.context()).map(\.name) == names)
         for context in [Self.context(kind: .summary), Self.context(kind: .doctor), Self.context(proposals: false), ToolContext(kind: .chat, allowsProposals: true)] {
-            #expect(SupervisorTools.registry.offered(in: context).filter { names.contains($0.name) }.isEmpty)
+            #expect(Self.registry.offered(in: context).isEmpty)
         }
-        #expect(SupervisorTools.registry.tools.filter { $0.name == DelegationTools.proposeSession }.count == 1)
     }
 
     @Test func theGroupFitsTheChatDefinitionBudget() {
-        let offered = SupervisorTools.registry.offered(in: fullContext(.chat))
-        #expect(names(of: SupervisorToolGroup.delegation).isSubset(of: Set(offered.map(\.name))))
+        // With the switch on, the brief tools replace v1's propose_session among every group's tools.
+        let tools = DelegationTools.group(enabled: true).tools
+        let offered = SupervisorTools.registry.offered(in: fullContext(.chat)).filter { $0.name != SessionProposal.tool }
+            + Self.registry.offered(in: fullContext(.chat))
+        #expect(offered.filter { tools.map(\.name).contains($0.name) }.count == tools.count)
         #expect(encodedBytes(offered.map(\.apiDefinition)) <= SupervisorTools.definitionBudget(.chat))
-        #expect(DelegationTools.group.tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
-        #expect(!DelegationTools.group.guidance.isEmpty)
-    }
-
-    private func names(of group: SupervisorToolGroup) -> Set<String> {
-        Set(group.tools.map(\.name))
+        #expect(tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
     }
 }

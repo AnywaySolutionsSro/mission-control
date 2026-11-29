@@ -199,7 +199,7 @@ No handler is given anything that can change the app. `SupervisorAppAccess` hold
 
 Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
 
-The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). `delegation` holds `propose_session` and `propose_sessions` ([Delegation](#delegation)). The other three hold no tools and no guidance yet, so no run is offered anything from them.
+The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them. `delegation` is `DelegationTools.group(enabled: DelegationTools.isOffered)`, and the switch is off ([Delegation tools](#delegation-tools)).
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
@@ -358,7 +358,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 
 | Tool | `ThreadAction` | The user's click sends |
 |---|---|---|
-| `propose_session` (idea form; group `delegation`, see [Delegation](#delegation)) | `startSession(ideaId:prompt:)` | `ClientMessage.startSession` |
+| `propose_session` | `startSession(ideaId:prompt:)` | `ClientMessage.startSession` |
 | `propose_project_logo` | `chooseProjectLogo(projectPath:candidates:)` | `ClientMessage.setProjectLogo` |
 | `propose_session_reply` | `replyToSession(sessionId:text:)` | `ClientMessage.sendText` |
 | `propose_cleanup` | `cleanUp(items:)` | `ClientMessage.cleanUpLeftovers` |
@@ -919,14 +919,16 @@ These rules hold for all of them:
 |---|---|---|
 | `prompt` | at most 8 KiB as given, and with the opening added; cleaned with `SupervisorText.clean` and trimmed | `the prompt is too long` |
 | `prompt` | not empty after cleaning | `give the session's prompt` |
-| `prompt` | does not start with `/` | `the prompt cannot start with a command; choose a workflow` |
+| `prompt` | its first Unicode scalar is not `/` (checked on scalars, so `/` with a combining mark or variation selector joined to it counts) | `the prompt cannot start with a command; choose a workflow` |
+| `prompt` | its first scalar is not a nonspacing mark (Mn) | `the prompt cannot start with a combining mark` |
 | `title` | at most 80 bytes; made one line; empty means the prompt's first line | `the title is too long` |
 | `workflow` | a `DelegationWorkflow` by its exact name | `unknown workflow` |
 | `mode` | `plan` or `rules` by exact name; never read leniently | `a proposed session runs in plan or rules mode` |
 | `agent` | absent, `claude` or `codex` | `unknown agent` |
 | `isolation` | absent (the workflow's `defaultIsolation`), `sameCheckout` or `worktree` | `unknown isolation` |
 | `model` | listed in the named agent's catalog; no agent or no catalog refuses | `unknown model for this agent` |
-| `effort` | offered by the chosen model, or with no model by any model of the named agent | `unknown effort for this model` |
+| `effort` | needs a `model` | `an effort needs a model` |
+| `effort` | offered by the chosen model | `unknown effort for this model` |
 | `stepId` | a UUID of a step in one of this project's plans | `unknown step` |
 
 A brief that still fails `SessionBrief.init` (a catalog that lists an empty model) is refused with `not a brief a session may have`.
@@ -947,12 +949,14 @@ A brief that still fails `SessionBrief.init` (a catalog that lists an empty mode
 
 `DelegationTemplates.prompt(for:opening:)` puts a command before the prompt on the same line (the prompt is its argument), or a sentence and a blank line before it. The brief's `prompt` holds the result, so the card shows what the session gets.
 
-### Tools
+### Delegation tools
 
 `Tools/DelegationTools.swift`, group `delegation`. Chat runs only, a project thread only (`needsProject`, proposals allowed).
 
+The chat registry does not offer them: `DelegationTools.isOffered` is `false`, so `SupervisorToolGroup.delegation` is `group(enabled: false)`, with no tools and no guidance. The `propose_session` the chat calls is v1's ([Proposal tools](#proposal-tools)), whose card starts a session. The switch stays off until the brief and batch cards and the board and catalog reads are wired; turning it on also removes v1's `propose_session` from `ProposalTools.all`, which has the same name. `DelegationToolsTests` tests the tools through a registry with the switch on.
+
 - `propose_session` → `ThreadAction.startBrief`. Without `workflow` the brief is `free`; without `mode` it is `plan` for `brainstorm`, `plan`, `review` and `research`, and `rules` for the rest. A field that is not a string is left out. The v1 forms still work: a bare `prompt` is a `free` brief; `ideaId` (alone or with `prompt`) is checked by `SessionProposal.validate` and gives `startSession(ideaId:prompt:)`. `ideaId` with any other brief field is refused (`give either an ideaId or a brief, not both`); neither gives `refused: give an ideaId or a prompt`.
-- `propose_sessions` → `ThreadAction.startBriefs`. `briefs` holds two to four briefs (`a batch is two to four sessions`, `at most 4 sessions at once`, counted before any is read). Each needs a `stepId` (`each session of a batch carries a step of the plan`) and passes the check (a refusal is named `session n: …`). The steps are of one plan (`the steps are of more than one plan`), each once (`a step appears twice`), and none reaches another through `dependsOn`, directly or further down (`these steps depend on each other`).
+- `propose_sessions` → `ThreadAction.startBriefs`. `briefs` holds two to four briefs (`a batch is two to four sessions`, `at most 4 sessions at once`, counted before any is read). Each is an object (`session n: not a brief`), needs a `stepId` (`each session of a batch carries a step of the plan`) and passes the check (a refusal is named `session n: …`). The steps are of one plan (`the steps are of more than one plan`), each once (`a step appears twice`), and none reaches another through `dependsOn`, directly or further down (`these steps depend on each other`). At most one brief may change the project's own checkout: a brief with `isolation` `sameCheckout` counts unless it is a reading workflow (`brainstorm`, `plan`, `review`, `research`) in `plan` mode (`at most one session of a batch may change the project's checkout`).
 
 The tools read the board through `SupervisorSelfReads.board` and the catalogs through `SupervisorSelfReads.catalog`. Neither starts anything: the card and the user's click do. Until the host wires those two reads, a brief with a `stepId`, `model` or `effort` is refused.
 

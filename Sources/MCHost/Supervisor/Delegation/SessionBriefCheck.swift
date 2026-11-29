@@ -47,12 +47,15 @@ extension SessionBriefCheck {
     static let tooLong = "the prompt is too long"
     static let noPrompt = "give the session's prompt"
     static let leadingCommand = "the prompt cannot start with a command; choose a workflow"
+    static let leadingMark = "the prompt cannot start with a combining mark"
+    static let effortNeedsModel = "an effort needs a model"
 
     /// The brief, or why it is refused. Sizes are checked first. The mode is `plan` or
     /// `rules`; a workflow, agent or isolation is one this version knows by its exact name; a
     /// model or effort is one the named agent's catalog lists; a step is a step of one of this
     /// project's plans. The prompt is cleaned and may not start with a command. An empty
-    /// title is the prompt's first line; isolation defaults to the workflow's.
+    /// title is the prompt's first line; isolation defaults to the workflow's. An effort
+    /// needs a model.
     static func check(
         _ input: Input, project: ProjectFacts, catalogs: [AgentKind: AgentCatalogFacts]
     ) -> Result<ResolvedBrief, ToolRefusal> {
@@ -72,7 +75,7 @@ extension SessionBriefCheck {
         let isolation = try isolation(input.isolation, default: workflow.defaultIsolation)
         let catalog = agent.flatMap { catalogs[$0] }
         let model = try model(input.model, in: catalog)
-        try checkEffort(input.effort, model: model, in: catalog)
+        try checkEffort(input.effort, model: model)
         let step = try step(input.stepId, in: project)
         let prompt = try prompt(input.prompt)
         let opening = DelegationTemplates.opening(workflow, agent: agent ?? .unknown, catalog: catalog?.commands ?? [])
@@ -106,12 +109,11 @@ extension SessionBriefCheck {
         return found
     }
 
-    /// An effort the chosen model offers, or with no model, one some model of the agent offers.
-    private static func checkEffort(_ raw: String?, model: AgentModelOption?, in catalog: AgentCatalogFacts?) throws(ToolRefusal) {
+    /// An effort the chosen model offers; without a model there is none to choose from.
+    private static func checkEffort(_ raw: String?, model: AgentModelOption?) throws(ToolRefusal) {
         guard let raw else { return }
-        guard let catalog, (model?.efforts ?? catalog.models.flatMap(\.efforts)).contains(raw) else {
-            throw ToolRefusal(unknownEffort)
-        }
+        guard let model else { throw ToolRefusal(effortNeedsModel) }
+        guard model.efforts.contains(raw) else { throw ToolRefusal(unknownEffort) }
     }
 
     private static func step(_ raw: String?, in project: ProjectFacts) throws(ToolRefusal) -> GoalStep? {
@@ -122,11 +124,13 @@ extension SessionBriefCheck {
         return step
     }
 
-    /// Cleaned of hidden characters and trimmed; not empty, and not a command.
+    /// Cleaned of hidden characters and trimmed; not empty. Its first scalar is not `/` (a
+    /// command, even with a mark joined to it) and not a nonspacing mark.
     private static func prompt(_ raw: String) throws(ToolRefusal) -> String {
         let prompt = SupervisorText.clean(raw, maxBytes: BoardLimits.promptBytes).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { throw ToolRefusal(noPrompt) }
-        guard !prompt.hasPrefix("/") else { throw ToolRefusal(leadingCommand) }
+        guard let first = prompt.unicodeScalars.first else { throw ToolRefusal(noPrompt) }
+        guard first != "/" else { throw ToolRefusal(leadingCommand) }
+        guard first.properties.generalCategory != .nonspacingMark else { throw ToolRefusal(leadingMark) }
         return prompt
     }
 

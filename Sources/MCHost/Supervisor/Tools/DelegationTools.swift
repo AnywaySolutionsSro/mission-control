@@ -5,7 +5,15 @@ import MCProtocol
 /// for independent steps of one plan. Neither starts anything. Each brief passes
 /// `SessionBriefCheck` against the project's board and the agents' catalogs, and the result is
 /// a card; only the user's click starts a session, through the ordinary `startSession`.
+///
+/// The chat registry does not offer them yet (`isOffered`): v1's `propose_session`
+/// (`ProposalTools`) stays the one the chat calls, with its working Start session card.
 enum DelegationTools {
+    /// Whether the chat registry offers these tools. Off until the brief and batch cards and
+    /// the board and catalog reads are wired (A5, A6). Turning it on also removes v1's
+    /// `propose_session` from `ProposalTools.all`, which has the same name.
+    static let isOffered = false
+
     static let proposeSession = SessionProposal.tool
     static let proposeSessions = "propose_sessions"
     static let tooMany = "at most \(BoardLimits.batch) sessions at once"
@@ -13,16 +21,24 @@ enum DelegationTools {
     static let needsStep = "each session of a batch carries a step of the plan"
     static let dependent = "these steps depend on each other"
     static let mixed = "give either an ideaId or a brief, not both"
+    static let sharedCheckout = "at most one session of a batch may change the project's checkout"
+
+    /// The workflows that only read: their default mode is `plan`.
+    static let readingWorkflows: Set<DelegationWorkflow> = [.brainstorm, .plan, .review, .research]
 
     /// The brief's fields besides the prompt: with an `ideaId`, none of them may be given.
     static let briefOnly = ["title", "workflow", "agent", "model", "effort", "mode", "isolation", "stepId"]
 
-    static let group = SupervisorToolGroup(
-        name: "delegation", tools: all,
-        guidance: "A session you propose is a brief: a title, the prompt, a workflow (brainstorm, plan, implement, review, "
+    /// The group as the registry lists it: its tools and guidance when `enabled`, otherwise none.
+    static func group(enabled: Bool) -> SupervisorToolGroup {
+        SupervisorToolGroup(name: "delegation", tools: enabled ? all : [], guidance: enabled ? guidance : "")
+    }
+
+    static let guidance =
+        "A session you propose is a brief: a title, the prompt, a workflow (brainstorm, plan, implement, review, "
             + "debug, research or free), mode plan or rules, and the stepId when it carries out a plan step. Name the agent "
             + "to choose a model or effort from its catalog; the host adds the workflow's opening. For two to four steps of "
-            + "one plan that do not depend on each other, call \(proposeSessions) once instead.")
+            + "one plan that do not depend on each other, call \(proposeSessions) once instead."
 
     static let all: [SupervisorTool] = [
         SupervisorTool(
@@ -86,11 +102,15 @@ enum DelegationTools {
         let catalogs = await catalogs(context)
         return Result { () throws(ToolRefusal) in
             let resolved = try items.enumerated().map { index, item throws(ToolRefusal) in
-                guard let brief = brief(item), brief.stepId != nil else { throw ToolRefusal(needsStep) }
+                guard let brief = brief(item) else { throw ToolRefusal("session \(index + 1): not a brief") }
+                guard brief.stepId != nil else { throw ToolRefusal(needsStep) }
                 return try SessionBriefCheck.check(brief, project: project, catalogs: catalogs)
                     .mapError { ToolRefusal("session \(index + 1): \($0.reason)") }.get()
             }
             try checkIndependent(resolved.compactMap(\.step), in: project)
+            guard resolved.filter({ isWriting($0.brief) && $0.brief.isolation == .sameCheckout }).count <= 1 else {
+                throw ToolRefusal(sharedCheckout)
+            }
             return .startBriefs(resolved.map(\.brief))
         }
     }
@@ -111,10 +131,12 @@ enum DelegationTools {
     }
 
     static func defaultMode(_ workflow: String) -> PermissionMode {
-        switch DelegationWorkflow(rawValue: workflow) {
-        case .brainstorm?, .plan?, .review?, .research?: .plan
-        default: .rules
-        }
+        DelegationWorkflow(rawValue: workflow).map(readingWorkflows.contains) == true ? .plan : .rules
+    }
+
+    /// Whether the session may change files: anything but a reading workflow in `plan` mode.
+    static func isWriting(_ brief: SessionBrief) -> Bool {
+        brief.mode != .plan || !readingWorkflows.contains(brief.workflow)
     }
 
     /// The steps are of one plan, each once, and none reaches another through `dependsOn`.

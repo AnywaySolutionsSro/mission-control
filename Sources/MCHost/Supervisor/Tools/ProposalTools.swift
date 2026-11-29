@@ -1,11 +1,10 @@
 import Foundation
 import MCProtocol
 
-/// The first mutating tools. None of them acts: each validates what the model asked for and
-/// returns a `ThreadAction`, which the user sees as a confirmation card. Setting a logo and
-/// sending text to a session happen only on the user's click, through the request that click
-/// sends (`setProjectLogo`, `sendText`). `propose_session` is in `DelegationTools`; this
-/// group's guidance still covers its idea form.
+/// The mutating tools. None of them acts: each validates what the model asked for and
+/// returns a `ThreadAction`, which the user sees as a confirmation card. Starting a session,
+/// setting a logo and sending text to a session happen only on the user's click, through
+/// the request that click sends (`startSession`, `setProjectLogo`, `sendText`).
 enum ProposalTools {
     static let proposeLogo = "propose_project_logo"
     static let proposeReply = "propose_session_reply"
@@ -20,6 +19,15 @@ enum ProposalTools {
             + "to tell a session something, call \(proposeReply).")
 
     static let all: [SupervisorTool] = [
+        tool(
+            SessionProposal.tool, SessionProposal.description,
+            ["ideaId": SupervisorTool.string("The id of an open idea"),
+             "prompt": .object(["type": .string("string"), "maxLength": .number(Double(SessionProposal.maxPromptBytes))])]
+        ) { input, context in
+            Result { () throws(SessionProposal.Refused) in
+                try SessionProposal.validate(input, projectPath: context.projectPath, ideas: context.ideas)
+            }.mapError { ToolRefusal($0.reason) }
+        },
         tool(
             proposeLogo,
             "Propose images of this project as its logo, only when the user asks for a logo. Give paths (relative to the "

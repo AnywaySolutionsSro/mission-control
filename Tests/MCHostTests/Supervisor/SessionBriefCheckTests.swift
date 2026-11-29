@@ -117,11 +117,11 @@ enum BriefFixtures {
     @Test func anEffortMustBeOneTheModelOffers() throws {
         #expect(refusal(brief(agent: "claude", model: "opus", effort: "max")) == "unknown effort for this model")
         #expect(refusal(brief(agent: "claude", model: "opus", effort: "")) == "unknown effort for this model")
-        // Without a model, any effort one of the agent's models offers.
-        #expect(try check(brief(agent: "claude", effort: "max")).get().brief.effort == "max")
-        #expect(refusal(brief(agent: "claude", effort: "turbo")) == "unknown effort for this model")
-        #expect(refusal(brief(effort: "high")) == "unknown effort for this model")
-        #expect(refusal(brief(agent: "codex", effort: "high")) == "unknown effort for this model")
+        #expect(try check(brief(agent: "claude", model: "sonnet", effort: "max")).get().brief.effort == "max")
+        // Without a model there is no effort to choose from.
+        #expect(refusal(brief(agent: "claude", effort: "max")) == "an effort needs a model")
+        #expect(refusal(brief(effort: "high")) == "an effort needs a model")
+        #expect(refusal(brief(agent: "codex", effort: "high")) == "an effort needs a model")
     }
 
     @Test func aCatalogThatListsAnEmptyModelStillMakesNoBrief() {
@@ -164,9 +164,17 @@ enum BriefFixtures {
     }
 
     @Test func aPromptCannotStartWithASlashCommand() {
-        for prompt in ["/deploy now", "  \n/superpowers:writing-plans", "\u{200B}/login"] {
+        // A mark joined to the slash makes one Character that is not "/": the scalars still count.
+        for prompt in ["/deploy now", "  \n/superpowers:writing-plans", "\u{200B}/login", "/\u{0301}x", "/\u{FE0F}x"] {
             #expect(refusal(brief(workflow: .free, prompt: prompt)) == "the prompt cannot start with a command; choose a workflow")
         }
+    }
+
+    @Test func aPromptCannotStartWithACombiningMark() {
+        for prompt in ["\u{0301}x", "\u{0301}/deploy", " \u{FE0F}/deploy"] {
+            #expect(refusal(brief(workflow: .free, prompt: prompt)) == "the prompt cannot start with a combining mark")
+        }
+        #expect(refusal(brief(workflow: .free, prompt: "e\u{0301}x")) == nil)
     }
 
     @Test func aTitleOverItsBoundIsRefusedAndAnEmptyOneComesFromThePrompt() throws {
