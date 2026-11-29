@@ -93,12 +93,15 @@ Drivers and the engine are tested against recorded protocol lines, never against
   for those roots anywhere in its text (inline JSON, `--flag=path`, `~/.codex`) and read as a
   path, relative ones against the working directory. `HOME`, `CLAUDE_CONFIG_DIR`,
   `CODEX_HOME` and `XDG_CONFIG_HOME` may not lie under the real home at all, and the working
-  directory may not be the real home. Symlinks are resolved only outside the real home, so
-  the guard never touches anything in it. `ScriptedRuntime` applies it to every spec.
+  directory may not be the real home; for those variables a plain word is a folder relative
+  to the working directory. Escaped slashes (`\/`) in inline JSON are read too. Paths are
+  folded in string code, with no URL or file-system call, and symlinks are followed with
+  `readlink` one component at a time, stopping at the home: the guard never touches
+  anything inside the real home. `ScriptedRuntime` applies it to every spec.
 - **Fake executable.** `scripts/fake-agent.py` replays the same format as a real process,
   for the end-to-end script. It always runs isolated (`python3 -I`, also in its shebang).
-  `python3 -I scripts/fake-agent.py --self-test` replays both handshakes against themselves,
-  and `scripts/check.sh` runs it.
+  `python3 -I scripts/fake-agent.py --self-test` replays every fixture against itself, plus
+  an exit status, SIGTERM and SIGKILL, and `scripts/check.sh` runs it.
 - **JSON literals.** `Tests/MCHostTests/Support/JSONValue+Literals.swift` lets tests write
   `JSONValue` as string, number, Boolean, array and dictionary literals. There is no nil
   literal; JSON null is `.null`.

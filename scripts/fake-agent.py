@@ -6,7 +6,7 @@ Tests/MCHostTests/Support/Drive/AgentScript.swift. The client's lines arrive on 
 `send` lines go to stdout; `delayMs` really sleeps here. Always run it isolated:
 
     python3 -I scripts/fake-agent.py --script PATH [--var NAME=VALUE ...] [agent arguments ...]
-    python3 -I scripts/fake-agent.py --self-test [PATH ...]
+    python3 -I scripts/fake-agent.py --self-test [PATH ...]   (default: every fixture, plus endings)
 
 The script may also come from $FAKE_AGENT_SCRIPT. Arguments it does not know are the
 agent's own and are ignored, except `--session-id X` / `--resume X`, which set ${SESSION}.
@@ -19,12 +19,14 @@ as written, as ScriptedTransport does.
 """
 
 import json
+import math
 import os
 import re
 import queue
 import signal as signals
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -34,7 +36,12 @@ MODIFIERS = {"capture", "delayMs", "stderr"}
 SIGNALS = {1, 2, 9, 15}
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tests", "MCHostTests", "Fixtures", "agentscript")
-SELF_TEST = ["claude/handshake", "codex/handshake"]
+# Built-in cases the fixtures may not cover: each way a process can end.
+SELF_TEST_ENDINGS = {
+    "signal-kill": ['{"comment":"dies of SIGKILL"}', '{"send":{"bye":true}}', '{"signal":9}'],
+    "signal-term": ['{"comment":"dies of SIGTERM"}', '{"signal":15}'],
+    "exit-status": ['{"expectAny":true}', '{"exit":7,"stderr":"self-test stderr\\n"}'],
+}
 SELF_TEST_TIMEOUT = 10
 EXIT_MALFORMED, EXIT_MISMATCH, EXIT_EARLY_EOF = 2, 3, 4
 
@@ -53,7 +60,13 @@ def strict_json(text):
 
 
 def is_int(value, low, high):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == int(value) and low <= value <= high
+    """An integral JSON number in range. Swift reads every number as a Double, so 9 and 9.0
+    are the same; 9.5, 1e400 and true are not integers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
+        return False
+    return low <= value <= high
 
 
 def check_modifiers(step, action, fail):
@@ -239,9 +252,12 @@ def finish(step):
     sys.stderr.write(step.get("stderr", ""))
     sys.stderr.flush()
     if "signal" in step:
-        signals.signal(step["signal"], signals.SIG_DFL)
-        os.kill(os.getpid(), step["signal"])
-    sys.exit(step["exit"] if "exit" in step else 1)
+        number = int(step["signal"])
+        if number != signals.SIGKILL:
+            # SIGKILL cannot be caught, so it has no handler to reset (signal() raises EINVAL).
+            signals.signal(number, signals.SIG_DFL)
+        os.kill(os.getpid(), number)
+    sys.exit(int(step["exit"]) if "exit" in step else 1)
 
 
 def replay(steps, bindings):
@@ -396,12 +412,34 @@ def self_test_one(path):
         raise ScriptError(f"{path}: exit status {status}, wanted {want}")
 
 
+def fixture_paths():
+    """Every .agentscript under the fixture folder."""
+    found = []
+    for folder, _, files in os.walk(FIXTURES):
+        found += [os.path.join(folder, name) for name in files if name.endswith(".agentscript")]
+    if not found:
+        raise ScriptError(f"no .agentscript under {FIXTURES}")
+    return sorted(found)
+
+
+def self_test_endings():
+    with tempfile.TemporaryDirectory(prefix="fake-agent-") as folder:
+        for name, lines in sorted(SELF_TEST_ENDINGS.items()):
+            path = os.path.join(folder, name + ".agentscript")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines) + "\n")
+            self_test_one(path)
+            sys.stdout.write(f"ok {name}\n")
+
+
 def main(argv):
     try:
         if argv[:1] == ["--self-test"]:
-            for path in argv[1:] or [os.path.join(FIXTURES, n + ".agentscript") for n in SELF_TEST]:
+            for path in argv[1:] or fixture_paths():
                 self_test_one(path)
                 sys.stdout.write(f"ok {os.path.relpath(path)}\n")
+            if not argv[1:]:
+                self_test_endings()
             return 0
         script, bindings = parse(argv)
         signals.signal(signals.SIGPIPE, signals.SIG_DFL)

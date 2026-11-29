@@ -8,7 +8,7 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 
 1. `swift build`.
 2. `scripts/coverage.sh`: the whole test suite with coverage.
-3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays the `.agentscript` handshakes against themselves.
+3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays every `.agentscript` fixture against itself, plus each way a process ends.
 4. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
 It prints `check: OK` at the end.

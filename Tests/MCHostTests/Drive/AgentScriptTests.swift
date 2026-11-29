@@ -372,14 +372,16 @@ struct ScriptedRuntimeTests {
     static func spec(
         executable: String = "/fake/bin/claude", arguments: [String] = [], environment: [String: String] = [:], cwd: String = "/ws"
     ) -> TransportSpec {
+        // `isDirectory:` given, so building the URL never stats the path (it may be the real home).
         TransportSpec(
-            executable: URL(fileURLWithPath: executable), arguments: arguments, environment: environment,
-            workingDirectory: URL(fileURLWithPath: cwd))
+            executable: URL(fileURLWithPath: executable, isDirectory: false), arguments: arguments, environment: environment,
+            workingDirectory: URL(fileURLWithPath: cwd, isDirectory: true))
     }
 
     static func launch(agent: AgentKind = .claude, executable: String = "/fake/bin/claude", extra: [String] = []) -> AgentLaunchSpec {
         AgentLaunchSpec(
-            sessionId: "s", agent: agent, executable: URL(fileURLWithPath: executable), workingDirectory: URL(fileURLWithPath: "/ws"),
+            sessionId: "s", agent: agent, executable: URL(fileURLWithPath: executable, isDirectory: false),
+            workingDirectory: URL(fileURLWithPath: "/ws", isDirectory: true),
             conversation: .new(id: "c1"), mode: .rules, model: nil, effort: nil, extraDirectories: extra, folderTrusted: true,
             environment: ["PATH": "/usr/bin:/bin"])
     }
@@ -438,6 +440,64 @@ struct ScriptedRuntimeTests {
         ])
         let nested = Self.spec(arguments: ["../../.claude"], cwd: Self.home + "/code/project")
         #expect(HomeGuard.violations(nested, homes: [Self.home]) == ["argument ../../.claude"])
+    }
+
+    @Test func homeVariablesReadPlainWordsAsFoldersAndJSONMayEscapeSlashes() {
+        let plain = Self.spec(environment: ["XDG_CONFIG_HOME": "config", "LANG": "config"], cwd: Self.home)
+        #expect(HomeGuard.violations(plain, homes: [Self.home]) == [
+            "working directory /Users/someone", "environment XDG_CONFIG_HOME=config",
+        ])
+        let escaped = Self.spec(arguments: [#"{"dir":"\/Users\/someone\/.codex"}"#, #"{"dir":"\/Users\/someone\/.codexify"}"#])
+        #expect(HomeGuard.violations(escaped, homes: [Self.home]) == [#"argument {"dir":"\/Users\/someone\/.codex"}"#])
+    }
+
+    @Test func pathsAreFoldedWithoutTheFileSystem() {
+        #expect(HomeScan.folded("/a/./b/../c//d/") == "/a/c/d")
+        #expect(HomeScan.folded("/../..") == "/")
+        #expect(HomeScan.normalized("/Users/X/./.CODEX") == "/users/x/.codex")
+    }
+
+    /// The guard never looks inside a home: with protected folders that cannot be read (no
+    /// permission, a symlink loop) or that do not exist at all, it runs and finds the same.
+    @Test func theGuardFindsTheSameWhetherTheProtectedFoldersExistOrNot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("homeguard-\(UUID().uuidString)")
+        let real = root.appendingPathComponent("home").path
+        let missing = root.appendingPathComponent("nowhere").path
+        try FileManager.default.createDirectory(atPath: real + "/.codex/bin", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: real + "/.claude", withDestinationPath: real + "/.claude")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: real + "/.codex")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: real + "/.codex")
+            try? FileManager.default.removeItem(at: root)
+        }
+        func spec(_ home: String) -> TransportSpec {
+            Self.spec(
+                executable: home + "/.codex/bin/codex", arguments: ["~/.claude/x", ".codex/y"],
+                environment: ["CODEX_HOME": home + "/.codex", "PATH": "/usr/bin:" + home + "/.claude/local"], cwd: home)
+        }
+        let found = HomeGuard.violations(spec(real), homes: [real])
+        let foundMissing = HomeGuard.violations(spec(missing), homes: [missing])
+        #expect(found.count == 6)
+        #expect(found.map { $0.replacingOccurrences(of: real, with: "HOME") }
+            == foundMissing.map { $0.replacingOccurrences(of: missing, with: "HOME") })
+    }
+
+    /// A symlink outside the home is followed, up to the home and no further.
+    @Test func aLinkOutsideTheHomeIntoAProtectedFolderIsCaught() throws {
+        // realpath, not resolvingSymlinksInPath, which drops `/private` from `/private/var`.
+        let temp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(temp) }
+        let root = URL(fileURLWithPath: String(cString: temp), isDirectory: true)
+            .appendingPathComponent("homeguard-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home").path
+        let link = root.appendingPathComponent("innocent").path
+        try FileManager.default.createDirectory(atPath: root.path, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: home + "/.codex")
+        let chained = root.appendingPathComponent("chained").path
+        try FileManager.default.createSymbolicLink(atPath: chained, withDestinationPath: "innocent/../innocent")
+        let spec = Self.spec(arguments: [link + "/config.toml", chained, root.path + "/plain"])
+        #expect(HomeGuard.violations(spec, homes: [home]) == ["argument \(link)/config.toml", "argument \(chained)"])
     }
 
     @Test func theRealHomesIncludeTheAccountsHome() {

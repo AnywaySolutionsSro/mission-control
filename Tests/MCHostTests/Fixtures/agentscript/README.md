@@ -8,7 +8,8 @@ instead of a real agent:
 - `python3 -I scripts/fake-agent.py --script <file>` replays a script as a real executable,
   for the end-to-end script. Always run it with `-I` (isolated: no user site-packages, no
   `PYTHON*` variables, no script folder on the import path); its shebang does the same.
-- `python3 -I scripts/fake-agent.py --self-test` replays both handshakes against themselves
+- `python3 -I scripts/fake-agent.py --self-test` replays every `.agentscript` here against
+  itself, plus built-in cases for each way a process ends (exit status, SIGTERM, SIGKILL),
   and exits 0. `scripts/check.sh` runs it.
 
 ## Format
