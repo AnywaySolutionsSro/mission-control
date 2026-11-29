@@ -166,6 +166,27 @@ import Testing
         await connection.stop()
     }
 
+    /// Review round 3, M4: a pong after an error shows the host did not end the link with
+    /// that error. The drop that follows is an ordinary one and the backoff starts over.
+    @Test func aPongAfterAnErrorMeansTheHostDidNotEndTheLink() async throws {
+        let sleeper = SleepRecorder()
+        let channels = (0..<3).map { _ in FakeChannel() }
+        let connection = connection(ChannelScript(channels.map { .channel($0) }), sleeper: sleeper)
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        for channel in channels.prefix(2) {
+            #expect(await states.next() == .connected)
+            try channel.serve(.error("only a reply"))
+            try channel.serve(.pong(nonce: 7))
+            channel.drop()
+            #expect(await states.next() == .reconnecting(attempt: 1))
+        }
+        #expect(await states.next() == .connected)
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(250)])
+        await connection.stop()
+    }
+
     @Test func hangUpAfterHelloIsNotAConnectionAndBacksOff() async throws {
         let sleeper = SleepRecorder()
         let hangUps = (0..<3).map { _ in ChannelScript.Step.channel(FakeChannel(afterHello: .hangUp)) }

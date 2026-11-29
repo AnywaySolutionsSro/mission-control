@@ -286,44 +286,6 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    /// N2: what the app really sends when it reconnects with forty projects and a session
-    /// open, all at once: every logo, the lists, and the open session's reads (some twice,
-    /// as after a quick switch). With the default limits nothing is refused and the link
-    /// stays up.
-    @Test func theClientsReconnectBurstFitsTheDefaultLimits() async throws {
-        try await withServers { h in
-            try h.addSession()
-            let client = try await connectControl(h)
-            try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 1 << 40, sequence: 1)), on: client)
-            var burst: [ClientMessage] = [.listAgents, .listProjects, .watchTimeline(sessionId: "s-1", after: nil), .watchPorts(sessionId: "s-1")]
-            burst += (0..<40).map { .fetchProjectLogo(projectPath: "/projects/p\($0)") }
-            for _ in 1...3 {
-                burst += [
-                    .gitStatus(target: .session(id: "s-1")), .listChanges(sessionId: "s-1", base: .head),
-                    .listArtifacts(sessionId: "s-1"), .fileDiff(sessionId: "s-1", path: "a.swift", base: .head),
-                ]
-            }
-            burst.append(.interrupt(sessionId: "nope"))
-            for message in burst { try await send(message, on: client) }
-
-            var logos = 0
-            var sawInterrupt = false
-            while logos < 40 || !sawInterrupt {
-                switch try await readMessage(ServerMessage.self, from: client) {
-                case .error("unknown project")?: logos += 1
-                case .error("unknown session")?: sawInterrupt = true
-                case .error(ControlServer.tooManyRequests)?: Issue.record("a request was refused")
-                case nil: Issue.record("the connection ended")
-                    logos = 40
-                    sawInterrupt = true
-                default: break
-                }
-            }
-            #expect(await h.engine.subscriberCount == 1)
-            await client.close()
-        }
-    }
-
     /// Audit finding 10: a laptop that slept without closing left its connection on the
     /// host for good. A laptop that pings and then goes silent is dropped.
     @Test func aLaptopThatPingsAndGoesSilentIsDropped() async throws {

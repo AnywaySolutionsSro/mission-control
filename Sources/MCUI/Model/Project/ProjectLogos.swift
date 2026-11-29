@@ -53,10 +53,16 @@ public final class ProjectLogos {
     @ObservationIgnored var cacheLimit = 256
     /// Hashes asked for on this link and not answered yet.
     @ObservationIgnored private(set) var requested: Set<String> = []
-    /// Of those, the ones still expected: at most `batch` at a time, so forty projects do
-    /// not put forty logos on the link at once (a logo is one large line each).
-    @ObservationIgnored private(set) var inFlight: Set<String> = []
+    /// The projects whose fetch is out and unanswered, oldest first: never more than
+    /// `batch`, so forty projects do not put forty logos on the link at once (a logo is one
+    /// large line each).
+    @ObservationIgnored private(set) var inFlight: [String] = []
+    /// Hashes whose fetch came back unusable. They are not asked for again until the host
+    /// lists its projects again or the link is new.
+    @ObservationIgnored private(set) var failed: Set<String> = []
     static let batch = 4
+    /// The host's answer to a fetch for a project that has no logo (any more).
+    static let noLogoError = "the project has no logo"
     @ObservationIgnored private var order: [String] = []
 
     init() {}
@@ -75,19 +81,24 @@ public final class ProjectLogos {
     /// The host listed its projects: remember each logo's hash and fetch the ones not held.
     func update(_ projects: [ProjectInfo]) {
         hashes = projects.reduce(into: [:]) { result, project in result[project.path] = project.logoHash }
-        // A fetch the host answered with an error never comes back: a new list frees its place.
-        inFlight = []
+        // A new list is a new chance for what failed. Fetches still out keep their places.
+        requested.subtract(failed)
+        failed = []
         fetchMissing()
     }
 
     func apply(_ logo: ProjectLogo) {
         requested.remove(logo.hash)
-        inFlight.remove(logo.hash)
+        // The answer frees its project's place, usable or not.
+        inFlight.removeAll { $0 == logo.projectPath }
         defer { fetchMissing() }
         guard LogoRasterizer.hash(of: logo.png) == logo.hash,
               let image = LogoRasterizer.decodeStored(
                   logo.png, maxPixels: ProjectLogoLimits.maxPixels, maxBytes: ProjectLogoLimits.maxPNGBytes)
-        else { return }
+        else {
+            fail(logo.projectPath)
+            return
+        }
         images[logo.hash] = image
         order.removeAll { $0 == logo.hash }
         order.append(logo.hash)
@@ -101,7 +112,25 @@ public final class ProjectLogos {
     func linkRestored() {
         requested = []
         inFlight = []
+        failed = []
         fetchMissing()
+    }
+
+    /// The host answered a fetch with "no logo". Errors carry no project, but fetches are
+    /// answered in the order sent, so it is the oldest one out. True when it was one of ours.
+    func noteError(_ text: String) -> Bool {
+        guard text == Self.noLogoError, let path = inFlight.first else { return false }
+        inFlight.removeFirst()
+        fail(path)
+        fetchMissing()
+        return true
+    }
+
+    /// The fetch for `path` did not give a usable logo: not asked for again for now.
+    private func fail(_ path: String) {
+        guard let hash = hashes[path] else { return }
+        requested.insert(hash)
+        failed.insert(hash)
     }
 
     /// Asks for logos not held and not asked for yet, a few at a time; the next ones go
@@ -110,7 +139,7 @@ public final class ProjectLogos {
         for (path, hash) in hashes.sorted(by: { $0.key < $1.key }) where images[hash] == nil && !requested.contains(hash) {
             guard inFlight.count < Self.batch else { return }
             requested.insert(hash)
-            inFlight.insert(hash)
+            inFlight.append(path)
             send(.fetchProjectLogo(projectPath: path))
         }
     }

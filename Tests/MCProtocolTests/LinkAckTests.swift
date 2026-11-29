@@ -102,6 +102,26 @@ import Testing
         let nonce = acking.ping(at: start)
         #expect(LinkAck.received(in: nonce) == Int64(LinkAck.ackEveryBytes) + 12)
     }
+
+    /// Review round 3, I1: the acknowledgement carries the channel's own count when that is
+    /// ahead of the finished lines, so the host sees a long line arriving. Never less than
+    /// the lines counted, and never anything for a host that did not ask.
+    @Test func anAcknowledgementCarriesTheBytesOfALineStillArriving() {
+        var acking = Pinger()
+        acking.acknowledges = true
+        _ = acking.heard(lineBytes: 99, at: start)
+        let midLine = acking.ping(at: start, channelBytes: 40_000)
+        let behind = acking.ping(at: start, channelBytes: 50)
+        #expect(LinkAck.received(in: midLine) == 40_000)
+        #expect(LinkAck.received(in: behind) == 100)
+        var plain = Pinger()
+        let counter = plain.ping(at: start, channelBytes: 40_000)
+        #expect(counter == 1)
+        var receive = ReceiveCounter()
+        _ = receive.receive(lineBytes: 9)
+        let nonces = [receive.acknowledge(), receive.acknowledge(channelBytes: 500)]
+        #expect(nonces.map(LinkAck.received) == [10, 500])
+    }
 }
 
 /// Why the control channel's ssh runs with compression (audit finding 5): the JSON lines

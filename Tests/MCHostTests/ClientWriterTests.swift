@@ -287,6 +287,8 @@ final class Recorded<Value: Sendable>: Sendable {
         #expect(await eventually { await writer.send(.error("late")) == false })
         await running.value
         #expect(!recorder.messages.contains(.error("waits for the window")))
+        // It ends with a last word, so the client counts a failed link and backs off.
+        #expect(recorder.messages.last == .error(ClientWriter.outOfStep))
         #expect(logs.all.last?.contains("stayed shut") == true)
     }
 

@@ -51,8 +51,11 @@ unacknowledged bytes on the way.
 - **Compatibility.** A nonce without the mark (an older client, or a current client talking to
   a host without `linkAck`) carries no acknowledgement: `LinkAck.received(in:)` returns nil and
   the host never holds that client back.
-- **When the client acknowledges.** `Pinger` (`Sources/MCProtocol/LinkAck.swift`) counts bytes
-  with `ReceiveCounter`. A ping goes out: at once when the snapshot arrives (before the client
+- **What it counts.** The larger of two numbers: the bytes of the lines received
+  (`ReceiveCounter`), and the bytes the channel has read (`ByteChannel.bytesReceived`), which
+  includes a line still arriving.
+- **When the client acknowledges.** `Pinger` (`Sources/MCProtocol/LinkAck.swift`) keeps the
+  count. A ping goes out: at once when the snapshot arrives (before the client
   asks for anything), every `Heartbeat.interval`, and whenever `LinkAck.ackEveryBytes` (8 KiB)
   arrived since the last ping.
 - **The window.** `OutboundScheduler` counts bytes written and bytes acknowledged. With a
@@ -70,9 +73,12 @@ unacknowledged bytes on the way.
     is off for that connection.
   - A client that counts *less*: the window never empties. After 15 acknowledgements in a row
     that bring nothing new while lines wait (30 s at one ping every 2 s), the host logs it and
-    ends the connection, so the client reconnects with both counts at zero
-    (`OutboundScheduler.isMute`, `ClientWriter.acknowledge`). A single line that needs more
-    than 30 s to arrive also triggers this.
+    ends the connection with `error("link out of step, reconnect")`, so the client reconnects
+    with both counts at zero (`OutboundScheduler.isMute`, `ClientWriter.acknowledge`). The
+    error makes it a failed link for the client's backoff.
+  - A slow line is not a stall. The acknowledgement carries the channel's own byte count
+    when that is ahead of the finished lines, so a 533 KiB logo at 15 KB/s (36 s) advances
+    the count with every ping.
 - **Before the first acknowledgement** the host does not limit a client. A current client
   pings as soon as the snapshot is in.
 
@@ -209,7 +215,8 @@ it was built for. A host that announces neither is never pinged.
 `Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between failed attempts. After 10 failures
 in a row (about 22 s) it waits 20 s between attempts. A check (below) starts over at once.
 A link the host ended with an `error` as its last word counts as a failed attempt, so a host
-that keeps refusing is not asked again every quarter second.
+that keeps refusing is not asked again every quarter second. A pong after the error shows
+the host went on, and the drop that follows is an ordinary one.
 
 `ReconnectTriggers` call `checkNow()` on wake, when the app returns after 60 s away, and when
 the network changes. `PathChangeDetector` counts a change when the path becomes usable, or
@@ -263,10 +270,13 @@ are kept small where that needs no protocol change.
   about 2.5 MiB/s, what one large message per tick gave before. It sends fewer when the
   client has no room (`TimelineClient.room`).
 - **Logos** are asked for 4 at a time (`ProjectLogos.batch` in
-  `Sources/MCUI/Model/Project/ProjectLogos.swift`); each answer lets the next one go. On the
-  host they go through the bulk lane.
-- **Known exceptions.** A card behind a 512 KiB diff waits about 1.8 s on the degraded link,
-  and behind a 200 KB logo about 2.3 s (see Measured). Paging `fileDiff` and chunking logos
+  `Sources/MCUI/Model/Project/ProjectLogos.swift`), never more: each answer lets the next
+  one go. A logo that does not check out, or the host's "the project has no logo" (taken
+  for the oldest fetch out), frees its place too and is asked for again only after the next
+  project list. On the host logos go through the bulk lane.
+- **Known exceptions.** A card behind a 512 KiB diff waits about 1.8 s on the degraded link.
+  A logo is one line: a PNG of up to 400 KiB (`ProjectLogoLimits.maxPNGBytes`), which is 533 KiB as base64: behind the
+  largest one a card waits about 5.6 s, behind a 200 KB one about 2.3 s (see Measured). Paging `fileDiff` and chunking logos
   need protocol changes; they are assigned to task N2 (Remote efficiency) of
   `docs/superpowers/plans/2026-11-29-structured-sessions.md`.
 
@@ -304,6 +314,8 @@ Every row is asserted to stay within the 500 ms budget of spec §8a.1.
 | Card behind 256 KiB timeline messages (the size before) | 1.1 s |
 | Card behind a 512 KiB `fileDiff` | 1.8 s (known exception) |
 | Card behind 200 KB binary lines (a large logo) | 2.3 s (known exception) |
+| Card behind the largest logo, 533 KiB of base64 | about 5.6 s (known exception; from the review's run of this harness) |
+| A 533 KiB line at 15 KB/s (36 s), other lines waiting | never declared mute, link kept |
 | Card, client that does not acknowledge | not delivered within 30 s |
 | 120 s of backlog: link declared dead | never; longest gap between pongs under 2 s |
 | A 1 MB line (about 10 s on the wire) | link kept |

@@ -364,6 +364,8 @@ public final class AppModel {
             agents.requestFailed()
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return }
+            // A logo that is gone is not worth a toast; its place in the batch is freed.
+            guard !logos.noteError(text) else { return }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):

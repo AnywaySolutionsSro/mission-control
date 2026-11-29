@@ -228,7 +228,7 @@ public actor HostConnection {
             startHelloDeadline(on: channel)
             for try await line in lines {
                 if pinger.heard(lineBytes: line.count, at: now()), pinger.isEnabled {
-                    sendPing()
+                    sendPing(on: channel)
                 }
                 let decoded: ServerMessage?
                 do {
@@ -252,6 +252,8 @@ public actor HostConnection {
                     stateSink.yield(.connected)
                 }
                 if case .pong(let nonce) = message {
+                    // A host that still answers pings did not end this link with its error.
+                    endedOnError = false
                     receivedPong(nonce)
                     continue
                 }

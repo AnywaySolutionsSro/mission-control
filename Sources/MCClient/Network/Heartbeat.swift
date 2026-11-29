@@ -56,7 +56,7 @@ extension HostConnection {
         heartbeatTask?.cancel()
         heartbeatTask = nil
         guard pinger.isEnabled else { return }
-        if pinger.acknowledges { sendPing() }
+        if pinger.acknowledges { sendPing(on: channel) }
         let current = generation
         heartbeatTask = Task { await self.runHeartbeat(on: channel, generation: current) }
     }
@@ -82,7 +82,7 @@ extension HostConnection {
                 await closeDeadChannel()
                 return
             }
-            sendPing()
+            sendPing(on: channel)
         }
     }
 
@@ -114,7 +114,7 @@ extension HostConnection {
     func probe(on channel: any ByteChannel) {
         // What arrived before the probe is settled now, so it cannot answer the probe later.
         _ = noteProgress(on: channel)
-        sendPing()
+        sendPing(on: channel)
         let current = generation
         let (heard, started) = (pinger.linesHeard, now())
         probeTask?.cancel()
@@ -134,10 +134,11 @@ extension HostConnection {
         await closeDeadChannel()
     }
 
-    /// Queues a ping ahead of everything else. A write that fails ends the link
+    /// Queues a ping ahead of everything else. It acknowledges what `channel` has read,
+    /// the bytes of an unfinished line included. A write that fails ends the link
     /// (`writeFailed`).
-    func sendPing() {
-        try? enqueue(.ping(nonce: pinger.ping(at: now())))
+    func sendPing(on channel: any ByteChannel) {
+        try? enqueue(.ping(nonce: pinger.ping(at: now(), channelBytes: channel.bytesReceived)))
     }
 
     func receivedPong(_ nonce: Int64) {

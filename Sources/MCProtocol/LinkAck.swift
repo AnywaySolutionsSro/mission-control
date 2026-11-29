@@ -52,11 +52,14 @@ public struct ReceiveCounter: Sendable, Equatable {
         return received - acknowledged >= Int64(LinkAck.ackEveryBytes)
     }
 
-    /// The nonce of the next ping, which acknowledges everything received so far.
-    public mutating func acknowledge() -> Int64 {
+    /// The nonce of the next ping, which acknowledges everything received so far:
+    /// the lines counted here, or `channelBytes` when that is more. The channel's own count
+    /// includes the bytes of a line still arriving, so a long line on a slow link shows as
+    /// progress to the host and is not mistaken for a stalled window.
+    public mutating func acknowledge(channelBytes: Int64 = 0) -> Int64 {
         acknowledged = received
         sequence += 1
-        return LinkAck.nonce(received: received, sequence: sequence)
+        return LinkAck.nonce(received: max(received, channelBytes), sequence: sequence)
     }
 }
 
@@ -111,10 +114,12 @@ public struct Pinger: Sendable {
         lastHeard.map { time - $0 >= limit } ?? false
     }
 
-    /// Records a ping sent at `time` and returns its nonce.
-    public mutating func ping(at time: ContinuousClock.Instant) -> Int64 {
+    /// Records a ping sent at `time` and returns its nonce. `channelBytes` is the channel's
+    /// own count of bytes read, which an acknowledging nonce carries when it is ahead of
+    /// the lines counted (a line is still arriving).
+    public mutating func ping(at time: ContinuousClock.Instant, channelBytes: Int64 = 0) -> Int64 {
         plainNonce += 1
-        let nonce = acknowledges ? counter.acknowledge() : plainNonce
+        let nonce = acknowledges ? counter.acknowledge(channelBytes: channelBytes) : plainNonce
         outstanding = (nonce, time)
         return nonce
     }

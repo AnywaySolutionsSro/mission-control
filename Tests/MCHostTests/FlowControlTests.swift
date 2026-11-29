@@ -412,6 +412,41 @@ import Testing
         #expect(!run.declaredDead)
     }
 
+    /// Review round 3, I1: the largest logo (533 KiB as base64) on a 15 KB/s link takes
+    /// 36 s, with other lines waiting behind it. The acknowledgements carry the bytes of the
+    /// line as it arrives, so the host sees progress and never declares the stream mute.
+    @Test func aHalfMegabyteLineAtFifteenKilobytesASecondIsNotMute() {
+        var run = DegradedLink(bytesPerSecond: 15_000, oneWayDelay: .milliseconds(75), lossPerSegment: 0).run()
+        let logo = DegradedLink.line(1, bytes: 533 * 1024)
+        run.scheduler.enqueue(logo, in: .bulk)
+        run.scheduler.enqueue(DegradedLink.line(2, bytes: 20_000), in: .normal)
+        var everMute = false
+        while run.arrivals[logo] == nil, run.elapsed < .seconds(60) {
+            run.step()
+            everMute = everMute || run.scheduler.isMute
+        }
+        #expect(run.elapsed > .seconds(35))
+        #expect(!everMute)
+        #expect(!run.declaredDead)
+        #expect(run.scheduler.acknowledged > 0)
+    }
+
+    /// The control for it: the same slow line with acknowledgements that count finished
+    /// lines only (as before this round) does look mute. That is what the byte count fixes.
+    @Test func countingFinishedLinesOnlyTheSameLineLooksMute() {
+        var scheduler = OutboundScheduler()
+        let start = ContinuousClock.now
+        scheduler.acknowledge(0, at: start)
+        scheduler.enqueue(DegradedLink.line(1, bytes: 533 * 1024), in: .bulk)
+        scheduler.enqueue(DegradedLink.line(2, bytes: 20_000), in: .normal)
+        _ = scheduler.next()
+        for ping in 1...(OutboundScheduler.stalledPingLimit + 1) {
+            _ = scheduler.next()
+            scheduler.acknowledge(0, at: start + .seconds(2 * ping))
+        }
+        #expect(scheduler.isMute)
+    }
+
     @Test func aGoodLinkIsNotHeldBack() {
         let load = Load(lane: .bulk, lineBytes: 64 * 1024, text: false)
         let (latencies, run) = latencies(.good, of: .urgent, under: load, for: .seconds(4))

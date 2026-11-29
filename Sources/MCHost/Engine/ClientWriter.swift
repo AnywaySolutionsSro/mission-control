@@ -21,6 +21,9 @@ actor ClientWriter {
     typealias Write = @Sendable (Data) async throws -> Void
     typealias Now = @Sendable () -> ContinuousClock.Instant
 
+    /// The last word to a client whose window never opened again.
+    static let outOfStep = "link out of step, reconnect"
+
     private let write: Write
     private let now: Now
     private let log: @Sendable (String) -> Void
@@ -103,8 +106,8 @@ actor ClientWriter {
 
     /// Takes an acknowledgement, and notices when the two sides no longer agree on what
     /// arrived: a count beyond what was written is logged once (flow control is then off
-    /// for this connection), and a window that never opens again ends the connection, so
-    /// the client reconnects with both counts at zero.
+    /// for this connection), and a window that never opens again ends the connection with
+    /// an error, so the client reconnects with both counts at zero.
     private func acknowledge(_ received: Int64) {
         if scheduler.acknowledge(received, at: now()) == .clamped, !loggedDrift {
             loggedDrift = true
@@ -112,7 +115,9 @@ actor ClientWriter {
         }
         if scheduler.isMute {
             log("link: a client's window stayed shut through \(OutboundScheduler.stalledPingLimit) acknowledgements; ending the connection so it starts over")
-            close()
+            // With a last word: the client then counts this as a failed link and backs off,
+            // instead of coming straight back into the same state.
+            finish(with: .error(Self.outOfStep))
         }
     }
 

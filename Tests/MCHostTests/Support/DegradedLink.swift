@@ -183,7 +183,9 @@ struct DegradedLink {
         }
 
         private mutating func ping() {
-            toHost.append((now + link.oneWayDelay, pinger.ping(at: now)))
+            // As the real client: the channel's own byte count rides along (wire bytes here,
+            // which for binary lines is what the host wrote).
+            toHost.append((now + link.oneWayDelay, pinger.ping(at: now, channelBytes: clientBytes)))
         }
     }
 

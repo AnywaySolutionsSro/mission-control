@@ -26,7 +26,7 @@ struct OutboundScheduler: Sendable {
         case bulk
 
         /// Lines the lane holds. The first three are filled without waiting, and a client
-        /// that lets one overflow is cut off (`ClientWriter.offer`): their sizes are the
+        /// that lets one overflow is cut off (`ClientWriter.push`): their sizes are the
         /// buffers the event stream and `ClientOutbox` had. A sender to the last two waits
         /// (`ClientWriter.send`).
         var capacity: Int {
@@ -59,8 +59,10 @@ struct OutboundScheduler: Sendable {
 
     static let pongCapacity = 8
     /// Acknowledging pings in a row that brought nothing new while lines waited for the
-    /// window. A client pings every 2 s, so this is 30 s of a window that does not open:
-    /// the two sides disagree about what arrived, and only a fresh connection fixes that.
+    /// window. A client pings every 2 s and its acknowledgement counts the bytes of a line
+    /// still arriving, so this is 30 s in which not one byte more arrived although the
+    /// link is alive: the two sides disagree about what arrived, and only a fresh
+    /// connection fixes that.
     static let stalledPingLimit = 15
     /// What urgent and interactive lines may add to a full window.
     static let urgentReserveBytes = 16 * 1024
