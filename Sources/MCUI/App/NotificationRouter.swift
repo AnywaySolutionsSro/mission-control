@@ -141,7 +141,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     static let devicesThread = "devices"
     static let housekeepingThread = "housekeeping"
 
-    /// A clean-up the daily scan did by itself is always told; one the user clicked is not.
+    /// A clean-up a scheduled run did by itself is always told; one the user clicked is not.
     func postAutomaticCleanup(_ result: HousekeepingResult) async {
         guard let center, result.automatic, isEnabled() else { return }
         let content = UNMutableNotificationContent()

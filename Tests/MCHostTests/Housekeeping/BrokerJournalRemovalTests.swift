@@ -48,6 +48,11 @@ extension OldJournals {
         #expect(f.listed(live: [live]) == journals + [f.root + "/" + OwnedCaches.socketName(of: ended)])
         try f.socket("0123456789ab.sock")
         #expect(f.listed(live: [live, ended]) == [f.root + "/0123456789ab.sock"], "no folder, nobody listens")
+        // A stored session's socket, its folder gone: kept.
+        let stored = F.id(3)
+        try f.socket(OwnedCaches.socketName(of: stored))
+        #expect(f.listed(live: [live, ended, stored.uppercased()]) == [f.root + "/0123456789ab.sock"], "a stored session's")
+        #expect(f.listed(live: [live, ended]).contains(f.root + "/" + OwnedCaches.socketName(of: stored)))
         let listener = try #require(try f.socket("0123456789ac.sock", listening: true))
         defer { close(listener) }
         try f.socket("0123456789ad.sock", age: 6 * 86_400)
@@ -55,7 +60,7 @@ extension OldJournals {
         try f.socket("0123456789AF.sock")
         try f.socket("0123456789a.sock")
         // Someone listens; changed in the last week; not a socket; not a socket's name.
-        #expect(f.listed(live: [live, ended]) == [f.root + "/0123456789ab.sock"])
+        #expect(f.listed(live: [live, ended, stored]) == [f.root + "/0123456789ab.sock"])
     }
 
     @Test func aSocketIsCalledUnheardOnlyWhenConnectingIsRefused() throws {

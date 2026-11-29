@@ -77,7 +77,7 @@ struct OldJournals {
         let entries = OwnedCaches.brokerJournals(root: f.root, liveBrokerSessions: [], now: F.now, storeCreatedAt: F.storeMade)
         #expect(entries.map(\.path) == [path])
         #expect(entries.first?.cleanupClass == .brokerJournal && entries.first?.root == f.root)
-        #expect(entries.first?.olderThan == CleanupClass.weekQuiet && entries.first?.label == OwnedCaches.journalLabel)
+        #expect(entries.first?.olderThan == OwnedCaches.journalQuiet && entries.first?.label == OwnedCaches.journalLabel)
         #expect(CleanupClass.brokerJournal.removal == .permanent)
     }
 

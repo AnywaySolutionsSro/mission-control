@@ -37,7 +37,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 |---|---|
 | Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work (and no file git was told not to watch), and its commits are on another branch |
 | Build folder | it is a known build folder (`.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv`), git ignores it, and no session works in that checkout |
-| Scratchpad | an agent's temporary folder, a week old, with no session in its project |
+| Scratchpad | an agent's temporary folder, a week old (**Scratchpads after**), with no session in its project |
 
 ### Clean up
 
@@ -50,9 +50,9 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 ### Automatic clean-up
 
-**Settings › Projects › Housekeeping › Clean up safe leftovers automatically** (on the Studio, off by default) lets the Studio remove the safest leftovers by itself. No model is involved and it costs nothing.
+**Settings › Projects › Housekeeping › Clean up automatically** (on the Studio, **on by default**) lets the Studio remove the safest leftovers by itself. No model is involved and it costs nothing. If you turn it off, it stays off; scheduled runs then only scan. The interval, the low-disk threshold, the ages and the **Never touch** folders are set on the same card (see [Settings › Housekeeping](settings.md#housekeeping)).
 
-**When it runs.** About 10 minutes after the host starts, then every 6 hours, and 5 minutes after a session ends. A run waits for a quiet moment: no session working, a low load and a cool Mac. After 12 hours without one it runs anyway, at the lowest priority. When the disk is nearly full (under 10 GB or 5% free, whichever is more) it runs at once, at most once an hour.
+**When it runs.** About 10 minutes after the host starts, then every 6 hours (**Scan every**), and 5 minutes after a session ends. A run waits for a quiet moment: no session working, a low load and a cool Mac. After 12 hours without one it runs anyway, at the lowest priority. When the disk is nearly full (**Low disk below**; automatically under 10 GB or 5% free, whichever is more) it runs at once, at most once an hour.
 
 **What is removed by itself:**
 
@@ -60,17 +60,17 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 |---|---|---|
 | A worktree Octopod made for a session | the session ended, no session uses it, it hasn't changed in a day, nothing in it is uncommitted or untracked (whatever your git config shows or hides, in a repository of any size), no file in it is marked for git to skip, and its commits are in another branch (and pushed, when the project has a remote) | through git; the branch is deleted only when merged. Files git ignores in the worktree go with it |
 | A build folder in such a worktree | git ignores it, the worktree hasn't changed in a day | **deleted for good** (a build makes it again) |
-| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week | to the Trash |
-| A scratchpad of a session Octopod ran | nothing in it changed for a week, no session runs in its project | to the Trash |
+| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week (**Build folders after**), and Octopod ran a session in that checkout in the last 90 days or you listed it under **Also clean build folders in** | to the Trash |
+| A scratchpad of a session Octopod ran | nothing in it changed for a week (**Scratchpads after**), no session runs in its project | to the Trash |
 | The saved conversation record of a session Octopod no longer has | the session is no longer in Octopod, its agent has certainly stopped, the record is newer than Octopod's session list, and nothing in it changed for a week | **deleted for good**, with the session's leftover connection file |
 
 **What goes to the Trash** can be put back from the Trash in Finder. It still takes disk space until you empty the Trash.
 
 **What is deleted for good** is only what Octopod made and can make again, or no longer needs: build folders in its own session worktrees, and the saved conversation records of sessions Octopod no longer has. A record is kept while its session is in Octopod, while its agent may still run, and whenever Octopod can't tell. A build folder inside a worktree that is itself removed goes with the worktree.
 
-**What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; Claude transcripts and Codex sessions.
+**What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; anything in or holding a **Never touch** folder; Claude transcripts and Codex sessions.
 
-**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout you used this week, and scratchpads of `claude` runs you started in a terminal.
+**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`; a project you already had joins on its next Octopod session, or when you list it), and scratchpads of `claude` runs you started in a terminal.
 
 Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
 

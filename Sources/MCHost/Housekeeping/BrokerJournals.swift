@@ -31,12 +31,14 @@ extension OwnedCaches {
     static let journalLabel = "the journal of a removed session whose agent has ended, unused for a week"
     static let socketLabel = "the socket of a broker that has ended"
     static let socketSuffix = ".sock"
+    /// Nothing in a journal, or a socket, may have changed for this long.
+    static let journalQuiet: TimeInterval = 7 * 86_400
 
     /// The journals and sockets in `facts.root` that may be deleted now. A session's folder
     /// is listed when `journal(named:_:)` says so. A socket (`<12 hex>.sock`, a socket file
     /// of this user, unchanged for a week) is listed with its session's folder when every
-    /// folder it belongs to is listed, or on its own when no folder belongs to it and nobody
-    /// listens on it. At most `BrokerScanner.maxFolders` names are looked at, and
+    /// folder it belongs to is listed, or on its own when no folder and no stored session
+    /// belongs to it and nobody listens on it. At most `BrokerScanner.maxFolders` names are looked at, and
     /// `maxEntries` of each listed.
     static func brokerJournals(_ facts: JournalFacts) -> [Entry] {
         guard let names = names(in: facts.root) else { return [] }
@@ -74,14 +76,14 @@ extension OwnedCaches {
     /// - its broker certainly ended (`hasEnded`);
     /// - it was made after the store's file, so a store made again (and empty) does not
     ///   make older sessions' journals look removed;
-    /// - nothing in it changed for a week (`CleanupClass.weekQuiet`, by a walk bounded by `facts.deadline`).
+    /// - nothing in it changed for a week (`journalQuiet`, by a walk bounded by `facts.deadline`).
     static func journal(named name: String, _ facts: JournalFacts) -> Entry? {
         let path = facts.root + "/" + name
         guard !facts.liveSessions.contains(name.lowercased()), hasEnded(folder: path, sessionId: name, facts),
               let created = facts.storeCreatedAt, let born = birthTime(of: path), born >= created,
-              let age = LeftoverScanner.age(of: path, at: facts.now, until: facts.deadline), age >= CleanupClass.weekQuiet
+              let age = LeftoverScanner.age(of: path, at: facts.now, until: facts.deadline), age >= journalQuiet
         else { return nil }
-        return Entry(path: path, olderThan: CleanupClass.weekQuiet, label: journalLabel, root: facts.root, cleanupClass: .brokerJournal)
+        return Entry(path: path, olderThan: journalQuiet, label: journalLabel, root: facts.root, cleanupClass: .brokerJournal)
     }
 
     /// Whether the broker of the folder at `folder` certainly ended, and its agent with it:
@@ -140,12 +142,14 @@ extension OwnedCaches {
         let path = facts.root + "/" + name
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(),
-              facts.now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) >= CleanupClass.weekQuiet
+              facts.now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) >= journalQuiet
         else { return nil }
         let owners = folders.filter { socketName(of: $0) == name }
-        let isStale = owners.isEmpty ? nobodyListens(path) : owners.allSatisfy { journal(named: $0, facts) != nil }
+        // (A stored session's socket stays even without its folder: the session may start it again.)
+        let isStored = facts.liveSessions.contains { socketName(of: $0) == name }
+        let isStale = owners.isEmpty ? !isStored && nobodyListens(path) : owners.allSatisfy { journal(named: $0, facts) != nil }
         guard isStale else { return nil }
-        return Entry(path: path, olderThan: CleanupClass.weekQuiet, label: socketLabel, root: facts.root, cleanupClass: .brokerJournal)
+        return Entry(path: path, olderThan: journalQuiet, label: socketLabel, root: facts.root, cleanupClass: .brokerJournal)
     }
 
     /// Whether connecting to the socket at `path` is refused: nothing listens on it. Any
