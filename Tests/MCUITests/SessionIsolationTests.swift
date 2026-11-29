@@ -110,7 +110,8 @@ struct SessionIsolationTests {
         // The drop loads in the background; the user opens the other session meanwhile.
         model.select(session: Self.live.id)
         model.addComposerAttachments([.file(file)], to: Self.ended.id)
-        #expect(await until { !model.attachments.attachments(for: Self.ended.id).isEmpty })
+        await model.attachments.intakeFinished(Self.ended.id)
+        #expect(!model.attachments.attachments(for: Self.ended.id).isEmpty)
         #expect(model.composerAttachments.isEmpty)
         let attached = try #require(model.attachments.attachments(for: Self.ended.id).first)
         model.removeComposerAttachment(attached.id, from: Self.live.id)
@@ -153,7 +154,8 @@ struct SessionIsolationTests {
         model.select(session: Self.live.id)
         view.addAttachments([.file(bench.file("a.txt", Data("x".utf8)))])
         // Files are read off the main actor: the chip appears once that is done.
-        #expect(await until { !model.attachments.attachments(for: row.id).isEmpty })
+        await model.attachments.intakeFinished(row.id)
+        #expect(!model.attachments.attachments(for: row.id).isEmpty)
         let attached = try #require(model.attachments.attachments(for: row.id).first)
         view.removeAttachment(attached.id)
         #expect(model.attachments.attachments(for: row.id).isEmpty)
