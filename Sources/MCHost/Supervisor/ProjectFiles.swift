@@ -106,38 +106,15 @@ struct ProjectFiles: Sendable {
     }
 
     /// Lines holding `pattern` (literal text, case-insensitive) under `path`, as
-    /// `file:line: text`. Never a regular expression, so no pattern can make it slow.
+    /// `file:line: text`. Never a regular expression, so no pattern can make it slow. At
+    /// most `maxMatches` lines, and `maxSearchBytes` read (`ProjectFiles+Tree.swift`).
     func search(_ pattern: String, in path: String?) -> Result<String, Failure> {
-        guard !pattern.isEmpty, pattern.count <= Self.maxPatternLength, !pattern.contains("\n") else {
-            return .failure(.invalid("pattern must be one line of 1 to \(Self.maxPatternLength) characters"))
-        }
-        let base: String
-        switch resolve(path ?? ".") {
-        case .success(let resolved): base = resolved
-        case .failure(let failure): return .failure(failure)
-        }
-        var matches: [String] = []
-        var scanned = 0
-        var bytes = 0
-        for file in files(under: base) {
-            guard matches.count < Self.maxMatches, scanned < Self.maxScannedFiles else { break }
-            guard bytes < maxSearchBytes else {
-                matches.append(Self.searchStopped)
-                break
-            }
-            scanned += 1
-            guard case .success(let data) = Self.readRegularFile(file) else { continue }
-            bytes += data.count
-            guard !data.contains(0) else { continue }
-            let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
-            for (number, line) in lines.enumerated() where line.range(of: pattern, options: .caseInsensitive) != nil {
-                let text = SupervisorText.line(String(line), maxBytes: Self.maxMatchLineBytes)
-                matches.append("\(relative(file)):\(number + 1): \(text)")
-                if matches.count == Self.maxMatches { break }
-            }
-        }
-        return .success(SupervisorText.clean(
-            matches.isEmpty ? "(no matches)" : matches.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
+        if let invalid = Self.invalidPattern(pattern) { return .failure(invalid) }
+        // Asked here only to say why a path is refused; the bounded search resolves it again.
+        if case .failure(let failure) = resolve(path ?? ".") { return .failure(failure) }
+        let found = search(pattern, in: path, maxBytes: maxSearchBytes, maxMatches: Self.maxMatches)
+        let lines = found.matches + (found.stopped ? [Self.searchStopped] : [])
+        return .success(SupervisorText.clean(lines.isEmpty ? "(no matches)" : lines.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
     }
 
     // MARK: - Paths
@@ -163,26 +140,6 @@ struct ProjectFiles: Sendable {
 
     func relative(_ path: String) -> String {
         String(path.dropFirst(root.count + 1))
-    }
-
-    /// Regular files under `base` in a stable order, not descending into symlinks, git
-    /// data, secret-looking or build directories.
-    private func files(under base: String) -> [String] {
-        guard Self.kind(of: base) == S_IFDIR else { return [base] }
-        var found: [String] = []
-        var pending = [base]
-        while let directory = pending.popLast(), found.count < Self.maxScannedFiles {
-            let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).sorted()
-            for name in names where !Self.isSensitive(name) && !Self.skippedDirectories.contains(name.lowercased()) {
-                let path = directory + "/" + name
-                switch Self.kind(of: path) {
-                case S_IFDIR: pending.insert(path, at: 0)
-                case S_IFREG: found.append(path)
-                default: continue
-                }
-            }
-        }
-        return found
     }
 
     // MARK: - Files

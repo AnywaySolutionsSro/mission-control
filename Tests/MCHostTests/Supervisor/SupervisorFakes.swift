@@ -351,7 +351,8 @@ extension JSONValue {
     ]
     static let housekeepingReads = ["disk_overview", "disk_usage", "ai_leftovers"]
     /// The supervisor panel without a project: the app, the disk, and the clean-up proposal.
-    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"]
+    static let crossProjectReads = ["search_projects", "read_project_file"]
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads
 }
 
 /// The registry as the older tests call it: the tools of a run that has a project, and one

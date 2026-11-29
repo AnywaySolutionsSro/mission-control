@@ -19,7 +19,7 @@ import Testing
         let system = SupervisorPrompts.system(.summary, fence: fence, tools: parts.tools, guidance: parts.guidance)
         #expect(!system.contains(HousekeepingTools.group.guidance))
         #expect(system.contains(ProjectReadTools.group.guidance))
-        #expect(system.contains("Tools offered in this run: read_file, list_dir, search."))
+        #expect(system.contains("Tools offered in this run: read_file, list_dir, search, project_tree, find_files."))
         #expect(system.contains("saved notes"))
         #expect(!system.contains(SupervisorPrompts.proposals))
         #expect(system.contains("Markdown summary"))
