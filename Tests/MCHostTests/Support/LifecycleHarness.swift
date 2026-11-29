@@ -178,7 +178,8 @@ struct LifecycleHarness {
             store: store, rules: RuleEngine(),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: runtime,
+            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: .none,
+            runtime: runtime,
             agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin"] }, orphanProbe: DriveScripts.probe)
     }
 

@@ -43,7 +43,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
-@Suite struct ArtifactServiceTests {
+@Suite(.realProcesses) struct ArtifactServiceTests {
     struct Box {
         let base: URL
         let clock = TestDate()

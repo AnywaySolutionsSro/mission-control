@@ -58,7 +58,7 @@ final class RunningScript {
 }
 
 /// F2: the one real process transport. Every fake agent is a `/bin/sh` script in a temp folder.
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.realProcesses, .timeLimit(.minutes(2)))
 struct SubprocessTransportTests {
     static func line(_ text: String) -> TransportEvent { .line(Data(text.utf8)) }
 

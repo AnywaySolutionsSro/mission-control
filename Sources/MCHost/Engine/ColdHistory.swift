@@ -38,9 +38,12 @@ enum ColdHistory {
         var order: [String] = []
         var items: [String: TimelineItem] = [:]
         _ = tailer.poll { event in
-            guard case .line(let line) = event else { return }
-            for item in parser.consume(line: line) {
-                if items.updateValue(item, forKey: item.id) == nil { order.append(item.id) }
+            // A `reset` (the file was replaced between the two looks at it) comes before any
+            // line of this read, so there is nothing to take back.
+            if case .line(let line) = event {
+                for item in parser.consume(line: line) where items.updateValue(item, forKey: item.id) == nil {
+                    order.append(item.id)
+                }
             }
         }
         return order.suffix(maxItems).compactMap { items[$0] }

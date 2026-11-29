@@ -72,10 +72,11 @@ extension HostEngine {
         drive.unreachable.insert(sessionId)
         log("host: lost the broker of session \(sessionId) (\(failure)); its agent may still run")
         // Read after the wait, so what is stored is what the session is now.
-        guard let session = try? session(sessionId) else { return true }
-        expireDecisions(of: session, reason: Self.agentGoneReason)
-        await closeTimeline(of: sessionId, reason: Self.lostContactNotice)
-        _ = setStatus(of: sessionId, to: .interrupted)
+        if let session = try? session(sessionId) {
+            expireDecisions(of: session, reason: Self.agentGoneReason)
+            await closeTimeline(of: sessionId, reason: Self.lostContactNotice)
+            _ = setStatus(of: sessionId, to: .interrupted)
+        }
         return true
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MCHost
 import MCUI
 import SwiftUI
 import UserNotifications
@@ -15,7 +16,7 @@ enum Main {
         }
         Startup.options = options
         if HeadlessHost.launch(
-            options: options, executable: Bundle.main.executableURL,
+            options: options, executable: Bundle.main.executableURL, makeRuntime: HostRuntime.headless,
             until: TerminationSignals.waitForTermination, report: HeadlessHost.standardError, exit: { exit($0) }
         ) { dispatchMain() }
         OctopodApp.main()
@@ -51,7 +52,8 @@ struct OctopodApp: App {
 
     init() {
         let shell = AppShell(
-            environment: .live(notifications: UNUserNotificationCenter.current, options: Startup.options))
+            environment: .live(
+                notifications: UNUserNotificationCenter.current, options: Startup.options, makeRuntime: HostRuntime.standard))
         _shell = State(initialValue: shell)
         AppDelegate.shell = shell
     }
@@ -66,5 +68,42 @@ struct OctopodApp: App {
         }
         .menuBarExtraStyle(.window)
         Settings { SettingsView(shell: shell) }
+    }
+}
+
+/// The one place where a host is given the real system: the app's own tmux server, the
+/// user's home, real processes, the network, the Keychain, the login shell and real agents.
+/// Nothing else in `Sources/` names these, and no test may reach this file's factories
+/// (`LiveDefaultsTests` checks both).
+extension HostRuntime {
+    /// The windowed app's host: its supervisor reads its API key from the Keychain (where
+    /// Settings stores it) and runs its initiative checks.
+    @MainActor static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
+        live(
+            paths: paths, hookBinary: hookBinary, tmuxServer: TerminalCommand.tmuxServer, loginItem: loginItem,
+            keys: KeychainAPIKeyStore(backend: SystemKeychain()), runsInitiative: true)
+    }
+
+    /// The headless host (`--host-only`): the launch names its folder and, in e2e runs, its
+    /// own tmux server. It reads no API key.
+    @MainActor static func headless(_ launch: LaunchOptions, executable: URL?) -> HostRuntime {
+        live(
+            paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable),
+            tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer, loginItem: nil, keys: NoAPIKey(),
+            runsInitiative: launch.runsInitiative)
+    }
+
+    @MainActor private static func live(
+        paths: HostPaths, hookBinary: URL?, tmuxServer: String, loginItem: LoginItem?, keys: any APIKeyProvider,
+        runsInitiative: Bool
+    ) -> HostRuntime {
+        let log = AppLog.host(writingTo: paths.logsDir)
+        return HostRuntime(
+            paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer, home: NSHomeDirectory(),
+            runner: SystemProcessRunner(), updateRunner: SystemProcessRunner(timeout: .seconds(600)),
+            http: URLSessionPoster(), replies: URLSessionNtfyStream(), secrets: KeychainSecretStore(),
+            loginItem: loginItem, loginPath: LoginShellPath.live(), keys: keys, powerAssertions: IOKitPowerAssertions(),
+            bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log),
+            orphanProbe: OrphanReaper.Probe.live, runsInitiative: runsInitiative, log: log)
     }
 }

@@ -36,6 +36,26 @@ final class ScriptedRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
+/// A runner that runs nothing: every command "is not there". What an engine in a test gets
+/// for git, so that no test runs a real process by leaving an argument out.
+struct NoProcessRunner: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        ProcessResult(status: 127, stdout: Data(), stderr: Data("not run in tests".utf8))
+    }
+}
+
+extension GitService {
+    /// A git service that runs nothing.
+    static func none(hostRoot: URL) -> GitService {
+        GitService(hostRoot: hostRoot, tools: GitTools(git: nil, gh: nil), reader: NoProcessRunner(), writer: NoProcessRunner())
+    }
+}
+
+extension ChangeReview {
+    /// A change review that runs nothing.
+    static let none = ChangeReview(git: nil, runner: NoProcessRunner())
+}
+
 /// Records ntfy posts.
 final class PostRecorder: HTTPPosting, @unchecked Sendable {
     private let lock = NSLock()
@@ -160,6 +180,7 @@ struct EngineHarness {
         git: ((URL) -> GitService)? = nil,
         alsoProjects: [String] = [],
         legacyProjects: [String]? = nil,
+        review: ChangeReview = .none,
         scripts: [String: AgentScript] = DriveScripts.idle,
         drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
         orphanProbe: OrphanReaper.Probe = DriveScripts.probe,
@@ -222,7 +243,9 @@ struct EngineHarness {
             sessionPath: sessionPath,
             dialogTiming: dialogTiming,
             timeline: timeline,
-            git: git?(paths.root),
+            // No git runs unless the test brings its own service (and opts in to real processes).
+            git: git?(paths.root) ?? .none(hostRoot: paths.root),
+            review: review,
             home: agentHome,
             runtime: given ?? runtime,
             agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "never-passed-on"] },
@@ -307,6 +330,11 @@ struct EngineHarness {
 
     func timelineIds(_ id: String) async -> [String] {
         await timelineItems(id).map(\.id)
+    }
+
+    /// The real git, for a suite about it (which opts in with `.realProcesses`).
+    static func realGit(_ root: URL) -> GitService {
+        GitService(hostRoot: root, tools: .locate())
     }
 
     /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
@@ -401,10 +429,13 @@ func withHarness(
     eventsKept: Int = HostEngine.defaultEventsKept,
     ntfyEnabled: Bool = true,
     respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
+    realGit: Bool = false,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
+    let service: ((URL) -> GitService)? = realGit ? { EngineHarness.realGit($0) } : nil
     let harness = try EngineHarness(
-        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond)
+        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond,
+        git: service, review: realGit ? ChangeReview() : .none)
     defer { harness.cleanup() }
     try await body(harness)
 }

@@ -282,7 +282,7 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
     }
 
     @Test func theRespawnRefusesBadInput() async throws {
-        let tmux = TmuxController(runner: FakeTmux(), tmux: URL(fileURLWithPath: "/t"))
+        let tmux = TmuxController(runner: FakeTmux(), tmux: URL(fileURLWithPath: "/t"), server: "mc-fake")
         await #expect(throws: TmuxError.emptyCommand) {
             try await tmux.respawn(name: "n", cwd: URL(fileURLWithPath: "/"), env: [:], command: [])
         }

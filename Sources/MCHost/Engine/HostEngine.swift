@@ -77,7 +77,7 @@ public actor HostEngine {
     /// Session worktrees and the Git panel (`HostEngine+Git`).
     let git: GitService
     /// Computes a session's changes for the review (`HostEngine+Review`).
-    let review = ChangeReview()
+    let review: ChangeReview
     /// Where the review's file text is read: never on this actor.
     var reviewReads = BlockingReads(label: "MCHost.review-reads")
     let dialogTiming: DialogTiming
@@ -150,6 +150,7 @@ public actor HostEngine {
         supervisor: SupervisorService? = nil,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
+        review: ChangeReview? = nil,
         home: String? = nil,
         runtime: AgentRuntime = .unavailable,
         agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
@@ -157,6 +158,7 @@ public actor HostEngine {
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
+        self.review = review ?? ChangeReview()
         self.agentHome = home
         self.runtime = runtime
         self.agentEnvironment = agentEnvironment

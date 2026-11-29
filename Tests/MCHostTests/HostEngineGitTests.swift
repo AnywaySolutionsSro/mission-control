@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// G9 through the engine: worktree sessions, the Git panel's requests and their targets.
-struct HostEngineGitTests {
+@Suite(.realProcesses) struct HostEngineGitTests {
     /// A harness whose projects folder also holds `real`, a git repository with a commit and
     /// a bare origin, and whose engine runs git for real and a fake gh that is signed out.
     struct Rig {
@@ -23,7 +23,7 @@ struct HostEngineGitTests {
             let logs = logs
             h = try EngineHarness(respond: respond, log: logs.append, git: { root in
                 GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh, ghPrograms: GitFixture.ghPrograms), log: logs.append)
-            }, alsoProjects: ["real"], scripts: scripts)
+            }, alsoProjects: ["real"], review: ChangeReview(), scripts: scripts)
             repo = h.base.appendingPathComponent("projects/real").path
             try FileManager.default.moveItem(atPath: fixture.repo, toPath: repo)
         }

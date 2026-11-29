@@ -5,7 +5,7 @@ import Testing
 
 /// G9: the Git panel's facts and the two-step writing actions, against temporary repos
 /// with a bare `origin` and a fake `gh`.
-struct GitServiceTests {
+@Suite(.realProcesses) struct GitServiceTests {
     func withFixture(withGh: Bool = true, _ body: (GitFixture) async throws -> Void) async throws {
         let fixture = try GitFixture(withGh: withGh)
         defer { fixture.cleanup() }

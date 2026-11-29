@@ -72,7 +72,7 @@ import Testing
             store: harness.store, rules: RuleEngine(),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor)
+            clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
         let control = try ControlServer(engine: engine, path: harness.paths.controlSocket.path)
         try control.start()
         defer { control.stop() }
@@ -181,7 +181,7 @@ import Testing
                 store: harness.store, rules: RuleEngine(),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-                clock: { harness.clock.now }, supervisor: supervisor)
+                clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
         }
     }
 

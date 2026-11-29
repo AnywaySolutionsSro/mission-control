@@ -39,7 +39,7 @@ import Testing
 
     @Test func cancellingNothingDoesNothing() async {
         let tmux = FakeTmux()
-        let coordinator = LoginCoordinator(tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t")))
+        let coordinator = LoginCoordinator(tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"))
         await coordinator.cancel(.claude)
         #expect(tmux.calls.isEmpty)
         #expect(await coordinator.state(.claude) == nil)

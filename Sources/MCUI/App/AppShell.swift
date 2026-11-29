@@ -134,7 +134,8 @@ public struct AppEnvironment {
         notifications: @escaping @MainActor () -> any UserNotificationCentering,
         options: Result<LaunchOptions, LaunchOptionsError> = Result { () throws(LaunchOptionsError) in
             try LaunchOptions.current()
-        }
+        },
+        makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
     ) -> AppEnvironment {
         AppEnvironment(
             store: RoleStore(defaults: .standard),
@@ -148,7 +149,7 @@ public struct AppEnvironment {
             loginService: SMAppService.mainApp,
             isAppActive: { NSApplication.shared.isActive },
             activateApp: { NSApplication.shared.activate() },
-            makeRuntime: HostRuntime.standard,
+            makeRuntime: makeRuntime,
             apiKeys: KeychainAPIKeyStore(backend: SystemKeychain()),
             makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
             versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
@@ -191,16 +192,6 @@ public struct AppEnvironment {
         make: @MainActor () -> any UserNotificationCentering
     ) -> (any UserNotificationCentering)? {
         isBundled ? make() : nil
-    }
-}
-
-extension HostRuntime {
-    /// A runtime with the real process runner and ntfy client, whose supervisor reads its
-    /// API key from the Keychain (where Settings stores it) and runs its initiative checks.
-    public static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
-        HostRuntime(
-            paths: paths, hookBinary: hookBinary, loginItem: loginItem,
-            keys: KeychainAPIKeyStore(backend: SystemKeychain()), runsInitiative: true)
     }
 }
 

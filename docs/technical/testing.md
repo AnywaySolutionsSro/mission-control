@@ -87,7 +87,34 @@ The code makes this possible through seams. Every outside effect is a protocol o
 | `clock` closures | `Date()` | `TestDate`, `TestClock` |
 | `home`, `HostPaths(root:)` | The user's folders | Temporary directories |
 
-`HostRuntime`'s default `keys` is `NoAPIKey`. Only the app's own host is given the Keychain.
+### No live defaults in the host
+
+A seam with a real default lets a test reach the real system by leaving an argument out. For the host that is not possible:
+
+- `HostRuntime.init` (`Sources/MCUI/App/HostRuntime.swift`) and `TmuxController.init` have no default for anything that reaches the real system. The tmux server, the home, the process runners, the network, the Keychain, the login shell, power assertions, the agent runtime (`agentRuntime:`) and the process probe (`orphanProbe:`) are all named by the caller.
+- The real values are put together in one file, `Sources/Octopod/OctopodApp.swift`: `HostRuntime.standard` for the windowed app and `HostRuntime.headless` for `--host-only`. `AppEnvironment.live(makeRuntime:)` and `HeadlessHost.launch(makeRuntime:)` take the factory as an argument. That file is excluded from coverage (see [What is excluded](#what-is-excluded)), and no test calls it.
+- Tests build hosts with `HostRuntime.fake` (`Tests/MCUITests/FakeHostRuntime.swift`): every dependency is a fake unless the test passes its own.
+- `EngineHarness` and `LifecycleHarness` give their engine a git service and a change review that run nothing (`GitService.none`, `ChangeReview.none`). A suite about real git passes its own service and opts in (below).
+
+`LiveDefaultsTests` (`Tests/MCHostTests/LiveDefaultsTests.swift`) scans the sources and fails when:
+
+- anything in `Tests/` calls `HostRuntime.standard(` or `HostRuntime.headless(`, calls `HeadlessHost.launch(` without `makeRuntime:`, or builds a `HostRuntime(` or a `TmuxController(` without naming `runner:` and its tmux server;
+- anything in `Sources/` names `TerminalCommand.tmuxServer`, `SystemProcessRunner(`, `AgentRuntime.live`, `Probe.live`, `LoginShellPath.live()`, `KeychainSecretStore()` or `NSHomeDirectory()` outside the files it lists. The list is the composition root plus the default arguments that existed before the rule, file by file. A new use fails the test, and so does an entry that no longer applies.
+
+### The tripwire for real processes
+
+`RealProcesses` (`Sources/MCHost/Process/RealProcesses.swift`) refuses inside a test runner, unless the test opted in:
+
+| Place | What a refusal does |
+|---|---|
+| `SystemProcessRunner.run` | throws `ProcessRunnerError.refusedInTests` |
+| `SubprocessTransport.start` | throws `TransportFailure.spawnFailed(errno: EPERM)` |
+| `OrphanReaper.Probe.live`'s `killGroup` | does nothing |
+
+- A test runner is known by its process name (`xctest`, `swiftpm-testing-helper`) or an `XCTest…` variable. The app and `octopod-agentd` are never refused.
+- A suite or a test whose subject is a real process opts in with the trait `.realProcesses` (`RealProcessesTrait.swift` in each test target that needs it), which wraps it in `RealProcesses.allowing`. `OCTOPOD_TEST_REAL_PROCESSES=1` opts a whole run in.
+- The opt-in belongs to the process, not to the task: real processes are started from threads and detached tasks that no task-local value reaches. While one suite is inside `allowing`, the tripwire is open for the tests that run beside it. It catches a mistake whenever no such suite runs at that moment, and always in a filtered run of the suite that made it.
+- `RealProcesses.$decided` fixes the answer for one task. Only `RealProcessesTests` uses it.
 
 ## The fake runners
 

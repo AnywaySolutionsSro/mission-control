@@ -171,7 +171,7 @@ struct UndoToastTests {
 
     /// The live environment installs a real local key monitor, and removes it again.
     @Test func theLiveEnvironmentInstallsARealMonitorAndRemovesIt() throws {
-        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() })
+        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() }, makeRuntime: HostRuntime.fakeForShell)
         let token = try #require(live.installUndoKey(makeModel()))
         live.removeUndoKey(token)
     }

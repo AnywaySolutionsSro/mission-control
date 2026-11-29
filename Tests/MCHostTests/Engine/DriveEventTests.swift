@@ -129,6 +129,9 @@ import Testing
         #expect(await h.sessions().isEmpty)
         try h.addSession(id: "nobody")
         #expect(await h.timelineIds("nobody").isEmpty)
+        // A turn reported for a session without a live agent has no conversation to store.
+        await h.engine.handle(.turnStarted(id: "t"), from: "nobody")
+        #expect(try h.store.launch(sessionId: "nobody")?.conversationId == nil)
         // A store that cannot be read drops the event too, and says so.
         let lines = DriveLog()
         let broken = try EngineHarness(log: lines.sink)

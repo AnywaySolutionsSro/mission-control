@@ -91,6 +91,9 @@ private func cold(_ id: String, _ status: SessionStatus, agent: AgentKind) -> Se
         try home.saveCodex(thread: other, day: "2026/11/notaday")
         #expect(ColdHistory.rollout(of: other, root: home.codexRoot) == nil)
         #expect(ColdHistory.rollout(of: ColdHome.codexThread, root: home.codexRoot, maxFolders: 0) == nil)
+        // A home where Codex never ran has no folder to look into.
+        let empty = URL(fileURLWithPath: home.home).appendingPathComponent("nothing-here")
+        #expect(ColdHistory.rollout(of: ColdHome.codexThread, root: empty) == nil)
     }
 
     @Test func aRolloutThatCannotBeReadIsAnEmptyConversation() throws {

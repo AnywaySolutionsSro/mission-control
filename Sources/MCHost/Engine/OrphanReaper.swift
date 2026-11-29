@@ -94,7 +94,8 @@ extension OrphanReaper.Probe {
             return group > 0 ? group : nil
         },
         killGroup: { group, signal in
-            guard group > 1 else { return }
+            // Never from a test that did not opt in (`RealProcesses`).
+            guard group > 1, !RealProcesses.refused else { return }
             _ = killpg(group, signal)
         })
 }

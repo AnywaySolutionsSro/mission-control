@@ -61,7 +61,7 @@ final class ShellRig {
             activateApp: { [weak self] in self?.activations += 1 },
             makeRuntime: { [weak self] paths, hook, loginItem in
                 self?.runtimes.append((paths, hook, loginItem != nil))
-                return HostRuntime(
+                return HostRuntime.fake(
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
@@ -207,7 +207,7 @@ struct AppShellTests {
         let live = AppEnvironment.live(notifications: {
             asked = true
             return FakeNotificationCenter()
-        })
+        }, makeRuntime: HostRuntime.fakeForShell)
         // The test runner is not an app bundle, so the center is never even created.
         #expect(live.notificationCenter == nil)
         #expect(!asked)
@@ -239,11 +239,6 @@ struct AppShellTests {
         #expect(AppEnvironment.notificationCenter(isBundled: true, make: { fake }) === fake)
     }
 
-    @Test func theStandardRuntimeUsesTheRealDependencies() throws {
-        let rig = try ShellRig()
-        let runtime = HostRuntime.standard(paths: rig.root.paths, hookBinary: nil, loginItem: nil)
-        #expect(runtime.paths == rig.root.paths)
-    }
 }
 
 @MainActor

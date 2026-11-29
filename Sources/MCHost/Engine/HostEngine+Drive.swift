@@ -183,7 +183,7 @@ extension HostEngine {
                 driver, pump: pump, transport: transport, generation: generation, conversation: greeting.conversation, for: id)
         } catch {
             pump.cancel()
-            throw .refused(error == .conversationInUse ? Self.conversationInUseCode : Self.alreadyRunningCode)
+            throw .refused(Self.code(of: error))
         }
         drive.driven.insert(id)
         drive.seeded.insert(id)
@@ -243,6 +243,14 @@ extension HostEngine {
             model: record.model, effort: record.effort, extraDirectories: [], folderTrusted: true,
             environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()),
             gitRoot: Self.gitRoot(of: session.projectPath))
+    }
+
+    /// Why the registry refused a driver, as the launch's refusal.
+    static func code(of refusal: RegistryError) -> String {
+        switch refusal {
+        case .alreadyRunning: alreadyRunningCode
+        case .conversationInUse: conversationInUseCode
+        }
     }
 
     /// Remembers which process runs the session's agent, as the kernel names it now, so a

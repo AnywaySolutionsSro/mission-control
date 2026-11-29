@@ -83,7 +83,7 @@ func stubLoginPath() -> LoginShellPath {
 
 @MainActor
 func makeRuntime(_ root: HostRoot, hook: URL? = URL(fileURLWithPath: "/usr/bin/true"), loginItem: LoginItem? = nil) -> HostRuntime {
-    HostRuntime(
+    HostRuntime.fake(
         paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem,
         loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
     )
@@ -122,7 +122,7 @@ struct HostRuntimeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let runner = RecordingTmuxRunner()
-        let runtime = HostRuntime(
+        let runtime = HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), tmuxServer: "mc-e2e-test",
             runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
         )
@@ -136,7 +136,7 @@ struct HostRuntimeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let box = LogBox()
-        let runtime = HostRuntime(
+        let runtime = HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
             loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions(),
             log: { line in box.lines.withLock { $0.append(line) } })
@@ -148,17 +148,6 @@ struct HostRuntimeTests {
         #expect(lines.filter { $0 == "host: stopped" }.count == 1)
     }
 
-    @Test func theDefaultTmuxServerIsTheAppsOwn() async throws {
-        let root = try HostRoot()
-        defer { root.cleanUp() }
-        let runner = RecordingTmuxRunner()
-        let runtime = HostRuntime(
-            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
-        )
-        try await runtime.start()
-        runtime.stop()
-        #expect(runner.calls.first?.prefix(2) == ["-L", TerminalCommand.tmuxServer])
-    }
 
     /// No session needs `mc-hook`: a host without one starts and serves, and only installs
     /// no relay. Stopping it stops the sessions' agents, which `sessionsStopped` waits for.
@@ -166,7 +155,7 @@ struct HostRuntimeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let box = LogBox()
-        let runtime = HostRuntime(
+        let runtime = HostRuntime.fake(
             paths: root.paths, hookBinary: nil, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
             powerAssertions: NoPowerAssertions(), log: { line in box.lines.withLock { $0.append(line) } })
         await runtime.sessionsStopped() // nothing to wait for before any stop
@@ -187,7 +176,7 @@ struct HostRuntimeTests {
         defer { root.cleanUp() }
         symlink("/etc/hosts", root.paths.tmuxConfig.path)
         let box = LogBox()
-        let runtime = HostRuntime(
+        let runtime = HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
             loginPath: nil, powerAssertions: NoPowerAssertions(), log: { line in box.lines.withLock { $0.append(line) } })
         try await runtime.start()
@@ -195,6 +184,49 @@ struct HostRuntimeTests {
         await runtime.sessionsStopped()
         #expect(box.lines.withLock { $0 }.contains { $0.hasPrefix("host: could not write \(root.paths.tmuxConfig.path)") })
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.paths.tmuxConfig.path) == "/etc/hosts")
+    }
+
+    /// The host hands its agents the login shell's PATH, cleaned, through the agent runtime
+    /// it was given; and it writes the locked tmux configuration 0600 and gives it to a
+    /// server that is already running.
+    @Test func agentsGetTheLoginShellsPathAndTheTmuxServerIsLocked() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let project = root.base.appendingPathComponent("projects/demo")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let runner = RecordingTmuxRunner()
+        let asked = Mutex<[AgentLaunchSpec]>([])
+        // Records what a session would be launched with, and has no driver to launch it.
+        let agents = AgentRuntime(
+            makeTransport: AgentRuntime.unavailable.makeTransport,
+            makeSession: { spec, _ in
+                asked.withLock { $0.append(spec) }
+                return nil
+            },
+            clock: { Date() })
+        let runtime = HostRuntime.fake(
+            paths: root.paths, hookBinary: nil, runner: runner, loginPath: stubLoginPath(), agentRuntime: agents)
+        try await runtime.start()
+        defer { runtime.stop() }
+
+        let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
+        try await channel.write(LineCodec.encode(ClientMessage.startSession(projectPath: project.path, prompt: nil)))
+        #expect(await eventually { asked.withLock { $0.count } == 1 })
+        await channel.close()
+        let spec = try #require(asked.withLock { $0.first })
+        #expect(spec.environment["PATH"] == SessionPath.cleaned(stubbedSessionPath))
+        #expect(spec.workingDirectory.path == project.path)
+        #expect(spec.gitRoot?.path == project.path)
+        #expect(spec.environment.keys.allSatisfy { !$0.hasPrefix("ANTHROPIC") && !$0.hasPrefix("MC_") })
+
+        let config = root.paths.tmuxConfig.path
+        #expect(try String(contentsOfFile: config, encoding: .utf8) == TmuxLockdown.config)
+        var info = stat()
+        #expect(lstat(config, &info) == 0 && info.st_mode & 0o7777 == 0o600)
+        #expect(runner.calls.contains { $0.suffix(2) == ["source-file", config] })
+        #expect(runner.calls.allSatisfy { $0.prefix(2) == ["-L", HostRuntime.fakeTmuxServer] })
+        // No session's agent ever runs in tmux.
+        #expect(!runner.calls.contains { $0.contains("new-session") })
     }
 
     @Test func anInsecureFolderFailsWithAClearMessage() async throws {
@@ -215,7 +247,7 @@ struct HostRuntimeTests {
         let first = makeRuntime(root)
         try await first.start()
         let runner = RecordingTmuxRunner()
-        let second = HostRuntime(
+        let second = HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: runner, http: NoHTTP(), loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
         )
         await #expect(throws: HostRuntimeError.alreadyRunning) {
@@ -249,10 +281,7 @@ struct HostRuntimeTests {
         #expect(HostRuntime.describe(CancellationError()) == "See Console (Octopod › host) for details.")
     }
 
-    @Test func defaultDependenciesAreTheRealOnes() throws {
-        let root = try HostRoot()
-        defer { root.cleanUp() }
-        _ = HostRuntime(paths: root.paths, hookBinary: nil)
+    @Test func theAppLogTakesHostAndAppLines() throws {
         AppLog.hostMessage("host runtime test")
         AppLog.notice("app test")
     }
@@ -357,6 +386,7 @@ struct HeadlessHostTests {
         let exit = Exit()
         let launched = HeadlessHost.launch(
             options: .success(LaunchOptions(hostOnly: false, hostRoot: nil)), executable: nil,
+            makeRuntime: { launch, _ in HostRuntime.fake(paths: launch.paths, hookBinary: nil) },
             until: {}, report: { _ in }, exit: { exit.code = $0 }
         )
         #expect(!launched)
@@ -368,6 +398,7 @@ struct HeadlessHostTests {
         var reported: [String] = []
         let launched = HeadlessHost.launch(
             options: .failure(.invalidHostRoot), executable: nil,
+            makeRuntime: { launch, _ in HostRuntime.fake(paths: launch.paths, hookBinary: nil) },
             until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
         )
         #expect(launched)
@@ -380,6 +411,7 @@ struct HeadlessHostTests {
         var reported: [String] = []
         let launched = HeadlessHost.launch(
             options: .failure(.invalidTmuxServer), executable: nil,
+            makeRuntime: { launch, _ in HostRuntime.fake(paths: launch.paths, hookBinary: nil) },
             until: {}, report: { reported.append($0) }, exit: { exit.code = $0 }
         )
         #expect(launched)
@@ -410,28 +442,33 @@ struct HeadlessHostTests {
         #expect(reported == ["octopod: host failed to start: Its folder must be a private (0700) directory owned by you."])
     }
 
+    /// The launch builds its host through the factory it is given: the app passes the one
+    /// with the real system in it, this test one with fakes. Nothing real starts here.
     @Test func hostOnlyLaunchStartsTheHostAndExitsWhenTerminated() async throws {
-        // This launch builds a real host (real tmux, real login shell). Its folder is not
-        // private, so it refuses to start before it touches anything: nothing of it runs.
-        let root = try HostRoot(writeConfig: false)
+        let root = try HostRoot()
         defer { root.cleanUp() }
-        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
-        chmod(root.paths.root.path, 0o755)
         let exit = Exit()
         let release = AsyncStream<Void>.makeStream()
+        var asked: [(LaunchOptions, URL?)] = []
+        let program = URL(fileURLWithPath: "/nonexistent-mc/MissionControl")
         let launched = HeadlessHost.launch(
             options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root, runsInitiative: false)),
-            executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl"),
+            executable: program,
+            makeRuntime: { launch, executable in
+                asked.append((launch, executable))
+                return makeRuntime(root)
+            },
             until: { for await _ in release.stream {} },
             report: { _ in },
             exit: { exit.code = $0 }
         )
         #expect(launched)
-        for _ in 0..<500 where exit.code == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(asked.count == 1 && asked.first?.0.paths == root.paths && asked.first?.1 == program)
+        #expect(await eventually { FileManager.default.fileExists(atPath: root.paths.controlSocket.path) })
+        #expect(exit.code == nil)
         release.continuation.finish()
-        #expect(exit.code == 1)
+        #expect(await eventually { exit.code == 0 })
+        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
 
     @Test func reportWritesToStandardError() {

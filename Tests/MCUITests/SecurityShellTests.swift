@@ -187,7 +187,7 @@ struct SecurityShellTests {
     }
 
     @Test func theLiveEnvironmentWiresTheLock() {
-        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() })
+        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() }, makeRuntime: HostRuntime.fakeForShell)
         #expect(live.workspaceEvents === NSWorkspace.shared.notificationCenter)
         #expect(live.access?.keyPaths == .standard())
         live.observeActivity({})
@@ -217,7 +217,7 @@ struct RelayRuntimeTests {
     }
 
     func runtime(_ root: HostRoot, hook: URL, logged: LogBox) -> HostRuntime {
-        HostRuntime(
+        HostRuntime.fake(
             paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
             log: { line in logged.lines.withLock { $0.append(line) } }
         )

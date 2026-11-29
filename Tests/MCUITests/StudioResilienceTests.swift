@@ -75,7 +75,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
         @MainActor func model(agent: Bool = true, executable: URL? = StudioResilienceTests.executable, runtime: Bool = true) -> StudioResilience {
             StudioResilience(
                 url: root.paths.resilienceConfig,
-                runtime: runtime ? HostRuntime(paths: root.paths, hookBinary: nil, runner: runner, loginPath: nil, powerAssertions: NoPowerAssertions()) : nil,
+                runtime: runtime ? HostRuntime.fake(paths: root.paths, hookBinary: nil, runner: runner, loginPath: nil, powerAssertions: NoPowerAssertions()) : nil,
                 agent: agent ? self.agent : nil, executable: executable,
                 loginItem: LoginItem(service: login, log: { _ in }), loginService: login)
         }
@@ -203,7 +203,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
         let runner = ReadinessRunner(hold: true)
         let model = StudioResilience(
             url: rig.root.paths.resilienceConfig,
-            runtime: HostRuntime(paths: rig.root.paths, hookBinary: nil, runner: runner, loginPath: nil, powerAssertions: NoPowerAssertions()),
+            runtime: HostRuntime.fake(paths: rig.root.paths, hookBinary: nil, runner: runner, loginPath: nil, powerAssertions: NoPowerAssertions()),
             agent: nil, executable: nil, loginItem: nil, loginService: nil)
         let first = Task { await model.checkReadiness() }
         while !model.isChecking { await Task.yield() }
@@ -251,7 +251,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
     }
 
     @Test func theLiveEnvironmentNamesTheRelaunchAgentOnlyInABundle() {
-        let environment = AppEnvironment.live(notifications: { FakeNotificationCenter() })
+        let environment = AppEnvironment.live(notifications: { FakeNotificationCenter() }, makeRuntime: HostRuntime.fakeForShell)
         #expect((environment.relaunchAgent == nil) == (Bundle.main.bundleIdentifier == nil))
     }
 }
@@ -259,7 +259,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
 @MainActor
 @Suite(.serialized) struct HostRuntimeResilienceTests {
     func runtime(_ root: HostRoot, assertions: NoPowerAssertions = NoPowerAssertions(), login: FakeLoginService? = nil, log: @escaping @Sendable (String) -> Void = { _ in }) -> HostRuntime {
-        HostRuntime(
+        HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: ReadinessRunner(), http: NoHTTP(),
             loginItem: login.map { LoginItem(service: $0, log: { _ in }) }, loginPath: nil,
             powerAssertions: assertions, bootTime: { Date(timeIntervalSince1970: 1_790_000_000) }, log: log)
