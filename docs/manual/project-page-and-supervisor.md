@@ -119,7 +119,7 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 - **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
 - Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
-- A command that touches secrets is never sent to the supervisor.
+- A command that touches secrets is never sent to the supervisor, not even in a request's headline: such a request is named by its tool.
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
