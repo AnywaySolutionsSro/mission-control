@@ -48,6 +48,13 @@ import Testing
         #expect(await eventually { lines.contains("announcing subscription usage failed") })
     }
 
+    @Test func aWindowOverItsLimitReadsAHundred() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let over = try #require(UsageWindow(usedPercent: 250, resetsAt: nil, windowMinutes: 300, observedAt: now))
+        #expect(HostEngine.subscriptionUsage(AgentLimits(windows: [over], rejected: true, observedAt: now)).fiveHourPercent == 100)
+        #expect(UsageWindow(usedPercent: -1, resetsAt: nil, windowMinutes: 300, observedAt: now) == nil)
+    }
+
     @Test func codexLimitsReachHealth() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }

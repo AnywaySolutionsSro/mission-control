@@ -12,8 +12,11 @@ struct ComposeState {
     /// One message a client sent.
     struct Sent {
         let sessionId: String
-        /// The connection that sent it: what the agent later says about it goes there.
-        let client: ClientOutbox?
+        /// The connection that sent it: what the agent later says about it goes there. Held
+        /// weakly, so a connection that went is released.
+        weak var client: ClientOutbox?
+        /// Its send is under way.
+        var sending = true
         /// What became of it, as far as the engine knows; nil while its send is under way.
         var state: InputState?
     }
@@ -44,7 +47,7 @@ struct ComposeState {
     /// time, so tracking stays linear however many messages are sent.
     mutating func track(_ clientId: UUID, sessionId: String, client: ClientOutbox?) {
         guard sent[clientId] == nil else { return }
-        sent[clientId] = Sent(sessionId: sessionId, client: client, state: nil)
+        sent[clientId] = Sent(sessionId: sessionId, client: client, sending: true, state: nil)
         order.append(clientId)
         guard order.count - head > Self.maxTracked else { return }
         let cut = head + Self.maxTracked / 2
@@ -63,6 +66,11 @@ struct ComposeState {
         if entry.state == .dropped || (entry.state == .delivered && state == .queued) { return }
         entry.state = state
         sent[clientId] = entry
+    }
+
+    /// The send of message `clientId` ended (taken, refused, or timed out).
+    mutating func sent(_ clientId: UUID) {
+        sent[clientId]?.sending = false
     }
 
     /// What became of message `clientId`, or `fallback` when the engine has no word on it.

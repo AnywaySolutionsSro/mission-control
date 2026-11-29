@@ -105,7 +105,7 @@ Attachments need the connection. Offline: "Not connected. Send again when the St
 Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
 
 - **Agents** (Claude), or **skills** and **apps** (Codex), show at once, without waiting for the Studio. An app is the agent's own connector, for example a tracker or a drive.
-- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. If you open the list while the Studio is unreachable, it asks for files as soon as the Studio is back. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
+- **Files** of the session's folder come from the agent's own file search, first in the list. When the session's agent isn't running, the Studio looks in the folder itself instead of starting the agent. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. If you open the list while the Studio is unreachable, it asks for files as soon as the Studio is back. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
 
 The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
 
@@ -153,7 +153,7 @@ From the MacBook, a command that changes what the agent may do or load asks for 
 
 A command only the agent's own terminal can do answers "This needs the agent's own terminal: use Open in terminal."
 
-**Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
+**Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". The first export also puts a `.gitignore` in `.octopod`, so exports are not committed. Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
 
 **Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, another user's home folder, `/Volumes`, `/tmp`, the system's folders, your `.claude`, `.codex`, `.ssh` and `Library` folders, and Octopod's own data and upload folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
 

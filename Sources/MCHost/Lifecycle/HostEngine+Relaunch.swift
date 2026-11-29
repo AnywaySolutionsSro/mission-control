@@ -17,7 +17,6 @@ struct ResumeRequest: Sendable, Equatable {
 /// - A model or effort change reaches a live agent at once (`AgentSession.apply`), also while
 ///   it works; the stored choice is what every later launch of the session repeats.
 extension HostEngine {
-    static let notIdleReason = "the session is not idle"
     static let busyReason = "session is busy"
 
     // MARK: Restart
@@ -53,20 +52,26 @@ extension HostEngine {
             return [.error("unknown model or effort")]
         }
         var launch = storedLaunch(session.id)
+        let driver = registry.session(session.id)
+        // Each part is stored once the agent took it: a model taken and an effort refused
+        // leave the stored launch as the agent now runs.
+        var failure: AgentFailure?
         do throws(AgentFailure) {
-            if let driver = registry.session(session.id) {
-                if let model = choice.model { try await driver.apply(.model(model)) }
-                if let effort = choice.effort { try await driver.apply(.effort(effort)) }
+            if let model = choice.model {
+                try await driver?.apply(.model(model))
+                launch.model = model
+            }
+            if let effort = choice.effort {
+                try await driver?.apply(.effort(effort))
+                launch.effort = effort
             }
         } catch {
             log("host: changing the model of session \(session.id) failed (\(error.logWord))")
-            return [.error(error.message)]
+            failure = error
         }
-        launch.model = choice.model ?? launch.model
-        launch.effort = choice.effort ?? launch.effort
         saveLaunch(launch)
         await announceLifecycle(of: session)
-        return []
+        return failure.map { [.error($0.message)] } ?? []
     }
 
     /// The models a session may switch to: what its agent listed in its catalog when it has
