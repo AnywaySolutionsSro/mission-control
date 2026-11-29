@@ -45,11 +45,4 @@ extension AppModel {
         }
         return sessionFrontCard.map { $0.id != focused } ?? false
     }
-
-    /// `r` in the session view, on the session's front card only: its note field opens.
-    func performOnSession(_ intent: KeyIntent) -> Bool {
-        guard intent == .reply, decidableCard != nil else { return false }
-        beginReply()
-        return true
-    }
 }
