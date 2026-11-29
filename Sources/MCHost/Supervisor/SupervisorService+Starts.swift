@@ -58,7 +58,7 @@ extension SupervisorService {
             return []
         } catch {
             log("supervisor: dismissing a proposal failed: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
     }
 

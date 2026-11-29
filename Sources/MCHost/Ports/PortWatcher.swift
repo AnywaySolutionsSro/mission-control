@@ -75,7 +75,7 @@ public actor PortWatcher {
     public func watch(_ sessionId: String, client: UUID, send: @escaping Send) async {
         let watched = watchers.values.filter { $0.contains(client) }.count
         guard watchers[sessionId]?.contains(client) == true || watched < Self.maxWatchesPerClient else {
-            await send(.error(Self.tooManyWatches))
+            await send(ServerMessage.error(Self.tooManyWatches).answering(.watchPorts(sessionId: sessionId)))
             return
         }
         clients[client] = send

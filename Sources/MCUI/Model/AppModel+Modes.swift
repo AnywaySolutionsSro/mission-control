@@ -137,6 +137,14 @@ extension AppModel {
         }
     }
 
+    /// The host refused the switch of `sessionId` (a structured error answering its
+    /// `setSessionMode`): only that chip goes back to what the host last confirmed.
+    func revertModeChange(of sessionId: String) {
+        if modeChanges[sessionId] != nil {
+            modeChanges[sessionId] = nil
+        }
+    }
+
     /// The link dropped, or a snapshot replaced what the client knew: a switch still in
     /// flight may have been lost, so the chip shows what the host reports.
     func dropModeChanges() {

@@ -229,7 +229,7 @@ public actor HostConnection {
             // stop() may have run while the channel was opening and could not close it.
             guard !stopped else { throw CancellationError() }
             let lines = channel.lines()
-            try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current))
+            try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current, features: ClientFeature.announced))
             startWriter(on: channel)
             startHelloDeadline(on: channel)
             for try await line in lines {
@@ -263,7 +263,10 @@ public actor HostConnection {
                     receivedPong(nonce)
                     continue
                 }
-                if case .error = message { endedOnError = true } else { endedOnError = false }
+                switch message {
+                case .error, .failure: endedOnError = true
+                default: endedOnError = false
+                }
                 deliver(message)
                 if case .event(_, .snapshot) = message {
                     let announced = HostFeature.announced(in: line)

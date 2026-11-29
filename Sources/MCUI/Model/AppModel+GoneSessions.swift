@@ -54,6 +54,24 @@ extension AppModel {
         goneSessions.removeAll { $0 == id }
     }
 
+    /// The names of the requests `scope(of:)` covers: a per-session panel's.
+    static let scopedRequests: Set<String> = [
+        "listArtifacts", "pinArtifact", "unpinArtifact", "readArtifactChunk", "prepareArtifactDownload", "watchPorts",
+        "listChanges", "fileDiff", "readFile", "gitStatus", "previewGitAction", "renameSession",
+    ]
+
+    /// True when a structured error answering a per-session panel's request says its session,
+    /// which went since, is unknown: not shown.
+    func isQuiet(_ error: HostError) -> Bool {
+        guard error.code == .unknownSession, let subject = error.subject, let id = subject.sessionId, isGone(id),
+              subject.request.map(Self.scopedRequests.contains) == true
+        else { return false }
+        if let index = sessionRequests.firstIndex(of: id) {
+            sessionRequests.remove(at: index)
+        }
+        return true
+    }
+
     /// True when `text` answers a request about a session that went since: not shown.
     /// Each such answer matches one request.
     func isQuietError(_ text: String) -> Bool {

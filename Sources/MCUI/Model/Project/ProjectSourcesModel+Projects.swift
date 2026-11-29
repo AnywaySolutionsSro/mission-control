@@ -55,3 +55,28 @@ extension ProjectSourcesModel {
         (status.source.path as NSString).lastPathComponent
     }
 }
+
+extension ProjectSourcesModel {
+    /// A current Studio's refusal of the add (`removal` false) or removal of `path`: only
+    /// the request in flight for that same path takes it, and a failed removal puts back
+    /// only its own source. True when it was taken and needs no toast.
+    func noteFailure(path: String, removal: Bool, _ message: String) -> Bool {
+        if removal {
+            if removalsInFlight.contains(path) {
+                // From an Undo toast: the source comes back; the reason still shows as a toast.
+                removalFailed(path, reason: message)
+                return false
+            }
+            guard pendingRemoval?.source.path == path else { return false }
+            pendingRemoval = nil
+        } else if addingProject == path {
+            addingProject = nil
+        } else {
+            guard isSubmitting, submittingPath == path else { return false }
+            submitFailed(message)
+            return true
+        }
+        projectError = message
+        return true
+    }
+}

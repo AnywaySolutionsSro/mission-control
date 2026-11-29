@@ -101,7 +101,9 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
     `setSessionMode(sessionId:mode:proof:)`. The chip (`chipMode(for:)`) moves in the same
     update.
   - A session update that reports the mode settles the change.
-  - An `.error` reverts only the change of a session whose id it names.
+  - A `failure` answering that session's `setSessionMode` reverts only its change
+    (`revertModeChange(of:)`). From an older host, an `.error` reverts only the change of a
+    session whose id its text names (`revertModeChanges(namedIn:)`).
   - A change not confirmed within 5 s (`modeConfirmWindow`, checked on `tick`) reverts.
   - A lost link or a snapshot drops every unconfirmed change.
   - In the session composer ⇧⇥ is always the mode key: it never moves focus, and it does
@@ -385,7 +387,8 @@ session's agents (Claude) or skills (Codex).
     key signs exactly that request. A declined Touch ID sends nothing.
 - **One at a time.** An open is a `HandoffFlight` from the press (before any Touch ID; a
   declined one ends it, through `sendProven`'s `declined`), a return from its send. It
-  stays in `terminalFlights` until the session's drive shows its target, any `.error` arrives, the link drops, the session
+  stays in `terminalFlights` until the session's drive shows its target, a `failure` answering that session's
+  `openInTerminal` or `returnFromTerminal` arrives (from an older host: any `.error`), the link drops, the session
   goes, or `commandAnswerWindow` (15 s) passes. Meanwhile open and return send nothing, and
   the bar reads "Returning…".
 - **Return.** `returnFromTerminal(sessionId:)` sends `returnFromTerminal` only for a session
@@ -437,9 +440,11 @@ list; the list's scroll position and follow state do not change.
   output: text with `TextSanitizer.multiline` to 64 KiB; tables to 512 rows, 16 columns and
   512 characters a cell; MCP servers once each, at most 128, without an empty name, one over
   128 bytes, or one that sanitizing would change.
-- **No answer.** Errors name no command, so any `.error` ends every awaited refresh with
-  "The host reported an error." (`commandsFailed`; errors carry no id yet, so the text is not
-  shown as the panel's); a refresh older than
+- **No answer.** A `failure` answering a `runCommand` ends the awaited refresh of that
+  session's panel whose command it names (every refresh of that session when it names none)
+  with "The host reported an error." (`commandsFailed(_:)`, `SessionPanels.failing`); the
+  host's text is the toast. From an older host, whose errors name no command, any `.error`
+  ends every awaited refresh the same way (`commandsFailed()`). A refresh older than
   `commandAnswerWindow` ends with "No answer from the agent." on `tick`; a dropped link ends
   them with "The connection dropped before the agent answered." The content stays.
 - `SessionPanelSheet` (`Views/Session/Panels/SessionPanelSheet.swift`) draws every panel:
@@ -452,7 +457,8 @@ list; the list's scroll position and follow state do not change.
   while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable
   ASCII without `\`, at most 2 048 bytes, and `URLComponents` reads `https`, a host of
   `[A-Za-z0-9.-]+`, and no user or password; otherwise `.unreadable`. A page still
-  `.waiting` ends `.failed` on any `.error`, after `commandAnswerWindow`, or on link loss. The panel shows the host on its own line and
+  `.waiting` ends `.failed` on a `failure` answering that session's `runCommand` for
+  `mcpLogin` (or naming no command; from an older host, any `.error`), after `commandAnswerWindow`, or on link loss. The panel shows the host on its own line and
   the address as selectable text; nothing opens it. The sign-in ends with the next
   `mcpList` answer, and is not shown once its server no longer needs one
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
@@ -474,8 +480,9 @@ list; the list's scroll position and follow state do not change.
     session still owes an answer to an earlier dry run (`owedDryRuns`, session id to the
     time sent, kept even when that request was cancelled, failed or timed out), with a
     toast. An owed dry run is settled only by its `rewindPreview` (only for
-    `rewindFiles`), a dropped link, or `owedDryRunWindow` (120 s, on `tick`); an `.error`
-    names no request, so it settles none. The preview is taken only when one was owed and
+    `rewindFiles`), a dropped link, or `owedDryRunWindow` (120 s, on `tick`); no error
+    settles one: an older host's `.error` names no request, and a `failure` ends only the
+    checking dry run. The preview is taken only when one was owed and
     the shown request is that session's files rewind, still checking; it becomes
     `.preview`, with a fresh baseline. So a late answer to an abandoned dry run is never
     taken for another message. `confirmRewind()` sends `dryRun: false` only for a
@@ -487,7 +494,9 @@ list; the list's scroll position and follow state do not change.
     earlier" does not change. `dropStaleRewind()` runs after every host event and every timeline batch: a
     preview or a question whose baseline changed goes, with "The conversation moved on:
     ask again to rewind."
-  - **No answer.** A dry run ends `.failed` on any `.error`, after `commandAnswerWindow`, or
+  - **No answer.** A dry run ends `.failed` on a `failure` answering that session's
+    `runCommand` for a rewind command (or naming no command; from an older host, any
+    `.error`), after `commandAnswerWindow`, or
     when the link drops, as the panels do; a late preview is not taken.
   - `RewindConfirmBar` draws under the message (`ConversationList`'s `rewind`), or above
     the composer while that message is not drawn. Cancel has Escape.
