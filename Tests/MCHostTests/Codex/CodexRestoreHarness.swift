@@ -19,7 +19,11 @@ final class CodexReplayedTransport: ReplayingTransport, @unchecked Sendable {
         self.held = held
     }
 
-    var written: [JSONValue] { live.written }
+    /// What was written, without the lists a session reads again after a restore
+    /// (`CodexRestore.rereads`): those say nothing about what a test did.
+    var written: [JSONValue] { live.written.filter { !CodexRestore.isReread($0) } }
+    /// Every line that was written.
+    var allWritten: [JSONValue] { live.written }
     var stopCalls: Int { live.stopCalls }
     /// How often the replay was asked for.
     var replayCalls: Int { lock.withLock { asked } }
@@ -82,6 +86,13 @@ enum CodexRestore {
     static let untrusted: Set = ["codex/journal-idle"]
     /// The JSON-RPC id of the approval in the approval journals, as an `AgentRequestID`.
     static let approval = AgentRequestID(raw: "0")
+
+    /// The lists a session reads again once it is restored, when the journal says they changed.
+    static let rereads: Set = ["thread/backgroundTerminals/list", "mcpServerStatus/list"]
+
+    static func isReread(_ line: JSONValue) -> Bool {
+        line["method"]?.stringValue.map(rereads.contains) ?? false
+    }
 
     /// When the record numbered `seq` was journaled.
     static func time(_ seq: Int64) -> Date {
@@ -297,4 +308,59 @@ final class CodexJournalingTransport: AgentTransport, @unchecked Sendable {
     func closeInput() async { await inner.closeInput() }
     func stop(grace: Duration) async -> AgentExit { await inner.stop(grace: grace) }
     func identity() async -> ProcessIdentity? { await inner.identity() }
+}
+
+/// Lines of app-server's, as the restore and durable tests feed and journal them.
+enum CodexLines {
+    static func note(_ method: String, _ params: JSONValue) -> JSONValue {
+        ["method": .string(method), "params": params]
+    }
+
+    /// An agent message of `turn`, complete.
+    static func message(_ id: String, _ text: String, turn: String, thread: String = CodexHarness.thread) -> JSONValue {
+        note("item/completed", [
+            "item": ["type": "agentMessage", "id": .string(id), "text": .string(text)], "threadId": .string(thread), "turnId": .string(turn),
+        ])
+    }
+
+    static func turnEnd(_ turn: String = "turn-1", status: String = "completed") -> JSONValue {
+        note("turn/completed", ["threadId": .string(CodexHarness.thread), "turn": ["id": .string(turn), "status": .string(status)]])
+    }
+
+    static func turnStart(_ turn: String) -> JSONValue {
+        note("turn/started", ["threadId": .string(CodexHarness.thread), "turn": ["id": .string(turn), "status": "inProgress"]])
+    }
+
+    /// A command approval of `turn`.
+    static func ask(_ id: Int, turn: String = "turn-1", command: String = "ls") -> JSONValue {
+        ["id": .number(Double(id)), "method": "item/commandExecution/requestApproval", "params": [
+            "threadId": .string(CodexHarness.thread), "turnId": .string(turn), "itemId": "exec-9", "kind": "command",
+            "command": .string(command), "cwd": .string(CodexHarness.cwd), "availableDecisions": ["accept", "decline"],
+        ]]
+    }
+
+    /// A `turn/steer` an earlier host wrote for `message`.
+    static func steer(_ id: Int, _ message: UUID) -> JSONValue {
+        ["id": .number(Double(id)), "method": "turn/steer", "params": [
+            "threadId": .string(CodexHarness.thread), "expectedTurnId": "turn-1", "clientUserMessageId": .string(message.uuidString.lowercased()),
+        ]]
+    }
+
+    /// The turn events among `events`.
+    static func turns(_ events: [AgentEvent]) -> [AgentEvent] {
+        events.filter {
+            switch $0 {
+            case .turnStarted, .turnEnded: true
+            default: false
+            }
+        }
+    }
+
+    /// The trusted handshake (18 records), then `tail` numbered from `from`, with the
+    /// numbers between as a gap.
+    static func cut(after head: Int = 18, of fixture: String = "codex/journal-mid-turn", from: Int64 = 101, _ tail: [JSONValue]) -> TransportReplay {
+        let kept = CodexRestore.head(fixture, head)
+        let added = tail.enumerated().map { CodexRestore.record(from + Int64($0.offset), .agentToHost, $0.element) }
+        return TransportReplay(records: kept + added, gaps: [Int64(head + 1)...(from - 1)], exit: nil)
+    }
 }

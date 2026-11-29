@@ -310,7 +310,6 @@ import Testing
         await #expect(throws: AgentFailure.refused("message size")) { _ = try await session.send(codexInput(big)) }
         let many = (0...CodexSession.maxMentions).map { Mention(kind: .file, name: "f\($0)", path: "f\($0)") }
         await #expect(throws: AgentFailure.refused("message size")) { _ = try await session.send(codexInput("x", mentions: many)) }
-        await #expect(throws: AgentFailure.unsupported("queue for the next turn")) { _ = try await session.send(codexInput("later", queue: true)) }
         for path in ["/etc/passwd", "../secret.png", "a/../../b.png", "a//b.png", "./a.png", "a/", "a\u{202E}.png", "a\u{1B}[0m.png", ""] {
             let image = Mention(kind: .image, name: "shot", path: path)
             await #expect(throws: AgentFailure.refused("mention path"), "\(path)") { _ = try await session.send(codexInput("look", mentions: [image])) }
@@ -328,20 +327,29 @@ import Testing
         #expect(harness.written.last?["params"]?["input"] == [
             ["type": "text", "text": .string(text), "text_elements": []],
             ["type": "localImage", "path": .string(H.cwd + "/shots/-a b🙂.png")],
+            ["type": "mention", "name": "main", "path": .string(H.cwd + "/Sources/main.swift")],
+            ["type": "skill", "name": "example-skill", "path": "/tmp/octopod-scripted/codex-home/skills/example-skill/SKILL.md"],
         ])
     }
 
-    /// A file, skill or app the user named is not structured input here: the session says so, once.
+    /// An agent, an app or a skill Codex did not list is not structured input: the session says so, once.
     @Test func mentionsThatAreSentOnlyAsTextAreSaidOnce() async throws {
-        let harness = try await H.started([], then: CodexStep.turnStarts() + [CodexStep.expect("turn/steer"), CodexStep.reply(["turnId": "turn-1"]), CodexStep.turnEnds()])
+        let harness = try await H.started([], then: CodexStep.turnStarts() + [
+            CodexStep.expect("turn/steer"), CodexStep.reply(["turnId": "turn-1"]), CodexStep.expect("turn/steer"),
+            CodexStep.reply(["turnId": "turn-1"]), CodexStep.turnEnds(),
+        ])
         let image = Mention(kind: .image, name: "shot", path: "shot.png")
         let file = Mention(kind: .file, name: "main", path: "Sources/main.swift")
         _ = try await harness.session.send(codexInput("look at @shot", mentions: [image]))
+        #expect(harness.events.notices.isEmpty)
         _ = try await harness.session.send(codexInput("and @main", mentions: [file, Mention(kind: .skill, name: "review", path: nil)]))
-        await #expect(throws: AgentFailure.refused("empty message")) { _ = try await harness.session.send(codexInput("", mentions: [file])) }
+        _ = try await harness.session.send(codexInput("ask @helper", mentions: [Mention(kind: .agent, name: "helper", path: nil), Mention(kind: .app, name: "drive", path: nil)]))
+        await #expect(throws: AgentFailure.refused("empty message")) {
+            _ = try await harness.session.send(codexInput("", mentions: [Mention(kind: .agent, name: "helper", path: nil)]))
+        }
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(harness.events.notices == [.warning(CodexSession.mentionsAsTextWarning)])
-        #expect(harness.written.last?["params"]?["input"] == [["type": "text", "text": "and @main", "text_elements": []]])
+        #expect(harness.written.last?["params"]?["input"] == [["type": "text", "text": "ask @helper", "text_elements": []]])
     }
 
     // MARK: A process that stopped reading
@@ -412,16 +420,13 @@ import Testing
         #expect(harness.written.last?["params"]?["input"] == [["type": "localImage", "path": .string(H.cwd + "/shot.png")]])
     }
 
-    @Test func whatThisDriverDoesNotDoYetSaysSo() async throws {
+    @Test func whatCodexCannotDoSaysSo() async throws {
         let harness = try await H.started()
         let session = harness.session
+        // Nothing waits in the queue under this id: a message Codex already took cannot be taken back.
         await #expect(throws: AgentFailure.unsupported("cancel input")) { try await session.cancelInput(UUID()) }
-        for command in SessionCommand.allSamples {
-            await #expect(throws: AgentFailure.unsupported("commands")) { _ = try await session.perform(command) }
-        }
-        await #expect(throws: AgentFailure.unsupported("file search")) { _ = try await session.searchFiles("main") }
-        await #expect(throws: AgentFailure.unsupported("history")) { _ = try await session.history() }
-        #expect(harness.methods.count == 9)
+        await #expect(throws: AgentFailure.unsupported("thinking tokens")) { try await session.apply(.thinkingTokens(1)) }
+        #expect(harness.wroteOnlyTheStart)
     }
 
     @Test func aSessionThatIsNotRunningRefusesEveryCall() async throws {
@@ -433,6 +438,9 @@ import Testing
             await #expect(throws: AgentFailure.notRunning) { try await session.interrupt() }
             await #expect(throws: AgentFailure.notRunning) { try await session.apply(.mode(.plan)) }
             await #expect(throws: AgentFailure.notRunning) { try await session.cancelInput(UUID()) }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.perform(.mcpList) }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.searchFiles("main") }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.history() }
             await #expect(throws: AgentFailure.notRunning) { try await session.answer(AgentRequestID(raw: "0"), with: .deny(message: nil)) }
         }
         #expect(idle.methods.isEmpty)

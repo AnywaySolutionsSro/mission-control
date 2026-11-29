@@ -109,7 +109,7 @@ struct SupervisorStore: Sendable {
                 VALUES (?, ?, ?, ?, ?, ?, 'running')
                 """,
                 [.text(run.id.uuidString), .text(run.projectPath), .text(run.kind.rawValue), .text(run.origin.rawValue),
-                 .text(run.kind.model), .real(run.startedAt.timeIntervalSince1970)])
+                 .text(run.kind.model(run.origin)), .real(run.startedAt.timeIntervalSince1970)])
         }
     }
 
@@ -175,6 +175,63 @@ struct SupervisorStore: Sendable {
                     status = 'abandoned', ended_at = ? WHERE status = 'running'
                 """,
                 [.real(at.timeIntervalSince1970)])
+        }
+    }
+
+    // MARK: - Scheduled ideas
+
+    /// The HEAD each project's last successful ideas run saw (any origin). Appended to
+    /// `Migrations.all` after the structured-sessions migration; idempotent (`IF NOT EXISTS`),
+    /// so it is safe in either order.
+    static let ideasHeadsMigration = [
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_ideas_heads (
+            project_path TEXT PRIMARY KEY NOT NULL, head_sha TEXT NOT NULL, at REAL NOT NULL
+        ) STRICT
+        """,
+    ]
+
+    /// What scheduled runs started at or after `since` hold or were charged.
+    func scheduledSpend(since: Date) throws -> Double {
+        try store.withDatabase { db in
+            try db.query(
+                "SELECT COALESCE(SUM(reserved_usd + charged_usd), 0) FROM supervisor_runs WHERE origin = 'scheduled' AND started_at >= ?",
+                [.real(since.timeIntervalSince1970)]
+            ) { $0.real(0) }[0]
+        }
+    }
+
+    /// The scheduled runs the ledger has in flight (`running`), at most 16.
+    func scheduledRunsInFlight() throws -> [String] {
+        try store.withDatabase { db in
+            try db.query("SELECT id FROM supervisor_runs WHERE origin = 'scheduled' AND status = 'running' LIMIT 16") { try $0.text(0) }
+        }
+    }
+
+    /// When the project's latest ideas run, of any origin, started.
+    func lastIdeasRun(projectPath: String) throws -> Date? {
+        try store.withDatabase { db in
+            try db.query(
+                "SELECT MAX(started_at) FROM supervisor_runs WHERE kind = 'ideas' AND project_path = ?", [.text(projectPath)]
+            ) { $0.optionalReal(0) }[0].map(Date.init(timeIntervalSince1970:))
+        }
+    }
+
+    /// The HEAD the project's last successful ideas run saw.
+    func lastIdeasHead(projectPath: String) throws -> String? {
+        try store.withDatabase { db in
+            try db.query(
+                "SELECT head_sha FROM supervisor_ideas_heads WHERE project_path = ?", [.text(projectPath)]
+            ) { try $0.text(0) }.first
+        }
+    }
+
+    /// Records the HEAD an ideas run of the project saw, once it stored its ideas.
+    func recordIdeasHead(_ head: String, projectPath: String, at: Date) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "INSERT OR REPLACE INTO supervisor_ideas_heads (project_path, head_sha, at) VALUES (?, ?, ?)",
+                [.text(projectPath), .text(head), .real(at.timeIntervalSince1970)])
         }
     }
 

@@ -27,6 +27,18 @@ struct CodexRestoreTests {
         #expect(transport.replayCalls == 1)
     }
 
+    @Test func theListsThatChangedAreReadAgainAfterARestore() async throws {
+        // A command ran in the journal's turn: it may have left a background terminal behind.
+        let (session, transport) = R.make(replay: "codex/journal-answered-approval")
+        transport.live.silence()
+        try await session.start()
+        #expect(await codexEventually { !transport.allWritten.isEmpty })
+        _ = await session.stop()
+        // Nothing but reads of lists, and the interrupt-free stop: no handshake, no turn.
+        let methods = Set(transport.allWritten.compactMap { $0["method"]?.stringValue })
+        #expect(methods.isSubset(of: R.rereads) && methods.contains("thread/backgroundTerminals/list"))
+    }
+
     @Test(arguments: CodexRestore.fixtures)
     func theRestoredStateIsTheLiveOne(_ fixture: String) async throws {
         // The same lines fed live and fed as a replay produce the same events (ids, order,

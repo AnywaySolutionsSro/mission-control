@@ -38,22 +38,34 @@ enum HousekeepingWire {
         return head + SupervisorText.bounded(path, maxBytes: maxPathBytes - head.utf8.count)
     }
 
+    /// `path` cut to at most `maxBytes` bytes keeping its last component, so a cut path still
+    /// says what it was: `<start>…/<leaf>` (the leaf itself cut to half the budget). A path
+    /// that fits is returned whole.
+    static func cutKeepingLeaf(_ path: String, maxBytes: Int) -> String {
+        guard path.utf8.count > maxBytes else { return path }
+        let leaf = "/" + SupervisorText.bounded((path as NSString).lastPathComponent, maxBytes: maxBytes / 2)
+        return SupervisorText.bounded(path, maxBytes: maxBytes - leaf.utf8.count) + leaf
+    }
+
     /// The first 12 hex digits of the SHA-256 of a path: enough to tell two paths apart.
     static func pathHash(_ path: String) -> String {
         String(SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
     }
 
     /// What a clean-up did: at most `maxListed` cleaned paths and as many reasons, each cut
-    /// to its limit, with the whole counts and sizes.
+    /// to its limit, with the whole counts and sizes, what started it, and how many of each
+    /// class `classes` (the class of every removed item, in any order) names.
     static func result(
-        at: Date, automatic: Bool, cleaned: [(path: String, bytes: Int64, trashed: Bool)], failed: [(path: String, problem: String)]
+        at: Date, mode: HousekeepingResult.Mode, cleaned: [(path: String, bytes: Int64, trashed: Bool)],
+        failed: [(path: String, problem: String)], classes: [String] = []
     ) -> HousekeepingResult {
         HousekeepingResult(
-            at: at, automatic: automatic, freedBytes: cleaned.reduce(0) { $0 + $1.bytes },
+            at: at, automatic: mode != .click, freedBytes: cleaned.reduce(0) { $0 + $1.bytes },
             cleaned: cleaned.prefix(maxListed).map { SupervisorText.bounded($0.path, maxBytes: maxCleanedBytes) },
             failed: failed.prefix(maxListed).map { SupervisorText.bounded($0.path, maxBytes: maxCleanedBytes) + ": " + $0.problem }
                 .map { SupervisorText.bounded($0, maxBytes: maxFailedBytes) },
-            trashedBytes: cleaned.reduce(0) { $0 + ($1.trashed ? $1.bytes : 0) }, cleanedCount: cleaned.count, failedCount: failed.count)
+            trashedBytes: cleaned.reduce(0) { $0 + ($1.trashed ? $1.bytes : 0) }, cleanedCount: cleaned.count, failedCount: failed.count,
+            mode: mode, classCounts: classes.reduce(into: [:]) { $0[$1, default: 0] += 1 })
     }
 
     /// The report cut down until its wire line fits `maxBytes`: first the log's records, then
@@ -66,7 +78,8 @@ enum HousekeepingWire {
             fitted = HousekeepingReport(
                 scannedAt: report.scannedAt, volumeTotalBytes: report.volumeTotalBytes, volumeFreeBytes: report.volumeFreeBytes,
                 items: items, totals: report.totals, isComplete: false, lastCleanup: report.lastCleanup,
-                recentCleanups: Array(records.prefix(records.count / 2)), needsReviewBytes: report.needsReviewBytes)
+                recentCleanups: Array(records.prefix(records.count / 2)), needsReviewBytes: report.needsReviewBytes,
+                cleanupCount: report.cleanupCount)
         }
         return fitted
     }

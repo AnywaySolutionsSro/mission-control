@@ -1,0 +1,3 @@
+{"comment":"The conversation rewound to before turn-3, after a start: thread/revert. Files are not changed by it. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"thread/revert","params":{"threadId":"${SESSION}","beforeTurnId":"turn-3"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"thread":{"id":"${SESSION}","turns":[]},"turnsBackwardsCursor":null,"itemsBackwardsCursor":null}}}

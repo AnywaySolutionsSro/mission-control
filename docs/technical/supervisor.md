@@ -57,6 +57,7 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 |---|---|---|---|
 | `summary` | `claude-haiku-5-5` | 2 048 | $0.25 |
 | `ideas` | `claude-sonnet-5-5` | 4 096 | $1.00 |
+| `ideas`, scheduled | `claude-haiku-5-5` | 4 096 | $0.30 |
 | `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
 | `doctor` | `claude-sonnet-5-5` | 4 096 | $1.50 |
 
@@ -64,15 +65,16 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 - A run makes at most `SupervisorRunKind.maxRequests` requests, tool rounds included: 16 for `doctor`, 8 for every other kind. The last request may call no tool. A request is also sent as the last one when no further request as costly would fit the run's cap (`SupervisorAgent.isLast`, see [The last request](#the-last-request)).
 - No request starts that could take the run past its cap.
 - One run per project at a time. One global run at a time.
-- `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. A hook point for a scheduled daily summary exists in `SupervisorService`. Nothing calls it.
+- `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. The only scheduled runs are scheduled ideas (see [Scheduled ideas](#scheduled-ideas)). A hook point for a scheduled daily summary exists in `SupervisorService.digest`; nothing calls it.
+- `SupervisorRunKind.model(_:)` and `runCapUSD(_:)` give a run's model and cap by its origin: a scheduled `ideas` run uses Haiku and $0.30, every other run the kind's own `model` and `runCapUSD`. `SupervisorTask.origin` carries the origin to `SupervisorAgent`, and the ledger row records the model the run used.
 
 A `doctor` run is the supervisor panel's Doctor mode (see [Doctor mode](#doctor-mode)).
 
-An ideas run must answer through the `submit_ideas` tool. `IdeaSchema` validates the answer: at most 3 ideas, each with a `kind`, `title`, `rationale`, optional `proposedPrompt` and `businessLogic`.
+An ideas run must answer through the `submit_ideas` tool. `IdeaSchema.validate(_:limit:)` validates the answer: at most `limit` ideas (3 by default; a scheduled run passes `ScheduledIdeasPolicy.maxIdeas`, also 3), each with a `kind`, `title`, `rationale`, optional `proposedPrompt` and `businessLogic`.
 
 ## Budget
 
-The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`.
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, and `scheduledIdeas` (default `true`; absent in an older file reads as `true`). `SupervisorBudgetConfig.init(_:)` carries all of them to the service; saving Settings calls `SupervisorService.reconfigure`.
 
 - The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
 - Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
@@ -86,7 +88,7 @@ The budget is the user's, set in Settings and stored as `SupervisorConfig` in `c
 |---|---|
 | `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
 | `active` | Runs are admitted |
-| `limited` | Past the warning. Only on-demand runs are admitted. Nothing schedules a run (`SupervisorService.digest` has no caller), so in practice it runs like `active`; the client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
+| `limited` | Past the warning. Only on-demand runs are admitted: no scheduled ideas run starts. The client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
 | `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
 
 ### How spending is counted
@@ -827,7 +829,7 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 - **Who runs them.** Only a service given an `initiativeFolder` runs checks. `HostRuntime` passes `<host folder>/initiative` when `runsInitiative` is set: the windowed app (`HostRuntime.standard`) always, a `--host-only` run unless `MC_INITIATIVE=off` (`LaunchOptions.runsInitiative`; `scripts/e2e.sh` sets it, so e2e never runs brew, npm, pnpm, pip or softwareupdate). Every other `HostRuntime`, and every test, runs none.
 - **Setup.** `InitiativeSetup` (`Sources/MCHost/Initiative/InitiativeSetup.swift`) holds the checks, the runner, the `ToolLocator`, the loop's `sleep` and the checks' `ProcessGroups`. `InitiativeSetup.standard(app:folder:…)` makes the folder ready (`CheckEnvironment.prepare`) and lists `BrewCheck`, `NpmCheck`, `PnpmCheck`, `PipCheck`, then `MacOSUpdateInitiative`, `DiskPressureInitiative` and `CleanupReviewInitiative` (`standardChecks`). A folder that cannot be made ready is logged and no check runs. The internal `init` takes an optional setup; without one there is no loop and the feed only reads the store.
 - **The loop.** It starts in `init` (`InitiativeLoop`, a task held outside the actor) and calls `initiativeTick()` after each `sleep`: 5 minutes in the app (`InitiativeSetup.tickInterval`). The task holds the service weakly. `deinit` and `stopInitiative()` (called by `HostRuntime.stop()`) cancel it and kill every check process still running. Tests call `initiativeTick()` directly.
-- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then pushes the feeds that changed. G4's scheduled ideas run is not wired in yet.
+- **One tick.** A tick while another runs does nothing (`InitiativeState.ticking`), so the checks never run concurrently. It asks `SupervisorAppAccess.heavyWork` and `quiet`, runs at most one check (`InitiativeRunner.runDue`), saves the schedule when it changed, then, when the Studio is quiet, starts a scheduled ideas run if one is due (`runScheduledIdeasIfDue`, see [Scheduled ideas](#scheduled-ideas)), then pushes the feeds that changed. Scheduled ideas are never forced: they wait for a quiet tick.
 - **Which check.** `InitiativeRunner` (`Sources/MCHost/Initiative/InitiativeRunner.swift`) takes the longest-waiting due check (`CheckSchedule.due(at:)`), one per call.
   - While the Studio is not quiet only `disk` runs (`busyChecks`), plus a check forced after waiting 12 hours (`longestWait`), as housekeeping does.
   - The 12 hours count from the later of its due time and the launch (`CheckSchedule.startedAt`): after the app was off for 36 hours, nothing is forced at launch, only 12 hours later.
@@ -864,6 +866,29 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 - `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
 - After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
 - Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
+
+### Scheduled ideas
+
+The supervisor proposes ideas for active projects by itself (spec §17.2, ruling R39; `Sources/MCHost/Supervisor/SupervisorService+Scheduled.swift`, `ScheduledIdeasPolicy.swift`).
+
+- **When.** `initiativeTick()` calls `runScheduledIdeasIfDue()` only when the tick found the Studio quiet and, asked again right before (the check may have taken a while), `heavyWork` is false and `quiet` is true. It is never forced. So only a service with an initiative loop starts scheduled ideas (the app's host; never a test that does not call it directly).
+- **Gates, in order.** Each one that fails starts nothing and reads nothing more:
+  0. The switch: `SupervisorBudgetConfig.scheduledIdeas` (Settings › Supervisor › **Suggest ideas on a schedule**). Off, nothing starts.
+  1. `BudgetPolicy.admit` with origin `scheduled`: no usable key, the supervisor switched off, no cap or billing day, past the warning threshold or the hard stop all refuse.
+  2. No scheduled run in flight (`SupervisorStore.scheduledRunsInFlight`, `running` ledger rows with origin `scheduled`): one scheduled run at a time.
+  3. The day's scheduled spending (`SupervisorStore.scheduledSpend(since:)`, reserved plus charged of `scheduled` runs started since the start of the day in the service's calendar) plus one run's cap ($0.30) fits under `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50; `hasRoom`). A spending that is not a finite, non-negative number leaves no room.
+  4. Per listed project (at most 512), skipping one the supervisor is busy with and one whose next look (`InitiativeState.nextLook`) has not come: no ideas run of any origin started in the last 24 hours (`SupervisorStore.lastIdeasRun`). On-demand ideas count, so an **Ask for ideas** defers the scheduled one by a day. A failed run counts too: the 24 hours are its backoff.
+  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. **The project-level mute and snooze have no writer yet** (G7 adds them); today only the kind-wide mute can be set.
+- **Facts.** Only projects past gate 5 are read with git: one `log -n 1 --no-color --format=%H %ct` through `HardenedGit` (`scheduledProbe`) on the service's runner. In the app that is `SystemProcessRunner`, with its 10-second timeout and output cap. The output (first 256 bytes) must be exactly a full object id and a commit time from 0 to 2^40 seconds; anything else, or a failed git, gives no HEAD and no commit time. The last activity is the later of that commit time and the latest `lastActivity` of the project's sessions, matched by the exact `projectPath` string (sessions that cannot be read count as none); a time after now is left out.
+- **Next look.** A project read and found not due (no HEAD, unchanged, inactive) is not read again for `ScheduledIdeasPolicy.lookAgainAfter` (1 hour). The times live in memory and are dropped for projects no longer listed.
+- **Policy.** `ScheduledIdeasPolicy.due` keeps a project whose HEAD is known and differs from `SupervisorStore.lastIdeasHead`, that had no ideas run for `minInterval` (24 hours; a run in the future counts as recent) and whose last activity is at most `activeWithin` (7 days) old and not after now. Unknown values are never due. The order is least recently run first (never run first), ties by path.
+- **Start.** The first due project that `refusal(path:origin:)` admits is launched as an `ideas` run with origin `scheduled` and no client. Between the refusal and the launch nothing suspends, and `startScheduled` checks again from the live state: the switch, no scheduled run in flight, the project not paused, and no ideas run of it in the last day.
+- **The HEAD.** An ideas run of either origin records the HEAD it gathered (`ProjectContext.headSha`) in `supervisor_ideas_heads` (`SupervisorStore.recordIdeasHead`, from `SupervisorService+Runs`) only once it stored its ideas. A failed run records nothing, so the next day it runs again on the same HEAD. A failure to record is logged (`supervisor: cannot record the HEAD an ideas run saw: …`); the run still counts.
+- **The run.** Haiku, cap $0.30, at most 3 ideas, 8 requests, with the same tools, prompt, dedupe and storage as an on-demand ideas run. Each request reserves its worst case as usual, so the period's hard stop holds too. Its ideas reach the feed as ordinary `new` ideas; nothing happens until the user acts on one.
+- **Switching off mid-run.** With `scheduledIdeas` off, `reserve` refuses every further request of a scheduled run ("scheduled ideas were switched off"): the run ends before its next request. A request already sent finishes.
+- **A stuck run.** A `running` scheduled row that no task of this host runs (its end could not be written) blocks gate 2. While scheduled ideas are on and the state is `active`, the budget's reason says so (`SupervisorService.stuckScheduledReason`), shown under **This period** in Settings. The next start settles it (`abandonInFlight`).
+- **Worst case.** One run at a time, each at most $0.30, admitted only while the day's total plus $0.30 is at most $1.50: at most $1.50 a day of scheduled work, about $45 a month.
+- An unreadable ledger or feed is logged (`supervisor: scheduled ideas cannot read their records: …`) and starts nothing.
 
 ### Suggestion tools
 

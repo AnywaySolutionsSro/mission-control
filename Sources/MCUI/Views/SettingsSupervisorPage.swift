@@ -19,7 +19,7 @@ struct SupervisorSettingsPage: View {
             )
             if let host, let key {
                 HostSettingsGate(host: host) { draft in
-                    SupervisorSwitchCard(enabled: draft.supervisor.enabled)
+                    SupervisorSwitchCard(enabled: draft.supervisor.enabled, scheduledIdeas: draft.supervisor.scheduledIdeas)
                     SupervisorSpendCard(budget: budget)
                     SupervisorKeyCard(key: key)
                     SupervisorLimitsCard(limits: draft.supervisor)
@@ -40,6 +40,7 @@ struct SupervisorSettingsPage: View {
 
 struct SupervisorSwitchCard: View {
     @Binding var enabled: Bool
+    @Binding var scheduledIdeas: Bool
 
     var body: some View {
         SettingsCard(title: "Switch") {
@@ -48,6 +49,12 @@ struct SupervisorSwitchCard: View {
                 detail: "Only the supervisor uses the API key below, and only up to the monthly cap. Work sessions never use it."
             ) {
                 SettingsSwitch(isOn: $enabled)
+            }
+            SettingsRow(
+                title: "Suggest ideas on a schedule",
+                detail: "At most once a day for each active project that changed, on the cheaper model, up to $1.50 a day. Never past the warning."
+            ) {
+                SettingsSwitch(isOn: $scheduledIdeas)
             }
         }
     }

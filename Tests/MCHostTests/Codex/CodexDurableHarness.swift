@@ -38,9 +38,10 @@ final class CodexDurableDouble: DurableTransport, @unchecked Sendable {
         place = past?.records.last?.seq ?? 0
     }
 
-    /// Every `write(_:id:)`, the failed ones too.
-    var writes: [Write] { lock.withLock { tried } }
-    /// The lines that reached the process.
+    /// Every `write(_:id:)`, the failed ones too, without the lists a session reads again
+    /// after a restore (`CodexRestore.rereads`).
+    var writes: [Write] { lock.withLock { tried }.filter { !CodexRestore.isReread($0.line) } }
+    /// The lines that reached the process, without those re-reads.
     var written: [JSONValue] { inner.written }
     /// Calls of `write(_:)`, which gives the session no id to repeat.
     var plainWrites: Int { lock.withLock { plain } }

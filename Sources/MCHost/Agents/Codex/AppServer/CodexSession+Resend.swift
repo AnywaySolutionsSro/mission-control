@@ -72,6 +72,7 @@ extension CodexSession {
     /// policy than this session's launch spec allows now.
     static let widerTurnWarning = "codex-turn-policy-wider"
     static let steerMethod = "turn/steer"
+    static let turnStartMethod = "turn/start"
     /// `timedOut`'s text for a request of an earlier host whose method is not kept.
     static let journaledRequest = "journaled request"
 
@@ -125,10 +126,10 @@ extension CodexSession {
 
     // MARK: Requests of an earlier host
 
-    /// Waits for the answer to a request an earlier host wrote. `failed(notRunning)` at
-    /// once for one that is not waited for (answered, expired, or never written).
+    /// Waits for the answer to a request an earlier host wrote. One that is not waited for
+    /// (it was forgotten to make room for newer ones) fails at once, as timed out.
     func journaledAnswer(_ id: Int64) async -> RPCCorrelator.Reply {
-        guard journaled[id] != nil else { return .failed(.notRunning) }
+        guard journaled[id] != nil else { return .failed(.timedOut(Self.journaledRequest)) }
         return await withCheckedContinuation { journalWaiters[id, default: []].append($0) }
     }
 

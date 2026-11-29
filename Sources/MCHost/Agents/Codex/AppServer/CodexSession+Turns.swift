@@ -6,8 +6,6 @@ import MCProtocol
 /// request has a deadline, and every turn carries its whole policy: Codex keeps the last
 /// turn's mode otherwise (spec §4.3).
 extension CodexSession {
-    static let maxInputBytes = 1 << 20
-    static let maxMentions = 64
     /// Messages and interrupts that may wait for the one being sent.
     static let maxWaitingSenders = 64
     /// What app-server answers a `turn/steer` that finds no turn to steer.
@@ -19,14 +17,16 @@ extension CodexSession {
     // MARK: Messages
 
     /// Starts a turn with the message, or hands it to the turn that runs (`turn/steer`). A
-    /// steer that finds no turn is sent once more as a `turn/start`. Messages are sent one
-    /// at a time, in the order they were given.
+    /// steer that finds no turn is sent once more as a `turn/start`. A message for the next
+    /// turn goes to the thread's queue while a turn runs, and starts a turn when none does.
+    /// Messages are sent one at a time, in the order they were given.
     public func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         try requireRunning()
-        guard !input.queueForNextTurn else { throw .unsupported("queue for the next turn") }
-        let parts = try self.parts(of: input)
+        try admit(input)
         try await enter()
         defer { leave() }
+        try requireRunning()
+        let parts = try await self.parts(of: input)
         try requireRunning()
         let clientId = input.clientId.uuidString.lowercased()
         // The message's own id is its write id: a message that is sent again is written once.
@@ -36,6 +36,10 @@ extension CodexSession {
         case .done(let receipt): return receipt
         case .startAnew: writeId = Self.derivedId("start", clientId, "")
         case .write: break
+        }
+        if input.queueForNextTurn, currentTurnId != nil {
+            try await queue(parts, for: input.clientId)
+            return .queued
         }
         if let turn = currentTurnId {
             switch await call(.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId), writeId: writeId) {
@@ -68,43 +72,7 @@ extension CodexSession {
             if !mayHaveLanded(error), !journaled.values.contains(Self.turnStartMethod) { awaitingOwnTurn = false }
             throw error
         }
-    }
-
-    /// The message as Codex's input parts: its text, and its image mentions as files inside
-    /// the working directory. Other mentions ride in the text, as the user typed them.
-    private func parts(of input: AgentInput) throws(AgentFailure) -> [CodexInput] {
-        guard input.text.utf8.count <= Self.maxInputBytes, input.mentions.count <= Self.maxMentions else {
-            throw .refused("message size")
-        }
-        var parts: [CodexInput] = input.text.isEmpty ? [] : [.text(input.text)]
-        for mention in input.mentions where mention.kind == .image {
-            guard let path = mention.path.flatMap(imagePath) else { throw .refused("mention path") }
-            parts.append(.localImage(path: path))
-        }
-        guard !parts.isEmpty else { throw .refused("empty message") }
-        // Said once: a file, skill, agent or app the user named is sent only as the text names it.
-        if !warnedAboutMentions, input.mentions.contains(where: { $0.kind != .image }) {
-            warnedAboutMentions = true
-            publish([.notice(.warning(Self.mentionsAsTextWarning))])
-        }
-        return parts
-    }
-
-    /// `relative` under the working directory, or `nil` when it could name anything else:
-    /// an absolute path, a `.` or `..` part, an empty part, or hidden characters. The path
-    /// is not resolved here: the engine checks what a mention points at before it sends it.
-    private func imagePath(_ relative: String) -> String? {
-        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
-        guard CodexShown.isClean(relative, maxLength: CodexShown.pathLength),
-              !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
-        else { return nil }
-        return cwd + "/" + relative
-    }
-
-    /// Codex cannot take back a message it was handed: a steer is part of its turn at once.
-    public func cancelInput(_ clientId: UUID) async throws(AgentFailure) {
-        try requireRunning()
-        throw .unsupported("cancel input")
+        appliedPolicy = AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: policy.collaboration)
     }
 
     /// `turn/interrupt` for the turn that runs. With no turn there is nothing to interrupt.
@@ -122,7 +90,9 @@ extension CodexSession {
     // MARK: Settings
 
     /// Mode, model and effort are part of every `turn/start`: a change holds from the next
-    /// turn on. In a folder that is not trusted, the modes that write without asking
+    /// turn on. A mode change that changes the policy takes back the messages that wait in
+    /// the thread's queue, since the turn each would start carries no policy of its own:
+    /// the call then waits for one `thread/queue/delete` per waiting message. In a folder that is not trusted, the modes that write without asking
     /// (`acceptEdits`, `bypass`) are refused (spec §7.3).
     public func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         try requireRunning()
@@ -130,6 +100,8 @@ extension CodexSession {
         case .mode(let wanted):
             guard trusted || Self.untrustedModes.contains(wanted) else { throw .refused(Self.untrustedFolder) }
             mode = wanted
+            // What waits in the queue would start under the policy Codex last got.
+            if appliedPolicy != currentPolicy, !queued.isEmpty { await takeBackQueue() }
         case .model(let name):
             guard LaunchRecord.isSafeOption(name) else { throw .refused("unsafe model") }
             model = name
@@ -141,26 +113,11 @@ extension CodexSession {
         }
     }
 
-    // MARK: Commands, search and history
-
-    /// Not offered by this driver yet: each throws `unsupported`.
-    public func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput {
-        throw .unsupported("commands")
-    }
-
-    public func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] {
-        throw .unsupported("file search")
-    }
-
-    public func history() async throws(AgentFailure) -> [TimelineItem] {
-        throw .unsupported("history")
-    }
-
     // MARK: One at a time
 
     /// Waits until no other message or interrupt is being sent. At most `maxWaitingSenders`
     /// wait; one more is refused.
-    private func enter() async throws(AgentFailure) {
+    func enter() async throws(AgentFailure) {
         guard sending else {
             sending = true
             return
@@ -170,7 +127,7 @@ extension CodexSession {
     }
 
     /// Hands the turn to the next waiting sender, if there is one.
-    private func leave() {
+    func leave() {
         if waitingSenders.isEmpty {
             sending = false
         } else {

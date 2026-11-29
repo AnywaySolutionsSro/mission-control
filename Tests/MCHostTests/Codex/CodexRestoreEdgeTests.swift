@@ -13,51 +13,15 @@ struct CodexRestoreEdgeTests {
     private static let noHandshake = AgentFailure.handshakeFailed("journal has no handshake")
     private static let midTurn = "codex/journal-mid-turn"
 
-    private static func note(_ method: String, _ params: JSONValue) -> JSONValue {
-        ["method": .string(method), "params": params]
-    }
-
-    /// An agent message of `turn`, complete.
-    private static func message(_ id: String, _ text: String, turn: String, thread: String = CodexHarness.thread) -> JSONValue {
-        note("item/completed", [
-            "item": ["type": "agentMessage", "id": .string(id), "text": .string(text)], "threadId": .string(thread), "turnId": .string(turn),
-        ])
-    }
-
-    private static func turnEnd(_ turn: String, status: String = "completed") -> JSONValue {
-        note("turn/completed", ["threadId": .string(CodexHarness.thread), "turn": ["id": .string(turn), "status": .string(status)]])
-    }
-
-    private static func turnStart(_ turn: String) -> JSONValue {
-        note("turn/started", ["threadId": .string(CodexHarness.thread), "turn": ["id": .string(turn), "status": "inProgress"]])
-    }
-
     /// A request app-server waits on and Octopod does not show.
     private static func unsupported(_ id: Int) -> JSONValue {
         ["id": .number(Double(id)), "method": "execCommandApproval", "params": ["command": ["true"]]]
     }
 
-    private static func turns(_ events: [AgentEvent]) -> [AgentEvent] {
-        events.filter {
-            switch $0 {
-            case .turnStarted, .turnEnded: true
-            default: false
-            }
-        }
-    }
-
-    /// The trusted handshake (18 records), then `tail` numbered from `from`, with the
-    /// numbers between as a gap.
-    private static func cut(after head: Int = 18, of fixture: String = midTurn, from: Int64 = 101, _ tail: [JSONValue]) -> TransportReplay {
-        let kept = R.head(fixture, head)
-        let added = tail.enumerated().map { R.record(from + Int64($0.offset), .agentToHost, $0.element) }
-        return TransportReplay(records: kept + added, gaps: [Int64(head + 1)...(from - 1)], exit: nil)
-    }
-
     // MARK: Lines that are gone
 
     @Test func aDroppedLineIsShownAsIncompleteHistory() async throws {
-        let after = R.record(27, .agentToHost, Self.message("msg-2", "after", turn: "turn-1"))
+        let after = R.record(27, .agentToHost, CodexLines.message("msg-2", "after", turn: "turn-1"))
         let events = try await R.events(replay: TransportReplay(
             records: R.replay(Self.midTurn).records + [after], gaps: [], drops: [JournalDrop(seq: 26, bytes: 9_000_000)], exit: nil))
         // The dropped line is shown where it was, as a live one is, before the line after it.
@@ -193,8 +157,8 @@ struct CodexRestoreEdgeTests {
         let (session, transport) = R.make(replay: Self.midTurn)
         let events = CodexEvents(session.events)
         try await session.start()
-        transport.live.feed(Self.message("msg-1", "done", turn: "turn-1"))
-        transport.live.feed(Self.turnEnd("turn-1"))
+        transport.live.feed(CodexLines.message("msg-1", "done", turn: "turn-1"))
+        transport.live.feed(CodexLines.turnEnd("turn-1"))
         // The turn was the user's: the journal holds the `turn/start` that began it.
         #expect(await events.wait { $0.contains(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false))) })
         let rows = events.all.compactMap(\.codexItem)
@@ -209,10 +173,10 @@ struct CodexRestoreEdgeTests {
     @Test func aTurnNobodyAskedForIsTheAgentsAfterARestoreToo() async throws {
         // No `turn/start` in the journal before this turn.
         let replay = TransportReplay(records: R.head(Self.midTurn, 18) + [
-            R.record(19, .agentToHost, Self.turnStart("turn-5")), R.record(20, .agentToHost, Self.turnEnd("turn-5")),
+            R.record(19, .agentToHost, CodexLines.turnStart("turn-5")), R.record(20, .agentToHost, CodexLines.turnEnd("turn-5")),
         ], gaps: [], exit: nil)
         let events = try await R.events(replay: replay)
-        #expect(Self.turns(events) == [.turnStarted(id: "turn-5"), .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true))])
+        #expect(CodexLines.turns(events) == [.turnStarted(id: "turn-5"), .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true))])
     }
 
     @Test func anAnswerThatComesAfterTheRestoreIsStillRead() async throws {
@@ -226,8 +190,8 @@ struct CodexRestoreEdgeTests {
         #expect(await codexEventually { await session.currentTurnId == "turn-1" })
         #expect(try await session.send(codexInput("more")) == .injected)
         #expect(transport.written.first?["params"]?["expectedTurnId"] == "turn-1")
-        transport.live.feed(Self.turnStart("turn-1"))
-        transport.live.feed(Self.turnEnd("turn-1"))
+        transport.live.feed(CodexLines.turnStart("turn-1"))
+        transport.live.feed(CodexLines.turnEnd("turn-1"))
         #expect(await events.wait { $0.contains(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false))) })
         // An answer nobody asked for is still counted as that; the journaled one was not.
         transport.live.feed(["id": 9, "result": [:]])
@@ -239,26 +203,26 @@ struct CodexRestoreEdgeTests {
     @Test func aRefusedTurnStartInTheJournalStartsNoTurnOfTheUsers() async throws {
         let replay = TransportReplay(records: R.head(Self.midTurn, 19) + [
             R.record(20, .agentToHost, ["id": 9, "error": ["code": -32_000, "message": "busy"]]),
-            R.record(21, .agentToHost, Self.turnStart("turn-3")), R.record(22, .agentToHost, Self.turnEnd("turn-3")),
+            R.record(21, .agentToHost, CodexLines.turnStart("turn-3")), R.record(22, .agentToHost, CodexLines.turnEnd("turn-3")),
         ], gaps: [], exit: nil)
         let events = try await R.events(replay: replay)
-        #expect(Self.turns(events).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true)))
+        #expect(CodexLines.turns(events).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true)))
     }
 
     @Test func aGapOfTheRingDoesNotTakeTheTurnFromTheUser() async throws {
         // Record 19 is a `turn/start` without its answer. A journal is not cut while one
         // waits, so the gap is streamed pieces: the turn that begins after it is the user's.
         let unanswered = TransportReplay(records: R.head(Self.midTurn, 19) + [
-            R.record(60, .agentToHost, Self.turnStart("turn-5")), R.record(61, .agentToHost, Self.turnEnd("turn-5")),
+            R.record(60, .agentToHost, CodexLines.turnStart("turn-5")), R.record(61, .agentToHost, CodexLines.turnEnd("turn-5")),
         ], gaps: [20...59], exit: nil)
-        #expect(Self.turns(try await R.events(replay: unanswered))
+        #expect(CodexLines.turns(try await R.events(replay: unanswered))
             == [.turnStarted(id: "turn-5"), .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false))])
         // The same with the answer read before the gap, and the turn it names begun after it.
         let answered = R.record(20, .agentToHost, ["id": 9, "result": ["turn": ["id": "turn-1", "status": "inProgress"]]])
         let named = TransportReplay(records: R.head(Self.midTurn, 19) + [
-            answered, R.record(60, .agentToHost, Self.turnStart("turn-1")), R.record(61, .agentToHost, Self.turnEnd("turn-1")),
+            answered, R.record(60, .agentToHost, CodexLines.turnStart("turn-1")), R.record(61, .agentToHost, CodexLines.turnEnd("turn-1")),
         ], gaps: [21...59], exit: nil)
-        #expect(Self.turns(try await R.events(replay: named)).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
+        #expect(CodexLines.turns(try await R.events(replay: named)).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
         // A journal that ends in the gap: the answered turn is still the one a message joins.
         let (session, _) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 19) + [answered], gaps: [21...40], exit: nil))
         try await session.start()
@@ -268,15 +232,15 @@ struct CodexRestoreEdgeTests {
     @Test func aTurnThatWasAnsweredAndIsNotTheOneAfterAGapIsOver() async throws {
         // The `turn/start` was answered with turn-1. After the gap another turn runs: turn-1 is over.
         let answered = R.record(20, .agentToHost, ["id": 9, "result": ["turn": ["id": "turn-1", "status": "inProgress"]]])
-        for after in [Self.message("m", "x", turn: "turn-2"), Self.turnStart("turn-2")] {
+        for after in [CodexLines.message("m", "x", turn: "turn-2"), CodexLines.turnStart("turn-2")] {
             let replay = TransportReplay(
-                records: R.head(Self.midTurn, 19) + [answered, R.record(60, .agentToHost, after), R.record(61, .agentToHost, Self.turnEnd("turn-2"))],
+                records: R.head(Self.midTurn, 19) + [answered, R.record(60, .agentToHost, after), R.record(61, .agentToHost, CodexLines.turnEnd("turn-2"))],
                 gaps: [21...59], exit: nil)
             let (session, _) = R.make(replay: replay)
             let events = CodexEvents(session.events)
             try await session.start()
             #expect(await session.currentTurnId == nil)
-            #expect(await events.wait { Self.turns($0).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true)) })
+            #expect(await events.wait { CodexLines.turns($0).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true)) })
             _ = await session.stop()
         }
     }
@@ -392,8 +356,8 @@ struct CodexRestoreEdgeTests {
     }
 
     @Test func aSwitchToAnApiKeyLaterInTheJournalStopsTheSessionToo() async {
-        let switched = Self.note("account/updated", ["authMode": "apikey"])
-        let (session, transport) = R.make(replay: R.replay(Self.midTurn, then: [(.agentToHost, switched), (.agentToHost, Self.message("msg-1", "secret", turn: "turn-1"))]))
+        let switched = CodexLines.note("account/updated", ["authMode": "apikey"])
+        let (session, transport) = R.make(replay: R.replay(Self.midTurn, then: [(.agentToHost, switched), (.agentToHost, CodexLines.message("msg-1", "secret", turn: "turn-1"))]))
         await #expect(throws: AgentFailure.apiKeyInUse) { try await session.start() }
         await #expect(throws: AgentFailure.apiKeyInUse) { try await session.interrupt() }
         #expect(transport.written.isEmpty)
@@ -522,7 +486,8 @@ struct CodexRestoreEdgeTests {
         let events = try await R.events(replay: cut)
         let catalogs = events.compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
         #expect(catalogs.count == 1)
-        #expect(catalogs.first?.models.map(\.id) == ["gpt-6.2-astra", "gpt-6.2-sol"] && catalogs.first?.commands.isEmpty == true)
+        #expect(catalogs.first?.models.map(\.id) == ["gpt-6.2-astra", "gpt-6.2-sol"])
+        #expect(catalogs.first?.commands.contains { $0.source == .skill } == false)
         let said = try #require(events.firstIndex { if case .catalog = $0 { true } else { false } })
         let turn = try #require(events.firstIndex(of: .turnStarted(id: "turn-1")))
         #expect(said < turn)
@@ -579,9 +544,34 @@ struct CodexRestoreEdgeTests {
         #expect(catalogs.count == 1)
     }
 
+    @Test func aSessionThatIsStoppedWhileItsReadsAreFinishedSaysNoCatalog() async throws {
+        let (session, _) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
+        let starting = Task { try await session.start() }
+        #expect(await codexEventually { await !session.journalWaiters.isEmpty })
+        _ = await session.stop()
+        // The start has nothing left to fail with: the session ended under it.
+        try await starting.value
+        #expect(!(await R.allEvents(session)).contains { if case .catalog = $0 { true } else { false } })
+        await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(codexInput("go")) }
+    }
+
+    @Test func theReadsOfAnUntrustedStartAreFinishedLiveToo() async throws {
+        // The untrusted journal up to its first read, record 12.
+        let log = CodexLog()
+        let (session, transport) = R.make(replay: TransportReplay(records: R.head("codex/journal-idle", 12), gaps: [], exit: nil), folderTrusted: false, log: log)
+        let starting = Task { try await session.start() }
+        #expect(await codexEventually { await !session.journalWaiters.isEmpty })
+        transport.live.feed(["id": 4, "result": [:]])
+        try await starting.value
+        #expect(log.lines.contains("codex session s1: ready: untrusted folder"))
+        _ = await session.stop()
+        let catalogs = await R.allEvents(session).compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
+        #expect(catalogs.map(\.modes) == [[.rules]])
+    }
+
     @Test func theFirstGapEndsTheHandshake() async throws {
         // The journal was cut inside what would be the reads: the handshake is over there.
-        let replay = Self.cut(after: 11, [Self.message("msg-9", "tail", turn: "turn-7"), Self.turnEnd("turn-7")])
+        let replay = CodexLines.cut(after: 11, [CodexLines.message("msg-9", "tail", turn: "turn-7"), CodexLines.turnEnd("turn-7")])
         let (session, transport) = R.make(replay: replay)
         try await session.start()
         #expect(transport.written.isEmpty)
@@ -602,120 +592,12 @@ struct CodexRestoreEdgeTests {
             gaps: [], exit: nil)
         let events = try await R.events(replay: replay)
         let catalogs = events.compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
-        #expect(catalogs.count == 1 && catalogs.first?.models.isEmpty == true && catalogs.first?.commands.isEmpty == true)
+        #expect(catalogs.count == 1 && catalogs.first?.models.isEmpty == true)
+        #expect(catalogs.first?.commands.contains { $0.source == .skill } == false)
         #expect(catalogs.first?.modes.contains(.plan) == true)
         // The limits are those of record 12, said at the last read's record.
         let limits = events.compactMap { if case .limits(let limits) = $0 { limits } else { nil } }
         #expect(limits.first?.observedAt == R.time(18))
-    }
-
-    // MARK: Turns across a gap
-
-    @Test func theTailOfATurnAfterACheckpointIsShownAsItsTurn() async throws {
-        // The handshake is pinned, the journal was cut, and what is kept begins inside turn-7.
-        let replay = Self.cut([Self.message("msg-9", "tail", turn: "turn-7"), Self.turnEnd("turn-7")])
-        let (session, transport) = R.make(replay: replay)
-        try await session.start()
-        // The session is idle: the next message starts a turn.
-        #expect(try await session.send(codexInput("next")) == .startedTurn)
-        #expect(transport.written.first?["method"] == "turn/start" && transport.written.first?["id"] == 103)
-        let events = try await R.events(replay: replay)
-        #expect(Self.turns(events) == [.turnStarted(id: "turn-7"), .turnEnded(TurnEnd(outcome: .completed, startedByAgent: true))])
-        #expect(events.compactMap(\.codexItem).map(\.kind) == [.assistantText(text: "tail")])
-    }
-
-    @Test func aJournalCutInsideARunningTurnRestoresThatTurn() async throws {
-        let command = Self.note("item/started", ["item": CodexMapping.command("exec-4"), "threadId": .string(H.thread), "turnId": "turn-7"])
-        let (session, transport) = R.make(replay: Self.cut([command]))
-        try await session.start()
-        #expect(try await session.send(codexInput("more")) == .injected)
-        #expect(transport.written.first?["params"]?["expectedTurnId"] == "turn-7")
-    }
-
-    @Test func aRequestAfterAGapBringsItsTurn() async throws {
-        let ask: JSONValue = ["id": 4, "method": "item/commandExecution/requestApproval", "params": [
-            "threadId": .string(H.thread), "turnId": "turn-7", "itemId": "exec-4", "kind": "command", "command": "ls", "cwd": .string(H.cwd),
-            "availableDecisions": ["accept", "decline"],
-        ]]
-        let (session, transport) = R.make(replay: Self.cut([ask]))
-        try await session.start()
-        try await session.answer(AgentRequestID(raw: "4"), with: .allow(scope: .once, switchMode: nil))
-        #expect(transport.written == [["id": 4, "result": ["decision": "accept"]]])
-        #expect(await session.currentTurnId == "turn-7")
-    }
-
-    @Test func aTurnThatEndedInAGapIsClosedAndItsRequestWithdrawn() async throws {
-        // turn-1 runs with an approval open when the gap begins; after it, turn-2 is running.
-        let kept = R.replay("codex/journal-open-approval").records
-        let replay = TransportReplay(
-            records: kept + [R.record(60, .agentToHost, Self.message("msg-5", "later", turn: "turn-2"))], gaps: [24...59], exit: nil)
-        let (session, transport) = R.make(replay: replay)
-        try await session.start()
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(R.approval, with: .deny(message: nil)) }
-        #expect(try await session.send(codexInput("more")) == .injected)
-        #expect(transport.written.map { $0["params"]?["expectedTurnId"] } == ["turn-2"])
-        let events = try await R.events(replay: replay)
-        let closed = try #require(events.firstIndex(of: .approvalCancelled(R.approval)))
-        #expect(events[closed...].prefix(3) == [
-            .approvalCancelled(R.approval), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .turnStarted(id: "turn-2"),
-        ])
-        // The command that was running when the gap began is closed as failed.
-        #expect(events[..<closed].last?.codexToolCall?.status == .failed)
-        #expect(events.compactMap(\.codexApproval).count == 1)
-    }
-
-    @Test func theEndOfAnotherTurnAfterAGapClosesTheOneThatRanAndBeginsNone() async throws {
-        let kept = R.replay(Self.midTurn).records
-        let replay = TransportReplay(records: kept + [R.record(60, .agentToHost, Self.turnEnd("turn-4"))], gaps: [26...59], exit: nil)
-        let events = try await R.events(replay: replay)
-        #expect(Self.turns(events) == [.turnStarted(id: "turn-1"), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false))])
-        // With no turn running, the end of a turn nobody saw begin changes nothing.
-        let idle = try await R.events(replay: Self.cut([Self.turnEnd("turn-4")]))
-        #expect(Self.turns(idle).isEmpty)
-    }
-
-    @Test func aTurnThatStartsAfterAGapNeedsNoHelp() async throws {
-        let kept = R.replay(Self.midTurn).records
-        let replay = TransportReplay(
-            records: kept + [R.record(60, .agentToHost, Self.turnStart("turn-2")), R.record(61, .agentToHost, Self.message("m", "x", turn: "turn-2"))],
-            gaps: [26...59], exit: nil)
-        let events = try await R.events(replay: replay)
-        // The mapper ends the turn before a `turn/started` by itself; nothing is closed twice.
-        #expect(Self.turns(events).prefix(3) == [
-            .turnStarted(id: "turn-1"), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .turnStarted(id: "turn-2"),
-        ])
-        #expect(Self.turns(events).count == 4)
-    }
-
-    @Test func onlyALineOfThisThreadAboutAnItemOrATurnSettlesTheTurn() async throws {
-        let other = "00000000-0000-4000-8000-0000000000ff"
-        let tail: [JSONValue] = [
-            // Another thread's item, a line that names no turn, a turn id that is not one,
-            // usage that names a turn, a line that is not JSON-RPC: none settles anything.
-            Self.message("sub-1", "sub", turn: "turn-9", thread: other),
-            Self.note("item/completed", ["item": ["type": "agentMessage", "id": "m0", "text": "a"], "threadId": .string(H.thread)]),
-            Self.note("item/completed", ["item": ["type": "agentMessage", "id": "m1", "text": "b"], "threadId": .string(H.thread), "turnId": "né"]),
-            Self.note("thread/tokenUsage/updated", ["threadId": .string(H.thread), "turnId": "turn-9", "tokenUsage": [:]]),
-            Self.note("item/completed", ["item": ["type": "agentMessage", "id": "m2", "text": "c"], "turnId": "turn-9"]),
-            ["id": 1, "result": [:]],
-            // This one does: the turn of the session's own thread.
-            Self.message("msg-9", "tail", turn: "turn-7"),
-            // The gap is settled: a later line of another turn changes nothing.
-            Self.message("msg-10", "late", turn: "turn-8"),
-        ]
-        let (session, _) = R.make(replay: Self.cut(tail))
-        try await session.start()
-        #expect(await session.currentTurnId == "turn-7")
-    }
-
-    @Test func aGapInsideOneTurnChangesNothingOfIt() async throws {
-        // Deltas dropped from the ring: the turn before and after the gap is the same one.
-        let kept = R.replay(Self.midTurn).records
-        let replay = TransportReplay(
-            records: kept + [R.record(40, .agentToHost, Self.message("msg-1", "done", turn: "turn-1"))], gaps: [26...39], exit: nil)
-        let events = try await R.events(replay: replay)
-        #expect(Self.turns(events).first == .turnStarted(id: "turn-1") && Self.turns(events).count == 2)
-        #expect(events.count { $0 == .turnStarted(id: "turn-1") } == 1)
     }
 
     // MARK: The transport's side

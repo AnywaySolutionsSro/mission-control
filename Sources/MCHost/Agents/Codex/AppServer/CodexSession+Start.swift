@@ -39,6 +39,8 @@ extension CodexSession {
                     // A journal that ends inside the handshake: the reads it still owes.
                     let late = await completeReads()
                     await secure(through: late ? nil : pinSeq)
+                    // The lists that changed while the journal was written are read again.
+                    followWhatChanged()
                 }
             } else {
                 read(lines)
@@ -112,7 +114,8 @@ extension CodexSession {
     func completeReads() async -> Bool {
         guard var reads = pendingReads else { return false }
         let wanted: [CodexMethod] = [.accountRateLimitsRead, .modelList, .collaborationModeList, .skillsList(cwd: cwd)]
-        for method in wanted where reads[method.name] == nil {
+        // Once the session ended nothing more is asked: no answer would come.
+        for method in wanted where reads[method.name] == nil && phase == .running {
             let written = journaled.first { $0.value == method.name }?.key
             let reply = if let written { await journaledAnswer(written) } else { await call(method) }
             if case .result(let value) = reply { reads[method.name] = value }
