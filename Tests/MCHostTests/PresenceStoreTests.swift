@@ -189,3 +189,61 @@ import Testing
         #expect(facts == Data("mc-presence-1|agent-update|codex|\(PresenceStatement.hash("0.99.0 → 1.0.0"))|5".utf8))
     }
 }
+
+/// Z0 review (ruling on Minor 1): a laptop's input that would wake a cold session in a wide
+/// mode needs the `resume` proof, once per cold start.
+@Suite(.timeLimit(.minutes(1))) struct WakePresenceTests {
+    private func coldWideSession(_ rig: DurableRig) async throws -> (DurableRig.Host, String) {
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let host = try await rig.host()
+        let stored = try #require(try rig.store.sessions().first { $0.id == id })
+        try rig.store.upsert(stored.with(permissionMode: .bypass))
+        return (host, id)
+    }
+
+    @Test func aLaptopsMessageWakesAWideSessionOnlyWithAProofOnce() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let (host, id) = try await coldWideSession(rig)
+        let key = LaptopKey()
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: key.raw))
+        let required: [ServerMessage] = [.failure(HostError(.presenceRequired, message: PresenceGate.Refusal.missing.message))]
+        let launches = rig.agents.all.count
+        #expect(await host.engine.handle(.sendText(sessionId: id, text: "go on"), client: laptop) == required)
+        #expect(await host.engine.handle(.runCommand(sessionId: id, command: .memoryFiles), client: laptop) == required)
+        #expect(rig.agents.all.count == launches)
+        #expect(await host.engine.handle(.wakeSession(sessionId: id), client: laptop) == [.error(PresenceGate.Refusal.missing.message)])
+        let proof = try key.proof(.resume(sessionId: id, mode: .bypass), at: rig.clock.now)
+        #expect(await host.engine.handle(.wakeSession(sessionId: id, proof: proof), client: laptop) == [])
+        #expect(rig.agents.all.count == launches + 1)
+        // Awake: no more proofs for its input; and a second wake changes nothing.
+        #expect(await host.engine.wakeRefusal(.sendText(sessionId: id, text: "more"), client: laptop) == nil)
+        #expect(await host.engine.handle(.wakeSession(sessionId: id), client: ClientOutbox()) == [])
+        #expect(rig.agents.all.count == launches + 1)
+    }
+
+    @Test func onlyAColdWideSessionFromALaptopAsks() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let (host, id) = try await coldWideSession(rig)
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: LaptopKey().raw))
+        let text = ClientMessage.sendText(sessionId: id, text: "go on")
+        // The Studio's own window, other messages, unknown sessions: no question.
+        #expect(await host.engine.wakeRefusal(text, client: ClientOutbox()) == nil)
+        #expect(await host.engine.wakeRefusal(text, client: nil) == nil)
+        #expect(await host.engine.wakeRefusal(.interrupt(sessionId: id), client: laptop) == nil)
+        #expect(await host.engine.wakeRefusal(.sendText(sessionId: "nobody", text: "x"), client: laptop) == nil)
+        // A command with a proof of its own is covered by it.
+        #expect(await host.engine.wakeRefusal(.runCommand(sessionId: id, command: .mcpToggle(server: "s", enabled: true)), client: laptop) == nil)
+        // A session in rules mode wakes by itself.
+        let stored = try #require(try rig.store.sessions().first { $0.id == id })
+        try rig.store.upsert(stored.with(permissionMode: .rules))
+        #expect(await host.engine.wakeRefusal(text, client: laptop) == nil)
+        // A store that cannot say is a refusal.
+        try rig.store.rawDatabase.execute("ALTER TABLE sessions RENAME TO gone")
+        #expect(await host.engine.wakeRefusal(text, client: laptop) == .error(HostErrorText.storeFailure))
+    }
+}

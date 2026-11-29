@@ -25,7 +25,7 @@ extension HostEngine {
             else { return nil }
             // The proof is for this approval as asked: its scope, its mode and its values.
             return (.approve(record, scope: scope, form: form, switchMode: switchMode), proof)
-        case .resumeSession(let sessionId, let proof):
+        case .resumeSession(let sessionId, let proof), .wakeSession(let sessionId, let proof):
             // The session's own mode is what the resumed agent runs in: one that does more
             // without asking than `rules` needs the user, as a start in it does.
             guard let session = try session(sessionId), PermissionMode.rules.isNarrower(than: session.permissionMode) else {

@@ -28,6 +28,7 @@ extension HostEngine {
     static let readToItsEnd: [AgentFailure] = [
         .handshakeFailed(noReadyStep), .handshakeFailed(ClaudeSession.noHandshake), .handshakeFailed(CodexSession.noHandshake),
     ]
+    static let agentsUnreadableNotice = "Octopod can't read its helpers' folder, so it can't tell whether this agent still runs, or end it. The agents folder in Octopod's data folder must be yours and private."
     static let untrustedFolderNotice = "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it."
 
     /// A dead broker of a stored session, and its agent when that still runs.
@@ -65,9 +66,11 @@ extension HostEngine {
         let plan = Self.plan(report, stored: Set(stored.map(\.id)))
         if report.skipped > 0 { log("host: \(report.skipped) broker folders were not looked at") }
         if report.unreadable { log("host: the broker folders could not be looked at; no session's agent is reaped") }
+        drive.agentsUnreadable = report.unreadable
         reapOrphans(except: plan.claimed)
         try await recoverSessions(after: cause, keeping: plan.claimed)
-        for id in plan.unreachable { await leaveUnreachable(id, notice: Self.unreachableNotice) }
+        let notice = report.unreadable ? Self.agentsUnreadableNotice : Self.unreachableNotice
+        for id in plan.unreachable { await leaveUnreachable(id, notice: notice) }
         for id in plan.untrusted { await leaveUnreachable(id, notice: Self.untrustedFolderNotice) }
         drive.brokerOnly.formUnion(plan.foreign)
         for id in plan.strays { await stopStray(id) }
@@ -112,7 +115,8 @@ extension HostEngine {
                 plan.foreign.insert(id)
                 continue
             }
-            plan.claimed.insert(id)
+            // (Claimed already: not judged, so its entry adds nothing.)
+            guard plan.claimed.insert(id).inserted else { continue }
             switch entry {
             case .live: plan.attach.append(id)
             case .dead(_, _, _, let alive): plan.dead.append(DeadBroker(id: id, alive: alive))

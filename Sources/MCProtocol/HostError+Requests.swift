@@ -21,7 +21,7 @@ extension ClientMessage {
     private var namedSession: String? {
         switch self {
         case .renameSession(let id, _), .sendText(let id, _, _, _, _), .sendNow(let id, _), .interrupt(let id),
-             .retire(let id), .resumeSession(let id, _), .watchTimeline(let id, _), .unwatchTimeline(let id),
+             .retire(let id), .resumeSession(let id, _), .wakeSession(let id, _), .watchTimeline(let id, _), .unwatchTimeline(let id),
              .setSessionModel(let id, _, _), .restartSession(let id), .listChanges(let id, _), .fileDiff(let id, _, _),
              .readFile(let id, _, _), .watchPorts(let id), .unwatchPorts(let id), .listArtifacts(let id),
              .pinArtifact(let id, _), .unpinArtifact(let id, _), .readArtifactChunk(let id, _, _, _),
@@ -64,6 +64,8 @@ extension ClientMessage {
             id
         case .runCommand(_, let command, _, _):
             command.name.rawValue
+        case .sendText(_, _, let clientId?, _, _):
+            clientId.uuidString
         case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _, _),
              .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
@@ -91,6 +93,7 @@ public enum RequestName {
     public static let submitLoginCode = "submitLoginCode"
     public static let openSignInTerminal = "openSignInTerminal"
     public static let updateAgent = "updateAgent"
+    public static let sendText = "sendText"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let runHookTest = "runHookTest"
     public static let recordProposalControl = "recordProposalControl"

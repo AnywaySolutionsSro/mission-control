@@ -64,6 +64,7 @@ extension AppModel {
     /// Sends `runCommand`: signed when the command needs presence (`SessionCommand.needsPresence`),
     /// as the host checks with the agent's own table.
     func sendCommand(_ command: SessionCommand, sessionId: String, requestId: UUID? = nil) {
+        if let requestId { rememberForWake(command, sessionId: sessionId, requestId: requestId) }
         guard command.needsPresence else {
             onSend(.runCommand(sessionId: sessionId, command: command, requestId: requestId))
             return

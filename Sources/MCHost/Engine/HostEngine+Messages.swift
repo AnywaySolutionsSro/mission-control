@@ -14,6 +14,8 @@ extension HostEngine {
         if let refusal = notesRefusal(message, client: client) ?? presenceRefusal(message, client: client) {
             return [refusal] + stillPending(message)
         }
+        // A laptop's input that would wake a wide-mode session needs the user once (`HostEngine+Wake`).
+        if let refusal = wakeRefusal(message, client: client) { return [refusal] }
         switch message {
         case .hello:
             return []
@@ -54,6 +56,8 @@ extension HostEngine {
             return await answerTrustPrompt(sessionId, trust: trust)
         case .resumeSession(let sessionId, _):
             return await resumeInterrupted(sessionId)
+        case .wakeSession(let sessionId, _):
+            return await wakeSession(sessionId)
         case .listProjects:
             return [.projects(scanProjects())]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,

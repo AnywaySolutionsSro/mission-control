@@ -89,6 +89,7 @@ struct LeftoverScanner: Sendable {
     var setAside: [String] = []
     static let setAsideNote = "the helper folder of a session you set aside: Octopod could not check it, so it is left for you to decide"
     static let setAsideLinkNote = "the helper folder of a session you set aside is a link or not a folder: it is not touched"
+    static let setAsideInUseNote = "the helper folder of a session you set aside is in use: a process holds it or listens on its socket"
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
@@ -294,9 +295,12 @@ struct LeftoverScanner: Sendable {
         BrokerPaths(dataRoot: URL(fileURLWithPath: scope.appSupport, isDirectory: true)).agents.path
     }
 
-    /// The helper folders of the sessions set aside, when they are still there and no session
-    /// the host has is theirs: `needsReview`, never automatic. One that is a link, or not a
-    /// folder, is `never`.
+    /// The helper folders of the sessions set aside, looked at afresh each time (at a scan and
+    /// again at a removal), when they are still there, no session the host has is theirs, and
+    /// they still cannot be checked: `needsReview`, never automatic. A folder that is a link
+    /// or not a folder, or that is in use (a process holds its lock, or its socket is there),
+    /// is `never`. One a broker scan could judge again (a private folder whose `meta.json` is
+    /// missing or reads for its session) is the engine's, not housekeeping's: not listed.
     func helperFolders() -> [Leftover] {
         guard let liveSessionIds else { return [] }
         let live = Set(liveSessionIds.map { $0.lowercased() })
@@ -309,14 +313,36 @@ struct LeftoverScanner: Sendable {
     }
 
     private func helperFolder(id: String) -> Leftover? {
+        let paths = BrokerPaths(dataRoot: URL(fileURLWithPath: scope.appSupport, isDirectory: true))
         let path = agentsRoot + "/" + id
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
         let plain = info.st_mode & S_IFMT == S_IFDIR
+        if plain, Self.isJudgeable(path, sessionId: id) { return nil }
         let outside = outOfBounds(path, under: scope.appSupport)
         let decided: (CleanupClass, note: String) = outside.map { (.never, note: $0) }
-            ?? (plain ? (.needsReview, note: Self.setAsideNote) : (.never, note: Self.setAsideLinkNote))
+            ?? (!plain ? (.never, note: Self.setAsideLinkNote)
+                : Self.isInUse(path, socket: (try? paths.socket(id))?.path) ? (.never, note: Self.setAsideInUseNote)
+                : (.needsReview, note: Self.setAsideNote))
         return Leftover.found(leftover(.helperFolder, path, decided, outside: outside))
+    }
+
+    /// A private folder of this user whose `meta.json` is missing or names its session: a
+    /// broker scan judges it (`live`, `dead`, …), so it is the engine's.
+    static func isJudgeable(_ path: String, sessionId: String) -> Bool {
+        guard SystemJournalFiles.isPrivateDirectory(path) else { return false }
+        let meta = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(BrokerPaths.metaName)
+        var info = stat()
+        guard lstat(meta.path, &info) == 0 else { return true }
+        return BrokerMeta.read(meta, expecting: sessionId) != nil
+    }
+
+    /// A process holds the folder's lock, or something is at its socket's path (or the path
+    /// cannot be named).
+    static func isInUse(_ path: String, socket: String?) -> Bool {
+        guard let socket else { return true }
+        var info = stat()
+        return BrokerScanner.isLocked(URL(fileURLWithPath: path, isDirectory: true)) || lstat(socket, &info) == 0
     }
 
     /// The one scratchpad at `path`, if that is where a scratchpad is.

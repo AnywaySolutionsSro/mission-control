@@ -93,13 +93,16 @@ extension HostEngine {
     /// more; false while it is unreachable or its broker could not be stopped with proof.
     /// A folder that cannot be trusted is not read: the agent the store recorded is
     /// stopped instead (`reapRecorded`), and the folder is left as it is.
-    func stopColdAgent(of sessionId: String) async -> Bool {
+    ///
+    /// `ending` is true only for "End session" (`retire`): only it may set an untrusted
+    /// session aside (`endUntrusted`).
+    func stopColdAgent(of sessionId: String, ending: Bool = false) async -> Bool {
         if drive.unreachable.contains(sessionId) {
             // Looked at again first, so an ending needs no Resume: a broker that is found
             // gone is collected, one that runs is stopped below.
             switch await recheckBroker(of: sessionId) {
             case .unreachable: return false
-            case .untrusted: return await endUntrusted(sessionId)
+            case .untrusted: return await endUntrusted(sessionId, ending: ending)
             case .collect:
                 if let session = try? session(sessionId) { await collect(session) }
                 return true
@@ -128,17 +131,20 @@ extension HostEngine {
             return false
         case .invalid?:
             markUnreachable(sessionId)
-            return await endUntrusted(sessionId)
+            return await endUntrusted(sessionId, ending: ending)
         }
     }
 
     /// Ends a session whose broker folder cannot be trusted. With an agent recorded, that
-    /// agent is stopped (`reapRecorded`). Without one nothing can prove that none runs: the
-    /// first end only offers to set the session aside (`setAsideOfferNotice`, false); the
-    /// next one sets it aside: it ends, its folder is left as it is, and housekeeping lists
-    /// the folder for the user to decide (`needsReview`, never automatic). False when the
-    /// store cannot say or record it.
-    func endUntrusted(_ sessionId: String) async -> Bool {
+    /// agent is stopped (`reapRecorded`). Without one nothing can prove that none runs.
+    ///
+    /// Only "End session" (`ending`) goes further: the first end only offers to set the
+    /// session aside (`setAsideOfferNotice`, false); the next one sets it aside. A session
+    /// that ends either way has its folder, still untrusted, recorded in `set_aside_folders`:
+    /// housekeeping lists it for the user to decide (`needsReview`, never automatic). Every
+    /// other caller (a restart, a mode switch, a roll-back) neither makes nor takes the offer.
+    /// False when the store cannot say or record it.
+    func endUntrusted(_ sessionId: String, ending: Bool) async -> Bool {
         let recorded: Bool
         do {
             recorded = try store.recordedProcesses().contains { $0.sessionId == sessionId }
@@ -146,12 +152,24 @@ extension HostEngine {
             log("host: reading the recorded agent of session \(sessionId) failed: \(error)")
             return false
         }
-        if recorded { return await reapRecorded(of: sessionId) }
+        if recorded {
+            guard await reapRecorded(of: sessionId) else { return false }
+            return ending ? setAside(sessionId) : true
+        }
+        guard ending else {
+            log("host: no agent is recorded for session \(sessionId); only ending it can set it aside")
+            return false
+        }
         guard drive.setAsideOffered.contains(sessionId) else {
             drive.setAsideOffered.insert(sessionId)
             log("host: no agent is recorded for session \(sessionId); ending it again sets it aside")
             return false
         }
+        return setAside(sessionId)
+    }
+
+    /// Records the session as set aside: its untrusted folder is left for the user.
+    private func setAside(_ sessionId: String) -> Bool {
         do {
             try store.setAside(sessionId: sessionId, at: clock())
         } catch {
@@ -165,9 +183,10 @@ extension HostEngine {
     }
 
     /// The notice a session that was not proven stopped gets: the offer to set it aside
-    /// when that is what stands, else `notStoppedNotice`.
+    /// when that is what stands, why while `agents` cannot be read, else `notStoppedNotice`.
     func notStoppedNotice(of sessionId: String) -> String {
-        drive.setAsideOffered.contains(sessionId) ? Self.setAsideOfferNotice : Self.notStoppedNotice
+        if drive.setAsideOffered.contains(sessionId) { return Self.setAsideOfferNotice }
+        return drive.agentsUnreadable ? Self.agentsUnreadableNotice : Self.notStoppedNotice
     }
 
     /// Ends the agent of a session whose broker folder cannot be trusted

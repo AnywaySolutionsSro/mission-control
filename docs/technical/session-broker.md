@@ -319,8 +319,8 @@ one, it touches nothing.
    the agent is never started: the journal gets an exit with the reason `requested`.
 8. Only then may a host attach (`AgentBroker.ready`). A write of step 7 that fails is tried
    again every second, 10 more times at most and not once a stop was asked. When it never
-   succeeds, the agent is stopped with no grace before any host had it, `ready` answers
-   `unusable` (73), and the broker ends with that status.
+   succeeds, the agent is stopped with no grace before any host had it, then `ready`
+   answers `unusable` (73), and the broker ends with that status.
 
 So `meta.json` names the agent before the agent is given anything. A broker killed between
 steps 7 and 8 leaves an agent that no host reached: it was sent no input, and its input
@@ -915,13 +915,26 @@ session ends only when that process runs no more. A store that cannot be read, o
 process that outlives the wait, keeps the session, unreachable. The folder is never deleted
 for it.
 
-With no recorded process nothing can prove that no agent runs (`endUntrusted`). The first
-end is refused with `setAsideOfferNotice` and remembered (`DriveState.setAsideOffered`); the
-next one sets the session aside: it is recorded in `set_aside_folders`
-(`Store.setAside`), leaves `brokerOnly`, and ends as any session does. Its folder stays.
-Housekeeping lists it as a `helperFolder` item in `needsReview`, never automatic
-(`LeftoverScanner.helperFolders`); one that is a link or not a folder is `never`. A
-roll-back of a failed start only ever gives the offer.
+Only "End session" (`retire`, `stopAgent(of:ending: true)`) goes further; a restart, a mode
+switch or a roll-back neither makes nor takes the offer. With no recorded process nothing
+can prove that no agent runs (`endUntrusted`). The first end is refused with
+`setAsideOfferNotice` and remembered (`DriveState.setAsideOffered`); the next one sets the
+session aside. A session that ends either way (its recorded agent stopped, or set aside) is
+recorded in `set_aside_folders` (`Store.setAside`), leaves `brokerOnly`, and ends as any
+session does. Its folder stays.
+
+Housekeeping looks at each such folder afresh, at a scan and again at a removal
+(`LeftoverScanner.helperFolders`, `helperFolder(at:)`): a private folder whose `meta.json`
+is missing or names its session is one a broker scan judges, so it is the engine's and not
+listed; one in use (its `broker.lock` held, or anything at its socket's path) or that is a
+link or not a folder is `never`; any other is a `helperFolder` item in `needsReview`, never
+automatic. With the sessions unknown nothing is listed, and a removal finds the class
+changed and leaves it.
+
+When the start finds `agents` there and cannot read it (`BrokerScanReport.unreadable`: any
+`lstat` error but `ENOENT`), every stored session shows `agentsUnreadableNotice`, and an End
+that cannot be proven says the same (`notStoppedNotice(of:)`) until a look at one folder
+answers anything but `unreachable` (`DriveState.agentsUnreadable`).
 
 ### Failures and ends
 
@@ -946,8 +959,10 @@ roll-back of a failed start only ever gives the offer.
   journal's end (the driver's events ended, or the journal holds no handshake,
   `readToItsEnd`). A read that was refused or failed to start keeps the folder and the
   journal; the session stays unreachable, and its next start collects it again.
-- **`exited`** with any broker failure, `.gone` too, is not taken as proof (`lostContact`):
-  the session is unreachable until a scan says otherwise. A clean `exited` deletes the
+- **`exited`** with a broker failure is not taken as proof (`lostContact`): the session is
+  unreachable until a scan says otherwise. One exception: a `.gone` broker hands over its
+  journal's exit, and one that is not a crash is the broker's record that the agent ended,
+  handled as any exit (`agentExited`: the recorded process is forgotten). A clean `exited` deletes the
   broker's folder once nothing holds it (`removeFolderWhenFree`); a new broker for the
   session waits for that.
 - **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`

@@ -17,7 +17,6 @@ enum CleanupClassName {
         case "appCache": ("cache folder", "cache folders")
         case "brokerJournal": ("old session log", "old session logs")
         case "needsReview": ("leftover", "leftovers")
-        case "helperFolder": ("helper folder", "helper folders")
         default: ("item", "items")
         }
     }

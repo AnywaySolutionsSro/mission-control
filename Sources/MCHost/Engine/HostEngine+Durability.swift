@@ -171,6 +171,8 @@ extension HostEngine {
         guard let broker = runtime.broker else { return .unreachable }
         // This session's folder only: no other broker is probed.
         let entry = await broker.scanSession(sessionId)
+        // Any answer but "unreachable" means `agents` can be read again.
+        if case .unreachable? = entry {} else { drive.agentsUnreadable = false }
         switch entry {
         case nil:
             return clearUnreachable(sessionId)

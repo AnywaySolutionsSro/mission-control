@@ -204,6 +204,10 @@ extension BrokerScan {
         let missing = await BrokerScanner(paths: BrokerPaths(dataRoot: linked.url.appendingPathComponent("missing")), build: FakeBroker.build).report()
         #expect(missing == BrokerScanReport(entries: [], skipped: 0))
         #expect(!missing.unreadable)
+        // A path that cannot be looked at (a file where a folder should be) is not "missing".
+        let file = linked.url.appendingPathComponent("plain-file")
+        try Data("x".utf8).write(to: file)
+        #expect(await BrokerScanner(paths: BrokerPaths(dataRoot: file), build: FakeBroker.build).report().unreadable)
     }
 
     @Test func aSessionIsOnlyDeadWhenNobodyListensAndNobodyHoldsItsFolder() async throws {

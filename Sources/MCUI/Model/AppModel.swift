@@ -132,6 +132,11 @@ public final class AppModel {
     public internal(set) var terminalAsk: TerminalAsk?
     /// Opens and returns sent and not yet seen in the session's drive, by session id.
     public internal(set) var terminalFlights: [String: HandoffFlight] = [:]
+    /// Input a host refused with `presenceRequired` because it would wake a wide-mode session
+    /// (`AppModel+Wake`), held by session while the wake is signed.
+    var wakes: [String: [ClientMessage]] = [:]
+    /// Recent commands by request id, so one refused for a wake can be sent again.
+    var wakeCommands: [UUID: (sessionId: String, command: SessionCommand)] = [:]
     /// The sessions in a terminal at the last host event: a session leaving it is noticed.
     @ObservationIgnored var terminalSessions: Set<String> = []
     /// The open panel and each panel's last content (`AppModel+Handoff`).

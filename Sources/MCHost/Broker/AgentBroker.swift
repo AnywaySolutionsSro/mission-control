@@ -220,8 +220,9 @@ public actor AgentBroker {
         agent = await transport.identity()
         if let agent { log.note(.agentStarted, agent.pid) }
         guard await nameAgent() else {
-            markStarted(BrokerStatus.unusable)
+            // Stopped first: whoever waits for `ready` hears `unusable` only once it was asked to end.
             await stop(grace: .zero)?.value
+            markStarted(BrokerStatus.unusable)
             return conclude(await finish(await pump(events), status: BrokerStatus.unusable))
         }
         markStarted(BrokerStatus.ok)

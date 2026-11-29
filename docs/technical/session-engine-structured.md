@@ -1719,7 +1719,7 @@ A session is driven by its structured agent or by a terminal, never both (spec Â
 
 `TmuxController.start` refuses a start folder that is not absolute or holds `#` or a control character (`TmuxError.invalidDirectory`): tmux expands formats in the folder of `-c`, and `#(â€¦)` would run a command.
 
-`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`) and the sign-in opens under way (`signIns`). The processes are kept in the store too (`Store.saveTerminalProcesses`, table `terminal_processes`, at most 8 per session): after a host restart `terminalProcesses(of:)` reads them from there. A store that does not take them is logged and the memory keeps them.
+`HostEngine+Handoff.swift` is the engine side. `HandoffState` (`HandoffState.swift`, `HostEngine.handoffs`) holds the flights under way (`flights`: `open`, `comeBack`, or the tick's `tidy`), the processes of each open window (`processes`) and the sign-in opens under way (`signIns`). The processes are kept in the store too (`Store.saveTerminalProcesses`, table `terminal_processes`, at most 8 per session): after a host restart `terminalProcesses(of:)` reads them from there. A store that does not take them is logged and the memory keeps them. A store that cannot be read when they are needed counts as "the agent there runs": a laptop's return asks for a proof, and a return is refused (`HandoffRefusal.store`) until the store answers.
 
 **Open** (`ClientMessage.openInTerminal`):
 

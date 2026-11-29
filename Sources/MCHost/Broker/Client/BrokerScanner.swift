@@ -113,8 +113,10 @@ public struct BrokerScanner: Sendable {
     /// `unreadable`: unlike a missing one, it says nothing about which sessions have brokers.
     public func report() async -> BrokerScanReport {
         guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let listed = try? SystemJournalFiles().list(paths.agents) else {
+            // Only a folder that is certainly not there says that no session has a broker.
             var info = stat()
-            return BrokerScanReport(entries: [], unjudged: [], unreadable: lstat(paths.agents.path, &info) == 0)
+            let missing = lstat(paths.agents.path, &info) != 0 && errno == ENOENT
+            return BrokerScanReport(entries: [], unjudged: [], unreadable: !missing)
         }
         let names = listed.filter { !$0.hasSuffix(".sock") && !$0.hasPrefix(".") }.sorted()
         let judged = Array(names.prefix(Self.maxFolders))

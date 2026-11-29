@@ -44,11 +44,13 @@ struct BrokerTrustTests {
         let launches = rig.agents.all.count
         #expect(await second.engine.handle(.resumeSession(sessionId: id)) != [])
         #expect(rig.agents.all.count == launches)
-        // "End session" stops the agent the store recorded, and leaves the folder alone.
+        // "End session" stops the agent the store recorded, and leaves the folder alone, for
+        // housekeeping to list.
         #expect(await second.engine.handle(.retire(sessionId: id)) == [])
         #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
         #expect(rig.brokers.removed.isEmpty)
         #expect(rig.status(id) == nil)
+        #expect(try rig.store.setAsideSessions() == [id])
     }
 
     @Test func anUntrustedSessionWhoseRecordedAgentOutlivesItsKillIsKept() async throws {
@@ -130,10 +132,19 @@ struct BrokerTrustTests {
         let id = try await rig.startSession(on: first)
         try rig.store.saveProcess(DurableRig.agent, executable: Self.node, sessionId: id)
         rig.brokers.unreadable = true
+        rig.brokers.entries = [.unreachable(sessionId: id, meta: nil)]
         let second = try await rig.host()
         #expect(rig.killed.all.isEmpty)
         #expect(await second.engine.isUnreachable(id))
         #expect(rig.lines.contains("the broker folders could not be looked at"))
+        #expect(await notices(id, on: second, rig: rig).last == HostEngine.agentsUnreadableNotice)
+        // End is refused, and says why for as long as the folder cannot be read.
+        #expect(await second.engine.handle(.retire(sessionId: id)) != [])
+        #expect(await notices(id, on: second, rig: rig).last == HostEngine.agentsUnreadableNotice)
+        // Readable again: the session can start.
+        rig.brokers.entries = []
+        #expect(await second.engine.handle(.resumeSession(sessionId: id)) == [])
+        #expect(await second.engine.notStoppedNotice(of: id) == HostEngine.notStoppedNotice)
     }
 
     // MARK: I-2
@@ -194,8 +205,7 @@ struct BrokerTrustTests {
         try rig.store.saveProcess(nil, executable: nil, sessionId: id)
         rig.brokers.entries = [.invalid(folder: id)]
         let second = try await rig.host()
-        let folder = rig.paths.root.appendingPathComponent("agents/\(id)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let folder = try Self.untrustedFolder(id, in: rig)
         #expect(await second.engine.handle(.retire(sessionId: id)) == [.error(AgentFailure.refused(HostEngine.notStoppedCode).message)])
         #expect(await notices(id, on: second, rig: rig).last == HostEngine.setAsideOfferNotice)
         #expect(rig.status(id) == .interrupted)
@@ -219,8 +229,57 @@ struct BrokerTrustTests {
             at: rig.paths.root.appendingPathComponent("agents/\(linked)"), withDestinationURL: rig.base)
         try rig.store.setAside(sessionId: linked, at: rig.clock.now)
         try rig.store.setAside(sessionId: DriveScripts.sessionId(78), at: rig.clock.now)
-        let classes = await second.engine.currentScanner().helperFolders().map(\.cleanupClass)
-        #expect(classes.sorted { $0.rawValue < $1.rawValue } == [.needsReview, .never])
+        // One in use (a process holds its lock) is never touched; one a scan could judge
+        // again (no `meta.json`) is the engine's and not listed.
+        let busy = DriveScripts.sessionId(79)
+        let busyFolder = try Self.untrustedFolder(busy, in: rig)
+        var held: HostLock? = try HostLock.acquire(at: busyFolder.appendingPathComponent(BrokerMain.lockName))
+        defer { held = nil }
+        try rig.store.setAside(sessionId: busy, at: rig.clock.now)
+        let judgeable = DriveScripts.sessionId(80)
+        try FileManager.default.createDirectory(
+            at: rig.paths.root.appendingPathComponent("agents/\(judgeable)"), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try rig.store.setAside(sessionId: judgeable, at: rig.clock.now)
+        let found = await second.engine.currentScanner().helperFolders()
+        #expect(found.map(\.cleanupClass).sorted { $0.rawValue < $1.rawValue } == [.needsReview, .never, .never])
+        #expect(found.contains { $0.item.note == LeftoverScanner.setAsideInUseNote })
+        #expect(!found.contains { $0.item.path.hasSuffix(judgeable) })
+        // At removal the folder is looked at again: one in use by then is left alone.
+        let scanner = await second.engine.currentScanner()
+        try Data().write(to: try BrokerPaths(dataRoot: rig.paths.root).socket(id))
+        #expect(scanner.helperFolder(at: folder.path)?.cleanupClass == .never)
+        #expect(held != nil)
+    }
+
+    /// A private folder of the session whose `meta.json` cannot be read: what a scan calls `invalid`.
+    static func untrustedFolder(_ id: String, in rig: DurableRig) throws -> URL {
+        let folder = rig.paths.root.appendingPathComponent("agents/\(id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        chmod(rig.paths.root.appendingPathComponent("agents").path, 0o700)
+        try Data("not json".utf8).write(to: folder.appendingPathComponent(BrokerPaths.metaName))
+        return folder
+    }
+
+    /// Z0 review: only "End session" makes or takes the offer.
+    @Test func onlyEndingSetsASessionAside() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        try rig.store.saveProcess(nil, executable: nil, sessionId: id)
+        rig.brokers.entries = [.invalid(folder: id)]
+        let second = try await rig.host()
+        let session = try #require(try rig.store.sessions().first { $0.id == id })
+        for _ in 0..<2 {
+            await #expect(throws: AgentFailure.refused(HostEngine.notStoppedCode)) { try await second.engine.restart(session) }
+        }
+        #expect(try rig.store.setAsideSessions().isEmpty)
+        #expect(rig.lines.contains("only ending it can set it aside"))
+        // A restart made no offer: one End only offers.
+        #expect(await second.engine.handle(.retire(sessionId: id)) != [])
+        #expect(rig.status(id) == .interrupted)
+        #expect(try rig.store.setAsideSessions().isEmpty)
     }
 
     @Test func anOfferIsNotTakenUpWhenTheStoreCannotRecordIt() async throws {
@@ -231,12 +290,12 @@ struct BrokerTrustTests {
         try rig.store.saveProcess(nil, executable: nil, sessionId: id)
         rig.brokers.entries = [.invalid(folder: id)]
         let second = try await rig.host()
-        #expect(await second.engine.endUntrusted(id) == false)
+        #expect(await second.engine.endUntrusted(id, ending: true) == false)
         try rig.store.rawDatabase.execute("ALTER TABLE set_aside_folders RENAME TO gone")
-        #expect(await second.engine.endUntrusted(id) == false)
+        #expect(await second.engine.endUntrusted(id, ending: true) == false)
         #expect(rig.lines.contains("setting session \(id) aside failed"))
         try rig.store.rawDatabase.execute("ALTER TABLE sessions RENAME COLUMN process_executable TO gone")
-        #expect(await second.engine.endUntrusted(id) == false)
+        #expect(await second.engine.endUntrusted(id, ending: true) == false)
         #expect(rig.lines.contains("reading the recorded agent of session \(id) failed"))
     }
 
@@ -249,5 +308,47 @@ struct BrokerTrustTests {
         #expect(kept.count == Store.maxSetAside)
         #expect(kept.first == "s-\(Store.maxSetAside + 1)")
         #expect(!kept.contains("s-0"))
+    }
+
+    // MARK: M-11
+
+    /// A gone broker's journal that recorded a clean exit is the agent's end, not a lost
+    /// contact: the session is not held, and its recorded process is forgotten.
+    @Test func aCleanExitFromAGoneBrokersJournalIsAnExit() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        let id = try await rig.startSession(on: host)
+        try rig.store.saveProcess(DurableRig.agent, executable: Self.node, sessionId: id)
+        let stub = try #require(rig.agents.last(of: id))
+        stub.transport?.failureValue = .gone
+        stub.emit(.exited(AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")))
+        #expect(await eventually { (try? rig.store.recordedProcesses())?.isEmpty == true })
+        #expect(await !host.engine.isUnreachable(id))
+        #expect(await !notices(id, on: host, rig: rig).contains(HostEngine.lostContactNotice))
+        #expect(!rig.lines.contains("lost the broker of session \(id)"))
+    }
+
+    @Test func aCrashFromAGoneBrokersJournalStaysALostContact() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let host = try await rig.host()
+        let id = try await rig.startSession(on: host)
+        let stub = try #require(rig.agents.last(of: id))
+        stub.transport?.failureValue = .gone
+        stub.emit(.exited(AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "")))
+        #expect(await eventually { await host.engine.isUnreachable(id) })
+        #expect(rig.lines.contains("lost the broker of session \(id)"))
+    }
+
+    @Test func removingASessionIsAllOrNothing() throws {
+        let store = try Store(path: ":memory:")
+        try store.upsert(SessionInfo(id: "s", name: "n", projectPath: "/p", status: .idle, lastActivity: Date(timeIntervalSince1970: 1), task: nil))
+        try store.saveTerminalProcesses([DurableRig.agent], sessionId: "s")
+        try store.rawDatabase.execute("ALTER TABLE session_policies RENAME TO gone")
+        #expect(throws: (any Error).self) { try store.removeSession(id: "s") }
+        // The deletes before the failing one were rolled back.
+        #expect(try store.sessions().map(\.id) == ["s"])
+        #expect(try store.terminalProcesses(sessionId: "s") == [DurableRig.agent])
     }
 }

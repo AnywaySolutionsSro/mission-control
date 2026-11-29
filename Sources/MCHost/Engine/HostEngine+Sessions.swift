@@ -141,7 +141,7 @@ extension HostEngine {
             self.drive.ending.insert(session.id)
             defer { self.drive.ending.remove(session.id) }
             // An agent not proven stopped may still run: the session and its checkout stay.
-            guard await self.stopAgent(of: session.id) else {
+            guard await self.stopAgent(of: session.id, ending: true) else {
                 await self.leaveUnreachable(session.id, notice: self.notStoppedNotice(of: session.id))
                 throw AgentFailure.refused(Self.notStoppedCode)
             }

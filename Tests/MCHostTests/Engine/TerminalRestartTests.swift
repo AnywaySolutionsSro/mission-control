@@ -56,9 +56,19 @@ import Testing
         #expect(await t.open(session.id) == [])
         #expect(lines.contains("storing the terminal processes of session \(session.id) failed"))
         #expect(await t.engine.terminalProcesses(of: session.id) == [Self.agent])
-        // Unread from the store, a session nobody remembers has none.
-        #expect(await t.engine.terminalProcesses(of: "other") == [])
+        // Unread from the store, what a window ran is not known: its agent counts as running,
+        // and nothing is given back.
+        #expect(await t.engine.terminalProcesses(of: "other") == nil)
         #expect(lines.contains("reading the terminal processes of session other failed"))
+        t.processes.end(4_242)
+        t.tmux.set { $0.windows = [] }
+        await t.engine.forgetTerminalProcessesForTests(session.id)
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: LaptopKey().raw))
+        let required: [ServerMessage] = [.failure(HostError(.presenceRequired, message: PresenceGate.Refusal.missing.message))]
+        #expect(await t.engine.handle(.returnFromTerminal(sessionId: session.id), client: laptop) == required)
+        #expect(await t.comeBack(session.id) == returnError(.store))
+        #expect(t.drive(session.id) == .terminal)
     }
 
     @Test func theStoreKeepsABoundedListAndSkipsWhatCannotBeAProcess() throws {

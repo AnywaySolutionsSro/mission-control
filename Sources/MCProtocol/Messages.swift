@@ -129,6 +129,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// From a laptop, a session whose mode lets its agent do more than `rules` needs a
     /// presence proof (`PresenceStatement.resume`).
     case resumeSession(sessionId: String, proof: PresenceProof? = nil)
+    /// Starts the agent of a cold session on its conversation, from a laptop whose input the
+    /// host refused with `presenceRequired` (the session's mode lets its agent do more than
+    /// `rules`). Needs the same proof as `resumeSession` (`PresenceStatement.resume`). The
+    /// client sends it once, then its input again. An older host answers "unsupported".
+    case wakeSession(sessionId: String, proof: PresenceProof? = nil)
     case listProjects
     /// Starts streaming a session's conversation to this client: everything after the
     /// item `after` (all of it when nil), then each new or updated item as it happens.

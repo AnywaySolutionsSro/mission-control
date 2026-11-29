@@ -60,6 +60,10 @@ struct DriveState {
     /// Sessions with an untrusted helper folder and no recorded agent that were offered to
     /// be set aside (`endUntrusted`): the next end sets them aside.
     var setAsideOffered: Set<String> = []
+    /// The start found `agents` there and could not read it (`BrokerScanReport.unreadable`):
+    /// a stop that is not proven says so (`agentsUnreadableNotice`) until a look at one
+    /// session's folder answers anything else.
+    var agentsUnreadable = false
     /// The deletion of a session's broker folder after its agent ended: a new broker for
     /// the session waits for it (a launch needs a folder without a journal).
     var folderRemovals: [String: Task<Void, Never>] = [:]
@@ -479,11 +483,12 @@ extension HostEngine {
     /// Returns whether the stop is proven: a durable transport reports no failure after it,
     /// or, with no driver, nothing runs for the session (`stopColdAgent`: a broker an
     /// earlier run left is attached and stopped). False leaves the session unreachable.
+    /// `ending` is true only for "End session" (`stopColdAgent`).
     @discardableResult
-    func stopAgent(of sessionId: String) async -> Bool {
+    func stopAgent(of sessionId: String, ending: Bool = false) async -> Bool {
         if let underway = drive.starting[sessionId] { _ = await underway.value }
         let transport = registry.transport(sessionId)
-        guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId) }
+        guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId, ending: ending) }
         drive.draining[sessionId] = pump
         drive.proving.insert(sessionId)
         _ = await driver.stop()

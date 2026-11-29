@@ -147,14 +147,16 @@ extension HostEngine {
     private func terminalAgentRuns(_ session: SessionInfo) async -> Bool {
         let handoff = handoff
         guard let hasWindow = try? await handoff.hasWindow(session) else { return true }
-        let known = terminalProcesses(of: session.id)
+        // A store that cannot say what the window ran counts as running.
+        guard let known = terminalProcesses(of: session.id) else { return true }
         if !known.isEmpty { return handoff.isRunning(known) }
         return hasWindow
     }
 
     /// The processes the session's terminal window ran when it opened: from memory, or from
-    /// the store after a restart. None when neither knows them.
-    func terminalProcesses(of sessionId: String) -> [ProcessIdentity] {
+    /// the store after a restart. Empty when neither knows them; nil when the store cannot be
+    /// read, which the callers take as "its agent may run".
+    func terminalProcesses(of sessionId: String) -> [ProcessIdentity]? {
         if let known = handoffs.processes[sessionId] { return known }
         do {
             let stored = try store.terminalProcesses(sessionId: sessionId)
@@ -162,7 +164,7 @@ extension HostEngine {
             return stored
         } catch {
             log("host: reading the terminal processes of session \(sessionId) failed: \(error)")
-            return []
+            return nil
         }
     }
 
@@ -320,12 +322,16 @@ extension HostEngine {
         else { return await !hasBrokeredAgent(session.id) }
         handoffs.exitWatch[session.id] = (generation, false)
         defer { handoffs.exitWatch[session.id] = nil }
+        let transport = registry.transport(session.id)
         _ = await driver.stop()
         await pump.value
         // `lostContact` already said why.
         guard !drive.unreachable.contains(session.id) else { return false }
         let exitHandled = handoffs.exitWatch[session.id]?.seen == true
-        let brokerFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
+        // Stricter than an ordinary exit: even a gone broker's journal that recorded the exit
+        // (`lostContact`) opens no window. Only a live broker's word counts here.
+        let driverFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
+        let brokerFailed = driverFailed ? true : await (transport as? any DurableTransport)?.failure() != nil
         if exitHandled, !brokerFailed {
             // The broker ends after its agent: its final journal is written before the window.
             await brokerEnded(of: session.id)
@@ -385,8 +391,10 @@ extension HostEngine {
     /// starts on the next input and seeds the conversation again from the agent's history:
     /// what was said in the terminal is not in the timeline the engine fed.
     private func comeBack(_ session: SessionInfo) async throws(HandoffRefusal) {
+        // Not knowing what the window ran, nothing is given back: the store answers later.
+        guard let known = terminalProcesses(of: session.id) else { throw .store }
         do throws(HandoffFailure) {
-            try await handoff.close(session, processes: terminalProcesses(of: session.id))
+            try await handoff.close(session, processes: known)
         } catch {
             throw HandoffRefusal(error)
         }
@@ -490,6 +498,11 @@ extension HostEngine {
 
     var handoffFlights: [String: HandoffState.Flight] { handoffs.flights }
     var handoffProcesses: [String: [ProcessIdentity]] { handoffs.processes }
+
+    /// Forgets what memory holds of the session's terminal, as a restart does.
+    func forgetTerminalProcessesForTests(_ sessionId: String) {
+        handoffs.processes[sessionId] = nil
+    }
     var handoffExitWatch: [String: (generation: Int, seen: Bool)] { handoffs.exitWatch }
 
     /// Nothing of the session's conversation is marked as read: the next watch and the next

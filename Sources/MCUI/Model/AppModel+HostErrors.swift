@@ -14,6 +14,8 @@ extension AppModel {
            let sessionId = subject.sessionId, proveReturn(of: sessionId) {
             return
         }
+        // Not a failure either: the input would wake a wide-mode session, and is sent again once signed.
+        if error.code == .presenceRequired, proveWake(subject) { return }
         agents.requestFailed(subject)
         commandsFailed(subject)
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
