@@ -384,9 +384,11 @@ extension JSONValue {
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
     /// its own records.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfAndSessionReads
-        + planTools
+        + planTools + followTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
+    /// What a session's checks say, whether a checkout is ready to ship and what needs the user.
+    static let followTools = ["session_checks", "ship_readiness", "attention"]
 }
 
 /// The registry as the older tests call it: the tools of a run that has a project, and one

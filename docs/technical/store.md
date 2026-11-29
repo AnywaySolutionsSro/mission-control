@@ -21,6 +21,7 @@ The host keeps its durable state in one SQLite database and a few files beside i
 | `logos/` | One PNG per project | `ProjectLogoStore` |
 | `attachments/` | Composer uploads, per session | `AttachmentService` |
 | `review/` | Each session's review starting point | `ReviewStartStore` |
+| `review-opened/` | When a client last opened each session's review | `ReviewOpenedStore` |
 | `worktrees/registry.json` | Session worktrees | `WorktreeRegistry` |
 
 `HostPaths.prepare()` creates the folder and `settings/` with mode 0700. If they exist, it checks that each is a real directory, owned by this user, with mode 0700. It never changes an existing directory. A failed check throws `HostPathsError.insecureDirectory` and the host does not start.
