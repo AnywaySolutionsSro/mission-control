@@ -9,6 +9,11 @@ extension AppModel {
     /// A structured error: routed by its subject and code.
     func applyHostError(_ error: HostError) {
         let subject = error.subject ?? HostErrorSubject()
+        // Not a failure yet: the return is sent again with a proof.
+        if error.code == .presenceRequired, subject.answers(RequestName.returnFromTerminal),
+           let sessionId = subject.sessionId, proveReturn(of: sessionId) {
+            return
+        }
         agents.requestFailed(subject)
         commandsFailed(subject)
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {

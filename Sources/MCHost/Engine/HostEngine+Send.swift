@@ -10,7 +10,7 @@ extension HostEngine {
         let text = Self.normalizeLineBreaks(raw)
         guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
         guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
-        if let refusal = terminalOnlyRefusal(sessionId) { return refusal }
+        if let refusal = paneRefusal(sessionId) ?? terminalOnlyRefusal(sessionId) { return refusal }
         return await withSession(sessionId) { session in
             if now, session.agent == .claude {
                 try await self.tmux.sendNow(name: session.name, text: text)

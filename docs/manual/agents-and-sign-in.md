@@ -25,6 +25,8 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 2. Sign in on the page. It shows a code.
 3. **Paste the code the page shows** into **Code from the sign-in page**, and press **Sign in**.
 
+**Claude, in a terminal (not available yet):** no button opens this yet. Once one does, the Studio can run Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, where you can see it and type. It is shown like a session's terminal, on the Studio and on the laptop (the laptop's line needs **Live terminal view**). Sign in there: open the page it shows, sign in, and paste the code the page shows back into the window. Octopod types nothing into the window and reads nothing from it. Opening it again while it is open shows the same sign-in; it is not started over. It needs tmux on the Studio.
+
 **Codex:**
 
 1. **Open the sign-in page**: press **Open in browser** (or **Copy link**).

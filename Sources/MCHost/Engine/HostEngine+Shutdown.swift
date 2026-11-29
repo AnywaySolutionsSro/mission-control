@@ -27,6 +27,8 @@ extension HostEngine {
     func agentExited(
         _ exit: AgentExit, was session: SessionInfo, now updated: SessionInfo, generation: Int?
     ) async {
+        // An open in a terminal that waits for this agent to be gone hears of it here.
+        noteExitHandled(of: session.id, generation: generation)
         let registered = registry.generation(of: session.id)
         if registered == generation { registry.remove(session.id) }
         if registered == nil || registered == generation {
