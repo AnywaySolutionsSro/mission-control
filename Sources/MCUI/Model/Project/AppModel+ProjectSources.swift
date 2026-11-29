@@ -35,7 +35,7 @@ extension AppModel {
         }
     }
 
-    /// The sidebar's and New Session's "Add project source…": Settings opens on Projects
+    /// The sidebar's and New Session's "Add project…": Settings opens on Projects
     /// with the add flow ready to type in.
     public func requestAddProjectSource() {
         projectSources.requestAdd()

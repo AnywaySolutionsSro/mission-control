@@ -48,7 +48,9 @@
 
 **Project.** A folder on the Studio that sessions work in.
 
-**Project source.** A folder that tells the Studio where to find projects: a folder of projects, or a single project.
+**Project source.** A folder whose git repositories the Studio suggests as projects.
+
+**Suggestion.** A repository in a project source that isn't a project yet. Adding it makes it one.
 
 **Proposal.** A card from the supervisor (a session, a message, a logo or a clean-up) that does nothing until you click.
 

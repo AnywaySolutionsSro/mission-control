@@ -15,6 +15,9 @@ fi
 swift build
 scripts/coverage.sh
 
+# The fake agent replays the .agentscript fixtures as an executable; it must agree with them.
+python3 -I scripts/fake-agent.py --self-test
+
 # grep exits 0 on a match, 1 on no match, and 2 or more on an error. TODO is matched as a
 # word, so identifiers such as CLAUDE_CODE_ENABLE_TODO_TOOLS are not markers.
 status=0

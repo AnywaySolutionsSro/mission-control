@@ -1,0 +1,6 @@
+{
+  "@anthropic-ai/claude-code": {"current": "2.1.332", "wanted": "2.1.340", "latest": "2.1.340", "dependent": "global", "location": "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code"},
+  "@openai/codex": {"current": "0.172.0", "wanted": "0.180.0", "latest": "0.180.0", "dependent": "global", "location": "/opt/homebrew/lib/node_modules/@openai/codex"},
+  "node-gyp": {"current": "10.1.0", "wanted": "10.2.0", "latest": "11.0.0", "dependent": "global", "location": "/opt/homebrew/lib/node_modules/node-gyp"},
+  "typescript": {"current": "5.6.2", "wanted": "5.6.2", "latest": "5.6.2", "dependent": "global", "location": "/opt/homebrew/lib/node_modules/typescript"}
+}

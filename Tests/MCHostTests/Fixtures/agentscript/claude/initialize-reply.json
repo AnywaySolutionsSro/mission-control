@@ -1,8 +1,8 @@
 {
  "commands": [
   {
-   "name": "agent-harness-construction",
-   "description": "Design and optimize AI agent action spaces, tool definitions, and observation formatting for higher completion rates. (user)",
+   "name": "example-skill",
+   "description": "An example skill. (user)",
    "argumentHint": ""
   },
   {
@@ -12,23 +12,23 @@
    "builtin": true
   },
   {
-   "name": "superpowers:brainstorming",
-   "description": "(superpowers) You MUST use this before any creative work.",
+   "name": "example-plugin:example-skill",
+   "description": "(example-plugin) An example plugin skill.",
    "argumentHint": "",
    "aliases": [
-    "brainstorming"
+    "example-alias"
    ]
   }
  ],
  "agents": [
   {
-   "name": "architect",
-   "description": "Software architecture specialist for system design, scalability, and technical decision-making. Use PROACTIVELY when planning new features, refactoring large systems, or making architectural decisions.",
+   "name": "example-agent",
+   "description": "An example agent.",
    "model": "opus"
   },
   {
-   "name": "build-error-resolver",
-   "description": "Build and TypeScript error resolution specialist. Use PROACTIVELY when build fails or type errors occur. Fixes build/type errors only with minimal diffs, no architectural edits. Focuses on getting the build green quickly.",
+   "name": "example-agent-two",
+   "description": "A second example agent.",
    "model": "sonnet"
   }
  ],
@@ -84,7 +84,7 @@
   "subscriptionType": "Claude Ultra",
   "apiProvider": "firstParty"
  },
- "pid": 23780,
+ "pid": 1,
  "claude_code_version": "2.1.332",
  "current_permission_mode": "default",
  "hook_on_failure_supported": true,
