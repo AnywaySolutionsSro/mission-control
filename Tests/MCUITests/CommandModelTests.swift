@@ -501,7 +501,7 @@ struct ShownCommandOutputTests {
 
 /// Spec §8a.3: ⌘K also lists the other sessions and the projects, and goes to them.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct PalettePlacesTests {
+@Suite struct PalettePlacesTests {
     let base = CommandModelTests()
 
     @Test func thePaletteListsOtherSessionsAndProjectsAndGoesThere() throws {

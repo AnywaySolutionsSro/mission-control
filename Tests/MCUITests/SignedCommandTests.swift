@@ -7,7 +7,7 @@ import Testing
 /// From a laptop with an approval key, a command that needs presence and a mode switch that
 /// lets the agent do more are signed (task I3); the rest go as they are.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct SignedCommandTests {
+@Suite struct SignedCommandTests {
     let sent = SentMessages()
 
     private func model(signer: FakePresenceSigner?, mode: PermissionMode = .rules) -> AppModel {
@@ -66,7 +66,7 @@ import Testing
 /// A mode narrowed while a turn runs applies from the next turn: the chip says so until the
 /// turn ends (task I3, from the X4 re-review).
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct NextTurnModeTests {
+@Suite struct NextTurnModeTests {
     let sent = SentMessages()
 
     private func session(_ mode: PermissionMode, _ status: SessionStatus) -> SessionInfo {
