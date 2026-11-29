@@ -44,9 +44,9 @@ enum PlanTools {
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: readBoard,
-            description: "Read the user's goals and their plans: each goal's id, project, status, revision and next step, and "
-                + "each step's id, workflow, status, session and dependencies. Without project: this thread's project, or "
-                + "every goal in the panel.",
+            description: "The user's goals and plans: each goal's id, project, status, revision and next step; each step's "
+                + "id, workflow, status, session and dependencies. Without project: this thread's project, or every goal "
+                + "in the panel.",
             inputSchema: SupervisorTool.schema(["project": SupervisorTool.string("A project name from list_projects")]),
             kinds: [.chat], needsProject: false, handler: .read(read(_:_:))),
         SupervisorTool(
@@ -58,7 +58,7 @@ enum PlanTools {
     ]
 
     private static let proposeSchema: JSONValue = SupervisorTool.schema([
-        "goalId": SupervisorTool.string("A goal id from read_board, to redraft its plan"),
+        "goalId": SupervisorTool.string("From read_board, to redraft its plan"),
         "goalTitle": SupervisorTool.string,
         "project": SupervisorTool.string("A project name from list_projects; default: this thread's"),
         "steps": .object([

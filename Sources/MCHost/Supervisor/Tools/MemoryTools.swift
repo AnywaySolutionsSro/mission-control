@@ -34,8 +34,8 @@ enum MemoryTools {
             kinds: [.chat], needsProject: false, handler: .propose(proposeNote(_:_:))),
         SupervisorTool(
             name: proposeRetire,
-            description: "Propose retiring a saved note (by its id) that is wrong or outdated, with the reason, and optionally "
-                + "the text that replaces it. The user sees old and new side by side; nothing changes until they click.",
+            description: "Propose retiring a saved note that is wrong or outdated, with the reason and optionally its "
+                + "replacement. The user sees old and new side by side; nothing changes until they click.",
             inputSchema: SupervisorTool.schema(
                 ["noteId": SupervisorTool.string("The id of a saved note"), "reason": maxLength(BoardLimits.noteBytes),
                  "replacement": maxLength(SupervisorNoteLimits.maxBytes)],

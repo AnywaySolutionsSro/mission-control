@@ -12,6 +12,7 @@ struct HostErrorTableTests {
         "no client channel", "unexpected relay hello", "this agent takes no code", "the idea was dismissed",
         "session is not interrupted", "nothing to change", "not a supervisor message", "not a project source message",
         "not a logo message", "conversation already open", "already subscribed",
+        "not a suggestions message",
     ]
 
     /// The `.error("…")` literals (without interpolation) in the host's sources.
