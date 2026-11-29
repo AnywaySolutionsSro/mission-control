@@ -179,16 +179,24 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     case retireNote(noteId: UUID, reason: String, replacement: String?)
     /// A standing grant, given only by the user.
     case giveGrant(GrantDraft)
+    /// A test of one of the user's hooks (the doctor, spec §15.3): `command` (with anything
+    /// shaped like a secret redacted) and `source` (the config file, `~` for the home folder)
+    /// are the host's, read from the config, never the model's; `sample` is the JSON the hook
+    /// gets on stdin. `projectFile`: the hook comes from a project's files, not the user's
+    /// settings (left out when false). The click sends only the message id
+    /// (`ClientMessage.runHookTest`); the host runs the hook only if the config still has it.
+    case hookTest(agent: AgentKind, event: String, command: String, source: String, sample: String, projectFile: Bool = false)
     case unknown
 
     fileprivate enum Case: String, CodingKey {
         case startSession, chooseProjectLogo, replyToSession, cleanUp, gitAction, saveNote, sessionControl, reviewDecision
-        case savePlan, startBrief, startBriefs, retireNote, giveGrant
+        case savePlan, startBrief, startBriefs, retireNote, giveGrant, hookTest
     }
 
     fileprivate enum Fields: String, CodingKey {
         case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
         case suggestion, draft, brief, briefs, noteId, replacement, grant, kind, scope
+        case agent, event, command, source, sample, projectFile
     }
 
     public init(from decoder: any Decoder) throws {
@@ -239,6 +247,12 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             self = try Self.retireNote(fields)
         case .giveGrant:
             self = .giveGrant(try fields.decode(GrantDraft.self, forKey: .grant))
+        case .hookTest:
+            self = .hookTest(
+                agent: try fields.decode(AgentKind.self, forKey: .agent), event: try fields.decode(String.self, forKey: .event),
+                command: try fields.decode(String.self, forKey: .command), source: try fields.decode(String.self, forKey: .source),
+                sample: try fields.decode(String.self, forKey: .sample),
+                projectFile: try fields.decodeIfPresent(Bool.self, forKey: .projectFile) ?? false)
         }
     }
 
@@ -294,6 +308,14 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             try fields.encodeIfPresent(replacement, forKey: .replacement)
         case .giveGrant(let grant):
             try Self.write(grant, .grant, in: .giveGrant, to: &container)
+        case .hookTest(let agent, let event, let command, let source, let sample, let projectFile):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .hookTest)
+            try fields.encode(agent, forKey: .agent)
+            try fields.encode(event, forKey: .event)
+            try fields.encode(command, forKey: .command)
+            try fields.encode(source, forKey: .source)
+            try fields.encode(sample, forKey: .sample)
+            if projectFile { try fields.encode(true, forKey: .projectFile) }
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
@@ -442,4 +464,10 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
         }
         return elements
     }
+}
+
+/// The bounds of a doctor's hook test that both sides show.
+public enum HookTestLimits {
+    /// Seconds a hook test may run before its process group is killed.
+    public static let timeoutSeconds = 10
 }
