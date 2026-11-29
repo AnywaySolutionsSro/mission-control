@@ -58,6 +58,7 @@ extension ClientMessage {
         case .runCommand(_, let command, _):
             command.name.rawValue
         case .beginLogin(let agent), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+             .openSignInTerminal(let agent),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue
         default:
@@ -79,6 +80,7 @@ public enum RequestName {
     public static let listConversations = "listConversations"
     public static let beginLogin = "beginLogin"
     public static let submitLoginCode = "submitLoginCode"
+    public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"

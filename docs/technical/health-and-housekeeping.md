@@ -23,7 +23,7 @@ Health is served per connection by `ControlServer`, through `HealthWatch` (`Sour
 
 `HealthSampler` (`Sources/MCHost/Health/HealthSampler.swift`) takes one `StudioHealth` sample. Every probe is a process run with an argument array, or a system call, with a bounded result. A probe that fails leaves its part of the sample out.
 
-The probes are `/usr/bin/vm_stat`, `/usr/sbin/sysctl` (`hw.memsize`, `hw.ncpu`, `kern.boottime`, `kern.memorystatus_vm_pressure_level`), `/bin/ps`, `ProcessInfo.thermalState` and the free space of the volume that holds the home folder. The sessions come from `HostEngine.healthSessions()` (`Sources/MCHost/Health/HostEngine+Health.swift`): each with its root processes, `HostEngine.rootPIDs(of:)` (`Sources/MCHost/Engine/HostEngine+Processes.swift`). A driven session's root is its transport's process; a session open in a terminal has its tmux window's pane processes; any other session has none. At most 512 roots are taken per session.
+The probes are `/usr/bin/vm_stat`, `/usr/sbin/sysctl` (`hw.memsize`, `hw.ncpu`, `kern.boottime`, `kern.memorystatus_vm_pressure_level`), `/bin/ps`, `ProcessInfo.thermalState` and the free space of the volume that holds the home folder. The sessions come from `HostEngine.healthSessions()` (`Sources/MCHost/Health/HostEngine+Health.swift`): each with its root processes, from `HostEngine.rootPIDs(of:)` for all sessions at once (`Sources/MCHost/Engine/HostEngine+Processes.swift`). A driven session's root is its transport's process; the transports are asked together, each for at most 250 ms (`identityWait`), so a transport still attaching to its broker does not hold the sample. Every session open in a terminal gets its pane processes from one `tmux list-panes -a` call, and none is made without such a session. Any other session has no roots. At most 512 roots are taken per session.
 
 `StudioHealth` carries:
 
@@ -35,7 +35,7 @@ The probes are `/usr/bin/vm_stat`, `/usr/sbin/sysctl` (`hw.memsize`, `hw.ncpu`, 
 | `diskFreeBytes`, `diskTotalBytes` | The home folder's volume |
 | `thermal` | `ThermalLevel` |
 | `uptimeSeconds` | Since boot |
-| `agentProcessCount` | The sessions' root processes that `ps` lists, each counted once; nil when `ps` or the store failed. A client also reads the key `tmuxSessionCount` that older hosts sent |
+| `agentProcessCount` | The sessions' root processes that `ps` lists, each counted once; nil when `ps` or the store failed. A client also reads the key `tmuxSessionCount` that older hosts sent, and then sets `countsTmuxSessions` (never sent): the dashboard says "N tmux sessions" for it |
 | `sessions` | One `SessionLoad` per session |
 | `codex` | `CodexLimits`, see below |
 

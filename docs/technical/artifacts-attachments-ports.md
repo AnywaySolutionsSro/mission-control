@@ -150,7 +150,7 @@ Each command is an argument array with a 5 s deadline and bounded output. The ap
 
 ### Watching
 
-`PortWatcher` (`Sources/MCHost/Ports/PortWatcher.swift`) is served per connection by `ControlServer`.
+`PortWatcher` (`Sources/MCHost/Ports/PortWatcher.swift`) is served per connection by `ControlServer`. `ControlServer` has no watcher of its own: the app passes `engine.makePortWatcher(runner: PortScanner.liveRunner())` (`HostRuntime`), the only place real `ps` and `lsof` are wired. Without one, `watchPorts` is answered "ports not available".
 
 - `watchPorts(sessionId:)` answers `ports(sessionId:ports:)` now and whenever they change.
 - A watched session is rescanned every 5 s (`PortWatcher.defaultInterval`), only while a client watches it.
@@ -192,7 +192,7 @@ After a crash, `ssh -L` processes live on with launchd as their parent. At launc
 A session sometimes shows a sign-in page that waits on a localhost callback: MCP OAuth, `/login`, Codex. From the laptop, the browser must open there with `localhost:<port>` forwarded to the Studio.
 
 - `SignInLinks` (`Sources/MCProtocol/SignIn.swift`) accepts only an `https` page with no user or password, whose `redirect_uri` is plain `http` on a loopback host with an unprivileged port.
-- `HostEngine+SignIn.swift` looks for such links in what the session's agent wrote lately: streamed text, assistant replies and tool calls' summary and output, kept per session in a `RecentOutput` (`Sources/MCHost/Drive/RecentOutput.swift`, at most 64 KiB, of which the newest 16 KiB are read). Lines are read newest first, so the newest links come first (at most 4). A link is kept only while the session listens on the callback's port. No pane is read. A session open in a terminal shows its sign-in pages there.
+- `HostEngine+SignIn.swift` looks for such links in what the session's agent wrote lately: streamed text, assistant replies and tool calls' one-line summaries (never a tool's output), kept per session in a `RecentOutput` (`Sources/MCHost/Drive/RecentOutput.swift`, at most 64 KiB, of which the newest 16 KiB are read). Lines are read newest first; a link counts only when the session listens on its callback port, and at most 4 are kept, so links on other ports never crowd out the one that matters. See [security.md](security.md#input-from-an-agent-a-repository-or-the-network) for what is left open. No pane is read. A session open in a terminal shows its sign-in pages there.
 - `PortWatcher` reports them as `signInLinks(sessionId:links:)` to clients that watch the session's ports.
 - `SignInModel` (`Sources/MCUI/Model/SignIn/SignInModel.swift`) forwards the port and opens the page.
 

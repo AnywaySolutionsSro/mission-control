@@ -65,7 +65,7 @@ extension HostEngine {
             return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
 
         case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .beginLogin,
-             .submitLoginCode, .cancelLogin, .updateAgent:
+             .submitLoginCode, .cancelLogin, .openSignInTerminal, .updateAgent:
             return await handleLifecycle(message)
         case .gitStatus(let target):
             return await gitStatus(target)

@@ -49,6 +49,10 @@ import Testing
         await h.engine.handle(.item(Self.call("foreign: \(Self.url(5000, host: "evil.example.com"))")), from: id)
         let ports = [40000, 41000, 42000, 54321, 5000].map { Self.port($0, id) }
         #expect(await h.engine.signInLinks(sessionId: id, ports: ports).map(\.port) == [54321, 40000])
+        // Only text is kept: another event adds nothing.
+        await h.engine.noteOutput(.turnStarted(id: nil), of: id)
+        await h.engine.noteOutput(.textDelta(itemId: "x", text: "\n"), of: "quiet")
+        #expect(await h.engine.signInLinks(sessionId: "quiet", ports: ports).isEmpty)
         // Another session's output is not this one's.
         #expect(await h.engine.signInLinks(sessionId: "other", ports: ports).isEmpty)
     }

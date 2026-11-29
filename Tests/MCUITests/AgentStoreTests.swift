@@ -71,35 +71,52 @@ struct AgentStoreTests {
         // Nothing started here: a completion or failure for nobody is ignored.
         #expect(store.apply(.loginCompleted(agent: .claude)))
         #expect(store.apply(.loginFailed(agent: .claude, reason: "x")))
+        #expect(store.apply(.signInTerminal(agent: .claude, window: "login-claude")))
         #expect(store.login == nil)
-        store.startLogin(.claude, origin: .settings)
-        #expect(store.login == LoginFlow(agent: .claude, origin: .settings, phase: .starting))
-        store.apply(.loginPrompt(agent: .claude, url: AgentFixtures.claudeLink, userCode: nil, expiresAt: nil))
+        store.startLogin(.codex, origin: .settings)
+        #expect(store.login == LoginFlow(agent: .codex, origin: .settings, phase: .starting))
+        store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: "IGNORED-1", expiresAt: nil))
         let prompt = try #require(store.login?.prompt)
-        #expect(prompt.link.url?.absoluteString == AgentFixtures.claudeLink)
+        #expect(prompt.link.url?.absoluteString == AgentFixtures.codexPage)
         #expect(store.login?.origin == .settings)
-        store.markLoginSubmitting()
-        #expect(store.login?.phase == .submitting)
-        #expect(store.login?.prompt == nil)
+        store.setLoginOpening(.opened(forwardedPort: 1455))
+        #expect(store.login?.opening == .opened(forwardedPort: 1455))
         // Another agent's outcome does not touch this flow.
-        store.apply(.loginCompleted(agent: .codex))
-        #expect(store.login?.phase == .submitting)
         store.apply(.loginCompleted(agent: .claude))
+        #expect(store.login?.prompt != nil)
+        store.apply(.loginCompleted(agent: .codex))
         #expect(store.login?.phase == .succeeded)
         #expect(store.login?.isFinished == true)
-        store.apply(.loginFailed(agent: .claude, reason: "The sign-in \u{1B}[31mtimed out."))
+        #expect(store.login?.opening == .opened(forwardedPort: 1455))
+        store.apply(.loginFailed(agent: .codex, reason: "The sign-in \u{1B}[31mtimed out."))
         #expect(store.login?.phase == .failed("The sign-in timed out."))
         store.endLogin()
         #expect(store.login == nil)
-        store.markLoginSubmitting()
+        store.markTerminalOpening()
+        store.setLoginOpening(.opening)
         #expect(store.login == nil)
+    }
+
+    @Test func claudesFlowGoesThroughItsTerminal() {
+        let store = AgentStore()
+        store.startLogin(.claude, origin: .session)
+        #expect(store.login?.phase == .terminal(.ready))
+        #expect(store.login?.isFinished == false)
+        #expect(store.login?.prompt == nil)
+        store.markTerminalOpening()
+        #expect(store.login?.phase == .terminal(.opening))
+        store.markTerminalOpening()
+        #expect(store.login?.phase == .terminal(.opening))
+        store.apply(.signInTerminal(agent: .claude, window: "login-claude"))
+        #expect(store.login?.phase == .terminal(.open(window: "login-claude")))
+        #expect(LoginFlow.windowName(.claude) == "login-claude")
     }
 
     @Test func aPromptWithoutAStartedFlowOpensInTheSession() {
         let store = AgentStore()
         store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: Fixtures.now))
         #expect(store.login?.origin == .session)
-        #expect(store.login?.prompt?.userCode == "ABCD-12345")
+        #expect(store.login?.prompt == LoginPrompt(link: LoginLink(AgentFixtures.codexLink), expiresAt: Fixtures.now))
         #expect(store.login?.isFinished == false)
     }
 
@@ -117,20 +134,23 @@ struct AgentStoreTests {
         store.markSwitching("s", ModelChange(model: "opus", effort: nil))
         store.markRestarting("s")
         store.markLoadingConversations("/p")
-        store.startLogin(.claude, origin: .session)
+        store.startLogin(.codex, origin: .session)
         store.requestFailed()
         #expect(store.switching.isEmpty && store.restarting.isEmpty && store.loadingConversations.isEmpty)
         #expect(store.login?.phase == .failed("The host refused the sign-in."))
-        // A prompt on screen is left alone (the error was about something else).
-        store.apply(.loginPrompt(agent: .claude, url: AgentFixtures.claudeLink, userCode: nil, expiresAt: nil))
+        // A prompt on screen, or a terminal not yet asked for, is left alone.
+        store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: nil, expiresAt: nil))
         store.requestFailed()
         #expect(store.login?.prompt != nil)
-        store.markLoginSubmitting()
+        store.startLogin(.claude, origin: .session)
+        store.requestFailed()
+        #expect(store.login?.phase == .terminal(.ready))
+        store.markTerminalOpening()
         store.requestFailed()
         #expect(store.login?.phase == .failed("The host refused the sign-in."))
     }
 
-    // MARK: Link, code and countdown
+    // MARK: Link and countdown
 
     @Test(arguments: [
         AgentFixtures.claudeLink, AgentFixtures.codexLink, "HTTPS://claude.ai/x",
@@ -153,30 +173,11 @@ struct AgentStoreTests {
         #expect(link.display.contains("isn’t a secure https address"))
     }
 
-    @Test func deviceCodesAreCleaned() {
-        #expect(LoginPrompt.cleanCode("ABCD-12345") == "ABCD-12345")
-        #expect(LoginPrompt.cleanCode(nil) == nil)
-        #expect(LoginPrompt.cleanCode("") == nil)
-        #expect(LoginPrompt.cleanCode("ABCD 1234") == nil)
-        #expect(LoginPrompt.cleanCode(String(repeating: "A", count: 17)) == nil)
-        #expect(LoginPrompt.cleanCode("ÄBCD-1234") == nil)
-    }
-
     @Test func theCountdownRunsDownToExpiry() {
-        let prompt = LoginPrompt(link: .invalid, userCode: "ABCD-1234", expiresAt: Fixtures.now.addingTimeInterval(845))
-        #expect(prompt.countdown(now: Fixtures.now) == "Expires in 14:05")
-        #expect(prompt.countdown(now: Fixtures.now.addingTimeInterval(845)) == "Code expired — start again")
-        #expect(LoginPrompt(link: .invalid, userCode: nil, expiresAt: nil).countdown(now: Fixtures.now) == nil)
-    }
-
-    @Test func pastedCodesAreCheckedLikeTheHostDoes() {
-        #expect(LoginCode.clean("  abcDEF12#state \n") == "abcDEF12#state")
-        #expect(LoginCode.problem("abcDEF12#state-._~") == nil)
-        #expect(LoginCode.problem("   ") == "Paste the code the sign-in page shows.")
-        #expect(LoginCode.problem("short") != nil)
-        #expect(LoginCode.problem("has spaces inside it") != nil)
-        #expect(LoginCode.problem(String(repeating: "a", count: 513)) != nil)
-        #expect(LoginCode.problem("ünïcode-code-here") != nil)
+        let prompt = LoginPrompt(link: .invalid, expiresAt: Fixtures.now.addingTimeInterval(545))
+        #expect(prompt.countdown(now: Fixtures.now) == "Link expires in 9:05")
+        #expect(prompt.countdown(now: Fixtures.now.addingTimeInterval(545)) == "Link expired — start again")
+        #expect(LoginPrompt(link: .invalid, expiresAt: nil).countdown(now: Fixtures.now) == nil)
     }
 
     @Test func storeOrderPutsUnknownLast() {

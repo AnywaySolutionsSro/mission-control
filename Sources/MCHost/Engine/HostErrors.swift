@@ -92,6 +92,7 @@ extension HostErrorCode {
         "message too long": .invalid,
         "empty message": .invalid,
         "invalid conversation": .invalid,
+        HostEngine.noTerminalSignIn: .invalid,
         "tmux failed": .failed,
         "could not resume the conversation": .failed,
     ]

@@ -72,6 +72,8 @@ Each of these is true of the code today. A change that breaks one is a security 
 - Hook payloads, transcripts, git output, GitHub data and tool results are untrusted. They are sanitised and bounded before they are stored, shown, logged or sent to a model.
 - Text that goes to the model is fenced with `UntrustedFence`.
 - A path from an agent is accepted only under the root it may write, by path and by file identity.
+- **Sign-in links from a session** (`Sources/MCHost/Ports/HostEngine+SignIn.swift`) are read from the agent's streamed text, its replies and its tool calls' one-line summaries, never from a tool's output. The host offers only an `https` page whose `redirect_uri` is `http` on loopback, and only while the session listens on that port; the client checks the link again and opens nothing without a click. Residual risk: the agent's own words can carry a link a web page or a file put in front of it, and its page host is not checked, so a page that looks like a sign-in but is not one can be offered while the session listens on that port (for example a dev server). The card names the page's site, and the user decides.
+- **Codex's own sign-in page** is passed on only when it is on `auth.openai.com` (`HostEngine.isCodexLoginPage`).
 
 ### Processes
 

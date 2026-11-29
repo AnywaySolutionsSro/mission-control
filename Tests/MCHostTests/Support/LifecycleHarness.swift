@@ -48,6 +48,9 @@ final class FakeTmux: ProcessRunning, @unchecked Sendable {
     }
 
     func setLive(_ names: Set<String>) { state.withLock { $0.live = names } }
+    /// With it, `new-session -s NAME` makes NAME live and `kill-session -t =NAME` ends it.
+    func tracksWindows() { tracking.withLock { $0 = true } }
+    private let tracking = Mutex(false)
     func setDead(_ dead: Bool) { state.withLock { $0.dead = dead } }
     /// Calls whose first argument is `verb` fail.
     func failing(_ verb: String) { state.withLock { _ = $0.failing.insert(verb) } }
@@ -56,10 +59,12 @@ final class FakeTmux: ProcessRunning, @unchecked Sendable {
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
         let trimmed = Array(args.dropFirst(2))
+        let tracks = tracking.withLock { $0 }
         return state.withLock { state in
             state.calls.append(trimmed)
             let verb = trimmed.first ?? ""
             if state.failing.contains(verb) { return ProcessResult.ok(status: 1, stderr: "failed") }
+            if tracks { Self.track(trimmed, live: &state.live) }
             switch verb {
             case "capture-pane":
                 let target = trimmed[trimmed.firstIndex(of: "-t")! + 1].dropFirst().dropLast()
@@ -74,6 +79,17 @@ final class FakeTmux: ProcessRunning, @unchecked Sendable {
             default:
                 return ProcessResult.ok()
             }
+        }
+    }
+}
+
+extension FakeTmux {
+    /// What a started or killed window does to the live list.
+    static func track(_ args: [String], live: inout Set<String>) {
+        if args.first == "new-session", let at = args.firstIndex(of: "-s"), at + 1 < args.count {
+            live.insert(args[at + 1])
+        } else if args.first == "kill-session", let at = args.firstIndex(of: "-t"), at + 1 < args.count {
+            live.remove(String(args[at + 1].drop { $0 == "=" }))
         }
     }
 }
@@ -102,7 +118,7 @@ enum Fake {
 }
 
 /// An engine with agent lifecycle services wired to fakes: agent CLIs (`cli`), the sessions'
-/// tmux (`tmux`), the sign-in tmux (`loginTmux`), the updater (`updater`) and the agent
+/// tmux (`tmux`, which Claude's sign-in window is on too), the updater (`updater`) and the agent
 /// runtime (scripted idle agents unless `runtime` is given, e.g. for the Codex sign-in's
 /// app-server) with `environment` added to the agents' environment, plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
@@ -110,7 +126,6 @@ struct LifecycleHarness {
     let engine: HostEngine
     let store: Store
     let tmux: FakeTmux
-    let loginTmux: FakeTmux
     let cli: CLIRunner
     let updater: CLIRunner
     let clock: TestDate
@@ -130,6 +145,7 @@ struct LifecycleHarness {
         codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
         updateRunner: (any ProcessRunning)? = nil,
         codexInstalled: Bool = true,
+        claudeInstalled: Bool = true,
         runtime given: AgentRuntime? = nil,
         environment extra: [String: String] = [:]
     ) throws {
@@ -145,7 +161,6 @@ struct LifecycleHarness {
         try paths.prepare()
         store = try Store(path: ":memory:")
         tmux = FakeTmux()
-        loginTmux = FakeTmux()
         cli = CLIRunner()
         updater = CLIRunner()
         clock = TestDate()
@@ -159,12 +174,11 @@ struct LifecycleHarness {
             defaultAgent: defaults.0, claudeDefaults: defaults.1, codexDefaults: defaults.2
         ).addingProjects([demo.path])
         let environment = AgentInventory.Environment(
-            home: home, isExecutable: { $0 == Fake.claude || (codexInstalled && $0 == codex) },
+            home: home, isExecutable: { (claudeInstalled && $0 == Fake.claude) || (codexInstalled && $0 == codex) },
             readFile: { path, _ in path.hasSuffix("/.codex/version.json") ? versionFile.text.map { Data($0.utf8) } : nil })
         let lifecycle = AgentLifecycle(
             inventory: AgentInventory(runner: cli, environment: environment, configured: [.claude: Fake.claude]),
-            login: LoginCoordinator(
-                tmux: TmuxController(runner: loginTmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-login", sleep: { _ in })),
+            login: LoginCoordinator(),
             conversations: ConversationIndex(home: home), updateRunner: updateRunner ?? updater, home: home, timing: timing,
             sleep: { try await Task.sleep(for: $0) }, codexLaunch: codexLaunch)
         let clock = clock

@@ -147,18 +147,18 @@ struct HostErrorRoutingUITests {
 
     @Test func aSignInErrorEndsOnlyThatAgentsSignIn() {
         let model = makeModel()
-        model.agents.startLogin(.claude, origin: .settings)
-        model.apply(failure(request: RequestName.beginLogin, itemId: "codex"))
+        model.agents.startLogin(.codex, origin: .settings)
+        model.apply(failure(request: RequestName.beginLogin, itemId: "claude"))
         model.apply(failure(request: "listAgents"))
         #expect(model.agents.login?.phase == .starting)
-        model.apply(failure(request: RequestName.beginLogin, itemId: "claude"))
+        model.apply(failure(request: RequestName.beginLogin, itemId: "codex"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
         model.agents.startLogin(.claude, origin: .settings)
-        model.agents.markLoginSubmitting()
-        model.apply(failure(request: RequestName.submitLoginCode, itemId: "claude"))
+        model.agents.markTerminalOpening()
+        model.apply(failure(request: RequestName.openSignInTerminal, itemId: "claude"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
         // A flow past the waiting phases is left as it is.
-        model.apply(failure(request: RequestName.submitLoginCode, itemId: "claude"))
+        model.apply(failure(request: RequestName.openSignInTerminal, itemId: "claude"))
         #expect(model.agents.login?.phase == .failed("The host refused the sign-in."))
     }
 

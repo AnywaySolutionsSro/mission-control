@@ -55,7 +55,7 @@ import Testing
 
     /// Nothing ever looks at or types into a pane.
     static func expectNoPaneUse(_ h: LifecycleHarness) {
-        let verbs = Set((h.loginTmux.calls + h.tmux.calls).compactMap(\.first))
+        let verbs = Set(h.tmux.calls.compactMap(\.first))
         #expect(verbs.isDisjoint(with: ["capture-pane", "send-keys", "display-message", "paste-buffer"]))
     }
 
@@ -82,7 +82,7 @@ import Testing
         #expect(recorder.transport?.written.compactMap { $0["method"]?.stringValue }
             == ["initialize", "initialized", "account/login/start"])
         // No window for Codex, and nothing left running.
-        #expect(h.loginTmux.calls.isEmpty)
+        #expect(!h.tmux.calls.contains { $0.first == "new-session" })
         #expect(await eventually { await !(h.engine.lifecycle?.login.isActive(.codex) ?? true) })
         #expect(await h.engine.lifecycle?.inventory.probe(.codex)?.loggedIn == true)
     }
@@ -163,27 +163,32 @@ import Testing
 
     // MARK: Claude
 
-    @Test func claudeSignsInInItsWindowAndCompletesWhenTheProbeTurnsTrue() async throws {
+    static let status = [Fake.claude, "auth", "status", "--json"]
+
+    /// The Studio opens Claude's sign-in in its terminal window on the sessions' tmux server
+    /// and names it; the sign-in ends when Claude's own probe turns signed-in.
+    @Test func claudeSignsInInItsTerminalAndCompletesWhenTheProbeTurnsTrue() async throws {
         let (h, _) = try Self.harness()
         defer { h.cleanup() }
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedOut)
-        h.loginTmux.setLive(["login-claude"])
+        h.tmux.tracksWindows()
+        h.cli.answer(Self.status, Self.signedOut)
         let client = await h.subscribe()
-        #expect(await h.engine.handle(.beginLogin(agent: .claude)).isEmpty)
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude))
+            == [.signInTerminal(agent: .claude, window: "login-claude")])
         let asked = h.cli.calls.count
-        let start = try #require(h.loginTmux.calls.first { $0.first == "new-session" })
+        let start = try #require(h.tmux.calls.first { $0.first == "new-session" })
         #expect(start.contains("login-claude"))
         #expect(Array(start.suffix(3)) == [Fake.claude, "auth", "login"])
         #expect(!start.contains("--console"))
         try await Task.sleep(for: .milliseconds(30))
         #expect(!client.messages.contains(.loginCompleted(agent: .claude)))
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedIn)
+        h.cli.answer(Self.status, Self.signedIn)
         #expect(await client.waitForMessage { $0 == .loginCompleted(agent: .claude) })
-        #expect(await eventually { h.loginTmux.calls.last == ["kill-session", "-t", "=login-claude"] })
+        #expect(await eventually { h.tmux.calls.contains(["kill-session", "-t", "=login-claude"]) })
         // While it waited, only Claude's sign-in was asked: no other probe of either agent.
         let waiting = h.cli.calls.dropFirst(asked)
         #expect(!waiting.isEmpty)
-        #expect(waiting.allSatisfy { $0 == [Fake.claude, "auth", "status", "--json"] })
+        #expect(waiting.allSatisfy { $0 == Self.status })
         Self.expectNoPaneUse(h)
     }
 
@@ -191,18 +196,19 @@ import Testing
         let (h, _) = try Self.harness()
         defer { h.cleanup() }
         let client = await h.subscribe()
-        // Signed out when the window's command exits: the sign-in failed.
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedOut)
-        _ = await h.engine.handle(.beginLogin(agent: .claude))
+        // Signed out when the window's command exits: the sign-in failed. (An older client's
+        // `beginLogin` opens the same window, unnamed.)
+        h.cli.answer(Self.status, Self.signedOut)
+        #expect(await h.engine.handle(.beginLogin(agent: .claude)).isEmpty)
         #expect(await client.waitForMessage(Self.failed(.claude, HostEngine.loginEndedSignedOutReason)))
         // Signed in already, and in again when it exits: done, though the probe never changed.
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedIn)
-        h.loginTmux.setLive(["login-claude"])
+        h.cli.answer(Self.status, Self.signedIn)
+        h.tmux.setLive(["login-claude"])
         _ = await h.engine.handle(.listAgents)
-        _ = await h.engine.handle(.beginLogin(agent: .claude))
+        _ = await h.engine.handle(.openSignInTerminal(agent: .claude))
         try await Task.sleep(for: .milliseconds(30))
         #expect(!client.messages.contains(.loginCompleted(agent: .claude)))
-        h.loginTmux.setLive([])
+        h.tmux.setLive([])
         #expect(await client.waitForMessage { $0 == .loginCompleted(agent: .claude) })
         Self.expectNoPaneUse(h)
     }
@@ -210,29 +216,29 @@ import Testing
     @Test func claudesSignInTimesOutOrCannotStart() async throws {
         let (h, _) = try Self.harness(timing: Self.timing(polls: 12))
         defer { h.cleanup() }
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedOut)
-        // tmux cannot say whether the window is there: the probe still runs, and time runs out.
-        h.loginTmux.failing("list-sessions")
+        h.tmux.tracksWindows()
+        h.cli.answer(Self.status, Self.signedOut)
         let client = await h.subscribe()
-        _ = await h.engine.handle(.beginLogin(agent: .claude))
+        _ = await h.engine.handle(.openSignInTerminal(agent: .claude))
+        // tmux cannot say whether the window is there: the probe still runs, and time runs out.
+        h.tmux.failing("list-sessions")
         #expect(await client.waitForMessage(Self.failed(.claude, HostEngine.loginTimedOutReason)))
-        h.loginTmux.failing("new-session")
-        _ = await h.engine.handle(.beginLogin(agent: .claude))
-        #expect(await client.waitForMessage(Self.failed(.claude, "could not start the sign-in")))
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude)).isEmpty)
+        #expect(await client.waitForMessage(Self.failed(.claude, HostEngine.claudeTerminalFailedReason)))
     }
 
-    @Test func cancellingClaudesSignInKillsItsWindow() async throws {
+    @Test func cancellingClaudesSignInClosesItsWindow() async throws {
         let (h, _) = try Self.harness()
         defer { h.cleanup() }
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedOut)
-        h.loginTmux.setLive(["login-claude"])
+        h.tmux.tracksWindows()
+        h.cli.answer(Self.status, Self.signedOut)
         let client = await h.subscribe()
-        _ = await h.engine.handle(.beginLogin(agent: .claude))
+        _ = await h.engine.handle(.openSignInTerminal(agent: .claude))
         #expect(await h.engine.handle(.cancelLogin(agent: .claude)).isEmpty)
-        #expect(h.loginTmux.calls.last == ["kill-session", "-t", "=login-claude"])
+        #expect(h.tmux.calls.contains(["kill-session", "-t", "=login-claude"]))
         #expect(await client.waitForMessage(Self.failed(.claude, HostEngine.loginCancelledReason)))
         // The watcher of the cancelled sign-in stops without a word, even once signed in.
-        h.cli.answer([Fake.claude, "auth", "status", "--json"], Self.signedIn)
+        h.cli.answer(Self.status, Self.signedIn)
         try await Task.sleep(for: .milliseconds(50))
         #expect(!client.messages.contains(.loginCompleted(agent: .claude)))
         Self.expectNoPaneUse(h)
@@ -247,10 +253,19 @@ import Testing
             #expect(await h.engine.handle(.submitLoginCode(agent: agent, code: "Abc123_-#state")) == [.error("this agent takes no code")])
         }
         #expect(await h.engine.handle(.beginLogin(agent: .unknown)) == [.error("unknown agent")])
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .codex)) == [.error(HostEngine.noTerminalSignIn)])
         try await withLifecycle(codexInstalled: false) { other in
             #expect(await other.engine.handle(.beginLogin(agent: .codex)) == [.error("codex is not installed")])
         }
-        #expect(h.loginTmux.calls.isEmpty)
+        #expect(h.tmux.calls.isEmpty)
+    }
+
+    /// Without Claude on the Studio there is no window to open.
+    @Test func noClaudeNoTerminal() async throws {
+        let missing = try LifecycleHarness(claudeInstalled: false)
+        defer { missing.cleanup() }
+        #expect(await missing.engine.handle(.openSignInTerminal(agent: .claude)) == [.error("claude is not installed")])
+        #expect(missing.tmux.calls.isEmpty)
     }
 
     /// Claude's sign-in probe alone: nothing before Claude was found, nothing recorded when
@@ -271,11 +286,12 @@ import Testing
     }
 
     @Test func theCoordinatorEndsNothingTwice() async throws {
-        let tmux = FakeTmux()
-        let coordinator = LoginCoordinator(tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t")))
+        let coordinator = LoginCoordinator()
         await coordinator.cancel(.claude)
         await coordinator.cancel(.codex)
-        #expect(tmux.calls.isEmpty)
+        await coordinator.setClaudeActive()
+        #expect(await coordinator.isActive(.claude))
+        await coordinator.cancel(.claude)
         #expect(await !coordinator.isActive(.claude))
         #expect(await !coordinator.isActive(.codex))
         #expect(LoginCoordinator.windowName(.codex) == "login-codex")

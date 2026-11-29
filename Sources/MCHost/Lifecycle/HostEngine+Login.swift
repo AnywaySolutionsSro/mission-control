@@ -7,7 +7,8 @@ import MCProtocol
 /// - Codex: `account/login/start` on a short-lived `codex app-server` (`CodexLogin`). Its
 ///   address, only on `codexLoginHosts`, goes to every client (`loginPrompt`);
 ///   `account/login/completed` ends it.
-/// - Claude: `claude auth login` in the window `login-claude`, where the user signs in. It
+/// - Claude: `claude auth login` in the terminal window `login-claude` on the sessions' tmux
+///   server (`openSignInTerminal(_:)`), which the client shows and the user signs in in. It
 ///   ends when `claude auth status` turns signed-in, or when the window's command exits.
 ///
 /// Running sessions of the same account pick the new sign-in up themselves.
@@ -19,6 +20,8 @@ extension HostEngine {
     static let loginEndedSignedOutReason = "The sign-in ended without signing in."
     static let codexLoginFailedReason = "The sign-in did not complete."
     static let codexLoginNotStartedReason = "The sign-in could not start."
+    static let claudeTerminalFailedReason = "The sign-in terminal could not be opened on the Studio."
+    static let noTerminalSignIn = "this agent signs in without a terminal"
     static let codexLoginForeignReason = "Codex gave a sign-in page that is not OpenAI's, so it was not shown."
     /// Where Codex's ChatGPT sign-in page may be (`account/login/start`'s `authUrl`).
     static let codexLoginHosts: Set<String> = ["auth.openai.com"]
@@ -31,11 +34,6 @@ extension HostEngine {
         return codexLoginHosts.contains(host)
     }
 
-    /// Claude's subscription sign-in. Never `--console`, which bills the API.
-    static func claudeLoginCommand(_ executable: String) -> [String] {
-        [executable, "auth", "login"]
-    }
-
     func beginLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         guard agent == .claude || agent == .codex else { return [.error("unknown agent")] }
         guard let executable = await executablePath(agent, lifecycle) else {
@@ -46,7 +44,7 @@ extension HostEngine {
         if agent == .codex {
             await beginCodexLogin(executable, generation: generation, lifecycle)
         } else {
-            await beginClaudeLogin(executable, generation: generation, lifecycle)
+            await beginClaudeLogin(generation: generation, lifecycle)
         }
         return []
     }
@@ -60,9 +58,15 @@ extension HostEngine {
     func cancelLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         _ = nextLoginGeneration(agent)
         guard await lifecycle.login.isActive(agent) else { return [] }
-        await lifecycle.login.cancel(agent)
+        await endLogin(agent, lifecycle)
         broadcast(.loginFailed(agent: agent, reason: Self.loginCancelledReason))
         return []
+    }
+
+    /// Stops what runs the agent's sign-in: Codex's app-server, Claude's terminal window.
+    private func endLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async {
+        await lifecycle.login.cancel(agent)
+        if agent == .claude { await closeSignInTerminal(.claude) }
     }
 
     private func nextLoginGeneration(_ agent: AgentKind) -> Int {
@@ -130,18 +134,32 @@ extension HostEngine {
 
     // MARK: Claude
 
-    private func beginClaudeLogin(_ executable: String, generation: Int, _ lifecycle: AgentLifecycle) async {
-        var env = ["BROWSER": "/usr/bin/true"]
-        env["PATH"] = await sessionPath()
+    /// `ClientMessage.openSignInTerminal`: opens Claude's sign-in in its terminal window on
+    /// the sessions' tmux server (`openSignInTerminal(_:)`, the window `login-claude`), where
+    /// the user signs in, and answers the window's name for the client to show. Codex signs
+    /// in without one.
+    func handleOpenSignInTerminal(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
+        guard agent == .claude else { return [.error(Self.noTerminalSignIn)] }
+        guard await executablePath(.claude, lifecycle) != nil else { return [.error("\(agent.rawValue) is not installed")] }
+        guard let window = await beginClaudeLogin(generation: nextLoginGeneration(.claude), lifecycle) else { return [] }
+        return [.signInTerminal(agent: .claude, window: window)]
+    }
+
+    /// Opens the window and starts watching it; the window's name, or nil when it could not
+    /// be opened (every client is told).
+    @discardableResult
+    private func beginClaudeLogin(generation: Int, _ lifecycle: AgentLifecycle) async -> String? {
+        let window: String
         do {
-            try await lifecycle.login.openWindow(
-                command: Self.claudeLoginCommand(executable), cwd: URL(fileURLWithPath: lifecycle.home), env: env)
+            window = try await openSignInTerminal(.claude)
         } catch {
-            broadcast(.loginFailed(agent: .claude, reason: error.message))
-            return
+            broadcast(.loginFailed(agent: .claude, reason: Self.claudeTerminalFailedReason))
+            return nil
         }
+        await lifecycle.login.setClaudeActive()
         let signedInBefore = await lifecycle.inventory.probe(.claude)?.loggedIn == true
         Task { await self.followClaudeLogin(generation: generation, signedInBefore: signedInBefore, lifecycle) }
+        return window
     }
 
     /// Watches Claude's sign-in from outside its window until the inventory reports it
@@ -151,7 +169,7 @@ extension HostEngine {
         for look in 1...max(lifecycle.timing.loginPolls, 1) {
             try? await lifecycle.sleep(lifecycle.timing.loginPoll)
             guard isCurrentLogin(.claude, generation) else { return }
-            let open = await lifecycle.login.windowIsOpen()
+            let open = await signInTerminalIsOpen(.claude)
             guard open == false || look % Self.claudeLoginProbeEvery == 0 else { continue }
             // Claude's `auth status` alone: the rest of the inventory is not asked again.
             let signedIn = await lifecycle.inventory.refreshClaudeAuth() == true
@@ -173,7 +191,7 @@ extension HostEngine {
     private func finishLogin(_ agent: AgentKind, generation: Int, failure: String?, _ lifecycle: AgentLifecycle) async {
         guard isCurrentLogin(agent, generation) else { return }
         _ = nextLoginGeneration(agent)
-        await lifecycle.login.cancel(agent)
+        await endLogin(agent, lifecycle)
         if let failure {
             broadcast(.loginFailed(agent: agent, reason: failure))
             return

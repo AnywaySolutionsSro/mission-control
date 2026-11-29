@@ -85,49 +85,65 @@ struct LifecycleSnapshotTests {
 
     // MARK: Sign-in
 
-    func signIn(_ agent: AgentKind, _ message: ServerMessage?, code: String = "") -> some View {
+    func signIn(_ agent: AgentKind, _ messages: [ServerMessage], features: Set<HostFeature> = [.signInTerminal],
+                opening: LoginOpening? = nil) -> some View {
         let model = AgentFixtures.model()
+        model.apply(hostFeatures: features)
         model.beginLogin(agent)
-        if let message {
+        if agent == .claude, messages.contains(where: { if case .signInTerminal = $0 { true } else { false } }) {
+            model.openSignInTerminal()
+        }
+        for message in messages {
             model.apply(message)
         }
-        model.loginCode = code
+        if let opening { model.agents.setLoginOpening(opening) }
         return SignInSheet(model: model, flow: model.agents.login!)
+            .environment(\.terminalSurface, .preview)
     }
 
     @Test func signInClaude() {
-        let prompt = ServerMessage.loginPrompt(agent: .claude, url: AgentFixtures.claudeLink, userCode: nil, expiresAt: nil)
-        assertAppearances(of: signIn(.claude, prompt, code: "secret-code"), size: Self.sheet, named: "sign-in-claude")
+        assertAppearances(of: signIn(.claude, []), size: Self.sheet, named: "sign-in-claude")
+        let open = ServerMessage.signInTerminal(agent: .claude, window: "login-claude")
+        assertAppearances(of: signIn(.claude, [open]), size: Self.sheet, named: "sign-in-claude-terminal")
     }
 
     @Test func signInCodex() {
         let prompt = ServerMessage.loginPrompt(
-            agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: Fixtures.now.addingTimeInterval(845))
-        assertAppearances(of: signIn(.codex, prompt), size: Self.sheet, named: "sign-in-codex")
+            agent: .codex, url: AgentFixtures.codexPage, userCode: nil, expiresAt: Fixtures.now.addingTimeInterval(545))
+        assertAppearances(of: signIn(.codex, [prompt]), size: Self.sheet, named: "sign-in-codex")
+        let failed = LoginOpening.failed(SignInModel.describeLogin(.noFreePort, port: 1455))
+        assertAppearances(of: signIn(.codex, [prompt], opening: failed), size: Self.sheet, named: "sign-in-codex-no-forward")
     }
 
     @Test func signInOtherStates() {
-        let invalid = ServerMessage.loginPrompt(agent: .claude, url: "http://evil.example/login", userCode: nil, expiresAt: nil)
-        assertAppearances(of: signIn(.claude, invalid), size: Self.sheet, named: "sign-in-invalid-link")
+        let invalid = ServerMessage.loginPrompt(agent: .codex, url: "http://evil.example/login", userCode: nil, expiresAt: nil)
+        assertAppearances(of: signIn(.codex, [invalid]), size: Self.sheet, named: "sign-in-invalid-link")
         assertAppearances(
-            of: signIn(.claude, .loginFailed(agent: .claude, reason: "The sign-in timed out.")), size: Self.sheet,
+            of: signIn(.codex, [.loginFailed(agent: .codex, reason: "The sign-in did not complete.")]), size: Self.sheet,
             named: "sign-in-failed")
-        // Starting, checking the code, signed in, and a refused code: rendered, not compared.
-        for view in [
-            signIn(.codex, nil),
-            signIn(.codex, .loginCompleted(agent: .codex)),
-        ] {
+        assertAppearances(of: signIn(.claude, [], features: []), size: Self.sheet, named: "sign-in-claude-old-studio")
+        // Starting, opening, waiting and signed in: rendered, not compared.
+        let prompt = ServerMessage.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: nil, expiresAt: nil)
+        let views: [AnyView] = [
+            AnyView(signIn(.codex, [])),
+            AnyView(signIn(.codex, [prompt], opening: .opening)),
+            AnyView(signIn(.codex, [prompt], opening: .opened(forwardedPort: 1455))),
+            AnyView(signIn(.codex, [prompt], opening: .opened(forwardedPort: nil))),
+            AnyView(signIn(.codex, [.loginCompleted(agent: .codex)])),
+            AnyView(opening()),
+        ]
+        for view in views {
             #expect(renderPNG(NSHostingController(rootView: view), size: Self.sheet) != nil)
         }
+    }
+
+    /// Claude's terminal being opened.
+    private func opening() -> some View {
         let model = AgentFixtures.model()
+        model.apply(hostFeatures: [.signInTerminal])
         model.beginLogin(.claude)
-        model.apply(.loginPrompt(agent: .claude, url: AgentFixtures.claudeLink, userCode: nil, expiresAt: nil))
-        model.loginCode = "bad code"
-        model.submitLoginCode()
-        #expect(renderPNG(NSHostingController(rootView: SignInSheet(model: model, flow: model.agents.login!)), size: Self.sheet) != nil)
-        model.loginCode = "goodcode123"
-        model.submitLoginCode()
-        #expect(renderPNG(NSHostingController(rootView: SignInSheet(model: model, flow: model.agents.login!)), size: Self.sheet) != nil)
+        model.openSignInTerminal()
+        return SignInSheet(model: model, flow: model.agents.login!)
     }
 
     // MARK: Session view

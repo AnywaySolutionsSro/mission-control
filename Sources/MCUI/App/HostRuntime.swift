@@ -277,7 +277,7 @@ public final class HostRuntime {
             timeline: .agents(home: home, log: log),
             supervisor: supervisor,
             lifecycle: .standard(
-                runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
+                runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
             runtime: .live(log: log),
             orphanProbe: .live

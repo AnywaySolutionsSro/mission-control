@@ -156,39 +156,58 @@ extension AppModel {
 
     // MARK: Sign-in
 
-    /// Starts signing the host's agent in again; the sheet opens in the asking window.
+    /// Starts signing the host's agent in again; the sheet opens in the asking window. Codex
+    /// asks the host for its page at once; Claude waits for "Open sign-in in terminal".
     public func beginLogin(_ agent: AgentKind, from origin: LoginOrigin = .session) {
         guard connection == .connected else {
             showToast(.error, "Connect to the host to sign in.")
             return
         }
-        clearLoginCode()
+        endLoginForward()
         agents.startLogin(agent, origin: origin)
-        onSend(.beginLogin(agent: agent))
+        if agent != .claude { onSend(.beginLogin(agent: agent)) }
     }
 
-    /// Sends Claude's pasted code. The field is cleared whether or not it is sent, so the
-    /// code never lingers on screen.
-    public func submitLoginCode() {
-        guard let flow = agents.login, flow.prompt != nil else { return }
-        let code = LoginCode.clean(loginCode)
-        loginCode = ""
-        if let problem = LoginCode.problem(code) {
-            loginCodeError = problem
+    /// Why "Open sign-in in terminal" can't be used now, or nil when it can.
+    public var signInTerminalUnavailable: String? {
+        guard connection == .connected else { return "Connect to the Studio first." }
+        guard hostFeatures.contains(.signInTerminal) else {
+            return "The Studio’s Octopod is too old to open it. Update it, or run claude auth login in a terminal on the Studio."
+        }
+        return nil
+    }
+
+    /// "Open sign-in in terminal": the host opens Claude's sign-in window and names it.
+    public func openSignInTerminal() {
+        guard let flow = agents.login, flow.phase == .terminal(.ready), signInTerminalUnavailable == nil else { return }
+        agents.markTerminalOpening()
+        onSend(.openSignInTerminal(agent: flow.agent))
+    }
+
+    /// "Open in browser" for Codex's page: forwarded to the Studio first on a client.
+    public func openLoginPage() {
+        Task { await openLoginPageNow() }
+    }
+
+    func openLoginPageNow() async {
+        guard let flow = agents.login, let url = flow.prompt?.link.url, flow.opening != .opening else { return }
+        agents.setLoginOpening(.opening)
+        let opened = await signIn.openLogin(url, agent: flow.agent)
+        // The sheet may have been closed or started again meanwhile: then nothing is kept open.
+        guard let now = agents.login, now.agent == flow.agent, now.prompt == flow.prompt else {
+            if case .opened(let port?) = opened { signIn.stopLoginForward(flow.agent, port: port) }
             return
         }
-        loginCodeError = nil
-        agents.markLoginSubmitting()
-        onSend(.submitLoginCode(agent: flow.agent, code: code))
+        agents.setLoginOpening(opened)
     }
 
     /// Cancel or Done: stops a sign-in still running on the host, and closes the sheet.
     public func closeLogin() {
         guard let flow = agents.login else { return }
-        if !flow.isFinished {
+        if !flow.isFinished, flow.phase != .terminal(.ready) {
             onSend(.cancelLogin(agent: flow.agent))
         }
-        clearLoginCode()
+        endLoginForward()
         agents.endLogin()
     }
 
@@ -206,9 +225,10 @@ extension AppModel {
         return true
     }
 
-    private func clearLoginCode() {
-        loginCode = ""
-        loginCodeError = nil
+    /// Ends the forward this Mac opened for the sign-in's page, if any.
+    private func endLoginForward() {
+        guard let flow = agents.login, case .opened(let port?) = flow.opening else { return }
+        signIn.stopLoginForward(flow.agent, port: port)
     }
 
     // MARK: Updates

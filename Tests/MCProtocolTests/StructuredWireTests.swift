@@ -205,7 +205,7 @@ struct StructuredWireTests {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
         // Announced now that the engine drives sessions through the structured drivers.
-        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .structuredSessions])
+        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .structuredSessions, .signInTerminal])
     }
 
     // MARK: Catalog

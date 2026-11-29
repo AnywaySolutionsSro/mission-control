@@ -209,57 +209,84 @@ struct SessionLifecycleTests {
 
     // MARK: Sign-in
 
-    @Test func signingInFromTheBannerShowsTheSheetAndClearsTheCode() throws {
+    @Test func claudeSignsInInATerminalTheStudioOpens() throws {
         let model = openClaude(AgentFixtures.lifecycle("s-e5d2", needsLogin: true))
-        #expect(model.lifecycle(for: try row(model, "s-e5d2")).needsLogin)
+        model.apply(hostFeatures: [.signInTerminal])
+        let before = sent.all.count
         SessionView(model: model, session: try row(model, "s-e5d2"), host: nil).signIn()
-        #expect(sent.all.last == .beginLogin(agent: .claude))
-        #expect(model.agents.login?.origin == .session)
-        // Nothing to submit before the prompt.
-        model.loginCode = "abcdefgh12"
-        model.submitLoginCode()
-        #expect(model.loginCode == "abcdefgh12")
-        model.apply(.loginPrompt(agent: .claude, url: AgentFixtures.claudeLink, userCode: nil, expiresAt: nil))
-        // A malformed code is explained, and still cleared.
-        model.loginCode = "not a code"
-        model.submitLoginCode()
-        #expect(model.loginCode.isEmpty)
-        #expect(model.loginCodeError != nil)
-        #expect(!sent.all.contains { if case .submitLoginCode = $0 { true } else { false } })
-        model.loginCode = "  Abc123_-.~#state \n"
-        model.submitLoginCode()
-        #expect(model.loginCode.isEmpty)
-        #expect(model.loginCodeError == nil)
-        #expect(sent.all.last == .submitLoginCode(agent: .claude, code: "Abc123_-.~#state"))
-        #expect(model.agents.login?.phase == .submitting)
+        // Nothing is asked of the host until the user opens the terminal.
+        #expect(sent.all.count == before)
+        #expect(model.agents.login == LoginFlow(agent: .claude, origin: .session, phase: .terminal(.ready)))
+        #expect(model.signInTerminalUnavailable == nil)
+        model.openSignInTerminal()
+        #expect(Array(sent.all.dropFirst(before)) == [.openSignInTerminal(agent: .claude)])
+        #expect(model.agents.login?.phase == .terminal(.opening))
+        // A second press does nothing more.
+        model.openSignInTerminal()
+        #expect(sent.all.count == before + 1)
+        model.apply(.signInTerminal(agent: .claude, window: "login-claude"))
+        #expect(model.agents.login?.phase == .terminal(.open(window: "login-claude")))
         model.apply(.loginCompleted(agent: .claude))
         #expect(model.toast?.message == "Signed in again")
-        // Done after success sends no cancel.
         model.closeLogin()
         #expect(model.agents.login == nil)
         #expect(!sent.all.contains(.cancelLogin(agent: .claude)))
+    }
+
+    @Test func theTerminalIsOnlyEverTheSignInWindow() {
+        let model = openClaude()
+        model.apply(hostFeatures: [.signInTerminal])
+        model.beginLogin(.claude)
+        // A window named before it was asked for is ignored.
+        model.apply(.signInTerminal(agent: .claude, window: "login-claude"))
+        #expect(model.agents.login?.phase == .terminal(.ready))
+        model.openSignInTerminal()
+        model.apply(.signInTerminal(agent: .codex, window: "login-codex"))
+        #expect(model.agents.login?.phase == .terminal(.opening))
+        model.apply(.signInTerminal(agent: .claude, window: "mc-demo-s-1"))
+        #expect(model.agents.login?.phase == .failed("The Studio named another window, so it isn’t shown."))
+    }
+
+    @Test func anOldStudioOrNoConnectionDisablesTheTerminal() {
+        let model = openClaude()
+        let before = sent.all.count
+        model.beginLogin(.claude)
+        #expect(model.signInTerminalUnavailable?.hasPrefix("The Studio’s Octopod is too old") == true)
+        model.openSignInTerminal()
+        #expect(sent.all.count == before)
+        model.apply(ConnectionState.reconnecting(attempt: 1))
+        #expect(model.signInTerminalUnavailable == "Connect to the Studio first.")
+        // Cancel before anything opened tells the host nothing.
         model.closeLogin()
+        #expect(!sent.all.dropFirst(before).contains(.cancelLogin(agent: .claude)))
+        // A second close has nothing to close.
+        model.closeLogin()
+        #expect(model.agents.login == nil)
     }
 
     @Test func cancellingARunningSignInTellsTheHost() {
         let model = openClaude()
         model.beginLogin(.codex)
-        model.loginCode = "half"
+        #expect(sent.all.last == .beginLogin(agent: .codex))
         model.closeLogin()
         #expect(sent.all.last == .cancelLogin(agent: .codex))
-        #expect(model.loginCode.isEmpty)
+        model.apply(hostFeatures: [.signInTerminal])
+        model.beginLogin(.claude)
+        model.openSignInTerminal()
+        model.closeLogin()
+        #expect(sent.all.last == .cancelLogin(agent: .claude))
     }
 
     @Test func aFailedSignInCanBeRetried() {
         let model = openClaude()
-        model.beginLogin(.claude, from: .settings)
-        model.apply(.loginFailed(agent: .claude, reason: "The sign-in timed out."))
+        model.beginLogin(.codex, from: .settings)
+        model.apply(.loginFailed(agent: .codex, reason: "The sign-in did not complete."))
         model.retryLogin()
-        #expect(sent.all.filter { $0 == .beginLogin(agent: .claude) }.count == 2)
-        #expect(model.agents.login == LoginFlow(agent: .claude, origin: .settings, phase: .starting))
+        #expect(sent.all.filter { $0 == .beginLogin(agent: .codex) }.count == 2)
+        #expect(model.agents.login == LoginFlow(agent: .codex, origin: .settings, phase: .starting))
         model.closeLogin()
         model.retryLogin()
-        #expect(sent.all.filter { $0 == .beginLogin(agent: .claude) }.count == 2)
+        #expect(sent.all.filter { $0 == .beginLogin(agent: .codex) }.count == 2)
     }
 
     @Test func signingInNeedsTheHost() {
@@ -282,27 +309,27 @@ struct SessionLifecycleTests {
         #expect(model.handle(KeyInput(key: "j", modifiers: [])))
     }
 
-    @Test func linksAreOpenedAndCopiedOnlyWhenValid() throws {
+    /// On the Studio Codex's page just opens; nothing is typed back, and only a valid link
+    /// is ever copied.
+    @Test func codexsPageOpensOnTheStudio() async throws {
         let opener = RecordingOpener()
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("mc-l2-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        let model = openClaude()
+        let model = AgentFixtures.model(sent: sent, ports: PortsModel(opener: opener))
         model.beginLogin(.codex)
-        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: nil))
-        let flow = try #require(model.agents.login)
-        let sheet = SignInSheet(model: model, flow: flow, opener: opener, pasteboard: pasteboard)
-        let valid = SignInLinkStep(link: LoginLink(AgentFixtures.codexLink), onCopy: sheet.copy, onOpen: sheet.open)
-        valid.openLink()
-        valid.copyLink()
-        #expect(opener.opened.map(\.absoluteString) == [AgentFixtures.codexLink])
-        #expect(pasteboard.string(forType: .string) == AgentFixtures.codexLink)
-        SignInDeviceCode(code: "ABCD-12345", countdown: nil, onCopy: sheet.copy).copyCode()
-        #expect(pasteboard.string(forType: .string) == "ABCD-12345")
-        let invalid = SignInLinkStep(link: LoginLink("http://evil.example"), onCopy: sheet.copy, onOpen: sheet.open)
-        invalid.openLink()
-        invalid.copyLink()
-        #expect(opener.opened.count == 1)
-        #expect(pasteboard.string(forType: .string) == "ABCD-12345")
+        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: "ABCD-12345", expiresAt: nil))
+        #expect(model.agents.login?.prompt == LoginPrompt(link: LoginLink(AgentFixtures.codexPage), expiresAt: nil))
+        await model.openLoginPageNow()
+        #expect(opener.opened.map(\.absoluteString) == [AgentFixtures.codexPage])
+        #expect(model.agents.login?.opening == .opened(forwardedPort: nil))
+        let sheet = SignInSheet(model: model, flow: try #require(model.agents.login), pasteboard: pasteboard)
+        SignInLinkStep(link: LoginLink(AgentFixtures.codexPage), onCopy: sheet.copy, onOpen: {}).copyLink()
+        #expect(pasteboard.string(forType: .string) == AgentFixtures.codexPage)
+        SignInLinkStep(link: LoginLink("http://evil.example"), onCopy: sheet.copy, onOpen: {}).copyLink()
+        #expect(pasteboard.string(forType: .string) == AgentFixtures.codexPage)
+        model.openLoginPage()
+        #expect(await eventually { opener.opened.count == 2 })
+        #expect(!sent.all.contains { if case .submitLoginCode = $0 { true } else { false } })
     }
 
     // MARK: Updates and inventory

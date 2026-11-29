@@ -293,11 +293,6 @@ public final class AppModel {
     /// agent's model and effort for new sessions (nil fields: the host's).
     public internal(set) var defaultAgentSetting: AgentKind?
     public internal(set) var agentDefaults: [AgentKind: ModelChange] = [:]
-    /// The code pasted into the sign-in sheet; cleared as soon as it is sent.
-
-    public var loginCode = ""
-    /// Why the pasted code was not sent, if it was refused here.
-    public internal(set) var loginCodeError: String?
 
     /// The session whose name is being edited in its header (W4-NAME), the text typed so
     /// far, and why the host would refuse it.
@@ -365,7 +360,7 @@ public final class AppModel {
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
     @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.sendScoped($0) }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
-    @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
+    @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports, opener: ports.opener)
     /// The composer's attachments and their uploads (`AppModel+Attachments`).
     @ObservationIgnored public internal(set) lazy var attachments = ComposerAttachmentsModel { [weak self] in self?.onSend($0) }
     /// Where the New session panel's choices are remembered; nil remembers nothing.
@@ -469,7 +464,7 @@ public final class AppModel {
         case .health(let health):
             dashboardData.health = health
         case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
-             .agentUpdate:
+             .signInTerminal, .agentUpdate:
             applyAgentMessage(message)
         case .artifacts, .artifactChunk, .artifactPrepared, .artifactError:
             artifacts.apply(message)

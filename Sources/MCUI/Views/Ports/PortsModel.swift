@@ -44,7 +44,7 @@ public final class PortsModel {
     /// Where watch messages go (the app model's `onSend`).
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
     @ObservationIgnored private(set) var forwarder: (any PortForwarding)?
-    @ObservationIgnored private let opener: any URLOpening
+    @ObservationIgnored let opener: any URLOpening
     @ObservationIgnored private var viewWatches: [String: Int] = [:]
     @ObservationIgnored private(set) var sentWatches: Set<String> = []
 

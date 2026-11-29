@@ -51,17 +51,15 @@ import Testing
         let home = realTemporaryDirectory() + "/mc-sw-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: home) }
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-        let tmux = FakeTmux()
         let lifecycle = AgentLifecycle.standard(
-            runner: tmux, updateRunner: CLIRunner(), tmuxPath: "/t", claudePath: home + "/claude", home: home,
+            runner: CLIRunner(), updateRunner: CLIRunner(), claudePath: home + "/claude", home: home,
             searchPath: { nil })
         let probes = await lifecycle.inventory.refresh()
         #expect(probes.allSatisfy { !$0.installed })
         try await lifecycle.sleep(.zero)
         let request = CodexLaunchRequest(codexPath: "/c", hookBinary: URL(fileURLWithPath: "/h"), projectPath: "/p", mode: .rules)
         #expect(try lifecycle.codexLaunch(request)?.first == "/c")
-        try await lifecycle.login.openWindow(command: ["/c"], cwd: URL(fileURLWithPath: home), env: [:])
-        #expect(tmux.calls.last?.first == "new-session")
+        #expect(await !lifecycle.login.isActive(.claude))
         #expect(lifecycle.timing == .standard)
     }
 
