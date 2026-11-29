@@ -48,7 +48,7 @@ final class HousekeepingRig: @unchecked Sendable {
     }
 
     /// Points the engine at the rig's folders. Called after the fixture is on disk.
-    func start(on: Bool = true) async {
+    func start(on: Bool = true, housekeeping: HousekeepingConfig? = nil) async {
         let trashed = h.base.appendingPathComponent("trashed")
         try? FileManager.default.createDirectory(at: trashed, withIntermediateDirectories: true)
         await h.engine.useHousekeeping(home: h.base.path, scratchRoot: h.base.path + "/scratch") { [self] url in
@@ -62,7 +62,7 @@ final class HousekeepingRig: @unchecked Sendable {
             probe: LoadProbe(loadPerCore: { [self] in probes.withLock { $0 += 1 }; return 0.1 }, thermalIsCalm: { true }),
             volume: { [self] _ in (1_000_000_000_000, free.withLock { $0 }) })
         var config = h.config
-        if on { config.housekeeping = HousekeepingConfig(cleansAutomatically: true) }
+        config.housekeeping = housekeeping ?? HousekeepingConfig(cleansAutomatically: on)
         await h.engine.reconfigure(config, notifier: nil)
     }
 

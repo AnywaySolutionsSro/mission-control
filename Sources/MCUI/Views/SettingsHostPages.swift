@@ -1,3 +1,5 @@
+import MCHost
+import MCProtocol
 import SwiftUI
 
 // MARK: - Notifications
@@ -93,22 +95,180 @@ struct ProjectSettingsPage: View {
     }
 }
 
-/// The one switch of housekeeping: whether the daily scan may clean by itself.
+/// Settings › Housekeeping (the Studio only): whether scheduled runs clean by themselves,
+/// how often they run, when free space is low, how old scratchpads and build folders must
+/// be, and the folders never touched. Every value is held in its range by its stepper.
 struct HousekeepingSettingsCard: View {
     @Binding var draft: HostSettingsDraft
 
     var body: some View {
         SettingsCard(title: "Housekeeping") {
             SettingsRow(
-                title: "Clean up safe leftovers automatically",
-                detail: "Once a day the Studio removes git worktrees that are clean and merged, and build folders of projects idle for a week. Everything else waits for your click on the Dashboard."
+                title: "Clean up automatically",
+                detail: "At a quiet moment the Studio removes what it can tell is safe: worktrees Octopod made whose work is merged and pushed, old build folders and old scratchpads. Everything else waits for your click on Home."
             ) {
-                SettingsSwitch(isOn: $draft.cleansAutomatically)
+                SettingsSwitch(isOn: $draft.housekeeping.cleansAutomatically)
             }
+            HousekeepingStepperRow(
+                title: "Scan every", detail: "How often a scan runs, at the first quiet moment.",
+                value: $draft.housekeeping.intervalHours, range: HousekeepingConfig.intervalHoursRange, unit: "hour")
+            SettingsRow(title: "Low disk below", detail: "Under this much free space a run starts at once. Automatic is the larger of 10 GB and 5% of the disk.") {
+                HousekeepingValueStepper(
+                    label: Self.lowDiskLabel(draft.housekeeping.lowDiskGB), value: lowDisk,
+                    range: 0...HousekeepingConfig.lowDiskGBRange.upperBound, step: Self.lowDiskStep)
+            }
+            HousekeepingStepperRow(
+                title: "Scratchpads after", detail: "An agent’s scratch folder untouched this long goes to the Trash.",
+                value: $draft.housekeeping.scratchpadDays, range: HousekeepingConfig.daysRange, unit: "day")
+            HousekeepingStepperRow(
+                title: "Build folders after", detail: "A build folder in a project untouched this long goes to the Trash. In a worktree Octopod made: one day.",
+                value: $draft.housekeeping.buildFolderDays, range: HousekeepingConfig.daysRange, unit: "day")
+            HousekeepingExclusionsEditor(draft: $draft)
             SettingsNote(
                 symbol: "hand.raised.fill",
-                text: "Never touched: anything with uncommitted work, unmerged commits, a session using it, or outside your projects. Build folders and scratchpads go to the Trash; worktrees are removed through git.")
+                text: "Never touched: anything with uncommitted, untracked or unpushed work, anything a session uses, transcripts, and anything outside your home folder, your projects and the scratch folder. Build folders and scratchpads go to the Trash; worktrees are removed through git.")
         }
+    }
+
+    static let lowDiskStep = 5
+
+    /// The threshold's stepper: 0 is "Automatic".
+    var lowDisk: Binding<Int> {
+        Binding(get: { draft.housekeeping.lowDiskGB ?? 0 }, set: { draft.housekeeping.lowDiskGB = Self.lowDiskSetting($0) })
+    }
+
+    static func lowDiskSetting(_ stepped: Int) -> Int? {
+        stepped > 0 ? stepped : nil
+    }
+
+    static func lowDiskLabel(_ gb: Int?) -> String {
+        gb.map { "\($0) GB" } ?? "Automatic"
+    }
+
+    /// "1 hour", "6 hours", "1 day", "7 days".
+    static func amount(_ value: Int, _ unit: String) -> String {
+        "\(value) \(unit)\(value == 1 ? "" : "s")"
+    }
+}
+
+/// A setting with a whole-number stepper.
+struct HousekeepingStepperRow: View {
+    let title: String
+    let detail: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let unit: String
+
+    var body: some View {
+        SettingsRow(title: title, detail: detail) {
+            HousekeepingValueStepper(label: HousekeepingSettingsCard.amount(value, unit), value: $value, range: range, step: 1)
+        }
+    }
+}
+
+/// The value as text beside a stepper that keeps it in `range`.
+struct HousekeepingValueStepper: View {
+    let label: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let step: Int
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Text(verbatim: label)
+                .font(Typography.numeric)
+                .foregroundStyle(Palette.textPrimary)
+                .frame(width: 84, alignment: .trailing)
+            Stepper("", value: $value, in: range, step: step)
+                .labelsHidden()
+        }
+    }
+}
+
+/// "Never touch": the folders listed, each with Remove, and a path to add, typed or picked.
+/// A row that is not a full path is refused where it is typed.
+struct HousekeepingExclusionsEditor: View {
+    @Binding var draft: HostSettingsDraft
+    @State private var typed = ""
+    @State private var problem: String?
+    @State private var picking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            SectionLabel(title: "Never touch")
+            if draft.housekeeping.exclusions.isEmpty {
+                SettingsNote(symbol: "folder", text: "No folders yet. Nothing inside a folder listed here is ever removed, not even by your click.")
+            }
+            ForEach(draft.housekeeping.exclusions, id: \.self) { path in
+                HousekeepingExclusionRow(draft: $draft, path: path)
+            }
+            HStack(spacing: Metrics.sm) {
+                SetupField(placeholder: "/path/to/folder", text: $typed, mono: true)
+                    .onSubmit(add)
+                Button(action: add) {
+                    PillLabel(title: "Add", symbol: nil, key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+                Button(action: pick) {
+                    PillLabel(title: "Choose…", symbol: "folder", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+            }
+            if let problem {
+                SettingsNote(symbol: "exclamationmark.triangle.fill", text: problem, color: Palette.danger)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder], onCompletion: picked)
+    }
+
+    func add() {
+        problem = Self.add(typed, to: &draft)
+        if problem == nil { typed = "" }
+    }
+
+    func pick() {
+        picking = true
+    }
+
+    func picked(_ result: Result<URL, any Error>) {
+        guard let path = HostSettingsDraft.exclusionPath(result) else { return }
+        problem = Self.add(path, to: &draft)
+    }
+
+    /// Adds `raw` without the spaces around it; why it cannot be added, or nil.
+    static func add(_ raw: String, to draft: inout HostSettingsDraft) -> String? {
+        draft.addExclusion(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// One "Never touch" folder, with Remove.
+struct HousekeepingExclusionRow: View {
+    @Binding var draft: HostSettingsDraft
+    let path: String
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.textTertiary)
+            Text(verbatim: TextSanitizer.plain(path, maxLength: HousekeepingConfig.maxExclusionBytes))
+                .font(Typography.monoSmall)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: Metrics.md)
+            Button(action: remove) {
+                PillLabel(title: "Remove", symbol: nil, key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .quiet))
+            .fixedSize()
+        }
+    }
+
+    func remove() {
+        draft.removeExclusion(path)
     }
 }
 

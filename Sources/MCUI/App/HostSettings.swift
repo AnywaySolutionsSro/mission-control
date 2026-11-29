@@ -15,8 +15,9 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyKinds: Set<AttentionKind>
     /// "Approve from phone". Off unless the user turns it on.
     public var phoneApprovals: Bool
-    /// "Clean up safe leftovers automatically" (off unless the user turns it on).
-    public var cleansAutomatically = false
+    /// Settings › Housekeeping: "Clean up automatically" (on unless the user turns it
+    /// off), the interval, the low-disk threshold, the ages and "Never touch".
+    public var housekeeping = HousekeepingConfig.standard
 
     public init(
         ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String,
@@ -40,7 +41,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyKinds: config.ntfy.pushKinds,
             phoneApprovals: config.phone?.enabled ?? false
         )
-        cleansAutomatically = config.housekeeping?.cleansAutomatically == true
+        housekeeping = config.effectiveHousekeeping
     }
 
     /// Stands in for a server that does not parse, so it fails `NtfyConfig`'s checks.
@@ -64,7 +65,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
         if !ntfy.hasSafeTopic {
             return "The topic may use letters, digits, “-” and “_”, up to 64 characters."
         }
-        return supervisor.problem
+        return supervisor.problem ?? housekeeping.problem
     }
 
     /// `current` with this draft applied (check `problem` first).
@@ -72,9 +73,13 @@ public struct HostSettingsDraft: Equatable, Sendable {
         var config = current
         config.ntfy = ntfy
         config.supervisor = supervisor
-        // Written only once the user has touched it, so an untouched config stays as it was.
-        if cleansAutomatically || current.housekeeping != nil {
-            config.housekeeping = HousekeepingConfig(cleansAutomatically: cleansAutomatically)
+        // Written whole, and only once it differs from the standard settings or was stored
+        // before, so an untouched config stays as it was.
+        if housekeeping != .standard || current.housekeeping != nil {
+            config.housekeeping = HousekeepingConfig(
+                cleansAutomatically: housekeeping.cleansAutomatically, intervalHours: housekeeping.intervalHours,
+                lowDiskGB: housekeeping.lowDiskGB, scratchpadDays: housekeeping.scratchpadDays,
+                buildFolderDays: housekeeping.buildFolderDays, exclusions: housekeeping.exclusions)
         }
         // The reply topic is made the first time this is turned on, and kept after that.
         if phoneApprovals || current.phone != nil {
@@ -83,6 +88,25 @@ public struct HostSettingsDraft: Equatable, Sendable {
             config.phone = phone
         }
         return config
+    }
+
+    /// Adds a "Never touch" folder as typed or picked (`HousekeepingConfig.exclusionProblem`
+    /// says why one cannot be); one already listed is not added twice. Nil when added.
+    public mutating func addExclusion(_ raw: String) -> String? {
+        if let problem = HousekeepingConfig.exclusionProblem(raw) { return problem }
+        if housekeeping.exclusions.count >= HousekeepingConfig.maxExclusions { return "“Never touch” holds at most 50 folders." }
+        if !housekeeping.exclusions.contains(raw) { housekeeping.exclusions.append(raw) }
+        return nil
+    }
+
+    public mutating func removeExclusion(_ path: String) {
+        housekeeping.exclusions.removeAll { $0 == path }
+    }
+
+    /// The absolute path of the folder the Studio's folder picker returned.
+    static func exclusionPath(_ result: Result<URL, any Error>) -> String? {
+        guard case .success(let folder) = result, folder.isFileURL else { return nil }
+        return folder.standardizedFileURL.path
     }
 
     /// A folder as stored: `~/…` inside `home`, otherwise its absolute path.

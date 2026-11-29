@@ -102,8 +102,8 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 |---|---|---|
 | `appWorktree` | a worktree in `WorktreeRegistry` whose record is marked ended and whose session the store no longer has, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; clean (below); its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
 | `appBuildFolder` | one of `LeftoverScanner.buildFolders` at the top of an app worktree; git ignores it; no session works in that checkout; quiet for a day | `permanent` |
-| `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for 7 days | `trash` |
-| `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for a week; no live session in its project | `trash` |
+| `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for `HousekeepingConfig.buildFolderDays` (standard 7) | `trash` |
+| `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for `HousekeepingConfig.scratchpadDays` (standard 7); no live session in its project | `trash` |
 | `appCache` | an entry of `OwnedCaches` (below): a real folder in bounds under the app's data folder, of no session the store has, with nothing in it changed for the entry's age. The table is empty today, so nothing is in this class | `permanent` |
 | `brokerJournal` | the journal folder of a broker that has ended (found by a later task) | `permanent` |
 | `needsReview` | safe by the rules, but not the app's to take: a clean, merged worktree the user made; a worktree merged locally whose commits are not on the remote; a build folder in a checkout used this week (this day, in an app worktree); a week-old scratchpad of a session the host did not run, such as `claude` in a terminal | never by itself: the user's click |
@@ -111,7 +111,7 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 
 Out of bounds (`LeftoverScanner.outOfBounds`) means, checked in this order:
 
-1. under an exclusion (`LeftoverScanner.excluded`, the "never touch" folders), or holding one: an excluded folder inside a build folder, a worktree or a scratchpad keeps that whole item. A worktree or build folder of an excluded project counts wherever it is, and so does a scratch folder whose name could belong to an excluded folder. An entry that is not an absolute path (after `~`) excludes everything, so a broken list never excludes nothing;
+1. under an exclusion (`LeftoverScanner.excluded`, the "never touch" folders of `HousekeepingConfig.exclusions`, see Settings), or holding one: an excluded folder inside a build folder, a worktree or a scratchpad keeps that whole item. A worktree or build folder of an excluded project counts wherever it is, and so does a scratch folder whose name could belong to an excluded folder. An entry that is not an absolute path (after `~`) excludes everything, so a broken list never excludes nothing;
 2. a link, or reached through one: its real path differs from its path. A build folder that is a symlink is listed as `never`; a scratchpad that is a symlink is skipped;
 3. outside `DiskScope`;
 4. on another volume: not a local mount, or a different device than what it is in (the checkout for a build folder, the scratch root for a scratchpad, the app's data folder for an app worktree). A worktree the user made may be on any local disk;
@@ -148,9 +148,9 @@ The engine builds the scanner from what it knows at that moment (`HostEngine.cur
 | Trigger | Due |
 |---|---|
 | App start | 10 minutes after (`Settings.startDelay`) |
-| Regular | every 6 hours (`Settings.interval`, kept within 1–24 hours) |
+| Regular | every 6 hours (`Settings.interval`, kept within 1–24 hours; the engine passes `HousekeepingConfig.intervalHours`) |
 | A session ended | 5 minutes after `sessionsChanged(from:to:at:)` saw a smaller count (`Settings.afterSession`); a larger count changes nothing |
-| Low disk | at once when free space is under `lowDiskThreshold(totalBytes:)`: the larger of 10 GB and 5% of the volume |
+| Low disk | at once when free space is under the threshold the engine passes: `HousekeepingConfig.lowDiskBytes(totalBytes:)`, which is `lowDiskGB` × 10^9 bytes when set, otherwise `lowDiskThreshold(totalBytes:)`, the larger of 10 GB and 5% of the volume |
 
 | Mode | When |
 |---|---|
@@ -159,6 +159,26 @@ The engine builds the scanner from what it knows at that moment (`HostEngine.cur
 | `lowDisk` | free space under the threshold; does not wait for quiet, and not within an hour of the last run's end |
 
 A due run that is not quiet asks again in 5 minutes (`Settings.recheck`, never under a minute; nor is `longestWait`). A delay that is negative, not a number or over a week is replaced by its standard value. After `.run`, nothing else starts until `finished(at:)`; a session that ended during the run makes the next one due 5 minutes after it.
+
+### Settings
+
+`HousekeepingConfig` (`Sources/MCHost/Housekeeping/HousekeepingConfig.swift`) is stored as `HostConfig.housekeeping` in `config.json`. The engine reads `HostConfig.effectiveHousekeeping`: the stored value with every field put back in range, or `HousekeepingConfig.standard` when the file has none. So housekeeping is **on by default**, and a stored `cleansAutomatically: false` stays off.
+
+| Field | Standard | Kept within | Used by |
+|---|---|---|---|
+| `cleansAutomatically` | `true` | | `runHousekeeping`: removes the automatic classes, or only scans |
+| `intervalHours` | 6 | 1–24 (`intervalHoursRange`) | the schedule's `Settings.interval` |
+| `lowDiskGB` | `nil` (automatic) | 1–1000 (`lowDiskGBRange`) | `lowDiskBytes(totalBytes:)`, passed to `decide(at:_:lowDiskBytes:)` |
+| `scratchpadDays` | 7 | 1–90 (`daysRange`) | `LeftoverScanner.scratchpadDays` → `CleanupClass.scratchpad(..., days:)` |
+| `buildFolderDays` | 7 | 1–90 | `LeftoverScanner.buildFolderDays` → `CleanupClass.buildFolder(..., days:)` (an app worktree's build folder stays at a day) |
+| `exclusions` | `[]` | at most 50 (`maxExclusions`) | `LeftoverScanner.excluded` |
+
+- **Ranges.** `init` and decoding move a number out of range to the nearest end. A field missing from an older file gets its standard value; a field of the wrong type fails the whole config load. `problem` names an out-of-range value for Settings, which disables Save; Settings' steppers keep values in range anyway.
+- **Exclusion rows.** `isExclusion` accepts a row only when it starts with `/`, has no `.` or `..` component and no control character, and is at most 1,024 bytes. `init` and decoding drop any other row, duplicates and rows past the 50th. Settings refuses such a row where it is typed (`exclusionProblem`: "Type a folder first." or "A folder to never touch is a full path that starts with “/”.").
+- **Exclusions against the scope.** Each scan builds the scanner with `within(_:)`: a row is kept when its real path (`DiskScope.canonical`) is inside, or holds, one of the scope's roots (home, scratch root, app data, projects), or is `/`. A row that cannot lead into the scope, such as `/etc`, is dropped for that scan. A row whose folder does not exist yet is kept, so it holds the moment the folder is made. Exclusions apply to every scan: scheduled runs, `cleanUpLeftovers` (the user's click) and the supervisor's tools.
+- **Notes.** The scratchpad notes name the age: "used in the last week" at 7 days, "… day" at 1, "… N days" otherwise (`CleanupClass.recentScratchNote(days:)`).
+- **Applying.** `HostEngine.reconfigure` copies `housekeeping` into the running config. The next tick (`followIntervalSetting`) sees a changed `intervalHours` and makes a new `HousekeepingSchedule` whose first regular run is one new interval from that tick (`startDelay` = `interval`); not while a run is in progress. The other fields take effect on the next scan.
+- **Settings UI.** `HostSettingsDraft.housekeeping` (`Sources/MCUI/App/HostSettings.swift`) holds the card's values; `applied(to:)` writes the whole `HousekeepingConfig` once it differs from `standard` or one was stored before, so an untouched file stays as it was. `addExclusion` and `removeExclusion` edit the list; `exclusionPath` turns a picked folder into its absolute path. The card is `HousekeepingSettingsCard` (`Sources/MCUI/Views/SettingsHostPages.swift`).
 
 ### Where it may look
 
@@ -180,7 +200,7 @@ A path counts by where it really is. Symlinks are resolved first. `DiskMeter` me
 - It tells the schedule how many sessions ended since the last tick, by comparing the sets of session ids (`sessionsChanged`). A session that ends while another starts still counts.
 - It asks the schedule when the schedule said to (`.wait(until:)`), but at least once a minute, because free space is only seen by asking (`HostEngine.nextCheck`); and on the tick that saw a session end. A time that is not ahead reads as a minute from now, so the tick never asks on every pass. The `Conditions` come from the stored sessions (any `working`), `LoadProbe` (`Sources/MCHost/Housekeeping/LoadProbe.swift`: 1-minute load per core, thermal state; an unknown load reads as busy) and `DiskMeter.volume`.
 - On `.run` it starts the run as a task of its own (`HousekeepingState.running`) at `.utility` priority (`.background` for that mode), and returns. While that run goes on, the schedule answers "wait", so no second run starts. `configureHousekeeping` keeps the schedule of a run in progress.
-- The run scans. With `HousekeepingConfig.cleansAutomatically` on it then removes every item whose class is automatic. With it off it only scans. It is off unless the user turns it on in Settings.
+- The run scans. With `HousekeepingConfig.cleansAutomatically` on it then removes every item whose class is automatic. With it off it only scans. It is on unless the user turns it off in Settings (`HostConfig.effectiveHousekeeping`).
 - The run ends with `finished(at:)`.
 - A run that removed something scans again and broadcasts one `housekeepingResult`. A run that removed nothing broadcasts none, and does not replace `HousekeepingReport.lastCleanup`.
 
@@ -257,7 +277,7 @@ Projects come from the configured sources (`HostConfig.projectRoots`, `projectSo
 - `HostEngine+ProjectSources.swift` serves `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` and `removeProjectSource`. A change is written into `config.json`, read fresh so nothing else in it is lost, and announced to every client as `projectSources` and `projects`.
 - From a laptop, adding or removing a source needs a presence proof.
 - The client removes a source with Undo (`Sources/MCUI/Model/Project/AppModel+ProjectSources.swift`, `AppModel+Undo.swift`). After Touch ID, the source is hidden (`ProjectSourcesModel.hiddenPaths`) and the message is held by an Undo toast. It is sent when the toast goes: its model-owned deadline (8 s, paused while hovered, 30 s at most), closing it, another toast, or closing the window that shows it (`flushHeldAction(toastId:)`). Quitting: `AppDelegate.applicationShouldTerminate` (`Sources/Octopod/OctopodApp.swift`) answers `.terminateLater` and runs `AppShell.prepareToQuit`, which commits the held action and then `AppCoordinator.settle` waits, at most 2 s (`AppShell.quitFlushLimit`), until every queued message is written to the connection and the host has answered the removal (`AppModel.awaitsHostAnswer`: `ProjectSourcesModel.removalsInFlight` and `ProjectPageStore.dismissing` are empty). Only then does the app reach `willTerminate`, where `prepareForTermination` stops the host and the ssh master. A removal the host has not answered after 2 s may or may not have been applied. The wait ends at once when the coordinator is stopped (`unsent` is reset) or the model is not connected, since nothing can be written or answered then. Undo sends nothing. ⌘Z is the toast's Undo through one local key monitor (`Sources/MCUI/App/UndoKeyMonitor.swift`, installed by `AppShell` through `AppEnvironment.installUndoKey`, and removed through `removeUndoKey` in `prepareForTermination`; the default environment installs nothing). It decides when the key is pressed (`AppModel.shouldHandleUndoKey`): ⌘Z with no other modifier, matched by the Z key position (`kVK_ANSI_Z`) or by the character, so non-Latin layouts and Caps Lock work; a toast with Undo; no tracked field; not the New session panel; and the key window's first responder is not an `NSText`, not a text input client with marked text (an input method composing, e.g. in the live terminal), and not inside a `WKWebView` (`responderTakesText`). Any other ⌘Z passes on untouched to the field or the Edit menu. If the connection is gone after Touch ID or when the toast goes, or the write throws (`AppModel.sendFailed`), the source comes back with the offline message. A host `error` while a removal is in flight (`removalsInFlight`) puts the source back with the error, which still shows as a toast; a `projectSources` list without the source clears it from both sets (a list that still has it, sent for another reason, does not).
-- Settings › Housekeeping says what each removal does: build folders and scratchpads go to the Trash (`LeftoverCleaner.moveToTrash`), worktrees are removed through git.
+- Settings › Housekeeping holds the housekeeping settings (see Settings above) and says what each removal does: build folders and scratchpads go to the Trash (`LeftoverCleaner.moveToTrash`), worktrees are removed through git.
 
 ### Project logos
 
