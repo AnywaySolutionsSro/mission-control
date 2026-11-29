@@ -15,8 +15,9 @@ public struct HostSettingsDraft: Equatable, Sendable {
     public var ntfyKinds: Set<AttentionKind>
     /// "Approve from phone". Off unless the user turns it on.
     public var phoneApprovals: Bool
-    /// "Clean up safe leftovers automatically" (off unless the user turns it on).
-    public var cleansAutomatically = false
+    /// Settings › Housekeeping: "Clean up automatically" (on unless the user turns it
+    /// off), the interval, the low-disk threshold, the ages and "Never touch".
+    public var housekeeping = HousekeepingConfig.standard
 
     public init(
         ntfyEnabled: Bool, ntfyServer: String, ntfyTopic: String,
@@ -40,7 +41,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             ntfyKinds: config.ntfy.pushKinds,
             phoneApprovals: config.phone?.enabled ?? false
         )
-        cleansAutomatically = config.housekeeping?.cleansAutomatically == true
+        // As stored, so that a row the host cannot use is shown, and must go before saving.
+        housekeeping = config.housekeeping ?? .standard
     }
 
     /// Stands in for a server that does not parse, so it fails `NtfyConfig`'s checks.
@@ -64,7 +66,7 @@ public struct HostSettingsDraft: Equatable, Sendable {
         if !ntfy.hasSafeTopic {
             return "The topic may use letters, digits, “-” and “_”, up to 64 characters."
         }
-        return supervisor.problem
+        return supervisor.problem ?? housekeeping.problem
     }
 
     /// `current` with this draft applied (check `problem` first).
@@ -72,9 +74,14 @@ public struct HostSettingsDraft: Equatable, Sendable {
         var config = current
         config.ntfy = ntfy
         config.supervisor = supervisor
-        // Written only once the user has touched it, so an untouched config stays as it was.
-        if cleansAutomatically || current.housekeeping != nil {
-            config.housekeeping = HousekeepingConfig(cleansAutomatically: cleansAutomatically)
+        // Written whole, and only once it differs from the standard settings or was stored
+        // before, so an untouched config stays as it was.
+        if housekeeping != .standard || current.housekeeping != nil {
+            config.housekeeping = HousekeepingConfig(
+                cleansAutomatically: housekeeping.cleansAutomatically, intervalHours: housekeeping.intervalHours,
+                lowDiskGB: housekeeping.lowDiskGB, scratchpadDays: housekeeping.scratchpadDays,
+                buildFolderDays: housekeeping.buildFolderDays, exclusions: housekeeping.exclusions,
+                buildFolderProjects: housekeeping.buildFolderProjects)
         }
         // The reply topic is made the first time this is turned on, and kept after that.
         if phoneApprovals || current.phone != nil {
@@ -83,6 +90,26 @@ public struct HostSettingsDraft: Equatable, Sendable {
             config.phone = phone
         }
         return config
+    }
+
+    /// Adds a folder, as typed or picked, to one of the housekeeping folder lists
+    /// (`exclusions` or `buildFolderProjects`); `HousekeepingConfig.exclusionProblem` says
+    /// why one cannot be. One already listed is not added twice. Nil when added.
+    public mutating func addRow(_ raw: String, to list: WritableKeyPath<HousekeepingConfig, [String]>) -> String? {
+        if let problem = HousekeepingConfig.exclusionProblem(raw) { return problem }
+        if housekeeping[keyPath: list].count >= HousekeepingConfig.maxExclusions { return "Each folder list holds at most 50 folders." }
+        if !housekeeping[keyPath: list].contains(raw) { housekeeping[keyPath: list].append(raw) }
+        return nil
+    }
+
+    public mutating func removeRow(_ path: String, from list: WritableKeyPath<HousekeepingConfig, [String]>) {
+        housekeeping[keyPath: list].removeAll { $0 == path }
+    }
+
+    /// The absolute path of the folder the Studio's folder picker returned.
+    static func exclusionPath(_ result: Result<URL, any Error>) -> String? {
+        guard case .success(let folder) = result, folder.isFileURL else { return nil }
+        return folder.standardizedFileURL.path
     }
 
     /// A folder as stored: `~/…` inside `home`, otherwise its absolute path.
@@ -158,8 +185,24 @@ public final class HostSettings {
             draft = HostSettingsDraft(config)
             loadProblem = nil
         } catch {
-            loadProblem = "The host’s settings appear here once it has started."
+            loadProblem = FileManager.default.fileExists(atPath: url.path)
+                ? Self.unreadableFile : "The host’s settings appear here once it has started."
         }
+    }
+
+    /// Shown when the config file is there but does not load (a value of the wrong type).
+    static let unreadableFile = "The host’s config file has a value it can’t use, so its settings can’t be shown. Fix or remove that value in config.json in the host’s data folder."
+
+    /// What Settings › Housekeeping says while the stored settings hold a folder row the
+    /// host cannot use (`HousekeepingConfig.damage`); nil when they hold none. The host
+    /// runs as usual; only housekeeping is held back.
+    public static func invalidFile(_ housekeeping: HousekeepingConfig) -> String? {
+        guard let damage = housekeeping.damage else { return nil }
+        let never = housekeeping.exclusions.count > HousekeepingConfig.maxExclusions
+            || housekeeping.exclusions.contains { HousekeepingConfig.exclusionProblem($0) != nil }
+        let held = never ? " Until then nothing is removed, not even by your click." : ""
+        return "The host’s config file has a housekeeping folder it can’t use: " + TextSanitizer.plain(damage, maxLength: 200)
+            + ". Automatic clean-up is off until you remove it here and save." + held
     }
 
     public var hasChanges: Bool {

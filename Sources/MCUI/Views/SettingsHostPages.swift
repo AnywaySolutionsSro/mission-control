@@ -85,29 +85,10 @@ struct ProjectSettingsPage: View {
             ProjectSourcesCard(model: model, host: host)
             if let host {
                 HostSettingsGate(host: host) { draft in
-                    HousekeepingSettingsCard(draft: draft)
+                    HousekeepingSettingsCard(draft: draft, volumeBytes: model.housekeeping.volumeTotalBytes)
                 }
             }
             WorktreeDefaultCard(git: model.git)
-        }
-    }
-}
-
-/// The one switch of housekeeping: whether the daily scan may clean by itself.
-struct HousekeepingSettingsCard: View {
-    @Binding var draft: HostSettingsDraft
-
-    var body: some View {
-        SettingsCard(title: "Housekeeping") {
-            SettingsRow(
-                title: "Clean up safe leftovers automatically",
-                detail: "Once a day the Studio removes git worktrees that are clean and merged, and build folders of projects idle for a week. Everything else waits for your click on the Dashboard."
-            ) {
-                SettingsSwitch(isOn: $draft.cleansAutomatically)
-            }
-            SettingsNote(
-                symbol: "hand.raised.fill",
-                text: "Never touched: anything with uncommitted work, unmerged commits, a session using it, or outside your projects. Build folders and scratchpads go to the Trash; worktrees are removed through git.")
         }
     }
 }

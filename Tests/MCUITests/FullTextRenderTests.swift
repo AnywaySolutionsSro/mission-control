@@ -116,7 +116,7 @@ struct FullTextRenderTests {
     }
 
     init() {
-        CardLayoutStore.shared.measuresInline = true
+        _ = CardLayoutStore.measureForTests()
     }
 
     func replyGate(_ model: AppModel, _ raw: String) throws -> (FullTextGate, Bool) {
@@ -248,12 +248,12 @@ struct FullTextRenderTests {
 @MainActor
 struct CardTextLayoutTests {
     init() {
-        CardLayoutStore.shared.measuresInline = true
+        _ = CardLayoutStore.measureForTests()
     }
 
     @Test func whatDoesNotLayOutIsNotSendable() {
         let glued = FullTextRenderTests.words.unicodeScalars.map { String($0) }.joined(separator: "\u{0CCD}")
-        #expect(CardTextLayout.verdict(glued) == .overflows)
+        #expect(CardTextLayout.verdict(glued, budget: CardLayoutStore.testBudget) == .overflows)
         let gate = FullTextGate(glued, intact: true)
         #expect(!gate.fitsLayout && !gate.allowsAction)
         #expect(gate.refusal == FullTextGate.layoutRefusal)
@@ -282,7 +282,7 @@ struct CardTextLayoutTests {
     /// A measurement over its budget refuses instead of being waited for.
     @Test func aMeasurementOverItsBudgetIsTooSlow() {
         #expect(CardTextLayout.verdict("Fix the typo.", budget: .zero) == .tooSlow)
-        #expect(CardTextLayout.verdict("Fix the typo.") == .fits)
+        #expect(CardTextLayout.verdict("Fix the typo.", budget: CardLayoutStore.testBudget) == .fits)
     }
 
     /// Ink that reaches far into the next line's box is refused; stacks that CoreText gives a

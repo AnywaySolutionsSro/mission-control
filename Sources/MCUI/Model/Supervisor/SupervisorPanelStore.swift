@@ -121,6 +121,9 @@ public final class SupervisorPanelStore {
     public internal(set) var isAwaitingReply = false
     public var draft = ""
     public internal(set) var contextMode: ContextMode = .following
+    /// The "Doctor" switch: messages ask about the agents' setup and run as the host's doctor
+    /// run (`SupervisorContext.Area.doctor`) instead of carrying what is on screen.
+    public internal(set) var isDoctor = false
     /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
     public internal(set) var dockFits = true
     /// This client asked the host for the thread (`openSupervisor`) and has not closed it.

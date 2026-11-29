@@ -119,6 +119,7 @@ public final class AppCoordinator {
             group.addTask { await self.pumpMessages(connection) }
             group.addTask { await self.pumpOutbox(connection) }
             group.addTask { await self.pumpLatencies(connection) }
+            group.addTask { await self.pumpFeatures(connection) }
             if let triggers {
                 group.addTask { await Self.pumpTriggers(triggers, into: connection) }
             }
@@ -188,6 +189,12 @@ public final class AppCoordinator {
     private func pumpLatencies(_ connection: HostConnection) async {
         for await latency in connection.latencies {
             model.apply(latency: latency)
+        }
+    }
+
+    private func pumpFeatures(_ connection: HostConnection) async {
+        for await features in connection.features {
+            model.apply(hostFeatures: features)
         }
     }
 

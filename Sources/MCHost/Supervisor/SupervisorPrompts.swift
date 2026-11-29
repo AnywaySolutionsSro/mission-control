@@ -45,7 +45,7 @@ enum SupervisorPrompts {
         return any ? [proposals] : []
     }
 
-    private static func task(_ kind: SupervisorRunKind) -> String {
+    static func task(_ kind: SupervisorRunKind) -> String {
         switch kind {
         case .summary:
             "Write a concise Markdown summary of the project's current state: what it is, recent activity, " +
@@ -58,6 +58,9 @@ enum SupervisorPrompts {
                 "carry the idea out, or null) and businessLogic (true when a business decision is involved)."
         case .chat:
             "Reply to the user's latest message in the project thread, in concise Markdown."
+        // Not used: a doctor run has its own system prompt (`doctorSystem`).
+        case .doctor:
+            "Reply to the user's latest question about their agents' setup, in concise Markdown."
         }
     }
 
