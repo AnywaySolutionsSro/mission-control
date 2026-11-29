@@ -177,28 +177,29 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
 `SupervisorGitRequest` (`SupervisorGitReading.swift`) is the only form a git read can take; `HardenedSupervisorGit` (`HardenedSupervisorGit.swift`) runs it. What is guaranteed:
 
 - **Subcommands.** Only `log`, `show`, `diff` (run as `diff-tree -r`, with `-p` unless a summary is asked for), `rev-parse` (always `--verify`, exactly one revision), `ls-tree` (exactly one tree) and `for-each-ref`. There is no `status` and no porcelain `diff`.
-- **Nothing reads the working tree or the index.** `diff` takes exactly two revisions. Each revision of `show`, `diff` and `ls-tree` is first resolved with `rev-parse --verify --quiet --end-of-options` to one full object id (`<rev>^{commit}`, `<rev>^{tree}` for `ls-tree`, or `<rev>:<path>` as given for `show`), and only those ids reach the command. A revision that expands to nothing or to several (`^@`, `^!`, `^-`) fails there. No value may start with `:`, so the index forms (`:path`, `:0:path`, `:/text`) are refused.
+- **No content of the working tree or the index reaches the output.** Git still opens the index to set the repository up, but nothing compares or shows it. `diff` takes exactly two revisions. Each revision of `show`, `diff` and `ls-tree` is first resolved with `rev-parse --verify --quiet --end-of-options` to one full object id (`<rev>^{commit}`, `<rev>^{tree}` for `ls-tree`, or `<rev>:<path>` as given for `show`), and only those ids reach the command. A revision that expands to nothing or to several (`^@`, `^!`, `^-`) fails there. No value may start with `:`, so the index forms (`:path`, `:0:path`, `:/text`) are refused, and a `diff` or `ls-tree` revision may hold no `:` at all, so it always names a commit or a tree.
 - **Options.** Each subcommand takes only its own output-only flags (`--unified` only for `show` and `diff`, `--format` only for `log`, `show` and `for-each-ref`). Nothing else can be passed.
 - **Values.** Revisions go after `--end-of-options`, paths after them. Every value is non-empty, one line without control characters and at most 1 KiB, with at most 16 in all. None starts with `-`, `/`, `~` or `:`, and none has a `..` component (also after a `rev:` prefix). A request that breaks any of this is refused before a process starts.
-- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git starts with `GIT_CEILING_DIRECTORIES` set to the repository's parent, so a project folder that is not a repository fails instead of reading one around it. Every git also gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
+- **Only the project's own repository.** Before any read, a hardened `rev-parse --absolute-git-dir` must name the project's own `.git`, or the project's own linked-worktree directory (`<main>/.git/worktrees/<name>`, whose `gitdir` back-pointer, a small regular file, names this project's `.git`). Otherwise the read is refused ("the project is not a git repository of its own"): a folder that is not a repository, one inside another repository, a `.git` file pointing at another repository, and a submodule checkout. Every git also starts with `GIT_CEILING_DIRECTORIES` set to the project's real parent; a parent whose path holds a `:` (which would split that list) is refused.
+- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git also gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
 - **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
   - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
-  - `--submodule=short --ignore-submodules=all`: a submodule shows as two object ids, so no child git starts in it with its own config;
+  - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
   - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
   - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
 
   `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
-- **Cost.** One git process for the read, one more per revision of `show`, `diff` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
+- **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
 
 `SupervisorGitHostileRepoTests` plants a program that writes a marker and checks, for each plant, that an unguarded read does run it and that no accepted request does:
 
 - each of `diff.external`, a driver's `textconv` and `command`, and a filter's `clean`, `smudge` and `process`, one repository each;
 - a filter and `diff.external` in an included config;
 - all of them at once, with the pagers, `core.worktree` outside, `.git/info/attributes` and an outside mailmap;
-- a checked-out submodule with `diff.submodule=diff` and its own `diff.external`, `textconv`, `command`, filters and attributes;
+- a checked-out submodule with `diff.submodule=diff` and its own `diff.external`, `textconv`, `command`, filters and attributes (a submodule bump still shows as two object ids);
 - `^@`, `^!` and `^-` revisions, which fail, and `:path` revisions, which are refused.
 
-It also checks that a project folder inside another repository reads nothing, and that a symlink to an outside folder shows nothing of it. Status and changed files stay on `SupervisorAppAccess.git`, the Git panel's own path.
+It also checks that a project folder inside another repository, a `.git` file pointing at another repository, and a parent folder named `co:lon` are refused, that the project's own linked worktree is read, and that a symlink to an outside folder shows nothing of it. Status and changed files stay on `SupervisorAppAccess.git`, the Git panel's own path.
 
 ### The last request
 

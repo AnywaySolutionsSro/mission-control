@@ -2,6 +2,11 @@ import Foundation
 
 /// `SupervisorGitReading` over a process runner.
 ///
+/// It reads only a repository of the project's own (`isOwnRepository`): the git directory
+/// git finds must be the project's `.git`, or the project's own linked-worktree directory
+/// in its main repository. Anything else, including a `.git` file that points at another
+/// repository and a folder that is not a repository, is refused before any read.
+///
 /// Every git it starts runs with the whole `GitHardening`, with discovery stopped at the
 /// repository (`GIT_CEILING_DIRECTORIES` is its parent, so a folder that is not a repository
 /// never reads one around it), with the repository as its work tree (`--work-tree`, whatever
@@ -24,8 +29,12 @@ struct HardenedSupervisorGit: SupervisorGitReading {
 
     let runner: any ProcessRunning
 
+    static let notOwn = ToolRefusal("refused: the project is not a git repository of its own")
+    static let maxBackPointerBytes = 4096
+
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal> {
         guard request.arguments != nil else { return .failure(SupervisorGitRequest.invalid) }
+        guard await isOwnRepository(repo) else { return .failure(Self.notOwn) }
         guard let resolved = await resolve(request, in: repo), let arguments = resolved.arguments else {
             return .failure(SupervisorGitRequest.failed)
         }
@@ -89,10 +98,46 @@ struct HardenedSupervisorGit: SupervisorGitReading {
         return name
     }
 
+    /// Whether git, started in `repo`, finds the project's own repository. The parent folder
+    /// may not hold a `:`, which would split `GIT_CEILING_DIRECTORIES`.
+    func isOwnRepository(_ repo: URL) async -> Bool {
+        guard let root = ProjectFiles.realPath(repo.path), !Self.ceiling(repo).contains(":"),
+              let output = await git(repo, ["rev-parse", "--absolute-git-dir"]), output.status == 0
+        else { return false }
+        let gitDir = String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
+        return Self.isOwnGitDir(gitDir, of: root)
+    }
+
+    /// `<root>/.git`, or a linked worktree's directory (`…/.git/worktrees/<name>`) whose
+    /// `gitdir` file, a small regular file, points back at `<root>/.git`.
+    static func isOwnGitDir(_ gitDir: String, of root: String) -> Bool {
+        let own = root + "/.git"
+        if gitDir == own { return true }
+        let directory = URL(fileURLWithPath: gitDir)
+        let back = directory.appendingPathComponent("gitdir").path
+        // `attributesOfItem` does not follow a final symlink: only a regular file is opened.
+        guard directory.deletingLastPathComponent().lastPathComponent == "worktrees",
+              let attributes = try? FileManager.default.attributesOfItem(atPath: back),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let handle = FileHandle(forReadingAtPath: back)
+        else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBackPointerBytes) else { return false }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard let target = ProjectFiles.realPath(text) else { return false }
+        return target == ProjectFiles.realPath(own)
+    }
+
+    /// The folder git may not look in or above: the project's parent, real path.
+    static func ceiling(_ repo: URL) -> String {
+        let real = ProjectFiles.realPath(repo.path).map { URL(fileURLWithPath: $0) } ?? repo
+        return real.deletingLastPathComponent().path
+    }
+
     /// `/usr/bin/env` arguments for one git in `repo`: discovery stopped at the repository,
     /// the whole `GitHardening`, and the settings every supervisor read gets.
     static func argv(_ repo: URL, _ command: [String]) -> [String] {
-        let ceiling = repo.resolvingSymlinksInPath().deletingLastPathComponent().path
+        let ceiling = ceiling(repo)
         let fixed = [
             "-C", repo.path, "--no-pager", "-c", "core.pager=cat", "--work-tree=" + repo.path,
             "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",

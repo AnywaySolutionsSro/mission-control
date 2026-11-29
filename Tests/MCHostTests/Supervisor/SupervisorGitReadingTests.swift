@@ -37,7 +37,7 @@ import Testing
 
     @Test func blobReadersSwitchOffDriversAndAlwaysEndTheirRevisions() {
         let guards = Request.blobGuards
-        #expect(guards == ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"])
+        #expect(guards == ["--no-ext-diff", "--no-textconv", "--submodule=short"])
         #expect(Request(subcommand: .show, options: [.stat], revisions: ["HEAD~1"], paths: ["src/a.swift"]).arguments
             == ["show"] + guards + ["--stat", "--end-of-options", "HEAD~1", "--", "src/a.swift"])
         #expect(Request(subcommand: .log, options: [.oneline]).arguments == ["log"] + guards + ["--oneline", "--"])
@@ -69,6 +69,9 @@ import Testing
             Request(subcommand: .show, revisions: [":a.txt"]), Request(subcommand: .show, revisions: [":0:a.txt"]),
             Request(subcommand: .log, revisions: [":/fix"]), Request(subcommand: .lsTree, revisions: [":0:src"]),
             Request(subcommand: .log, paths: [":(top)a"]),
+            // diff and ls-tree take commits and trees, never `rev:path`.
+            Request(subcommand: .diff, revisions: ["HEAD:src", "HEAD~1:src"]),
+            Request(subcommand: .lsTree, revisions: ["HEAD:src"]),
             Request(subcommand: .forEachRef, paths: ["a"]),
         ]
         for request in refused {
@@ -101,41 +104,60 @@ import Testing
         }
     }
 
+    /// A real folder the fakes call the project's own repository.
+    static let repo = URL(fileURLWithPath: ProjectFiles.realPath(realTemporaryDirectory()) ?? "/")
+
+    /// A runner that answers the ownership check with `repo`'s own `.git`, and the rest with `respond`.
+    static func own(_ respond: @escaping @Sendable ([String]) -> ProcessResult) -> SupervisorFakeGit {
+        SupervisorFakeGit { args in
+            args.contains("--absolute-git-dir")
+                ? ProcessResult(status: 0, stdout: Data((repo.path + "/.git\n").utf8), stderr: Data()) : respond(args)
+        }
+    }
+
+    static func ok(_ text: String, status: Int32 = 0) -> ProcessResult {
+        ProcessResult(status: status, stdout: Data(text.utf8), stderr: Data())
+    }
+
     @Test func aReadRunsHardenedGitAndRefusesBeforeAnyProcess() async {
-        let fake = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("main\n".utf8), stderr: Data()) }
+        let fake = Self.own { _ in Self.ok("main\n") }
         let git = HardenedSupervisorGit(runner: fake)
-        let repo = URL(fileURLWithPath: "/p/demo")
+        let repo = Self.repo
         let request = Request(subcommand: .revParse, options: [.abbrevRef], revisions: ["HEAD"])
         #expect(await git.read(request, in: repo) == .success("main\n"))
-        #expect(fake.recorded == [[GitHardening.env.path, "GIT_CEILING_DIRECTORIES=/p"] + GitHardening.arguments(
-            git: HardenedSupervisorGit.git, [
-                "-C", "/p/demo", "--no-pager", "-c", "core.pager=cat", "--work-tree=/p/demo",
-                "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
-                "rev-parse", "--verify", "--abbrev-ref", "--end-of-options", "HEAD",
-            ])])
+        let fixed = [
+            "-C", repo.path, "--no-pager", "-c", "core.pager=cat", "--work-tree=" + repo.path,
+            "-c", "mailmap.file=/dev/null", "-c", "mailmap.blob=", "-c", "diff.submodule=short",
+        ]
+        let ceiling = "GIT_CEILING_DIRECTORIES=" + repo.deletingLastPathComponent().path
+        #expect(fake.recorded == [
+            [GitHardening.env.path, ceiling] + GitHardening.arguments(git: HardenedSupervisorGit.git, fixed + ["rev-parse", "--absolute-git-dir"]),
+            [GitHardening.env.path, ceiling] + GitHardening.arguments(
+                git: HardenedSupervisorGit.git, fixed + ["rev-parse", "--verify", "--abbrev-ref", "--end-of-options", "HEAD"]),
+        ])
         #expect(await git.read(Request(subcommand: .log, revisions: ["-p"]), in: repo) == .failure(Request.invalid))
-        #expect(fake.recorded.count == 1)
-        let failing = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in
-            ProcessResult(status: 128, stdout: Data(), stderr: Data("fatal".utf8))
-        })
-        #expect(await failing.read(request, in: repo) == .failure(Request.failed))
-        #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(Request.failed))
+        #expect(fake.recorded.count == 2)
+        #expect(await HardenedSupervisorGit(runner: Self.own { _ in Self.ok("", status: 128) }).read(request, in: repo)
+            == .failure(Request.failed))
+        #expect(await HardenedSupervisorGit(runner: ThrowingRunner()).read(request, in: repo) == .failure(HardenedSupervisorGit.notOwn))
+        // A folder that does not exist has no real path; its ceiling is its parent as given.
+        #expect(HardenedSupervisorGit.argv(URL(fileURLWithPath: "/p/demo"), ["x"]).first == "GIT_CEILING_DIRECTORIES=/p")
     }
 
     @Test func showDiffAndLsTreeGetOnlyResolvedObjectIds() async {
         let id = String(repeating: "c", count: 40)
-        let fake = SupervisorFakeGit { args in
-            if args.contains("rev-parse") { return ProcessResult(status: 0, stdout: Data((id + "\n").utf8), stderr: Data()) }
+        let fake = Self.own { args in
+            if args.contains("rev-parse") { return Self.ok(id + "\n") }
             // No filter configured.
-            if args.contains("config") { return ProcessResult(status: 1, stdout: Data(), stderr: Data()) }
-            return ProcessResult(status: 0, stdout: Data("ok".utf8), stderr: Data())
+            if args.contains("config") { return Self.ok("", status: 1) }
+            return Self.ok("ok")
         }
         let git = HardenedSupervisorGit(runner: fake)
-        let repo = URL(fileURLWithPath: "/p/demo")
+        let repo = Self.repo
         #expect(await git.read(Request(subcommand: .diff, revisions: ["HEAD~1", "HEAD"]), in: repo) == .success("ok"))
         let calls = fake.recorded
-        #expect(calls[0].suffix(5) == ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD~1^{commit}"])
-        #expect(calls[1].last == "HEAD^{commit}")
+        #expect(calls[1].suffix(5) == ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD~1^{commit}"])
+        #expect(calls[2].last == "HEAD^{commit}")
         #expect(calls.last?.suffix(4) == ["--end-of-options", id, id, "--"])
         #expect(await git.resolve(Request(subcommand: .lsTree, revisions: ["main"]), in: repo)?.revisions == [id])
         #expect(fake.recorded.last?.last == "main^{tree}")
@@ -144,21 +166,18 @@ import Testing
         // log passes its revisions as given; a revision that resolves to nothing (`^@`) or to
         // something that is not an id fails before the command runs.
         #expect(await git.resolve(Request(subcommand: .log, revisions: ["main"]), in: repo)?.revisions == ["main"])
-        let empty = SupervisorFakeGit { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }
+        let empty = Self.own { _ in Self.ok("", status: 1) }
         #expect(await HardenedSupervisorGit(runner: empty).read(Request(subcommand: .show, revisions: ["HEAD^@"]), in: repo)
             == .failure(Request.failed))
-        #expect(empty.recorded.count == 1)
-        let odd = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("HEAD\n".utf8), stderr: Data()) }
+        #expect(empty.recorded.count == 2)
+        let odd = SupervisorFakeGit { _ in Self.ok("HEAD\n") }
         #expect(await HardenedSupervisorGit(runner: odd).resolve(Request(subcommand: .show, revisions: ["x"]), in: repo) == nil)
     }
 
     @Test func aBlobReadEmptiesEveryConfiguredFilter() async {
         let config = "filter.lfs.clean\ngit-lfs clean\u{0}filter.evil.process\nx\u{0}extensions.objectformat\nsha256\u{0}"
-        let fake = SupervisorFakeGit { args in
-            args.contains("config") ? ProcessResult(status: 0, stdout: Data(config.utf8), stderr: Data())
-                : ProcessResult(status: 0, stdout: Data("ok".utf8), stderr: Data())
-        }
-        let repo = URL(fileURLWithPath: "/p/demo")
+        let fake = Self.own { args in args.contains("config") ? Self.ok(config) : Self.ok("ok") }
+        let repo = Self.repo
         #expect(await HardenedSupervisorGit(runner: fake).read(Request(subcommand: .log), in: repo) == .success("ok"))
         let last = fake.recorded.last ?? []
         for name in ["evil", "lfs"] {
@@ -168,17 +187,54 @@ import Testing
         }
         #expect(last.contains("--attr-source=" + HardenedSupervisorGit.emptyTreeSHA256))
         // Nothing configured (git exits 1): the SHA-1 empty tree; an unreadable or unsafe config refuses.
-        let none = SupervisorFakeGit { args in ProcessResult(status: args.contains("config") ? 1 : 0, stdout: Data(), stderr: Data()) }
+        let none = SupervisorFakeGit { args in Self.ok("", status: args.contains("config") ? 1 : 0) }
         #expect(await HardenedSupervisorGit(runner: none).blobGuards(repo) == ["--attr-source=" + HardenedSupervisorGit.emptyTreeSHA1])
-        let sha1 = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("extensions.objectformat\nsha1\u{0}".utf8), stderr: Data()) }
+        let sha1 = SupervisorFakeGit { _ in Self.ok("extensions.objectformat\nsha1\u{0}") }
         #expect(await HardenedSupervisorGit(runner: sha1).blobGuards(repo) == ["--attr-source=" + HardenedSupervisorGit.emptyTreeSHA1])
-        let bare = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("extensions.objectformat\u{0}".utf8), stderr: Data()) }
+        let bare = SupervisorFakeGit { _ in Self.ok("extensions.objectformat\u{0}") }
         #expect(await HardenedSupervisorGit(runner: bare).blobGuards(repo) == ["--attr-source=" + HardenedSupervisorGit.emptyTreeSHA1])
-        let broken = SupervisorFakeGit { _ in ProcessResult(status: 128, stdout: Data(), stderr: Data()) }
+        let broken = Self.own { _ in Self.ok("", status: 128) }
         #expect(await HardenedSupervisorGit(runner: broken).read(Request(subcommand: .show), in: repo) == .failure(Request.failed))
-        #expect(broken.recorded.count == 1)
-        let unsafe = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data("filter.a=b.clean\nx\u{0}".utf8), stderr: Data()) }
+        #expect(broken.recorded.count == 2)
+        let unsafe = SupervisorFakeGit { _ in Self.ok("filter.a=b.clean\nx\u{0}") }
         #expect(await HardenedSupervisorGit(runner: unsafe).blobGuards(repo) == nil)
+    }
+
+    @Test func onlyTheProjectsOwnGitDirectoryIsRead() async throws {
+        let lab = try TempProject()
+        defer { lab.cleanup() }
+        let root = try #require(ProjectFiles.realPath(lab.root.path))
+        #expect(HardenedSupervisorGit.isOwnGitDir(root + "/.git", of: root))
+        #expect(!HardenedSupervisorGit.isOwnGitDir("/other/repo/.git", of: root))
+        // A linked worktree's directory counts only when its back-pointer names this project.
+        let worktree = lab.base.appendingPathComponent("main/.git/worktrees/demo")
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        let back = worktree.appendingPathComponent("gitdir")
+        try Data().write(to: back)
+        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        try Data("/somewhere/else/.git\n".utf8).write(to: back)
+        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        try lab.write(".git", "gitdir: \(worktree.path)\n")
+        try Data((root + "/.git\n").utf8).write(to: back)
+        #expect(HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        // A back-pointer that is a symlink, or a folder, is never opened.
+        try FileManager.default.removeItem(at: back)
+        try FileManager.default.createSymbolicLink(atPath: back.path, withDestinationPath: root + "/.git")
+        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        try FileManager.default.removeItem(at: back)
+        try FileManager.default.createDirectory(at: back, withIntermediateDirectories: true)
+        #expect(!HardenedSupervisorGit.isOwnGitDir(worktree.path, of: root))
+        // Not a `worktrees` folder at all.
+        #expect(!HardenedSupervisorGit.isOwnGitDir(lab.base.appendingPathComponent("main/.git/modules/demo").path, of: root))
+        // A colon in the parent, a missing folder, or git failing: refused before any read.
+        let colon = lab.base.appendingPathComponent("co:lon/demo")
+        try FileManager.default.createDirectory(at: colon, withIntermediateDirectories: true)
+        let reader = HardenedSupervisorGit(runner: Self.own { _ in Self.ok("ok") })
+        #expect(await reader.read(Request(subcommand: .log), in: colon) == .failure(HardenedSupervisorGit.notOwn))
+        #expect(await reader.read(Request(subcommand: .log), in: lab.base.appendingPathComponent("gone")) == .failure(HardenedSupervisorGit.notOwn))
+        let failing = HardenedSupervisorGit(runner: SupervisorFakeGit { _ in Self.ok("", status: 128) })
+        #expect(await failing.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
     }
 }
 

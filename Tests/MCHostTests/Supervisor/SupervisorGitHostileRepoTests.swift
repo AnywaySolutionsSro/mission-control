@@ -221,6 +221,11 @@ import Testing
             #expect((try? await reader.read(request, in: root).get()) != nil, "\(request) failed")
             #expect(!lab.ran, "\(request) started the submodule's program")
         }
+        // A submodule bump still shows, as its two object ids.
+        let bump = try await reader.read(Request(subcommand: .diff, revisions: ["HEAD~1", "HEAD"]), in: root).get()
+        #expect(bump.contains("-Subproject commit ") && bump.contains("+Subproject commit "))
+        let stat = try await reader.read(Request(subcommand: .show, options: [.stat], revisions: ["HEAD"]), in: root).get()
+        #expect(stat.contains("sub"))
         // The plant is live: with only the superproject's own guards, a child git runs it.
         try await Self.unguarded(root, ["show", "--no-ext-diff", "--no-textconv", "HEAD", "--"])
         #expect(lab.ran)
@@ -275,7 +280,7 @@ import Testing
             Request(subcommand: .log, options: [.maxCount(1)]), Request(subcommand: .revParse, revisions: ["HEAD"]),
             Request(subcommand: .show, revisions: ["HEAD"]),
         ] {
-            #expect(await reader.read(request, in: lab.root) == .failure(Request.failed), "\(request)")
+            #expect(await reader.read(request, in: lab.root) == .failure(HardenedSupervisorGit.notOwn), "\(request)")
         }
     }
 
@@ -302,5 +307,38 @@ import Testing
         }
         #expect(await reader.read(Request(subcommand: .show, revisions: ["HEAD:ext/secret.txt"]), in: lab.root)
             == .failure(Request.failed))
+    }
+
+    @Test func aGitFileThatPointsAtAnotherRepositoryIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let other = lab.base.appendingPathComponent("other")
+        try await Self.repository(at: other)
+        try Data("gitdir: \(other.appendingPathComponent(".git").path)\n".utf8).write(to: lab.root.appendingPathComponent(".git"))
+        #expect(try await Self.unguarded(lab.root, ["log", "--max-count=1", "--format=%s"]).status == 0)
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        #expect(await reader.read(Request(subcommand: .log), in: lab.root) == .failure(HardenedSupervisorGit.notOwn))
+        // The project's own linked worktree is its own repository.
+        let worktree = lab.base.appendingPathComponent("linked")
+        try await Self.git(other, ["worktree", "add", "-q", worktree.path, "HEAD~1"])
+        let log = try await reader.read(Request(subcommand: .log, options: [.format("%s")]), in: worktree).get()
+        #expect(log == "first\n")
+    }
+
+    @Test func aParentWithAColonIsRefused() async throws {
+        let lab = try Lab()
+        defer { lab.project.cleanup() }
+        let colon = lab.base.appendingPathComponent("co:lon")
+        try await Self.git(lab.base, ["init", "-q"])
+        try await Self.git(lab.base, ["add", "evil.sh"])
+        try await Self.git(lab.base, Self.commit + ["-m", "outer"])
+        let inner = colon.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let own = colon.appendingPathComponent("repo")
+        try await Self.repository(at: own)
+        let reader = HardenedSupervisorGit(runner: SystemProcessRunner())
+        for repo in [inner, own] {
+            #expect(await reader.read(Request(subcommand: .log), in: repo) == .failure(HardenedSupervisorGit.notOwn))
+        }
     }
 }
