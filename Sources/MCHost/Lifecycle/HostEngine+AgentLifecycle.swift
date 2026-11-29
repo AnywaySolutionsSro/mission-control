@@ -28,13 +28,13 @@ extension HostEngine {
                 projectPath: projectPath, agent: agent, conversationId: conversationId, mode: mode ?? .rules,
                 model: model, effort: effort)
             return await resumeConversation(request, lifecycle)
-        case .beginLogin(let agent):
+        case .beginLogin(let agent, _):
             return await beginLogin(agent, lifecycle)
         case .submitLoginCode(let agent, let code):
             return await submitLoginCode(agent, code: code, lifecycle)
         case .cancelLogin(let agent):
             return await cancelLogin(agent, lifecycle)
-        case .openSignInTerminal(let agent):
+        case .openSignInTerminal(let agent, _):
             return await handleOpenSignInTerminal(agent, lifecycle)
         case .updateAgent(let agent):
             return await updateAgent(agent, lifecycle)

@@ -21,7 +21,7 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 
 **Claude** signs in in a terminal on the Studio. The sheet says "Sign in to Claude in a terminal on the Studio."
 
-1. Press **Open sign-in in terminal**. The Studio runs Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, and the sheet shows that terminal. On the laptop it comes through the app's connection, like a session's terminal (the laptop's line needs **Live terminal view**). It needs tmux on the Studio.
+1. Press **Open sign-in in terminal**. On the laptop, confirm it with Touch ID first ("open Claude sign-in on the Studio"): the terminal types into the Studio's own sign-in. The Studio runs Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude`, and the sheet shows that terminal. On the laptop it comes through the app's connection, like a session's terminal (the laptop's line needs **Live terminal view**). It needs tmux on the Studio.
 2. In the terminal: open the page it shows, sign in, and paste the code the page shows back into the terminal.
 3. "This sheet updates when Claude reports it is signed in." Octopod types nothing into the terminal and reads nothing from it; it asks Claude whether it is signed in. If the terminal's sign-in ends signed out, or nothing happens for 16 minutes, the sheet says the sign-in failed.
 
@@ -31,6 +31,8 @@ Pressing it again while the terminal is open shows the same sign-in; it is not s
 
 1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The link is the ChatGPT sign-in page that Codex on the Studio gives Octopod. Octopod shows it only when it is on `auth.openai.com`. It is valid for 10 minutes ("Link expires in 9:05").
 2. **Sign in on the page.** "Sign in on the page. Codex on the Studio finishes the sign-in, and this sheet updates." No code is typed.
+
+With a Studio that runs an older Octopod, Codex signs in with a device code instead: the sheet shows the link and **Enter this code on the page**, with the code, **Copy** and how long it stays valid.
 
 The page sends your browser back to `localhost` on the Studio. On the laptop, **Open in browser** first forwards that port from the laptop to the Studio, and the sheet adds "Port 1455 is forwarded to the Studio until then." The forward ends when you close the sheet. If the port can't be forwarded, the sheet says so, for example: "Couldn’t forward port 1455 to the Studio. Port 1455 is in use on this Mac. Quit what uses it, then try again. You can sign in on the Studio instead, in Settings › Agents." **Copy link** copies the page without forwarding anything.
 

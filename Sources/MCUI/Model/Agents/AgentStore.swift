@@ -89,9 +89,10 @@ public final class AgentStore {
             loadingConversations.remove(path)
         case .sessionLifecycle(let state):
             applyLifecycle(state)
-        case .loginPrompt(let agent, let url, _, let expiresAt):
-            // No code is ever entered here: Codex completes the sign-in on the Studio.
-            let prompt = LoginPrompt(link: LoginLink(url), expiresAt: expiresAt)
+        case .loginPrompt(let agent, let url, let userCode, let expiresAt):
+            // Nothing is ever typed back. A device code comes only from a Studio from before
+            // structured sessions (`codex login --device-auth`): it is shown to enter on the page.
+            let prompt = LoginPrompt(link: LoginLink(url), userCode: LoginPrompt.cleanCode(userCode), expiresAt: expiresAt)
             login = LoginFlow(agent: agent, origin: login?.origin ?? .session, phase: .prompt(prompt))
         case .signInTerminal(let agent, let window):
             guard let flow = login, flow.agent == agent, flow.phase == .terminal(.opening) else { return true }
@@ -178,6 +179,12 @@ public final class AgentStore {
     func markTerminalOpening() {
         guard let flow = login, flow.phase == .terminal(.ready) else { return }
         login = flow.with(phase: .terminal(.opening))
+    }
+
+    /// The opening was declined here (no Touch ID): the button is offered again.
+    func markTerminalReady() {
+        guard let flow = login, flow.phase == .terminal(.opening) else { return }
+        login = flow.with(phase: .terminal(.ready))
     }
 
     func setLoginOpening(_ opening: LoginOpening) {

@@ -260,6 +260,49 @@ import Testing
         #expect(h.tmux.calls.isEmpty)
     }
 
+    /// A laptop opens Claude's sign-in terminal only with a fresh presence proof, by either
+    /// message; the Studio itself needs none, and Codex's sign-in (no terminal) needs none.
+    @Test func aRemoteClaudeSignInNeedsPresence() async throws {
+        let (h, _) = try Self.harness()
+        defer { h.cleanup() }
+        h.tmux.tracksWindows()
+        h.cli.answer(Self.status, Self.signedOut)
+        let key = LaptopKey()
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: key.raw))
+        let missing = [ServerMessage.error(PresenceGate.Refusal.missing.message)]
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude), client: laptop) == missing)
+        #expect(await h.engine.handle(.beginLogin(agent: .claude), client: laptop) == missing)
+        // A proof for something else does not fit.
+        let other = try key.proof(.openInTerminal(sessionId: "s-1", interrupt: false), at: h.clock.now)
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude, proof: other), client: laptop)
+            == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(!h.tmux.calls.contains { $0.first == "new-session" })
+        // Proven, it opens; each proof once.
+        let proof = try key.proof(.signIn(agent: .claude), at: h.clock.now)
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude, proof: proof), client: laptop)
+            == [.signInTerminal(agent: .claude, window: "login-claude")])
+        let again = try key.proof(.signIn(agent: .claude), at: h.clock.now.addingTimeInterval(1))
+        #expect(await h.engine.handle(.beginLogin(agent: .claude, proof: again), client: laptop) == [])
+        // The Studio's own window needs none.
+        #expect(await h.engine.handle(.openSignInTerminal(agent: .claude), client: ClientOutbox())
+            == [.signInTerminal(agent: .claude, window: "login-claude")])
+        #expect(PresenceStatement.signIn(agent: .claude).message(signedAt: Date(timeIntervalSince1970: 5))
+            == Data("mc-presence-1|sign-in|claude|5".utf8))
+        _ = await h.engine.handle(.cancelLogin(agent: .claude))
+    }
+
+    @Test func aRemoteCodexSignInNeedsNoPresence() async throws {
+        let (h, _) = try Self.harness(codex: Self.script(success: nil))
+        defer { h.cleanup() }
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: LaptopKey().raw))
+        let client = await h.subscribe()
+        #expect(await h.engine.handle(.beginLogin(agent: .codex), client: laptop) == [])
+        #expect(await client.waitForMessage { if case .loginPrompt = $0 { true } else { false } })
+        _ = await h.engine.handle(.cancelLogin(agent: .codex))
+    }
+
     /// Without Claude on the Studio there is no window to open.
     @Test func noClaudeNoTerminal() async throws {
         let missing = try LifecycleHarness(claudeInstalled: false)

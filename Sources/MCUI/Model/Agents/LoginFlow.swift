@@ -79,10 +79,27 @@ public enum LoginOpening: Equatable, Sendable {
     case failed(String)
 }
 
-/// What Codex's sign-in asks: open `link` and sign in there, before `expiresAt`.
+/// What Codex's sign-in asks: open `link` and sign in there, before `expiresAt`. A Studio
+/// from before structured sessions also sends `userCode`, a device code to enter on the page.
 public struct LoginPrompt: Equatable, Sendable {
     public let link: LoginLink
+    public let userCode: String?
     public let expiresAt: Date?
+
+    public init(link: LoginLink, userCode: String? = nil, expiresAt: Date?) {
+        self.link = link
+        self.userCode = userCode
+        self.expiresAt = expiresAt
+    }
+
+    /// A device code (`ABCD-12345`): letters, digits and dashes, at most 16; anything else
+    /// is dropped rather than shown.
+    static func cleanCode(_ code: String?) -> String? {
+        guard let code, (1...16).contains(code.count),
+              code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+        else { return nil }
+        return code
+    }
 
     /// "Link expires in 9:05", "Link expired — start again", or nil without an expiry.
     public func countdown(now: Date) -> String? {

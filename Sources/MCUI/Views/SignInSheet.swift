@@ -56,7 +56,11 @@ struct SignInSheet: View {
             SignInStatus(symbol: nil, text: "Asking Codex on the Studio for its sign-in page…", tone: .neutral)
         case .prompt(let prompt):
             SignInLinkStep(link: prompt.link, onCopy: copy, onOpen: model.openLoginPage)
-            SignInOpening(opening: flow.opening, countdown: prompt.countdown(now: model.now))
+            if let code = prompt.userCode {
+                SignInDeviceCode(code: code, countdown: prompt.countdown(now: model.now), onCopy: copy)
+            } else {
+                SignInOpening(opening: flow.opening, countdown: prompt.countdown(now: model.now))
+            }
         case .terminal(let step):
             SignInTerminalStep(step: step, unavailable: model.signInTerminalUnavailable, host: terminalHost,
                                onOpen: model.openSignInTerminal)
@@ -170,6 +174,41 @@ struct SignInOpening: View {
             .font(Typography.secondary)
             .foregroundStyle(Palette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// An older Studio's Codex device code, to enter on the page, and how long it stays valid.
+struct SignInDeviceCode: View {
+    let code: String
+    let countdown: String?
+    let onCopy: (String) -> Void
+
+    var body: some View {
+        SignInStep(number: 2, title: "Enter this code on the page") {
+            HStack(spacing: Metrics.md) {
+                Text(verbatim: code)
+                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                    .tracking(2)
+                    .foregroundStyle(Palette.textPrimary)
+                    .textSelection(.enabled)
+                Button(action: copyCode) {
+                    PillLabel(title: "Copy", symbol: "doc.on.doc", key: nil)
+                }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+                Spacer(minLength: 0)
+                if let countdown {
+                    Label(countdown, systemImage: "timer")
+                        .font(Typography.secondary.weight(.medium))
+                        .foregroundStyle(Palette.warning)
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+
+    func copyCode() {
+        onCopy(code)
     }
 }
 

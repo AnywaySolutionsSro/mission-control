@@ -219,7 +219,7 @@ struct SessionLifecycleTests {
         #expect(model.agents.login == LoginFlow(agent: .claude, origin: .session, phase: .terminal(.ready)))
         #expect(model.signInTerminalUnavailable == nil)
         model.openSignInTerminal()
-        #expect(Array(sent.all.dropFirst(before)) == [.openSignInTerminal(agent: .claude)])
+        #expect(Array(sent.all.dropFirst(before)) == [.openSignInTerminal(agent: .claude, proof: nil)])
         #expect(model.agents.login?.phase == .terminal(.opening))
         // A second press does nothing more.
         model.openSignInTerminal()
@@ -231,6 +231,34 @@ struct SessionLifecycleTests {
         model.closeLogin()
         #expect(model.agents.login == nil)
         #expect(!sent.all.contains(.cancelLogin(agent: .claude)))
+    }
+
+    /// From a laptop the terminal is asked for with one Touch ID; declined, nothing is sent
+    /// and the button is offered again.
+    @Test func aLaptopProvesItsPresenceToOpenTheTerminal() async {
+        let model = openClaude()
+        model.apply(hostFeatures: [.signInTerminal])
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        let before = sent.all.count
+        model.beginLogin(.claude)
+        signer.declines = true
+        model.openSignInTerminal()
+        #expect(await eventually { model.agents.login?.phase == .terminal(.ready) })
+        #expect(sent.all.count == before)
+        signer.declines = false
+        model.openSignInTerminal()
+        #expect(await eventually { sent.all.count == before + 1 })
+        guard case .openSignInTerminal(.claude, let proof?)? = sent.all.last else {
+            Issue.record("expected a proven openSignInTerminal")
+            return
+        }
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(signer.signed == [.signIn(agent: .claude), .signIn(agent: .claude)])
+        #expect(model.agents.login?.phase == .terminal(.opening))
+        // A late refusal of the prompt changes nothing once it is under way.
+        model.agents.markTerminalReady()
+        model.agents.markTerminalReady()
     }
 
     @Test func theTerminalIsOnlyEverTheSignInWindow() {
@@ -309,6 +337,26 @@ struct SessionLifecycleTests {
         #expect(model.handle(KeyInput(key: "j", modifiers: [])))
     }
 
+    /// A Studio from before structured sessions sends Codex's device code: it is shown with
+    /// Copy, beside the link, as before.
+    @Test func anOlderStudiosDeviceCodeIsShownWithCopy() throws {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("mc-l2-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let model = openClaude()
+        model.beginLogin(.codex)
+        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: nil))
+        #expect(model.agents.login?.prompt?.userCode == "ABCD-12345")
+        let sheet = SignInSheet(model: model, flow: try #require(model.agents.login), pasteboard: pasteboard)
+        SignInDeviceCode(code: "ABCD-12345", countdown: nil, onCopy: sheet.copy).copyCode()
+        #expect(pasteboard.string(forType: .string) == "ABCD-12345")
+        // Anything that is not a device code is dropped, not shown.
+        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD 1234\u{1B}", expiresAt: nil))
+        #expect(model.agents.login?.prompt?.userCode == nil)
+        #expect(LoginPrompt.cleanCode(nil) == nil)
+        #expect(LoginPrompt.cleanCode(String(repeating: "A", count: 17)) == nil)
+        #expect(LoginPrompt.cleanCode("ÄBCD-1234") == nil)
+    }
+
     /// On the Studio Codex's page just opens; nothing is typed back, and only a valid link
     /// is ever copied.
     @Test func codexsPageOpensOnTheStudio() async throws {
@@ -317,7 +365,7 @@ struct SessionLifecycleTests {
         defer { pasteboard.releaseGlobally() }
         let model = AgentFixtures.model(sent: sent, ports: PortsModel(opener: opener))
         model.beginLogin(.codex)
-        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: "ABCD-12345", expiresAt: nil))
+        model.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: nil, expiresAt: nil))
         #expect(model.agents.login?.prompt == LoginPrompt(link: LoginLink(AgentFixtures.codexPage), expiresAt: nil))
         await model.openLoginPageNow()
         #expect(opener.opened.map(\.absoluteString) == [AgentFixtures.codexPage])

@@ -34,6 +34,18 @@ extension HostEngine {
         return codexLoginHosts.contains(host)
     }
 
+    /// Claude's sign-in opens a terminal on the Studio: from a laptop only with a presence
+    /// proof (`PresenceStatement.signIn`), whichever message asks for it. Nil when allowed.
+    func refuseSignIn(_ agent: AgentKind, proof: PresenceProof?, client: ClientOutbox?) -> [ServerMessage]? {
+        guard agent == .claude else { return nil }
+        let statement = PresenceStatement.signIn(agent: agent)
+        guard let refusal = presence.check(proof, for: statement, from: client?.presence ?? .local, now: clock()) else {
+            return nil
+        }
+        log("host: refused to open the \(agent.rawValue) sign-in for a remote client: \(refusal)")
+        return [.error(refusal.message)]
+    }
+
     func beginLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         guard agent == .claude || agent == .codex else { return [.error("unknown agent")] }
         guard let executable = await executablePath(agent, lifecycle) else {

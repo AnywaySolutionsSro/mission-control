@@ -75,7 +75,7 @@ struct AgentStoreTests {
         #expect(store.login == nil)
         store.startLogin(.codex, origin: .settings)
         #expect(store.login == LoginFlow(agent: .codex, origin: .settings, phase: .starting))
-        store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: "IGNORED-1", expiresAt: nil))
+        store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexPage, userCode: nil, expiresAt: nil))
         let prompt = try #require(store.login?.prompt)
         #expect(prompt.link.url?.absoluteString == AgentFixtures.codexPage)
         #expect(store.login?.origin == .settings)
@@ -116,7 +116,7 @@ struct AgentStoreTests {
         let store = AgentStore()
         store.apply(.loginPrompt(agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: Fixtures.now))
         #expect(store.login?.origin == .session)
-        #expect(store.login?.prompt == LoginPrompt(link: LoginLink(AgentFixtures.codexLink), expiresAt: Fixtures.now))
+        #expect(store.login?.prompt == LoginPrompt(link: LoginLink(AgentFixtures.codexLink), userCode: "ABCD-12345", expiresAt: Fixtures.now))
         #expect(store.login?.isFinished == false)
     }
 

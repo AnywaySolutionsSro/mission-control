@@ -177,11 +177,19 @@ extension AppModel {
         return nil
     }
 
-    /// "Open sign-in in terminal": the host opens Claude's sign-in window and names it.
+    static let signInTerminalReason = "open Claude sign-in on the Studio"
+
+    /// "Open sign-in in terminal": the host opens Claude's sign-in window and names it. From
+    /// a laptop the request is signed (one Touch ID); a declined prompt sends nothing.
     public func openSignInTerminal() {
         guard let flow = agents.login, flow.phase == .terminal(.ready), signInTerminalUnavailable == nil else { return }
         agents.markTerminalOpening()
-        onSend(.openSignInTerminal(agent: flow.agent))
+        let agent = flow.agent
+        sendProven(.signIn(agent: agent), reason: Self.signInTerminalReason, declined: { [self] in
+            agents.markTerminalReady()
+        }) { proof in
+            .openSignInTerminal(agent: agent, proof: proof)
+        }
     }
 
     /// "Open in browser" for Codex's page: forwarded to the Studio first on a client.

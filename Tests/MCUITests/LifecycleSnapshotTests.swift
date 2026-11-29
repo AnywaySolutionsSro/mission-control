@@ -111,6 +111,9 @@ struct LifecycleSnapshotTests {
         let prompt = ServerMessage.loginPrompt(
             agent: .codex, url: AgentFixtures.codexPage, userCode: nil, expiresAt: Fixtures.now.addingTimeInterval(545))
         assertAppearances(of: signIn(.codex, [prompt]), size: Self.sheet, named: "sign-in-codex")
+        let device = ServerMessage.loginPrompt(
+            agent: .codex, url: AgentFixtures.codexLink, userCode: "ABCD-12345", expiresAt: Fixtures.now.addingTimeInterval(845))
+        assertAppearances(of: signIn(.codex, [device]), size: Self.sheet, named: "sign-in-codex-device-code")
         let failed = LoginOpening.failed(SignInModel.describeLogin(.noFreePort, port: 1455))
         assertAppearances(of: signIn(.codex, [prompt], opening: failed), size: Self.sheet, named: "sign-in-codex-no-forward")
     }
