@@ -28,6 +28,29 @@ private final class Pane: Sendable {
     }
 }
 
+/// Holds one read of the screen, once taken, until `release`, so a hook can arrive while a
+/// look is under way. The read blocks its own thread, not the engine.
+private final class ScreenGate: Sendable {
+    private let state = Mutex((armed: false, holding: false))
+    private let released = DispatchSemaphore(value: 0)
+
+    var holding: Bool { state.withLock { $0.holding } }
+
+    func arm() { state.withLock { $0.armed = true } }
+
+    func release() { released.signal() }
+
+    func pass(_ args: [String]) {
+        guard args.first == "capture-pane" else { return }
+        let holds = state.withLock { state in
+            defer { state.armed = false }
+            state.holding = state.armed
+            return state.armed
+        }
+        if holds { _ = released.wait(timeout: .now() + 30) }
+    }
+}
+
 private final class LogLines: Sendable {
     private let lines = Mutex<[String]>([])
     var all: [String] { lines.withLock { $0 } }
@@ -192,6 +215,35 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         #expect(await h.engine.dialogState.trust.isEmpty)
     }
 
+    /// A look that read the question before the first hook came does not raise it again:
+    /// the hook is newer than the screen it read.
+    @Test func aLookOlderThanTheLatestHookChangesNothing() async throws {
+        let pane = Pane(trustNo)
+        let gate = ScreenGate()
+        let h = try EngineHarness(respond: { args in
+            let result = pane.respond(args)
+            gate.pass(args)
+            return result
+        })
+        defer { h.cleanup() }
+        try h.addSession()
+        h.clock.advance(by: 60)
+        gate.arm()
+        let look = Task { await h.engine.checkStalledSessions() }
+        #expect(await eventually { gate.holding })
+        // While the screen is read, the user answers in the terminal and Claude's hook arrives.
+        pane.show(DialogScreens.prompt)
+        _ = await h.engine.handleHook(h.event(.sessionStart, session: "s-1"))
+        gate.release()
+        await look.value
+        #expect(await h.engine.dialogState.trust.isEmpty)
+        #expect(await h.engine.needsTerminal.isEmpty)
+        // The next look reads the screen as it is now.
+        h.clock.advance(by: 60)
+        await h.engine.checkStalledSessions()
+        #expect(await h.engine.dialogState.trust.isEmpty)
+    }
+
     @Test func retiringForgetsTheQuestion() async throws {
         let h = try EngineHarness(respond: Pane(trustNo).respond, dialogTiming: Self.watching)
         defer { h.cleanup() }
@@ -243,7 +295,9 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
     /// R1 H4-2: once the session's agent has run, whatever looks like a dialog on its pane
     /// may be its own output. Nothing is answered any more.
     @Test func afterTheAgentHasRunNoLaunchDialogIsAnswered() async throws {
-        let slow = DialogTiming(pollInterval: .milliseconds(10), launchPolls: 200, stallAfter: 10)
+        // The launch watcher must outlive the test, which needs six more looks after its
+        // setup: 200 looks (2 s) ran out on a busy machine. The test ends it below.
+        let slow = DialogTiming(pollInterval: .milliseconds(10), launchPolls: 3_000, stallAfter: 10)
         let pane = Pane("Loading…\n")
         let h = try EngineHarness(respond: pane.respond, dialogTiming: slow)
         defer { h.cleanup() }
@@ -264,6 +318,33 @@ private let codexHooks = "Hooks need review\n  19 hooks are new or changed\n› 
         }
         #expect(captures(h) > before)
         #expect(keys(h).isEmpty)
+        // A forgotten session is looked at no more: the watcher ends with the test.
+        try h.store.removeSession(id: session.id)
+    }
+
+    /// R1 H4-2: a look that began before the agent's first tool ran answers nothing: what
+    /// it may answer is decided once the screen is read, not when the look began.
+    @Test func aLookUnderWayWhenTheAgentRunsAnswersNothing() async throws {
+        let pane = Pane(DialogScreens.chrome, onKey: ["Escape": DialogScreens.prompt])
+        let gate = ScreenGate()
+        let h = try EngineHarness(respond: { args in
+            let result = pane.respond(args)
+            gate.pass(args)
+            return result
+        })
+        defer { h.cleanup() }
+        let session = try h.addSession()
+        gate.arm()
+        let look = Task { await h.engine.lookAtLaunch(of: session) }
+        #expect(await eventually { gate.holding })
+        _ = await h.engine.handleHook(h.event(.preToolUse, session: session.id))
+        gate.release()
+        await look.value
+        #expect(keys(h).isEmpty)
+        // Before the agent runs, the same look answers.
+        let starting = try h.addSession(id: "s-2")
+        await h.engine.lookAtLaunch(of: starting)
+        #expect(keys(h) == ["Escape"])
     }
 
     @Test func beforeTheAgentRunsALaunchDialogIsStillAnswered() async throws {

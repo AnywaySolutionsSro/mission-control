@@ -59,6 +59,13 @@ public struct DialogWatcher: Sendable {
     }
 
     public func check(name: String, permit: Permit) async -> Outcome {
+        await check(name: name) { permit }
+    }
+
+    /// `permit` is asked once a dialog is on the screen, not when the look begins: an
+    /// agent that ran while the look waited for the keyboard or read the pane gets no
+    /// answer typed into its output.
+    public func check(name: String, permit: @escaping @Sendable () async -> Permit) async -> Outcome {
         let patterns = patterns
         do {
             return try await tmux.withKeyboard(name: name) { keyboard in
@@ -66,6 +73,7 @@ public struct DialogWatcher: Sendable {
                 // First of all: text an agent prints while it works is never a dialog.
                 guard !screen.looksBusy else { return .busy }
                 guard let pattern = patterns.first(where: screen.matches) else { return .unrecognised }
+                let permit = await permit()
                 switch pattern.answeredBy {
                 case .user:
                     return .awaitsUser(pattern.id)

@@ -34,10 +34,14 @@ struct DialogState {
     var ran: Set<String> = []
     /// The trust question each session shows (`SessionInfo.trustPrompt`).
     var trust: [String: TrustPrompt] = [:]
+    /// Counts each session's signs of life (hooks, input). A look at the pane that began
+    /// before the latest one read an older screen.
+    var signs: [String: Int] = [:]
 
     mutating func forget(_ sessionId: String) {
         ran.remove(sessionId)
         trust[sessionId] = nil
+        signs[sessionId] = nil
     }
 }
 
@@ -69,9 +73,24 @@ extension HostEngine {
             await lookForCodexDialog(in: session)
             return
         }
-        let permit = DialogWatcher.Permit(
-            launching: !dialogState.ran.contains(session.id), bypass: session.permissionMode == .bypass)
-        apply(await dialogs.check(name: session.name, permit: permit), to: session.id, stalled: false)
+        await look(at: session, stalled: false) { [self] in await launchPermit(for: session) }
+    }
+
+    /// What the host may answer in a starting session now: nothing once its agent has run.
+    func launchPermit(for session: SessionInfo) -> DialogWatcher.Permit {
+        DialogWatcher.Permit(launching: !dialogState.ran.contains(session.id), bypass: session.permissionMode == .bypass)
+    }
+
+    /// Reads the pane and applies what it shows, unless a hook or input came while it was
+    /// read: that is newer than the screen, so a trust question it showed is not raised
+    /// again. A dialog the look answered is still logged.
+    func look(
+        at session: SessionInfo, stalled: Bool, permit: @escaping @Sendable () async -> DialogWatcher.Permit
+    ) async {
+        let signs = dialogState.signs[session.id]
+        let outcome = await dialogs.check(name: session.name, permit: permit)
+        if case .answered = outcome {} else if dialogState.signs[session.id] != signs { return }
+        apply(outcome, to: session.id, stalled: stalled)
     }
 
     /// Any hook but a session's start and status line means its agent ran: what the pane
@@ -100,7 +119,7 @@ extension HostEngine {
             guard session.status == .working else { continue }
             let seen = max(session.lastActivity, lastSeen[session.id] ?? session.lastActivity)
             guard now.timeIntervalSince(seen) >= dialogTiming.stallAfter else { continue }
-            apply(await dialogs.check(name: session.name, permit: .none), to: session.id, stalled: true)
+            await look(at: session, stalled: true) { .none }
         }
     }
 
@@ -127,6 +146,7 @@ extension HostEngine {
     func noteActivity(of sessionId: String) {
         guard isKnown(sessionId) else { return }
         lastSeen[sessionId] = clock()
+        dialogState.signs[sessionId, default: 0] += 1
         setTrustPrompt(nil, for: sessionId)
         setNeedsTerminal(false, for: sessionId)
     }
