@@ -81,6 +81,21 @@ The files are copied to the Studio, into a private folder of the session. Images
 
 Attachments need the connection. Offline: "Not connected. Send again when the Studio is back". If an upload fails, the chip says "Upload failed. Send to try again".
 
+## Mentions: `@`
+
+Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
+
+- **Agents** (Claude) or **skills** (Codex) show at once, without waiting for the Studio.
+- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
+
+The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
+
+Escape closes the list; it opens again when you change the text. The list also closes when you send, when you click outside the composer, and when the composer is turned off. While nothing is listed yet, Tab does nothing and Return sends what you typed. Holding Tab or Return acts once.
+
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. An `@` later in a path (`@node_modules/@scope/pkg`) is part of it. Mentions in the composer are tinted. When you send, the message names them for the agent too, as long as each one's text is still there as you inserted it: it may be followed by a space, a line break, or `,` `;` `:` `!` `?` `)` `]` `}` quotes or a full stop that ends the sentence. If you delete or change a mention's text (for example `@a.swift.bak`), it is no longer named, but the text still goes as you typed it.
+
+A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
+
 ## Commands: `/` and the command palette
 
 The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.
