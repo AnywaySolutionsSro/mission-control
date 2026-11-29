@@ -71,8 +71,8 @@ struct ClaudeEventMapper: Sendable {
     var calls = RecentMap<PendingCall>(limit: maxPendingCalls)
     var texts = RecentMap<TextBlocks>(limit: maxTrackedMessages)
     var plan = ClaudePlan()
-    /// The main thread's message that last began streaming: where a delta without a message
-    /// id of its own belongs.
+    /// The main thread's message that is streaming now (from its `message_start` to its
+    /// `message_stop`, or the turn's `result`): where a delta without a message id belongs.
     var streamingMessage: String?
 
     /// `ourMessageIds` says whether a `uuid` is one Octopod chose for a message it sent.
@@ -183,6 +183,7 @@ struct ClaudeEventMapper: Sendable {
     private mutating func turnEnded(_ result: ClaudeResult) -> [AgentEvent] {
         let updated = ClaudeUsage.metrics(result, model: model)
         metrics = updated
+        streamingMessage = nil
         guard turnIsRunning else { return [.metrics(updated)] }
         turnIsRunning = false
         // A background subagent goes on after the turn: its calls still get their results.
