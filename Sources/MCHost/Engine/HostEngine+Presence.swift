@@ -10,7 +10,7 @@ extension HostEngine {
     /// a folder, and adding or removing a project source.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
-        case .decide(let id, .allow, _, let proof):
+        case .decide(let id, .allow, _, let proof, _, _, _):
             guard let record = (try? store.pendingDecisions())?.first(where: { $0.id == id }),
                   record.question == nil, record.ruleReason != Self.undecidedReason
             else { return nil }

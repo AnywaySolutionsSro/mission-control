@@ -1,0 +1,46 @@
+# Questions and plans
+
+> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). This page describes today's behaviour, and this part will change.
+
+## Questions
+
+Claude Code sometimes stops to ask you something, with a few options to pick from. Octopod shows that as a **question card**: in the Inbox, on Home under **Needs you**, in the menu bar (**Answer**) and inline in the conversation.
+
+The card is headed **Claude asks · 40s** (how long it has waited), then each question:
+
+- an optional header chip, then the question;
+- up to four options, each with an optional description; the one Claude suggests is tagged **Recommended**;
+- **Pick any** when several options may be picked;
+- **Other…**, a field for your own answer.
+
+![A question card](../../Tests/MCUITests/__Snapshots__/QuestionCardTests/singleChoice.question-single-light.png)
+
+### Answer a question
+
+- **One question, one choice:** click an option, or press its number (`1` to `4`). That answers it at once.
+- **Several questions, or "Pick any":** pick the options (the number keys pick in the current question, then move on to the next), type in **Other…** if you want, then press **Submit** (Return).
+- **Skip** (Escape) lets Claude carry on without an answer.
+
+Typing in **Other…** replaces the pick of a single-choice question.
+
+Questions are answered live only. While the link is down the card shows **offline · answer when connected**, and nothing is queued.
+
+In the conversation the question stays as an exchange: **Claude asked**, the question and your answer, or **Skipped** or **No answer**.
+
+## Plans
+
+When Claude Code works from a to-do list, Octopod shows it as the session's **plan**, in the **Now** card at the top of the conversation:
+
+- a progress ring with how many steps are done;
+- the active step as the card's title;
+- one chip per step: done (green, ✓), active (blue, ●), or pending.
+
+The plan updates as Claude ticks steps off. Without a plan (Codex, or Claude before its first plan) the Now card shows the session's status instead: **Working…**, **Waiting on you**, **Idle**, **Ended**, **Stopped with an error**, **Interrupted by a restart** or **Status unknown**.
+
+The Now card also has **Interrupt**, which stops the agent's current turn (⌘.).
+
+![The Now card with a plan](../../Tests/MCUITests/__Snapshots__/NowCardTests/planMidway.midway-light.png)
+
+### Plan mode
+
+Octopod has no separate card for approving a plan. When Claude asks to leave plan mode and start work, the request arrives as an ordinary [approval card](approvals.md), and its detail shows the request as plain text. Approve lets Claude go ahead; Reply sends it your changes.

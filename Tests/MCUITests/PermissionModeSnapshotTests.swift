@@ -13,7 +13,7 @@ struct PermissionModeSnapshotTests {
     static let sheet = CGSize(width: 620, height: 640)
     static let badges = CGSize(width: 680, height: 500)
 
-    @Test(arguments: PermissionMode.allCases)
+    @Test(arguments: PermissionModeStyle.startModes)
     func newSessionSheet(_ mode: PermissionMode) {
         let model = Models.typical()
         model.beginNewSession()
