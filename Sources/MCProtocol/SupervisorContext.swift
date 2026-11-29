@@ -35,6 +35,10 @@ public struct SupervisorContext: Codable, Sendable, Hashable {
         }
     }
 
+    /// The most one doctor question may cost, in US dollars: the host's cap of a doctor run
+    /// (`SupervisorRunKind.doctor`), which the panel's Doctor note shows.
+    public static let doctorRunCapUSD = 1.50
+
     /// The whole context, every field together, in UTF-8 bytes.
     public static let maxBytes = 16 << 10
     public static let maxItemBytes = 240

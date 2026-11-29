@@ -21,8 +21,6 @@ enum GitReadTools {
             + "shown. File content is shown one path at a time.")
 
     private static let path = SupervisorTool.string("One file, relative to the project root. A name listed in quotes cannot be passed")
-    /// Every kind but the doctor, which reads no git (spec §15.1).
-    private static let everyKind: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
 
     static let all: [SupervisorTool] = [
         tool(
@@ -30,7 +28,7 @@ enum GitReadTools {
             ["ref": SupervisorTool.string("Branch, tag or commit; default HEAD"),
              "since": SupervisorTool.string("Only commits this ref lacks"), "path": path,
              "limit": SupervisorTool.integer("At most 50; default 20"), "skip": SupervisorTool.integer("At most 1000")],
-            kinds: everyKind
+            kinds: SupervisorRunKind.projectKinds
         ) { input, git, _ in
             await git.log(
                 ref: input["ref"]?.stringValue, since: input["since"]?.stringValue, path: input["path"]?.stringValue,

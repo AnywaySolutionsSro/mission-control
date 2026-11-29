@@ -60,6 +60,8 @@ import Testing
         #expect(!system.contains(SupervisorPrompts.proposals))
         let bare = SupervisorPrompts.doctorSystem(fence: Self.fence, tools: [], guidance: [])
         #expect(bare.contains("No tools are offered in this run."))
+        // The project prompts' task line, which a doctor run does not use, still says what a doctor answers.
+        #expect(SupervisorPrompts.task(.doctor) == "Reply to the user's latest question about their agents' setup, in concise Markdown.")
     }
 
     @Test func aSeventeenthRequestIsNeverSent() async throws {
@@ -140,6 +142,65 @@ import Testing
             let kinds = try h.globalRows().map { $0.kind }
             #expect(kinds == ["doctor"])
         }
+    }
+
+    /// The host keeps a doctor context's area and project only, and the prompt names the
+    /// project and nothing of it: no git, no sessions, no session activity, no summary.
+    @Test func aDoctorContextReachesThePromptAsItsAreaAndProjectOnly() async throws {
+        try await withService(timeline: { _ in ["TIMELINE-MARK the agent said this"] }) { h in
+            try h.store.upsert(SessionInfo(
+                id: "sess-doctor-mark", name: "SESSION-NAME-MARK", projectPath: h.path, status: .working,
+                lastActivity: h.clock.now, task: "TASK-MARK"))
+            h.http.enqueue(.reply(Responses.text("Fine.")))
+            let context = SupervisorContext(
+                area: .doctor, projectPath: h.path, sessionId: "sess-doctor-mark", decisionId: UUID(), item: "ITEM-MARK",
+                excerpt: "EXCERPT-MARK what was on screen")
+            #expect(await h.sendGlobal("are my hooks fine?", context) == [])
+            await h.service.waitForRuns()
+            let stored = try h.storedContexts()
+            #expect(stored.count == 1)
+            let kept = try JSONDecoder().decode(SupervisorContext.self, from: Data(try #require(stored[0]).utf8))
+            #expect(kept == SupervisorContext(area: .doctor, projectPath: h.path, excerpt: ""))
+            let text = try #require(h.http.requests.first).text
+            for mark in ["EXCERPT-MARK", "ITEM-MARK", "sess-doctor-mark", "SESSION-NAME-MARK", "TASK-MARK", "TIMELINE-MARK",
+                         "recent commits", "your previous summary"] {
+                #expect(!text.contains(mark), "\(mark)")
+            }
+            #expect(text.contains(h.project.info.name))
+            #expect(text.contains("are my hooks fine?"))
+            // The files of the project are still offered.
+            #expect(try #require(h.http.requests.first).json.toolNames.contains(SupervisorTools.readFile))
+        }
+    }
+
+    @Test func aDoctorContextTakesItsProjectFromTheProjectPathOnly() {
+        let projects = [ProjectInfo(name: "a", path: "/p/a"), ProjectInfo(name: "b", path: "/p/b")]
+        let sessions = [SessionInfo(id: "s1", name: "s", projectPath: "/p/b", status: .working, lastActivity: Date(), task: nil)]
+        let viaSession = SupervisorContextCheck.validate(
+            SupervisorContext(area: .doctor, sessionId: "s1", excerpt: "x"), projects: projects, sessions: sessions, decisions: [])
+        #expect(viaSession == .init(context: SupervisorContext(area: .doctor, excerpt: ""), project: nil))
+        let named = SupervisorContextCheck.validate(
+            SupervisorContext(area: .doctor, projectPath: "/p/a", sessionId: "s1", excerpt: "x"), projects: projects,
+            sessions: sessions, decisions: [])
+        #expect(named == .init(context: SupervisorContext(area: .doctor, projectPath: "/p/a", excerpt: ""), project: projects[0]))
+        let unlisted = SupervisorContextCheck.validate(
+            SupervisorContext(area: .doctor, projectPath: "/p/other", excerpt: ""), projects: projects, sessions: [], decisions: [])
+        #expect(unlisted == .init(context: SupervisorContext(area: .doctor, excerpt: ""), project: nil))
+    }
+
+    @Test func theDoctorUserPromptHoldsTheProjectNameTheThreadAndTheMessage() {
+        let latest = ThreadMessage(
+            id: UUID(), projectPath: ThreadMessage.globalThread, role: .user, body: "why?", at: Date(), ideaId: nil)
+        let earlier = ThreadMessage(
+            id: UUID(), projectPath: ThreadMessage.globalThread, role: .supervisor, body: "before", at: Date(), ideaId: nil,
+            contextLabel: "Doctor")
+        let prompt = SupervisorPrompts.doctor(
+            latest, thread: [earlier], projects: [ProjectInfo(name: "atelier", path: "/p/a")],
+            project: ProjectInfo(name: "atelier", path: "/p/a"), fence: Self.fence)
+        #expect(prompt.contains("name: atelier") && prompt.contains("before") && prompt.contains("why?"))
+        #expect(!prompt.contains("/p/a"))
+        let bare = SupervisorPrompts.doctor(latest, thread: [], projects: [], project: nil, fence: Self.fence)
+        #expect(bare.contains("No project is attached") && bare.contains("(none)") && bare.contains("(empty)"))
     }
 
     @Test func anyOtherAreaStillRunsAsAChat() async throws {

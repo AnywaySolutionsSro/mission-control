@@ -57,10 +57,10 @@ struct SupervisorPanelActionTests {
 
     @Test func headerTabAndChipButtons() {
         let model = opened()
-        SupervisorDoctorSwitch(model: model).setDoctor(true)
+        SupervisorDoctorSwitch(model: model).toggle()
         #expect(model.supervisorPanel.isDoctor)
         #expect(SupervisorPanelComposer.placeholder(model) == "Ask the doctor about your agents' setup…")
-        SupervisorDoctorSwitch(model: model).setDoctor(false)
+        SupervisorDoctorSwitch(model: model).toggle()
         #expect(!model.supervisorPanel.isDoctor)
         SupervisorPanelHeader(model: model).close()
         #expect(!model.supervisorPanel.isOpen)

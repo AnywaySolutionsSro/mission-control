@@ -214,6 +214,17 @@ extension AppModel {
         supervisorPanel.isDoctor = isOn
     }
 
+    /// ⇧⌘J: flips Doctor mode. Turning it on shows the panel (opened, or the docked one on
+    /// Home) with the keyboard in its editor.
+    public func toggleSupervisorDoctor() {
+        setSupervisorDoctor(!supervisorPanel.isDoctor)
+        guard supervisorPanel.isDoctor else { return }
+        if !isSupervisorDocked {
+            openSupervisorPanel()
+        }
+        supervisorPanel.isFocused = true
+    }
+
     /// Return in the panel's composer.
     public func sendSupervisorMessage() {
         guard canSendSupervisorMessage else { return }
