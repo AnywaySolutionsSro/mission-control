@@ -108,7 +108,7 @@ public struct Journal: ~Copyable, Sendable {
         // A copy that a crash cut short holds fewer records than the journal has up to its
         // number. It is written again before anything it should hold is dropped.
         let through = pinThrough
-        let available = scan.records.count { $0.seq <= through }
+        let available = scan.records.count { $0.seq <= through } + scan.drops.count { $0.seq <= through }
         let complete = pinned.contains { $0.file.seq == through && SeqRanges.count($0.runs) == available }
         pinCopied = complete ? through : 0
         lastSeq = scan.maxSeq
@@ -163,6 +163,19 @@ public struct Journal: ~Copyable, Sendable {
         return record
     }
 
+    /// Journals that a line of the agent was too long to keep: the line gets a number, so a
+    /// reader sees that something was there. Throws as `append` does for an agent line.
+    public mutating func appendDrop(bytes: Int) throws(JournalFailure) -> JournalDrop {
+        guard exit == nil else { throw .finished }
+        guard lastSeq + 1 < JournalFileName.maxSeq else { throw .full }
+        let drop = JournalDrop(seq: lastSeq + 1, bytes: max(bytes, 0))
+        let data = try encoded(.dropped(drop, at: clock()))
+        if essentialBytes + data.count > limits.essentialBytes { throw .full }
+        try write(data, seq: drop.seq, to: .essential)
+        lastSeq = drop.seq
+        return drop
+    }
+
     /// Journals how the agent ended, as the last entry. It is written even at the essential
     /// cap. Its `stderrTail` is cut to 16 KiB, so the entry always fits. A second call changes nothing.
     public mutating func finish(_ exit: AgentExit) throws(JournalFailure) {
@@ -177,10 +190,10 @@ public struct Journal: ~Copyable, Sendable {
         self.exit = kept
     }
 
-    /// Every kept record after `seq` (all of them for nil), oldest first, and the numbers
-    /// up to `lastSeq` that are gone. Throws `.damaged` rather than serve a journal with a
+    /// Every kept record and drop after `seq` (all of them for nil), oldest first, and the
+    /// numbers up to `lastSeq` that are gone. Throws `.damaged` rather than serve a journal with a
     /// corrupt record or with more on disk than it may hold.
-    public func records(after seq: Int64?) throws(JournalFailure) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>]) {
+    public func records(after seq: Int64?) throws(JournalFailure) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>], drops: [JournalDrop]) {
         let after = min(max(seq ?? 0, 0), lastSeq)
         let names = (pinned + segments).filter { $0.last > after }.map(\.file)
         let scan = try JournalScan.read(
@@ -266,12 +279,12 @@ public struct Journal: ~Copyable, Sendable {
         guard let scan = try? JournalScan.read(
             directory: directory, names: sources, files: files, limits: limits, budget: JournalScan.budget(limits), tolerant: false
         ), scan.corruptAt == nil else { return }
-        let records = scan.records.filter { $0.seq <= through }
-        guard let lines = try? records.map({ record throws(JournalFailure) in try encoded(.record(record)) }),
+        let entries = scan.entries(through: through, at: clock())
+        guard let lines = try? entries.map({ entry throws(JournalFailure) in try encoded(entry) }),
               (try? files.create(url(target))) != nil, (try? files.append(Data(lines.joined()), to: url(target))) != nil
         else { return }
         var runs: [ClosedRange<Int64>] = []
-        for record in records { SeqRanges.append(record.seq, to: &runs) }
+        for entry in entries { SeqRanges.append(entry.seq, to: &runs) }
         pinned = pinned.filter { $0.file != target } + [JournalSegment(file: target, runs: runs, bytes: lines.reduce(0) { $0 + $1.count })]
         pinCopied = through
         removeStalePinned()

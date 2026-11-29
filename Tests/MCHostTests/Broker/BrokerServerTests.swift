@@ -194,6 +194,18 @@ struct ServedBroker {
         let served = try ServedBroker(options)
         let silent = try served.client()
         #expect(await silent.endsWithoutAReply)
+        // The time is for the whole hello: one that trickles in is dropped at the same moment.
+        let slow = try served.client()
+        let hello = try BrokerLine.encode(HostToBroker.hello(protocols: [1], build: BrokerFixture.build, afterSeq: nil), maxBytes: .max)
+        let trickle = Task {
+            for byte in hello {
+                slow.sendRaw(Data([byte]))
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        #expect(await slow.endsWithoutAReply)
+        await trickle.value
+        #expect(await !served.b.broker.isAttached)
         // Once attached, a host may stay silent for as long as it likes.
         let client = try served.client()
         #expect(try await client.hello()?.isWelcome == true)
@@ -276,6 +288,16 @@ struct ServedBroker {
         #expect(throws: BrokerSocketError.occupied) { try BrokerServer(path: path, broker: b.broker).start() }
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("mine".utf8))
         await b.shutDown()
+    }
+
+    @Test func aSocketFileIsOnlyRemovedWhenNobodyListens() throws {
+        #expect(throws: BrokerSocketError.alreadyRunning) { try BrokerServer.checkProbe(0) }
+        try BrokerServer.checkProbe(ECONNREFUSED)
+        try BrokerServer.checkProbe(ENOENT)
+        // Any other answer says nothing about who is there: the file stays.
+        for code in [EACCES, ETIMEDOUT, EPROTOTYPE] {
+            #expect(throws: BrokerSocketError.system(call: "connect", code: code)) { try BrokerServer.checkProbe(code) }
+        }
     }
 
     @Test func aPathThatCannotBeBoundFailsCleanly() async throws {
@@ -361,6 +383,61 @@ struct ServedBroker {
         channel.send(megabyte)
         #expect(!channel.isCongested)
         await channel.drained()
+    }
+
+    @Test func moreThanTheQueueMayHoldClosesTheConnection() async throws {
+        let (channel, other) = try pair(.init(highWater: 1_024, maxPending: 2 << 20))
+        defer { close(other) }
+        channel.send(Data(repeating: 120, count: 1 << 20))
+        channel.send(Data(repeating: 120, count: 1 << 20))
+        #expect(channel.isCongested)
+        // The third megabyte would pass the cap: the reader is too far behind to keep.
+        channel.send(Data(repeating: 120, count: 1 << 20))
+        #expect(!channel.isCongested)
+        #expect(await channel.readLine() == nil)
+    }
+
+    @Test func aMessageHasADeadlineNotAnIdleTime() async throws {
+        // The clock and the timer are the test's: nothing here waits for real time.
+        let now = Mutex(ContinuousClock.now)
+        let scheduled = Mutex<[(delay: Duration, work: @Sendable () -> Void)]>([])
+        var limits = BrokerChannel.Limits(highWater: 1_024, sendTimeout: .seconds(10))
+        limits.now = { now.withLock { $0 } }
+        limits.schedule = { delay, work in scheduled.withLock { $0.append((delay, work)) } }
+        let (channel, other) = try pair(limits)
+        defer { close(other) }
+        func fire() -> Int {
+            let work = scheduled.withLock { queue -> (@Sendable () -> Void)? in queue.isEmpty ? nil : queue.removeFirst().work }
+            work?()
+            return scheduled.withLock { $0.count }
+        }
+
+        // A small message is written at once. Its check finds no write under way and schedules nothing.
+        channel.send(Data("small\n".utf8))
+        #expect(await eventually { scheduled.withLock { $0.count } == 1 })
+        #expect(scheduled.withLock { $0.first?.delay } == .seconds(10))
+        var byte: UInt8 = 0
+        while byte != 0x0A { #expect(read(other, &byte, 1) == 1) }
+        await channel.drained()
+        now.withLock { $0 += .seconds(10) }
+        #expect(fire() == 0)
+
+        // A message the reader does not take: a check that comes 4 s into it waits the other 6 s.
+        channel.send(Data(repeating: 120, count: 4 << 20))
+        #expect(await eventually { scheduled.withLock { $0.count } == 1 })
+        now.withLock { $0 += .seconds(4) }
+        #expect(fire() == 1)
+        #expect(scheduled.withLock { $0.first?.delay } == .seconds(6))
+        #expect(channel.isCongested)
+        // The reader takes a byte now and then: that does not move the deadline.
+        #expect(read(other, &byte, 1) == 1)
+        now.withLock { $0 += .seconds(6) }
+        #expect(fire() == 0)
+        #expect(!channel.isCongested)
+        #expect(await channel.readLine() == nil)
+        // A check that comes after the connection closed does nothing.
+        channel.send(Data("late\n".utf8))
+        #expect(scheduled.withLock { $0.isEmpty })
     }
 
     @Test func aWriteThatMakesNoProgressClosesTheConnection() async throws {

@@ -24,6 +24,10 @@ public struct BrokerSystem: Sendable {
     /// long as the broker runs.
     var onTerminate: @Sendable (@escaping @Sendable () -> Void) -> any Sendable
     var server = BrokerServer.Options()
+    /// How long the launcher waits for its copy to report.
+    var readyTimeout: Duration = .seconds(10)
+    /// Where a broker started with `--report-ready` writes its status.
+    var readyDescriptor = BrokerDetach.readyDescriptor
 
     public static var live: BrokerSystem {
         let executable = Bundle.main.executableURL
@@ -81,7 +85,7 @@ enum BrokerStartFailure: Error, Equatable {
 /// The whole of `octopod-agentd`: the executable's `main` only calls `run`.
 ///
 /// - With `--detach` it is the **launcher**: it starts itself again as a process of its own
-///   (`BrokerDetach`) and returns at once.
+///   (`BrokerDetach`), waits for that copy to report how it started, and returns its status.
 /// - Without, it is the **broker**: it makes the session's folder private, takes the folder's
 ///   lock, opens the journal, listens on the session's socket, runs the agent until it exits,
 ///   and removes the socket.
@@ -111,17 +115,40 @@ public enum BrokerMain {
 
     static func launch(_ arguments: BrokerArguments, system: BrokerSystem) -> Int32 {
         guard let executable = system.executable,
-              (try? BrokerDetach.relaunchDetached(arguments, executable: executable, environment: system.environment, spawn: system.spawn)) != nil
+              let status = try? BrokerDetach.relaunchDetached(
+                  arguments, executable: executable, environment: system.environment, readyTimeout: system.readyTimeout, spawn: system.spawn)
         else { return BrokerStatus.spawnFailed }
-        return BrokerStatus.ok
+        return status
+    }
+
+    /// Tells the launcher once how the broker started, when it was asked to.
+    private final class Readiness: Sendable {
+        private let descriptor: Mutex<Int32?>
+
+        init(_ descriptor: Int32?) {
+            self.descriptor = Mutex(descriptor)
+        }
+
+        func report(_ status: Int32) {
+            let descriptor = descriptor.withLock { descriptor in
+                defer { descriptor = nil }
+                return descriptor
+            }
+            if let descriptor { BrokerDetach.report(status, to: descriptor) }
+        }
     }
 
     /// Runs one session's broker until its agent has exited.
     static func serve(_ arguments: BrokerArguments, system: BrokerSystem) async -> Int32 {
+        let readiness = Readiness(arguments.reportsReady ? system.readyDescriptor : nil)
+        let log = BrokerLog(sessionId: arguments.sessionId)
         do {
-            return try await host(arguments, system: system)
+            return try await host(arguments, system: system, readiness: readiness)
         } catch {
-            return status(for: error)
+            let status = status(for: error)
+            log.note(.notStarted, status)
+            readiness.report(status)
+            return status
         }
     }
 
@@ -132,7 +159,7 @@ public enum BrokerMain {
         return BrokerStatus.unusable
     }
 
-    private static func host(_ arguments: BrokerArguments, system: BrokerSystem) async throws -> Int32 {
+    private static func host(_ arguments: BrokerArguments, system: BrokerSystem, readiness: Readiness) async throws -> Int32 {
         let paths = BrokerPaths(dataRoot: arguments.dataRoot)
         // The data folder and `agents/` are 0700 and this user's, or nothing is touched.
         try HostPaths.secureDirectory(arguments.dataRoot.path)
@@ -158,6 +185,8 @@ public enum BrokerMain {
         let server = BrokerServer(path: try paths.socket(arguments.sessionId).path, broker: broker, options: system.server)
         try server.start()
         let watch = system.onTerminate { Task { await broker.terminate() } }
+        // The launcher learns that the socket is bound and the agent runs, or why not.
+        Task { readiness.report(await broker.ready()) }
         let status = await broker.run()
         await server.stop()
         withExtendedLifetime((lock, watch)) {}

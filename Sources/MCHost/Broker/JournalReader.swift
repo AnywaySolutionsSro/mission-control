@@ -1,17 +1,20 @@
 import Foundation
 
-/// One line of a journal file: a record, or the agent's exit (always the last entry).
+/// One line of a journal file: a record, the mark of a line that was too long to keep
+/// (`{seq, at, dropped: <bytes>}`), or the agent's exit (always the last entry).
 enum JournalEntry: Codable, Equatable, Sendable {
     case record(JournalRecord)
+    case dropped(JournalDrop, at: Date)
     case exit(AgentExit, seq: Int64, at: Date)
 
     enum CodingKeys: String, CodingKey {
-        case seq, at, exit
+        case seq, at, exit, dropped
     }
 
     var seq: Int64 {
         switch self {
         case .record(let record): record.seq
+        case .dropped(let drop, _): drop.seq
         case .exit(_, let seq, _): seq
         }
     }
@@ -20,12 +23,23 @@ enum JournalEntry: Codable, Equatable, Sendable {
     var lineBytes: Int {
         switch self {
         case .record(let record): record.line.count
-        case .exit: 0
+        case .dropped, .exit: 0
         }
     }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.dropped) {
+            let bytes = try container.decode(Int.self, forKey: .dropped)
+            guard bytes >= 0 else {
+                throw DecodingError.dataCorruptedError(forKey: .dropped, in: container, debugDescription: "negative length")
+            }
+            let milliseconds = try container.decode(Int64.self, forKey: .at)
+            self = .dropped(
+                JournalDrop(seq: try container.decode(Int64.self, forKey: .seq), bytes: bytes),
+                at: Date(timeIntervalSince1970: Double(milliseconds) / 1_000))
+            return
+        }
         guard container.contains(.exit) else {
             self = .record(try JournalRecord(from: decoder))
             return
@@ -42,6 +56,11 @@ enum JournalEntry: Codable, Equatable, Sendable {
         switch self {
         case .record(let record):
             try record.encode(to: encoder)
+        case .dropped(let drop, let at):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(drop.seq, forKey: .seq)
+            try container.encode(JournalRecord.milliseconds(at), forKey: .at)
+            try container.encode(drop.bytes, forKey: .dropped)
         case .exit(let exit, let seq, let at):
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(seq, forKey: .seq)
@@ -60,6 +79,7 @@ struct JournalExit: Equatable, Sendable {
 /// What one journal file holds, as far as it can be trusted.
 struct JournalFileScan: Equatable, Sendable {
     var records: [JournalRecord] = []
+    var drops: [JournalDrop] = []
     var exit: JournalExit?
     var runs: [ClosedRange<Int64>] = []
     /// The bytes of the complete entries.
@@ -94,6 +114,7 @@ struct JournalFileScan: Equatable, Sendable {
     private mutating func add(_ entry: JournalEntry, bytes count: Int) {
         switch entry {
         case .record(let record): records.append(record)
+        case .dropped(let drop, _): drops.append(drop)
         case .exit(let exit, let seq, _): self.exit = JournalExit(exit: exit, seq: seq)
         }
         SeqRanges.append(entry.seq, to: &runs)
@@ -106,6 +127,8 @@ struct JournalFileScan: Equatable, Sendable {
 struct JournalScan: Sendable {
     /// Every record that can be trusted, oldest first, each once.
     var records: [JournalRecord] = []
+    /// Every mark of a line that was too long to keep, oldest first, each once.
+    var drops: [JournalDrop] = []
     var exit: JournalExit?
     /// The lowest sequence number at which a segment stopped making sense. Records from
     /// there on are not in `records`: a replay ends where the journal can no longer vouch
@@ -157,6 +180,7 @@ struct JournalScan: Sendable {
 
     private mutating func add(_ file: JournalFileScan, from name: JournalFileName) {
         records += file.records
+        drops += file.drops
         if name.stream != .pinned, let found = file.exit { exit = found }
         if !file.runs.isEmpty {
             segments.append(JournalSegment(file: name, runs: file.runs, bytes: file.bytes))
@@ -175,21 +199,35 @@ struct JournalScan: Sendable {
 
     private mutating func finish() {
         let cut = corruptAt ?? .max
-        var last: Int64 = 0
-        var kept: [JournalRecord] = []
-        for record in records.sorted(by: { $0.seq < $1.seq }) where record.seq > last && record.seq < cut {
-            kept.append(record)
-            last = record.seq
-        }
-        records = kept
+        records = Self.once(records, before: cut, seq: \.seq)
+        drops = Self.once(drops, before: cut, seq: \.seq)
     }
 
-    /// The records after `after`, and the numbers in `after + 1 ... through` that are gone.
-    /// The exit has a number of its own, which is not a missing record.
-    func replay(after: Int64, through: Int64) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>]) {
+    /// `entries` in order of their numbers, each number once (a pinned copy repeats its
+    /// segments' entries), and none at or after `cut`.
+    private static func once<Entry>(_ entries: [Entry], before cut: Int64, seq: KeyPath<Entry, Int64>) -> [Entry] {
+        var last: Int64 = 0
+        var kept: [Entry] = []
+        for entry in entries.sorted(by: { $0[keyPath: seq] < $1[keyPath: seq] }) where entry[keyPath: seq] > last && entry[keyPath: seq] < cut {
+            kept.append(entry)
+            last = entry[keyPath: seq]
+        }
+        return kept
+    }
+
+    /// The records and drops at or before `seq`, as journal entries in order: what a pinned copy holds.
+    func entries(through seq: Int64, at date: Date) -> [JournalEntry] {
+        let kept = records.filter { $0.seq <= seq }.map(JournalEntry.record) + drops.filter { $0.seq <= seq }.map { .dropped($0, at: date) }
+        return kept.sorted { $0.seq < $1.seq }
+    }
+
+    /// The records and drops after `after`, and the numbers in `after + 1 ... through` that
+    /// are gone. A drop and the exit have numbers of their own, which are not missing records.
+    func replay(after: Int64, through: Int64) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>], drops: [JournalDrop]) {
         let rest = records.filter { $0.seq > after }
-        let present = (rest.map(\.seq) + [exit?.seq].compactMap { $0 }).sorted()
-        return (rest, SeqRanges.gaps(present: present, from: after + 1, through: through))
+        let dropped = drops.filter { $0.seq > after }
+        let present = (rest.map(\.seq) + dropped.map(\.seq) + [exit?.seq].compactMap { $0 }).sorted()
+        return (rest, SeqRanges.gaps(present: present, from: after + 1, through: through), dropped)
     }
 }
 
@@ -209,6 +247,6 @@ public enum JournalReader {
               )
         else { return nil }
         let replay = scan.replay(after: 0, through: scan.maxSeq)
-        return TransportReplay(records: replay.records, gaps: replay.gaps, exit: scan.exit?.exit)
+        return TransportReplay(records: replay.records, gaps: replay.gaps, drops: replay.drops, exit: scan.exit?.exit)
     }
 }

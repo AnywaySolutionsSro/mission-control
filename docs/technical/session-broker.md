@@ -11,7 +11,7 @@ agent's line. The only thing it looks at is whether a line starts with a given p
 
 | File | Types |
 |---|---|
-| `Sources/MCHost/Drive/ReplayingTransport.swift` | `JournalRecord`, `TransportReplay`, `ReplayingTransport` (protocol), `AgentExit: Codable` |
+| `Sources/MCHost/Drive/ReplayingTransport.swift` | `JournalRecord`, `JournalDrop`, `TransportReplay`, `ReplayingTransport` (protocol), `AgentExit: Codable` |
 | `Sources/MCHost/Broker/Journal.swift` | `Journal`, `JournalLimits`, `JournalFailure` |
 | `Sources/MCHost/Broker/JournalSegments.swift` | `JournalFiles` (protocol), `SystemJournalFiles`, `JournalFileName`, `JournalSegment`, `SeqRanges` |
 | `Sources/MCHost/Broker/JournalReader.swift` | `JournalReader`, `JournalScan`, `JournalFileScan`, `JournalEntry` |
@@ -25,6 +25,7 @@ agent's line. The only thing it looks at is whether a line starts with a given p
 | `Sources/MCHost/Broker/AgentBroker+Host.swift` | `AgentBroker.attach`, `handle`, `detach`; `BrokerInput` |
 | `Sources/MCHost/Broker/BrokerServer.swift` | `BrokerServer`, `BrokerChannel`, `BrokerSocket`, `BrokerSocketError` |
 | `Sources/MCHost/Broker/BrokerPower.swift` | `BrokerPower`, `BrokerClock` |
+| `Sources/MCHost/Broker/BrokerLog.swift` | `BrokerLog` |
 | `Sources/octopod-agentd/main.swift` | the executable: ignores `SIGPIPE`, calls `BrokerMain.run` |
 
 ## Replay contract
@@ -35,6 +36,9 @@ for a fresh launch.
 
 - `records` are the kept `JournalRecord`s, oldest first, each once.
 - `gaps` are the sequence numbers that are no longer kept.
+- `drops` are the agent's lines that were too long to keep (`JournalDrop {seq, bytes}`). Each
+  has a number of its own, which is not a gap. Its content is gone. A driver that waits for
+  an answer such a line may have held fails that wait.
 - `exit` is the `AgentExit`, when the agent has ended.
 
 A `JournalRecord` is `{seq, dir, at, id?, line}`. `seq` starts at 1 and grows by one. `dir` is
@@ -75,6 +79,10 @@ caller delivers the line only after that.
 - The ephemeral ring holds `ephemeralBytes` (8 MiB). After an ephemeral append its oldest
   segments are removed while it is over that size. The segment being written stays.
 - A line over `maxLineBytes` (8 MiB) throws `.lineTooLarge(bytes:)`.
+- `appendDrop(bytes:)` journals that a line of the agent was too long to keep. The entry is
+  `{seq, at, dropped: <bytes>}` in the essential stream: it takes a number and holds no
+  line. It is refused as an agent line is (`.full`, `.io`, `.finished`). A pinned copy keeps
+  the drops in its range.
 - A write id that is already journaled throws `.duplicateWrite(seq:)` with the number it was
   journaled at. Nothing is written twice.
 - Sequence numbers end at `JournalFileName.maxSeq` (2^53). The last one is kept for the exit;
@@ -111,9 +119,13 @@ It does not survive a power loss, which ends the agent too.
 
 ### Reading
 
-`records(after:)` reads the kept records after a number from disk, and returns them with the
-gaps up to `lastSeq`. A gap is every number that is not there: dropped by a checkpoint, dropped
-from the ring, or lost. The exit's own number is not a gap.
+`records(after:)` reads the kept records and drops after a number from disk, and returns them
+with the gaps up to `lastSeq`. A gap is every number that is not there: dropped by a checkpoint, dropped
+from the ring, or lost. The exit's own number is not a gap, and neither is a drop's.
+
+A reader built before the `dropped` entry existed cannot decode it as a record (it has no
+`dir` and no `line`). It treats the line as corrupt and ends its replay there, in a gap. It
+never shows it as a line of the agent. No such build was released.
 
 `JournalReader.read(directory:limits:)` reads the journal of a broker that is gone. It never
 throws, and returns nil when the folder is not a private directory of this user or holds no
@@ -151,14 +163,16 @@ key, the message's name, and its fields inside:
 |---|---|
 | `hello {protocols, build, afterSeq?}` | `welcome {protocol, build, sessionId, agent?, firstSeq, lastSeq, agentRunning}`, `busy`, `unsupported {protocols}` |
 | `write {id, line}` | `written {id, seq}`, `refused {id, reason}` |
-| `checkpoint {seq}`, `pin {seq}` | `record {…}`, `gap {from, to}` |
+| `checkpoint {seq}`, `pin {seq}` | `record {…}`, `gap {from, to}`, `dropped {seq, bytes}` |
 | `closeInput`, `stop {graceMs}`, `ping` | `degraded {reason}`, `recovered`, `exited {exit, seq}`, `pong` |
 
 - An object without a known name decodes as `.unknown`, and so does an unknown
-  `BrokerDegradation`. Unknown fields are ignored.
+  `BrokerDegradation`. Unknown fields are ignored. So a host built before `dropped` existed
+  reads it as `.unknown` and skips it: it then misses that a line was lost, and nothing else.
 - A known message with a missing or invalid field does not decode, and neither does an object
   with two known names. Numbers are checked: sequence numbers are not negative and not above
-  `JournalFileName.maxSeq`, a `gap` is a range, `graceMs` is 0 to 600 000, a build name is 1 to 64 of `A-Z a-z 0-9 . _ + -`, and a
+  `JournalFileName.maxSeq`, a `gap` is a range, a `dropped` has a number of at least 1 and a
+  length that is not negative, `graceMs` is 0 to 600 000, a build name is 1 to 64 of `A-Z a-z 0-9 . _ + -`, and a
   `welcome` names a UUID.
 - `BrokerLine` frames the lines. It follows `LineCodec`'s rules (UTF-8, no byte-order mark, no
   NUL) with a bound the caller sets: `BrokerLine.maxBytes(lineBytes:)` is the Base64 length of
@@ -195,12 +209,13 @@ app quits, crashes or is updated.
 ```
 octopod-agentd --session <uuid> --data-root <path> --agent <path> --cwd <path>
                [--arg <argument>]… [--ephemeral <base64 prefix>]… [--keep-awake] [--detach]
+               [--report-ready]
 ```
 
 `BrokerArguments.parse` reads the argument array and nothing else: no environment variable
 and no stdin configures a broker.
 
-- Every option but the two flags takes the argument after it, whatever that is. So an agent
+- Every option but the three flags takes the argument after it, whatever that is. So an agent
   argument such as `--detach` is passed as `--arg --detach` and stays an argument.
 - An unknown option is refused. There is no option that names an address or a port.
 - `--session` must be a UUID. The three paths must be absolute and plain: no `.` or `..`
@@ -212,27 +227,48 @@ and no stdin configures a broker.
   `AgentEnvironment.scrubbed`. `parse` returns an empty `agent.environment`. Whoever starts
   the launcher gives it the environment the agent should have.
 
-Exit statuses (`BrokerStatus`): 0; 64 for refused arguments; 70 when the agent could not be
-started (the journal holds an exit that says so); 71 when launcher mode could not start the
-broker; 73 when the data folder, the journal or the socket cannot be used; 75 when another
-broker has the session or listens on its socket.
+- `--keep-awake` is fixed when the broker starts. A broker does not follow the user's Keep
+  Awake setting afterwards: a session started with it on keeps the Mac awake while it works
+  unattended, whatever the setting says later.
+- `--report-ready` is set by the launcher for its copy (see below). Nobody else passes it.
+
+Exit statuses (`BrokerStatus`):
+
+| Status | Meaning |
+|---|---|
+| 0 | the agent ended and the journal is final |
+| 64 | the arguments were refused |
+| 69 | launcher only: the copy said nothing within 10 s; it may still come up |
+| 70 | the agent could not be started; the journal holds an exit that says so |
+| 71 | launcher only: the copy could not be started, or ended without a word |
+| 73 | the data folder, the journal, `meta.json` or the socket cannot be used |
+| 74 | the agent ended, but the journal refused its exit: the journal on disk is not final |
+| 75 | another broker has the session, or listens on its socket |
 
 ### Launcher mode
 
 With `--detach`, `BrokerMain.run` starts the same executable again without `--detach`
-(`BrokerDetach.relaunchDetached`) and returns 0 at once. The copy is started with
-`posix_spawn` and an argument array:
+(`BrokerDetach.relaunchDetached`). The copy is started with `posix_spawn` and an argument
+array:
 
 - `POSIX_SPAWN_SETSID`: it leads a new session and process group, and has no terminal;
 - stdin, stdout and stderr are `/dev/null`, and `POSIX_SPAWN_CLOEXEC_DEFAULT` closes every
-  other descriptor;
+  other descriptor but the readiness pipe;
 - no signal is ignored or blocked because the launcher's parent ignored or blocked it;
 - its working directory is `/`;
 - its environment is the launcher's, scrubbed.
 
 When the launcher exits, the copy is a child of launchd. Nothing that happens to the app
-reaches it. The launcher does not wait for the copy: a broker that cannot start (status 73 or
-75) is seen by its socket never appearing.
+reaches it.
+
+**Readiness.** The launcher gives the copy the write end of a pipe as descriptor 3 and passes
+`--report-ready`. The copy writes one byte there and closes it: the status with which it
+started. 0 means its socket is bound and its agent runs. Any other value is the status it is
+about to exit with (70, 73, 75). The launcher returns that byte as its own exit status. So
+whoever runs the launcher gets the reason from one exit status and never polls for the
+socket. When the copy ends without writing, the launcher returns 71; when it writes nothing
+within 10 s, 69. A broker only ever writes the byte to a pipe: given `--report-ready` without
+one, it touches nothing.
 
 ### Starting
 
@@ -248,11 +284,20 @@ reaches it. The launcher does not wait for the copy: a broker that cannot start 
    lines never follow another agent's in one journal. The host deletes a dead broker's folder
    before it starts a new one.
 5. It binds the socket, mode 0600 (`BrokerServer.start`):
-   - a socket file that nobody listens on is removed first;
+   - a socket file that nobody listens on is removed first. "Nobody" means that connecting
+     to it fails with `ECONNREFUSED` or `ENOENT`; with any other error the file stays and
+     the broker exits with 73;
    - one that another broker listens on is left alone, and the broker exits with 75. Two
      sessions whose ids share their first 12 hex digits therefore cannot share a socket;
    - anything else at the path is left alone (73).
-6. It starts the agent with `SubprocessTransport`, and writes `meta.json`.
+6. It writes a first `meta.json`, without an agent. When that fails it exits with 73 and
+   starts no agent: no host could find the agent again.
+7. It starts the agent with `SubprocessTransport`, and writes `meta.json` again with the
+   agent's process. A `SIGTERM` or a `stop` that came before this step means the agent is
+   never started: the journal gets an exit with the reason `requested`.
+
+A later `meta.json` write that fails is tried again every second until it succeeds or the
+broker ends. Each try writes what is true at that moment.
 
 The socket is bound before the agent starts, so a broker that loses the socket has started
 no agent. A connection that arrives before the agent has started waits for it
@@ -275,7 +320,7 @@ So a host is never sent a record that is not on disk. When the append fails:
 | `.full` | `degraded(journalFull)`. The host should checkpoint at once, even in the middle of a turn. |
 | `.io` with `ENOSPC` or `EDQUOT` | `degraded(diskFull)` |
 | any other | `degraded(unknown)` |
-| `.lineTooLarge` | the line is dropped: no record can hold it. This needs a journal limit below the transport's. |
+| `.lineTooLarge` | no record can hold the line. A drop is journaled in its place (see below). This needs a journal limit below the transport's. |
 
 While degraded, the broker does not ask the transport for the next line. The transport's
 queue and then the pipe fill, and the agent's own writes block. Nothing is lost. The broker
@@ -283,13 +328,36 @@ tries the same line again every second (`AgentBroker.Limits.retryInterval`), and
 `recovered` before the record once it is journaled. A host that attaches while the broker is
 degraded is told so after its replay.
 
-An `oversizedLine` event from the transport (a line over 8 MiB that the transport already
-dropped) is not journaled and not reported.
+**A line that is too long.** The transport reports a line over 8 MiB as `oversizedLine` and
+has already dropped it. The broker journals a drop for it (`Journal.appendDrop`), with a
+number of its own, and sends `dropped {seq, bytes}` to the host, live and in every later
+replay. The driver then knows that a line is missing at that place and can fail whatever
+waited for it, instead of hanging.
 
-**A slow host.** Each connection has a queue of bytes to write. While more than
-`BrokerChannel.Limits.highWater` (4 MiB) wait in it, the broker does not read the agent. A
-write that makes no progress for `sendTimeout` (10 s) closes the connection. The agent then
-runs on unattended, and the host gets what it missed from the journal when it attaches again.
+**Ending never waits without end.** While the agent runs, a journal that refuses is waited
+for as long as it takes. Once a `stop` or a `SIGTERM` was received, or the transport has
+reported the exit, the wait is bounded:
+
+- a failure that can pass (`.full`, `ENOSPC`, `EDQUOT`) is tried 10 times in all
+  (`AgentBroker.Limits.endingTries`), one second apart;
+- any other failure (`EIO`, `EACCES`, `ENOENT`, a damaged journal) ends the wait at once;
+- after that nothing is waited for any more: each line still in the queue, and the exit, is
+  tried once.
+
+A line that was given up is lost: it is not in the journal and was never sent. The broker
+cannot know that the agent exited by itself while it is stuck on a line, because it does not
+read the transport then. A `stop` from the host or a `SIGTERM` ends that wait.
+
+**A slow host.** Each connection has a queue of bytes to write (`BrokerChannel`).
+
+- While more than `highWater` (4 MiB) wait in it, the broker does not read the agent.
+- One message must be written in full within `sendTimeout` (10 s) of its turn. This is a
+  deadline, not an idle time: a reader that takes a byte now and then does not keep the
+  connection.
+- A message that would take the queue past `maxPending` (64 MiB) closes the connection.
+
+After either, the agent runs on unattended, and the host gets what it missed from the journal
+when it attaches again.
 
 ### Attaching
 
@@ -297,8 +365,10 @@ runs on unattended, and the host gets what it missed from the journal when it at
 
 - A peer whose uid is not this user's is closed before a byte is read (`getpeereid`).
 - At most 4 connections are served at once.
-- The first line must be a `hello`, within 10 s. Anything else closes the connection without
-  an answer.
+- The first line must be a `hello`, and all of it must have arrived within 10 s of the
+  connection (`BrokerServer.Options.helloTimeout`). This is a deadline too: a hello that
+  trickles in byte by byte is dropped at the same moment. Anything else closes the connection
+  without an answer.
 - Lines are bounded by `BrokerLine.maxBytes(lineBytes:)`. A line that is too long or does not
   decode closes that connection only. The agent runs on and a new host can attach.
 
@@ -318,17 +388,22 @@ carries an agent line of up to 8 MiB. `BrokerChannel` is the broker's own bounde
 A host is detached when its connection ends. A host that reconnects straight after it closed
 its socket can get `busy` for a moment, until the broker has seen the old connection end.
 
-**The replay** follows the `welcome` in sequence order: every kept record after `afterSeq`,
-with a `gap` wherever numbers are missing. Then `degraded` when that is the state, and
-`exited` when the agent has ended.
+**The replay** follows the `welcome` in sequence order: every kept record and drop after
+`afterSeq`, with a `gap` wherever numbers are missing. Then `degraded` when that is the
+state, and `exited` when the agent has ended.
+
+The replay is sent piece by piece (`sendReplay`): before each message the broker waits while
+the host's queue is above `highWater`. Until the replay is through, the agent is not read,
+and what the host must still be told (an answer to a write, a `pong`, a record that was
+already on its way) is held back and follows the replay in order. A host that leaves or is
+replaced ends its replay.
 
 - `afterSeq` above `lastSeq` means the host has another journal's numbers. It gets everything
   from the start, and sees from `welcome.lastSeq` that it must start over.
 - A journal that cannot be read (`.damaged`) is never served. The host gets one `gap` for all
   of it, and live records after it.
-- `attach` runs without a suspension. No record can be journaled between the moment the
-  replay is read and the moment the host starts to get live records, so none is missed and
-  none is sent twice.
+- `attach` reads the replay and registers the host without a suspension. No record can be
+  journaled between the two, so none is missed and none is sent twice.
 
 A record the attached host wrote itself is not sent back to it. It is in the replay of a host
 that attaches later.
@@ -353,7 +428,14 @@ still queued is refused the same way without being tried, and later writes are r
 they are journaled (`agent input closed`). At most 1 024 writes or 32 MiB wait for the agent;
 past that a write is refused before it is journaled (`agent not reading`).
 
-`closeInput` closes the agent's stdin after the writes before it. `checkpoint` and `pin` call
+**Late answers.** `written` and `refused` for a queued line go to whichever host is attached
+when the agent has taken the line, or failed to. That may be a later host than the one that
+sent the write. When no host is attached then, the answer is not sent at all: the host that
+comes next finds the `out` record in its replay, and a repeat of the id gets `written` or
+`refused` at once.
+
+`closeInput` closes the agent's stdin after the writes before it. A second `closeInput` does
+nothing. `checkpoint` and `pin` call
 the journal. `stop {graceMs}` calls the transport's `stop`; a second one counts only when its
 grace is shorter. `ping` is answered with `pong`. A message from a peer that is not the
 attached host is ignored.
@@ -364,18 +446,43 @@ When the agent exits, the broker journals the exit (`Journal.finish`), writes `f
 `meta.json`, sends `exited` to the attached host, writes what is still queued for it, removes
 its socket and exits. The folder stays.
 
+- When the journal refuses the exit past the bound above, the broker sends `exited` with the
+  number the exit would have had, removes its socket and exits with 74. `meta.json` is not
+  marked final, and a host that reads the folder later finds a journal without an exit.
+- The final `meta.json` is tried 10 more times, one second apart. When it still cannot be
+  written, the broker leaves with the older file in place. The journal has the exit and is
+  the truth.
+- The journal is written without `fsync`. (`meta.json` is synced before its rename, by
+  `HostPaths.replaceAtomically`.) What a broker journaled survives the broker and the app. It
+  may not survive a power loss, which ends the agent too.
+
 - `SIGTERM` calls `AgentBroker.terminate`, which stops the agent with a grace of 5 s. The
   broker then ends as after any exit.
 - An agent that cannot be started leaves a journal with one entry: an exit with the reason
   `crashed`. The broker exits with 70.
-- While the exit cannot be journaled, the broker stays and tries again every second.
 
 ### Power
 
 With `--keep-awake` (the user's Keep Awake setting), the broker holds the same assertion as
 `KeepAwake` while no host is attached and the agent wrote a line in the last two minutes
 (`BrokerPower.quiet`). It lets go when a host attaches, when the agent has been quiet for
-that long, and when the agent exits. Without the flag it never holds one.
+that long, and when the agent exits. Without the flag it never holds one. The flag is read
+once: changing the Keep Awake setting later does not reach a running broker.
+
+### Log
+
+A broker has no terminal, so it writes to the system log (`BrokerLog`, `os.Logger`, subsystem
+`app.octopod.agentd`):
+
+```
+log show --last 1h --predicate 'subsystem == "app.octopod.agentd"'
+```
+
+An entry is a fixed event name (`started`, `agentStarted`, `journalRefused`, `journalGivenUp`,
+`exitNotJournaled`, `metaNotWritten`, `hostAttached`, `hostDetached`, `hostRefused`,
+`stopRequested`, `notStarted`, `ended`), the session's id and one number: a status, a pid or
+an `errno`. It never holds a line of the agent or the host, the environment, an argument or a
+path. `BrokerLog.note` takes nothing a caller could put one into.
 
 ### Measured
 
@@ -388,9 +495,15 @@ journal's files therefore need no descriptor kept open.
 `Tests/MCHostTests/Broker/` also holds the broker's tests: `AgentBrokerTests.swift` (output,
 replay, back-pressure, the exit), `AgentBrokerHostTests.swift` (attaching, writes, stops,
 power), `BrokerServerTests.swift` (the socket and `BrokerChannel`), `BrokerArgumentsTests.swift`,
-`BrokerMainTests.swift` and `BrokerIntegrationTests.swift`, which runs `BrokerMain` in the
+`AgentBrokerEndTests.swift` (the bounded end, `meta.json`, paced replay),
+`JournalDropTests.swift`, `BrokerMainTests.swift` and `BrokerIntegrationTests.swift`, which runs `BrokerMain` in the
 test process with a real socket and a `/bin/sh` agent. `BrokerTestSupport.swift` has the
 scripted agent, the fake host and the manual clock.
+
+`scripts/broker-smoke.sh` runs the real executable with `--detach`, kills the process that
+started it and checks that the broker and its socket are still there, then that `SIGTERM`
+ends it with a final journal. It runs only with `OCTOPOD_BROKER_SMOKE=1` and is not part of
+`scripts/check.sh`.
 
 For the journal and the wire, `Tests/MCHostTests/Broker/`: `JournalTests.swift` (also `SystemJournalFiles` and the
 `FaultyJournalFiles` double that makes a full disk), `JournalCompactionTests.swift`,

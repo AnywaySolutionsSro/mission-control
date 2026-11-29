@@ -23,31 +23,41 @@ struct BrokerInput {
 
 /// The host's side of a broker: attaching, the replay, writes and the other requests.
 ///
-/// Everything the host is sent goes through `BrokerPeer.send`, in the order these methods
-/// queue it. Each of them runs without a suspension, so the journal cannot change between
-/// the moment a replay is read and the moment the host starts to get live records.
+/// Everything the attached host is sent goes through `tell`, in the order these methods
+/// queue it. `attach` reads the replay and registers the host without a suspension, so the
+/// journal cannot change in between: what is journaled afterwards waits in `held` until
+/// the replay has been sent, and follows it.
 extension AgentBroker {
     /// Answers a connection's first message, and returns what was sent first: `welcome`
     /// (followed by the replay), `busy` or `unsupported`. After the last two the connection
     /// is not attached, and the caller closes it.
     func attach(_ peer: BrokerPeer, hello: HostToBroker) -> BrokerToHost {
         guard case .hello(let protocols, _, let afterSeq) = hello, let version = BrokerProtocol.negotiate(protocols) else {
+            log.note(.hostRefused)
             return send(.unsupported(protocols: Array(BrokerProtocol.supported)), to: peer)
         }
         if let current = host {
             // A host that is connected and whose process lives keeps the broker.
-            guard let pid = current.pid, !isAlive(pid) else { return send(.busy, to: peer) }
+            guard let pid = current.pid, !isAlive(pid) else {
+                log.note(.hostRefused, current.pid ?? 0)
+                return send(.busy, to: peer)
+            }
             current.close()
         }
         host = peer
+        log.note(.hostAttached, peer.pid ?? 0)
         let running = journal.exit == nil
         let welcome = BrokerWelcome(
             protocol: version, build: build, sessionId: arguments.sessionId, agent: running ? agent : nil,
             firstSeq: journal.firstSeq, lastSeq: journal.lastSeq, agentRunning: running)
         peer.send(.welcome(welcome))
-        replay(to: peer, after: afterSeq)
-        if let degraded { peer.send(.degraded(reason: degraded)) }
-        if let exit = journal.exit { peer.send(.exited(exit, seq: journal.lastSeq)) }
+        // What the host must know about now comes after the replay, like everything else.
+        held = []
+        if let degraded { held.append(.degraded(reason: degraded)) }
+        if let exit = journal.exit { held.append(.exited(exit, seq: journal.lastSeq)) }
+        let replay = replay(after: afterSeq)
+        replayPeer = peer.id
+        replayTask = Task { await self.sendReplay(replay, to: peer) }
         refreshPower()
         return .welcome(welcome)
     }
@@ -56,7 +66,20 @@ extension AgentBroker {
     func detach(_ peer: BrokerPeer) {
         guard host?.id == peer.id else { return }
         host = nil
+        replayPeer = nil
+        held = []
+        log.note(.hostDetached)
         refreshPower()
+    }
+
+    /// Queues one message for the attached host: behind its replay while that is being sent.
+    func tell(_ message: BrokerToHost) {
+        guard let host else { return }
+        guard replayPeer != host.id else {
+            held.append(message)
+            return
+        }
+        host.send(message)
     }
 
     /// Handles one message of the attached host and returns what it was answered at once.
@@ -66,18 +89,23 @@ extension AgentBroker {
         switch message {
         case .write(let id, let line):
             guard let answer = write(id, line) else { return [] }
-            return [send(answer, to: peer)]
+            tell(answer)
+            return [answer]
         case .checkpoint(let seq):
             _ = journal.checkpoint(through: seq)
         case .pin(let seq):
             journal.pin(through: seq)
         case .closeInput:
-            input.closed = true
-            enqueue(.close)
+            // Once: a repeat would only queue another close behind the first.
+            if !input.closed {
+                input.closed = true
+                enqueue(.close)
+            }
         case .stop(let graceMs):
             _ = stop(grace: .milliseconds(graceMs))
         case .ping:
-            return [send(.pong, to: peer)]
+            tell(.pong)
+            return [.pong]
         // A second hello changes nothing, and a later build's message is not for this one.
         case .hello, .unknown:
             break
@@ -92,28 +120,36 @@ extension AgentBroker {
 
     // MARK: - Replay
 
-    /// Sends the kept records after `seq` and the gaps between them, in sequence order.
+    /// The kept records and drops after `seq` and the gaps between them, in sequence order.
     ///
     /// A host that names a number this journal has not reached has another journal's numbers:
     /// it gets everything, and sees from `welcome.lastSeq` that it must start over. A journal
     /// that cannot be read is never served: the host gets one gap for all of it.
-    private func replay(to peer: BrokerPeer, after seq: Int64?) {
+    private func replay(after seq: Int64?) -> [BrokerToHost] {
         let after = seq.flatMap { $0 <= journal.lastSeq ? $0 : nil } ?? 0
         // The exit has a number of its own, and is sent as `exited`.
         let through = journal.exit == nil ? journal.lastSeq : journal.lastSeq - 1
         guard let kept = try? journal.records(after: after) else {
-            if after < through { peer.send(.gap(from: after + 1, to: through)) }
-            return
+            return after < through ? [.gap(from: after + 1, to: through)] : []
         }
-        var gaps = ArraySlice(kept.gaps)
-        for record in kept.records {
-            while let gap = gaps.first, gap.lowerBound < record.seq {
-                peer.send(.gap(from: gap.lowerBound, to: gap.upperBound))
-                gaps = gaps.dropFirst()
-            }
-            peer.send(.record(record))
+        let items: [(seq: Int64, message: BrokerToHost)] =
+            kept.records.map { ($0.seq, .record($0)) } + kept.gaps.map { ($0.lowerBound, .gap(from: $0.lowerBound, to: $0.upperBound)) }
+            + kept.drops.map { ($0.seq, .dropped($0)) }
+        return items.sorted { $0.seq < $1.seq }.map(\.message)
+    }
+
+    /// Sends the replay piece by piece, waiting whenever the host has enough queued, then
+    /// what was held back meanwhile. It stops when the host has left or was replaced.
+    private func sendReplay(_ replay: [BrokerToHost], to peer: BrokerPeer) async {
+        for message in replay.map(Optional.some) + [nil] {
+            if peer.isCongested() { await peer.drained() }
+            guard replayPeer == peer.id else { return }
+            guard let message else { break }
+            peer.send(message)
         }
-        for gap in gaps { peer.send(.gap(from: gap.lowerBound, to: gap.upperBound)) }
+        held.forEach(peer.send)
+        held = []
+        replayPeer = nil
     }
 
     // MARK: - Writes
@@ -169,12 +205,12 @@ extension AgentBroker {
             input.bytes -= line.count
             input.queued.remove(id)
             guard input.failed else {
-                host?.send(.written(id: id, seq: seq))
+                tell(.written(id: id, seq: seq))
                 continue
             }
             input.closed = true
             input.undelivered.insert(id)
-            host?.send(.refused(id: id, reason: BrokerRefusal.notDelivered))
+            tell(.refused(id: id, reason: BrokerRefusal.notDelivered))
         }
         input.draining = false
     }

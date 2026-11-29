@@ -50,6 +50,8 @@ final class MainFixture: Sendable {
         }
         system.spawn = { [self] request throws(TransportFailure) in
             captured.withLock { $0.spawns.append(request) }
+            // The copy reports that it is ready.
+            if let ready = request.ready { BrokerDetach.report(BrokerStatus.ok, to: dup(ready)) }
             return 4_711
         }
         return system
@@ -98,8 +100,9 @@ final class MainFixture: Sendable {
         let request = try #require(f.spawns.first)
         #expect(f.spawns.count == 1)
         #expect(request.executable == "/bin/sh")
-        #expect(request.arguments == arguments.argv(detach: false))
+        #expect(request.arguments == arguments.argv(detach: false) + ["--report-ready"])
         #expect(!request.arguments.contains("--detach"))
+        #expect(request.ready != nil)
         #expect(request.flags & POSIX_SPAWN_SETSID != 0)
         #expect(request.flags & POSIX_SPAWN_CLOEXEC_DEFAULT != 0)
         // The copy never gets what an agent must not see.
@@ -122,10 +125,101 @@ final class MainFixture: Sendable {
         system.executable = URL(fileURLWithPath: "/bin/sh")
         system.spawn = { _ throws(TransportFailure) in throw .spawnFailed(errno: EAGAIN) }
         #expect(BrokerMain.run(argv, system: system) == BrokerStatus.spawnFailed)
+        // The copy ended without a word.
+        system.spawn = { _ throws(TransportFailure) in 4_711 }
+        #expect(BrokerMain.run(argv, system: system) == BrokerStatus.spawnFailed)
+    }
+
+    @Test func theLauncherReturnsWhatItsCopyReports() throws {
+        let f = try MainFixture()
+        defer { f.cleanUp() }
+        let argv = f.arguments(detach: true).argv(detach: true)
+        var system = f.system
+        system.executable = URL(fileURLWithPath: "/bin/sh")
+        for status in [BrokerStatus.busy, BrokerStatus.unusable, BrokerStatus.agentFailed] {
+            system.spawn = { request throws(TransportFailure) in
+                BrokerDetach.report(status, to: dup(request.ready ?? -1))
+                return 4_711
+            }
+            #expect(BrokerMain.run(argv, system: system) == status)
+        }
+        // A copy that lives and says nothing within the time is not waited for.
+        let kept = Mutex<Int32>(-1)
+        system.readyTimeout = .milliseconds(50)
+        system.spawn = { request throws(TransportFailure) in
+            kept.withLock { $0 = dup(request.ready ?? -1) }
+            return 4_711
+        }
+        #expect(BrokerMain.run(argv, system: system) == BrokerStatus.notReady)
+        close(kept.withLock { $0 })
+    }
+
+    @Test func aStatusIsOnlyEverWrittenToAPipe() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        BrokerDetach.report(300, to: ends[1])
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(5)) == 255)
+        // The write end was closed by the report: nothing more comes.
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(5)) == BrokerStatus.spawnFailed)
+        close(ends[0])
+        let file = open("/dev/null", O_WRONLY)
+        BrokerDetach.report(0, to: file)
+        // Not a pipe: neither written to nor closed.
+        #expect(fcntl(file, F_GETFD) >= 0)
+        close(file)
+    }
+
+    @Test func aBrokerStartedByTheLauncherReportsHowItStarted() async throws {
+        // The agent runs: 0.
+        let f = try MainFixture()
+        defer { f.cleanUp() }
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        var system = f.system
+        system.readyDescriptor = ends[1]
+        let arguments = BrokerArguments(
+            sessionId: MainFixture.sessionId, dataRoot: f.root.url, agent: f.arguments().agent, ephemeralPrefixes: [], keepAwake: false,
+            detach: false, reportsReady: true)
+        #expect(try BrokerArguments.parse(arguments.argv(detach: false)) == arguments)
+        let running = f.run(arguments, system: system)
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.ok)
+        #expect(f.agent.startCalls == 1)
+        #expect(FileManager.default.fileExists(atPath: f.socket))
+        #expect(await eventually { f.terminate() })
+        #expect(await running.value == BrokerStatus.ok)
+        close(ends[0])
+
+        // Another broker has the session: 75, and the launcher's caller knows why.
+        let g = try MainFixture()
+        defer { g.cleanUp() }
+        try FileManager.default.createDirectory(at: g.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        chmod(g.paths.agents.path, 0o700)
+        let lock = try HostLock.acquire(at: g.folder.appendingPathComponent(BrokerMain.lockName))
+        try #require(pipe(&ends) == 0)
+        system = g.system
+        system.readyDescriptor = ends[1]
+        let refused = BrokerArguments(
+            sessionId: MainFixture.sessionId, dataRoot: g.root.url, agent: g.arguments().agent, ephemeralPrefixes: [], keepAwake: false,
+            detach: false, reportsReady: true)
+        #expect(await g.run(refused, system: system).value == BrokerStatus.busy)
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.busy)
+        close(ends[0])
+        withExtendedLifetime(lock) {}
+    }
+
+    @Test func aBrokerThatCannotWriteItsMetaLeavesWithoutAnAgentOrASocket() async throws {
+        let f = try MainFixture()
+        defer { f.cleanUp() }
+        try FileManager.default.createDirectory(at: f.folder.appendingPathComponent("meta.json.tmp"), withIntermediateDirectories: true)
+        chmod(f.paths.agents.path, 0o700)
+        chmod(f.folder.path, 0o700)
+        #expect(await f.run(f.arguments()).value == BrokerStatus.unusable)
+        #expect(f.agent.startCalls == 0)
+        #expect(!FileManager.default.fileExists(atPath: f.socket))
     }
 
     @Test func theDetachedCopyLeadsItsOwnSession() throws {
-        let request = BrokerDetach.Request(executable: "/bin/sleep", arguments: ["sleep", "30"], environment: ["PATH": "/usr/bin:/bin"], flags: BrokerDetach.flags)
+        let request = BrokerDetach.Request(executable: "/bin/sleep", arguments: ["sleep", "30"], environment: ["PATH": "/usr/bin:/bin"], flags: BrokerDetach.flags, ready: nil)
         let pid = try BrokerDetach.spawnDetached(request)
         defer {
             kill(pid, SIGKILL)
@@ -136,8 +230,19 @@ final class MainFixture: Sendable {
         #expect(getsid(pid) == pid)
         #expect(getpgid(pid) == pid)
         #expect(getsid(pid) != getsid(0))
+
+        // A copy that is given the pipe has it as descriptor 3, and nothing else of this process.
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let reporter = try BrokerDetach.spawnDetached(BrokerDetach.Request(
+            executable: "/bin/sh", arguments: ["sh", "-c", "printf K >&3"], environment: [:], flags: BrokerDetach.flags, ready: ends[1]))
+        close(ends[1])
+        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == Int32(UInt8(ascii: "K")))
+        close(ends[0])
+        var reported: Int32 = 0
+        waitpid(reporter, &reported, 0)
         #expect(throws: TransportFailure.spawnFailed(errno: ENOENT)) {
-            try BrokerDetach.spawnDetached(BrokerDetach.Request(executable: "/nonexistent/agentd", arguments: ["x"], environment: [:], flags: BrokerDetach.flags))
+            try BrokerDetach.spawnDetached(BrokerDetach.Request(executable: "/nonexistent/agentd", arguments: ["x"], environment: [:], flags: BrokerDetach.flags, ready: nil))
         }
     }
 
@@ -243,7 +348,7 @@ final class MainFixture: Sendable {
         #expect(BrokerSystem.isAlive(getpid()))
         // launchd belongs to root: it exists although this user may not signal it.
         #expect(BrokerSystem.isAlive(1))
-        let pid = try BrokerDetach.spawnDetached(BrokerDetach.Request(executable: "/usr/bin/true", arguments: ["true"], environment: [:], flags: BrokerDetach.flags))
+        let pid = try BrokerDetach.spawnDetached(BrokerDetach.Request(executable: "/usr/bin/true", arguments: ["true"], environment: [:], flags: BrokerDetach.flags, ready: nil))
         var status: Int32 = 0
         #expect(waitpid(pid, &status, 0) == pid)
         #expect(!BrokerSystem.isAlive(pid))
@@ -267,7 +372,7 @@ final class MainFixture: Sendable {
         let spec = TransportSpec(executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], environment: [:], workingDirectory: URL(fileURLWithPath: "/"))
         #expect(live.makeTransport(spec) is SubprocessTransport)
         #expect(live.isAlive(getpid()))
-        let pid = try live.spawn(BrokerDetach.Request(executable: "/usr/bin/true", arguments: ["true"], environment: [:], flags: BrokerDetach.flags))
+        let pid = try live.spawn(BrokerDetach.Request(executable: "/usr/bin/true", arguments: ["true"], environment: [:], flags: BrokerDetach.flags, ready: nil))
         var status: Int32 = 0
         #expect(waitpid(pid, &status, 0) == pid)
         #expect(status == 0)

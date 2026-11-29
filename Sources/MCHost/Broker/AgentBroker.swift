@@ -50,10 +50,16 @@ public enum BrokerStatus {
     public static let usage: Int32 = 64
     /// The agent could not be started. The journal holds an exit that says so.
     public static let agentFailed: Int32 = 70
-    /// Launcher mode could not start the broker (`EX_OSERR`).
+    /// Launcher mode started a broker that did not say within the time that it is ready
+    /// (`EX_UNAVAILABLE`). It may still come up.
+    public static let notReady: Int32 = 69
+    /// Launcher mode could not start the broker, or the broker ended without a word (`EX_OSERR`).
     public static let spawnFailed: Int32 = 71
     /// The data folder, the journal or the socket cannot be used (`EX_CANTCREAT`).
     public static let unusable: Int32 = 73
+    /// The agent has ended, but the journal took neither its last lines nor its exit: the
+    /// journal on disk is not final (`EX_IOERR`).
+    public static let journalFailed: Int32 = 74
     /// Another broker has this session, or listens on its socket (`EX_TEMPFAIL`).
     public static let busy: Int32 = 75
 }
@@ -65,6 +71,9 @@ public enum BrokerStatus {
 /// - **What cannot be journaled is not delivered.** When an append fails, the broker stops
 ///   reading the agent, reports `degraded` and tries again. The agent's pipe pushes back, so
 ///   nothing is lost. A write that cannot be journaled is `refused`.
+/// - **It always ends.** Once the agent has exited or a stop was asked for, the journal gets
+///   a bounded number of tries. Then the broker tells the host, and leaves with
+///   `BrokerStatus.journalFailed`.
 /// - **One host.** A second host gets `busy` unless the first one's process is gone. With no
 ///   host the agent runs on and its output is journaled.
 /// - **Opaque lines.** The broker never reads an agent's line beyond the journal's prefix test.
@@ -80,16 +89,29 @@ public actor AgentBroker {
         /// read. Past that a write is refused before it is journaled.
         public var maxQueuedWrites: Int
         public var maxQueuedWriteBytes: Int
+        /// How often a refused journal or `meta.json` write is tried once the agent has
+        /// exited or a stop was asked for.
+        public var endingTries: Int
 
         public init(
             retryInterval: Duration = .seconds(1), terminateGrace: Duration = .seconds(5), maxQueuedWrites: Int = 1_024,
-            maxQueuedWriteBytes: Int = 32 << 20
+            maxQueuedWriteBytes: Int = 32 << 20, endingTries: Int = 10
         ) {
             self.retryInterval = retryInterval
             self.terminateGrace = terminateGrace
             self.maxQueuedWrites = maxQueuedWrites
             self.maxQueuedWriteBytes = maxQueuedWriteBytes
+            self.endingTries = endingTries
         }
+    }
+
+    /// How a journal write ended.
+    private enum Journaled<T> {
+        case done(T)
+        /// The line is longer than a record may be.
+        case tooLarge(bytes: Int)
+        /// The journal refused until the broker stopped trying.
+        case gaveUp
     }
 
     /// The `stderrTail` of the exit that is journaled when the agent never started.
@@ -101,11 +123,16 @@ public actor AgentBroker {
     let limits: Limits
     let build: String
     let isAlive: @Sendable (Int32) -> Bool
+    let log: BrokerLog
 
     var journal: Journal
     var power: BrokerPower
     /// The attached host.
     var host: BrokerPeer?
+    /// The host that is still being sent its replay, and what waits for it until then.
+    var replayPeer: UInt64?
+    var replayTask: Task<Void, Never>?
+    var held: [BrokerToHost] = []
     /// The agent's process, once it has started.
     var agent: ProcessIdentity?
     /// Why the agent is not read, while the journal takes nothing.
@@ -121,9 +148,16 @@ public actor AgentBroker {
     var powerTimer: Task<Void, Never>?
     /// What `run` returned.
     var result: Int32?
-    /// `run` has started the agent, or failed to.
-    private var started = false
-    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Where `run` stands once the agent has started or will not: nil until then.
+    private var startStatus: Int32?
+    private var startWaiters: [CheckedContinuation<Int32, Never>] = []
+    /// The transport has reported the agent's exit.
+    private var exitSeen = false
+    /// Journal writes that failed since the broker began to end.
+    private var endingFailures = 0
+    /// The journal refused for too long while the broker was ending: nothing is retried any more.
+    private var abandoned = false
+    private var metaRetry: Task<Void, Never>?
 
     /// `isAlive` says whether a process still exists: a host whose process is gone no longer
     /// holds the broker. `build` is the broker's own, for `welcome` and `meta.json`.
@@ -139,41 +173,60 @@ public actor AgentBroker {
         self.clock = clock
         self.build = build
         self.limits = limits
+        log = BrokerLog(sessionId: arguments.sessionId)
     }
 
     /// The agent is being read: the journal takes its lines and the host keeps up.
     var isReadingAgent: Bool { degraded == nil && !congested && result == nil }
 
-    /// Starts the agent and runs until it has exited and the journal is final. Returns the
-    /// status the process exits with.
+    /// The agent has exited, or was asked to: from here on the journal is not waited for without end.
+    private var isEnding: Bool { exitSeen || stopGrace != nil }
+
+    /// Starts the agent and runs until it has exited and the journal is final, or cannot be
+    /// made final. Returns the status the process exits with.
+    ///
+    /// `meta.json` is written first, without an agent. A broker that cannot write it does
+    /// not start an agent that no host could find again.
     public func run() async -> Int32 {
+        log.note(.started)
+        guard writeMeta() else {
+            markStarted(BrokerStatus.unusable)
+            return conclude(BrokerStatus.unusable)
+        }
+        // Asked to end before the agent started: it never starts.
+        if stopGrace != nil {
+            markStarted(BrokerStatus.ok)
+            return conclude(await finish(AgentExit(status: nil, signal: nil, reason: .requested, stderrTail: ""), status: BrokerStatus.ok))
+        }
         let events: AsyncStream<TransportEvent>
         do {
             events = try transport.start()
         } catch {
-            markStarted()
-            await finish(AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: Self.startFailure))
-            return conclude(BrokerStatus.agentFailed)
+            log.note(.agentNotStarted)
+            markStarted(BrokerStatus.agentFailed)
+            let exit = AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: Self.startFailure)
+            return conclude(await finish(exit, status: BrokerStatus.agentFailed))
         }
         agent = await transport.identity()
-        markStarted()
-        writeMeta()
-        await finish(await pump(events))
-        return conclude(BrokerStatus.ok)
+        if let agent { log.note(.agentStarted, agent.pid) }
+        markStarted(BrokerStatus.ok)
+        saveMeta()
+        return conclude(await finish(await pump(events), status: BrokerStatus.ok))
     }
 
-    /// Returns once `run` has started the agent, or has failed to. A connection waits for
-    /// this before it attaches, so a `welcome` never describes an agent that is still to come.
-    func ready() async {
-        guard !started else { return }
-        await withCheckedContinuation { startWaiters.append($0) }
+    /// Returns once `run` has started the agent or will not, with the status so far: `ok`
+    /// when the agent runs. A connection waits for this before it attaches, so a `welcome`
+    /// never describes an agent that is still to come.
+    func ready() async -> Int32 {
+        if let startStatus { return startStatus }
+        return await withCheckedContinuation { startWaiters.append($0) }
     }
 
-    private func markStarted() {
-        started = true
+    private func markStarted(_ status: Int32) {
+        startStatus = status
         let waiters = startWaiters
         startWaiters = []
-        waiters.forEach { $0.resume() }
+        waiters.forEach { $0.resume(returning: status) }
     }
 
     /// `SIGTERM`: stops the agent's process group gracefully. `run` then ends as after any exit.
@@ -186,6 +239,7 @@ public actor AgentBroker {
     func stop(grace: Duration) -> Task<Void, Never>? {
         if let stopGrace, stopGrace <= grace { return nil }
         stopGrace = grace
+        log.note(.stopRequested)
         return Task { [transport] in _ = await transport.stop(grace: grace) }
     }
 
@@ -197,8 +251,8 @@ public actor AgentBroker {
         for await event in events {
             switch event {
             case .line(let line): await deliver(line)
-            // The transport dropped a line that is longer than any journal record.
-            case .oversizedLine: break
+            // The transport already dropped the line: the journal notes that it was there.
+            case .oversizedLine(let bytes): await drop(bytes: bytes)
             case .exited(let exit): return exit
             }
             await waitForHost()
@@ -207,38 +261,83 @@ public actor AgentBroker {
         return AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "")
     }
 
-    /// While the attached host has more queued than it takes, the agent is not read: the
-    /// queue stays bounded. A host that is gone or detached holds nothing back.
+    /// While the attached host is being sent its replay, or has more queued than it takes,
+    /// the agent is not read: the queue stays bounded. A host that is gone or detached
+    /// holds nothing back.
     private func waitForHost() async {
-        while let host, host.isCongested() {
+        while let host, replayPeer != nil || host.isCongested() {
             congested = true
-            await host.drained()
+            if let replayTask, replayPeer != nil {
+                await replayTask.value
+            } else {
+                await host.drained()
+            }
         }
         congested = false
     }
 
     private func deliver(_ line: Data) async {
-        let record = await journaling { journal throws(JournalFailure) in try journal.append(.agentToHost, line: line, id: nil) }
-        guard let record else { return }
-        noteOutput()
-        host?.send(.record(record))
+        switch await journaling({ journal throws(JournalFailure) in try journal.append(.agentToHost, line: line, id: nil) }) {
+        case .done(let record):
+            noteOutput()
+            tell(.record(record))
+        case .tooLarge(let bytes):
+            await drop(bytes: bytes)
+        case .gaveUp:
+            break
+        }
     }
 
-    /// Runs `write` until the journal takes it, and returns its result. While it fails, the
-    /// agent is not read and the host is told why. Nil when the line can never be journaled
-    /// (it is longer than a record may be), or when the broker's task was cancelled.
-    private func journaling<T>(_ write: (inout Journal) throws(JournalFailure) -> T) async -> T? {
+    /// A line that no record can hold still gets a number: the host is told that a line of
+    /// that length was there and is gone, so a driver that waits for it can stop waiting.
+    private func drop(bytes: Int) async {
+        guard case .done(let drop) = await journaling({ journal throws(JournalFailure) in try journal.appendDrop(bytes: bytes) }) else { return }
+        noteOutput()
+        tell(.dropped(drop))
+    }
+
+    /// Runs `write` until the journal takes it. While it fails, the agent is not read and
+    /// the host is told why. It stops trying when the broker's task is cancelled, and, once
+    /// the broker is ending, after `Limits.endingTries` failures or one that will not go away.
+    private func journaling<T>(_ write: (inout Journal) throws(JournalFailure) -> T) async -> Journaled<T> {
         repeat {
             do {
                 let value = try write(&journal)
                 recover()
-                return value
+                return .done(value)
             } catch {
-                if case .lineTooLarge = error { return nil }
-                degrade(Self.degradation(error))
+                if case .lineTooLarge(let bytes) = error { return .tooLarge(bytes: bytes) }
+                degrade(Self.degradation(error), errno: BrokerLog.errno(error))
+                noteFailure(error)
             }
-        } while (try? await clock.sleep(limits.retryInterval)) != nil
-        return nil
+        } while await pauseBeforeRetry()
+        return .gaveUp
+    }
+
+    /// Counts a failure against the bound, once the broker is ending.
+    private func noteFailure(_ failure: JournalFailure) {
+        guard isEnding, !abandoned else { return }
+        endingFailures += 1
+        guard Self.isPermanent(failure) || endingFailures >= limits.endingTries else { return }
+        abandoned = true
+        log.note(.journalGivenUp, BrokerLog.errno(failure))
+    }
+
+    /// False when there is no next try.
+    private func pauseBeforeRetry() async -> Bool {
+        guard !abandoned else { return false }
+        return (try? await clock.sleep(limits.retryInterval)) != nil
+    }
+
+    /// A full disk, a quota and a full journal can pass: the user frees space, the host
+    /// checkpoints. Any other failure (`EIO`, `EACCES`, `ENOENT`, a damaged journal) is not
+    /// expected to.
+    static func isPermanent(_ failure: JournalFailure) -> Bool {
+        switch failure {
+        case .full: false
+        case .io(let code): code != ENOSPC && code != EDQUOT
+        default: true
+        }
     }
 
     static func degradation(_ failure: JournalFailure) -> BrokerDegradation {
@@ -249,44 +348,89 @@ public actor AgentBroker {
         }
     }
 
-    private func degrade(_ reason: BrokerDegradation) {
+    private func degrade(_ reason: BrokerDegradation, errno: Int32) {
         guard degraded != reason else { return }
         degraded = reason
-        host?.send(.degraded(reason: reason))
+        log.note(.journalRefused, errno)
+        tell(.degraded(reason: reason))
     }
 
     private func recover() {
         guard degraded != nil else { return }
         degraded = nil
-        host?.send(.recovered)
+        tell(.recovered)
     }
 
     // MARK: - The end
 
-    /// Journals the exit, marks `meta.json` final and tells the attached host.
-    private func finish(_ exit: AgentExit) async {
+    /// Journals the exit, marks `meta.json` final and tells the attached host. Returns
+    /// `status`, or `journalFailed` when the journal never took the exit: the host is then
+    /// told the exit with the number it would have had, and finds a journal that is not final.
+    private func finish(_ exit: AgentExit, status: Int32) async -> Int32 {
+        exitSeen = true
         _ = await journaling { journal throws(JournalFailure) in try journal.finish(exit) }
-        guard let kept = journal.exit else { return }
-        writeMeta()
-        host?.send(.exited(kept, seq: journal.lastSeq))
+        guard let kept = journal.exit else {
+            log.note(.exitNotJournaled)
+            tell(.exited(exit, seq: journal.lastSeq + 1))
+            return BrokerStatus.journalFailed
+        }
+        await saveFinalMeta()
+        tell(.exited(kept, seq: journal.lastSeq))
+        return status
     }
 
     private func conclude(_ status: Int32) -> Int32 {
         result = status
+        log.note(.ended, status)
+        metaRetry?.cancel()
         powerTimer?.cancel()
         refreshPower()
         return status
     }
 
-    /// Writes `meta.json`: who the broker and its agent are, and whether the journal is final.
-    /// A failure is not fatal: a host that finds no usable file reads the journal instead.
-    private func writeMeta() {
-        guard let url = try? BrokerPaths(dataRoot: arguments.dataRoot).meta(arguments.sessionId) else { return }
+    // MARK: - meta.json
+
+    /// Writes `meta.json`: who the broker and its agent are, and whether the journal is
+    /// final. False when it could not be written.
+    private func writeMeta() -> Bool {
+        guard let url = try? BrokerPaths(dataRoot: arguments.dataRoot).meta(arguments.sessionId) else { return false }
         let meta = BrokerMeta(
             sessionId: arguments.sessionId, build: build, protocol: BrokerProtocol.supported.upperBound,
             broker: Self.identity(of: getpid()), agent: agent, agentExecutable: arguments.agent.executable.path,
             journalVersion: Journal.formatVersion, final: journal.exit != nil)
-        try? meta.write(to: url)
+        guard (try? meta.write(to: url)) != nil else {
+            log.note(.metaNotWritten)
+            return false
+        }
+        return true
+    }
+
+    /// Writes `meta.json` again while the agent runs. A write that fails is tried again on
+    /// the retry tick until one succeeds or the broker ends; each try writes what is true then.
+    private func saveMeta() {
+        guard !writeMeta(), metaRetry == nil else { return }
+        metaRetry = Task {
+            while await self.retriesMeta() {}
+        }
+    }
+
+    /// One retry tick. False when the file is written, or the broker has ended.
+    private func retriesMeta() async -> Bool {
+        guard (try? await clock.sleep(limits.retryInterval)) != nil, result == nil, !writeMeta() else {
+            metaRetry = nil
+            return false
+        }
+        return true
+    }
+
+    /// The last write, with the journal final: tried `Limits.endingTries` more times, then
+    /// left. A host that finds an older file reads the journal, which is the truth.
+    private func saveFinalMeta() async {
+        metaRetry?.cancel()
+        var tries = 0
+        while !writeMeta(), tries < limits.endingTries, (try? await clock.sleep(limits.retryInterval)) != nil {
+            tries += 1
+        }
     }
 
     /// Which process `pid` is: its group and when the kernel started it.

@@ -142,6 +142,10 @@ To change a view on purpose, delete its reference images, run the tests to recor
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
 
+## Broker smoke test: scripts/broker-smoke.sh
+
+`OCTOPOD_BROKER_SMOKE=1 scripts/broker-smoke.sh` builds the debug `octopod-agentd`, starts it with `--detach` from a throwaway shell, kills that shell, and checks that the broker survived as a child of launchd. Then it sends `SIGTERM` and checks the final journal. It uses a private temporary data folder and `/bin/sh` as the agent. Without the variable it does nothing, and `scripts/check.sh` never runs it. See [session-broker.md](session-broker.md).
+
 ## End to end: scripts/e2e.sh
 
 `scripts/e2e.sh` tests the built bundle. It needs `build/Octopod.app`, tmux, jq, nc and python3.

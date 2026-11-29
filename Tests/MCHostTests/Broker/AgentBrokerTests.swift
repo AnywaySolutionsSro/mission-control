@@ -6,6 +6,7 @@ import Testing
 extension AgentBroker {
     var lastSeq: Int64 { journal.lastSeq }
     var isAttached: Bool { host != nil }
+    var hasExit: Bool { journal.exit != nil }
 }
 
 extension BrokerFixture {
@@ -229,9 +230,9 @@ extension BrokerFixture {
         // A broker whose task is cancelled gives up, and never calls the journal final.
         #expect(await b.clock.waitForSleepers())
         b.running?.cancel()
-        #expect(await b.runResult == BrokerStatus.ok)
+        #expect(await b.runResult == BrokerStatus.journalFailed)
         #expect(b.meta?.final == false)
-        #expect(!second.all.contains { $0.isExit })
+        #expect(JournalReader.read(directory: b.folder, limits: .init())?.exit == nil)
         b.cleanUp()
     }
 
@@ -267,10 +268,21 @@ extension BrokerFixture {
         b.agent.emit(.oversizedLine(bytes: 9 << 20))
         b.agent.emit(String(repeating: "x", count: 17))
         b.agent.emit("ok")
-        #expect(await host.next(1) == [.record(b.rec(1, .agentToHost, "ok"))])
+        // Each line that was too long has its own number: the host learns that it was there.
+        #expect(await host.next(3) == [
+            .dropped(JournalDrop(seq: 1, bytes: 9 << 20)), .dropped(JournalDrop(seq: 2, bytes: 17)), .record(b.rec(3, .agentToHost, "ok")),
+        ])
         #expect(await b.broker.isReadingAgent)
+        // A host that attaches later finds them in their place, and they are no gaps.
+        await b.broker.detach(host.peer)
+        let (later, _) = try await b.attachHost(afterSeq: 1, pid: 101)
+        #expect(await later.next(2) == [.dropped(JournalDrop(seq: 2, bytes: 17)), .record(b.rec(3, .agentToHost, "ok"))])
+        let read = try #require(JournalReader.read(directory: b.folder, limits: JournalLimits(maxLineBytes: 16)))
+        #expect(read.drops == [JournalDrop(seq: 1, bytes: 9 << 20), JournalDrop(seq: 2, bytes: 17)])
+        #expect(read.gaps.isEmpty)
+        #expect(read.records.map(\.seq) == [3])
         let id = UUID()
-        #expect(await b.send(.write(id: id, line: Data(repeating: 120, count: 17)), from: host) == [.refused(id: id, reason: "line too large")])
+        #expect(await b.send(.write(id: id, line: Data(repeating: 120, count: 17)), from: later) == [.refused(id: id, reason: "line too large")])
         await b.shutDown()
     }
 
@@ -325,14 +337,15 @@ extension BrokerFixture {
             let agent = ScriptedAgent()
             if fails { agent.failStart(with: .spawnFailed(errno: EAGAIN)) }
             let b = try BrokerFixture(agent: agent, runs: false)
+            let expected = fails ? BrokerStatus.agentFailed : BrokerStatus.ok
             let waiting = Task { await b.broker.ready() }
             try await Task.sleep(for: .milliseconds(20))
             #expect(agent.startCalls == 0)
             let running = Task { await b.broker.run() }
-            await waiting.value
+            #expect(await waiting.value == expected)
             #expect(agent.startCalls == 1)
             // From then on nobody waits.
-            await b.broker.ready()
+            #expect(await b.broker.ready() == expected)
             let (_, welcome) = try await b.attachHost(afterSeq: nil)
             #expect(welcome.agent == (fails ? nil : ScriptedAgent.identity))
             agent.exit(0)
@@ -360,12 +373,13 @@ extension BrokerFixture {
         b.cleanUp()
     }
 
-    @Test func aSessionIdThatNamesNoFolderWritesNoMeta() async throws {
+    @Test func aSessionIdThatNamesNoFolderStartsNoAgent() async throws {
         let b = try BrokerFixture(sessionId: "../x")
-        b.agent.emit("a")
-        #expect(await b.journaled(1))
-        b.agent.exit(0)
-        #expect(await b.runResult == BrokerStatus.ok)
+        // No host could find the agent again: it is not started.
+        #expect(await b.runResult == BrokerStatus.unusable)
+        #expect(b.agent.startCalls == 0)
+        #expect(await b.broker.ready() == BrokerStatus.unusable)
+        #expect(BrokerLog(sessionId: "../x").session == "-")
         #expect(!FileManager.default.fileExists(atPath: b.metaURL.path))
         #expect(!FileManager.default.fileExists(atPath: b.root.url.appendingPathComponent("x").path))
         b.cleanUp()
@@ -392,6 +406,16 @@ extension BrokerFixture {
         #expect(BrokerRefusal.reason(.lineTooLarge(bytes: 9)) == "line too large")
         #expect(BrokerRefusal.reason(.finished) == "agent exited")
         #expect(BrokerRefusal.reason(.damaged(seq: 1)) == "journal unavailable")
+        // What may pass, and what will not.
+        #expect(!AgentBroker.isPermanent(.full))
+        #expect(!AgentBroker.isPermanent(.io(errno: ENOSPC)))
+        #expect(!AgentBroker.isPermanent(.io(errno: EDQUOT)))
+        #expect(AgentBroker.isPermanent(.io(errno: EIO)))
+        #expect(AgentBroker.isPermanent(.io(errno: EACCES)))
+        #expect(AgentBroker.isPermanent(.io(errno: ENOENT)))
+        #expect(AgentBroker.isPermanent(.damaged(seq: 1)))
+        #expect(BrokerLog.errno(.io(errno: EIO)) == EIO)
+        #expect(BrokerLog.errno(.full) == 0)
     }
 
     /// The broker journals with one `open`, `write` and `close` a record. This keeps the

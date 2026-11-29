@@ -19,6 +19,7 @@ public enum BrokerArgumentError: Error, Equatable, Sendable {
 /// ```
 /// octopod-agentd --session <uuid> --data-root <path> --agent <path> --cwd <path>
 ///                [--arg <argument>]… [--ephemeral <base64 prefix>]… [--keep-awake] [--detach]
+///                [--report-ready]
 /// ```
 ///
 /// There is no option that names an address or a port: a broker has no network.
@@ -45,9 +46,10 @@ public struct BrokerArguments: Equatable, Sendable {
         case ephemeral = "--ephemeral"
         case keepAwake = "--keep-awake"
         case detach = "--detach"
+        case reportReady = "--report-ready"
 
         /// A flag stands alone; every other option takes the argument after it, whatever it is.
-        var isFlag: Bool { self == .keepAwake || self == .detach }
+        var isFlag: Bool { self == .keepAwake || self == .detach || self == .reportReady }
         var repeats: Bool { self == .argument || self == .ephemeral }
     }
 
@@ -62,9 +64,16 @@ public struct BrokerArguments: Equatable, Sendable {
     public let keepAwake: Bool
     /// Launcher mode: start the broker as a process of its own and return.
     public let detach: Bool
+    /// The launcher waits on descriptor 3 for one byte: the status with which the broker
+    /// started or failed to (`BrokerDetach`). Only the launcher sets this, for its copy.
+    public let reportsReady: Bool
 
     /// The URLs are kept in one form, so a value equals the one parsed from its own arguments.
-    public init(sessionId: String, dataRoot: URL, agent: TransportSpec, ephemeralPrefixes: [Data], keepAwake: Bool, detach: Bool) {
+    public init(
+        sessionId: String, dataRoot: URL, agent: TransportSpec, ephemeralPrefixes: [Data], keepAwake: Bool, detach: Bool,
+        reportsReady: Bool = false
+    ) {
+        self.reportsReady = reportsReady
         self.sessionId = sessionId
         self.dataRoot = URL(fileURLWithPath: dataRoot.path, isDirectory: true)
         self.agent = TransportSpec(
@@ -76,7 +85,7 @@ public struct BrokerArguments: Equatable, Sendable {
     }
 
     /// The argument array that `parse` reads back, the program's name first.
-    public func argv(detach: Bool) -> [String] {
+    public func argv(detach: Bool, reportsReady: Bool = false) -> [String] {
         var argv = [
             Self.program, Option.session.rawValue, sessionId, Option.dataRoot.rawValue, dataRoot.path,
             Option.agent.rawValue, agent.executable.path, Option.directory.rawValue, agent.workingDirectory.path,
@@ -85,6 +94,7 @@ public struct BrokerArguments: Equatable, Sendable {
         argv += ephemeralPrefixes.flatMap { [Option.ephemeral.rawValue, $0.base64EncodedString()] }
         if keepAwake { argv.append(Option.keepAwake.rawValue) }
         if detach { argv.append(Option.detach.rawValue) }
+        if reportsReady || self.reportsReady { argv.append(Option.reportReady.rawValue) }
         return argv
     }
 
@@ -112,7 +122,8 @@ public struct BrokerArguments: Equatable, Sendable {
             agent: TransportSpec(
                 executable: URL(fileURLWithPath: executable, isDirectory: false), arguments: arguments, environment: [:],
                 workingDirectory: URL(fileURLWithPath: directory, isDirectory: true)),
-            ephemeralPrefixes: prefixes, keepAwake: given[.keepAwake] != nil, detach: given[.detach] != nil)
+            ephemeralPrefixes: prefixes, keepAwake: given[.keepAwake] != nil, detach: given[.detach] != nil,
+            reportsReady: given[.reportReady] != nil)
     }
 
     /// Each option that was given, with its values in order. A flag has one empty value.

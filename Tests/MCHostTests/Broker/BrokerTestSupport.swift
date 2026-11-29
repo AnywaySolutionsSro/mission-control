@@ -22,6 +22,8 @@ final class ScriptedAgent: AgentTransport {
         var heldWrites: [CheckedContinuation<Void, Never>] = []
         var exitsOnStop = true
         var startCalls = 0
+        var holdsIdentity = false
+        var heldIdentity: [CheckedContinuation<Void, Never>] = []
     }
 
     static let identity = ProcessIdentity(pid: 4_242, pgid: 4_242, startedAt: Date(timeIntervalSince1970: 1_790_000_000))
@@ -125,7 +127,28 @@ final class ScriptedAgent: AgentTransport {
         return exit
     }
 
-    func identity() async -> ProcessIdentity? { Self.identity }
+    /// `identity()` waits until `releaseIdentity()`: the moment between start and the second `meta.json`.
+    func holdIdentity() { state.withLock { $0.holdsIdentity = true } }
+
+    func releaseIdentity() {
+        let held = state.withLock { state in
+            state.holdsIdentity = false
+            defer { state.heldIdentity = [] }
+            return state.heldIdentity
+        }
+        held.forEach { $0.resume() }
+    }
+
+    func identity() async -> ProcessIdentity? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let held = state.withLock { state in
+                if state.holdsIdentity { state.heldIdentity.append(continuation) }
+                return state.holdsIdentity
+            }
+            if !held { continuation.resume() }
+        }
+        return Self.identity
+    }
 }
 
 /// A host as the broker sees it: what it was sent, and how fast it takes it.
@@ -146,13 +169,14 @@ final class FakeHost: Sendable {
     private let appends: @Sendable () -> Int
     private let state = Mutex(State())
 
-    init(pid: Int32?, appends: @escaping @Sendable () -> Int = { 0 }) {
+    init(pid: Int32?, congested: Bool = false, appends: @escaping @Sendable () -> Int = { 0 }) {
         id = Self.ids.withLock { value in
             value += 1
             return value
         }
         self.pid = pid
         self.appends = appends
+        state.withLock { $0.congested = congested }
     }
 
     var peer: BrokerPeer {
@@ -396,9 +420,11 @@ struct BrokerFixture {
     }
 
     /// Says hello as a new host and returns what the broker answered first.
-    func hello(pid: Int32? = 200, protocols: [Int] = [1], afterSeq: Int64? = nil) async -> (host: FakeHost, reply: BrokerToHost) {
+    func hello(
+        pid: Int32? = 200, protocols: [Int] = [1], afterSeq: Int64? = nil, congested: Bool = false
+    ) async -> (host: FakeHost, reply: BrokerToHost) {
         let files = files
-        let host = FakeHost(pid: pid, appends: { files.appends })
+        let host = FakeHost(pid: pid, congested: congested, appends: { files.appends })
         if let pid { alive.insert(pid) }
         let reply = await broker.attach(host.peer, hello: .hello(protocols: protocols, build: Self.build, afterSeq: afterSeq))
         return (host, reply)
@@ -426,6 +452,33 @@ struct BrokerFixture {
 
     func rec(_ seq: Int64, _ direction: JournalRecord.Direction, _ text: String, id: UUID? = nil) -> JournalRecord {
         JournalRecord(seq: seq, direction: direction, at: Self.now, id: id, line: Data(text.utf8))
+    }
+
+    /// Something in the way of `meta.json`'s temporary file: every write of it fails.
+    var metaBlocker: URL { folder.appendingPathComponent("meta.json.tmp", isDirectory: true) }
+
+    func blockMeta() throws {
+        try FileManager.default.createDirectory(at: metaBlocker, withIntermediateDirectories: false)
+    }
+
+    func unblockMeta() { rmdir(metaBlocker.path) }
+
+    /// Moves the clock one retry tick at a time until the broker has ended, and returns how many it took.
+    func ticksUntilTheEnd(atMost limit: Int = 50) async -> Int {
+        let done = AlivePids()
+        let waiter = Task {
+            _ = await runResult
+            done.insert(1)
+        }
+        var ticks = 0
+        while ticks < limit, await eventually({ done.contains(1) || self.clock.sleepers > 0 }), !done.contains(1) {
+            clock.advance(by: .seconds(1))
+            ticks += 1
+            // Let what the tick woke run on to its next sleep, or to the end.
+            for _ in 0..<200 where !done.contains(1) && clock.sleepers == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+        }
+        await waiter.value
+        return ticks
     }
 
     func cleanUp() { root.cleanUp() }

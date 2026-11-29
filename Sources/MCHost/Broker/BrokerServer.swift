@@ -62,23 +62,36 @@ enum BrokerSocket {
 /// - **Reading** is one line at a time, and at most one line's limit is held. A line over
 ///   the limit ends the connection.
 /// - **Writing** never blocks the caller: `send` queues the bytes behind those queued before.
-///   `isCongested` says when more than `highWater` bytes wait, and a write that makes no
-///   progress for `sendTimeout` closes the connection. What the other end missed is in the
-///   journal.
+///   `isCongested` says when more than `highWater` bytes wait. Two things close the
+///   connection: more than `maxPending` bytes queued, and one message that is not written
+///   in full within `sendTimeout` of its turn. Both are deadlines, not idle times: a reader
+///   that takes a byte now and then does not keep the connection. What the other end missed
+///   is in the journal.
 final class BrokerChannel: Sendable {
-    struct Limits: Sendable, Equatable {
+    struct Limits: Sendable {
         /// The longest line, in either direction.
         var maxLineBytes = BrokerLine.maxBytes(lineBytes: JournalLimits().maxLineBytes)
         /// Above this many queued bytes the sender should wait (`drained`).
         var highWater = 4 << 20
-        /// How long a write may make no progress.
+        /// The most bytes that may be queued. A `send` that would pass it closes the connection.
+        var maxPending = 64 << 20
+        /// How long one message may take to be written, from the moment its turn comes.
         var sendTimeout: Duration = .seconds(10)
+        var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        /// Runs the block after the given time.
+        var schedule: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = BrokerChannel.schedule
     }
 
     private struct Output {
         var isShut = false
         var pending = 0
         var waiters: [CheckedContinuation<Void, Never>] = []
+        /// When the write that is under way began.
+        var writingSince: ContinuousClock.Instant?
+        /// A check of `writingSince` is scheduled.
+        var watching = false
+        /// The first line has not arrived yet (`expectFirstLine`).
+        var awaitsFirstLine = false
     }
 
     private struct Input {
@@ -111,7 +124,12 @@ final class BrokerChannel: Sendable {
         _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         // An accepted socket inherits the listener's non-blocking mode.
         _ = fcntl(descriptor, F_SETFL, 0)
-        setTimeout(SO_SNDTIMEO, limits.sendTimeout)
+    }
+
+    static let schedule: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = { delay, work in
+        let (seconds, attoseconds) = delay.components
+        let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+        DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
     }
 
     deinit {
@@ -130,21 +148,25 @@ final class BrokerChannel: Sendable {
 
     var peerPid: Int32? { BrokerSocket.pid(of: descriptor) }
 
-    /// A read that gets nothing for this long ends the connection. Nil waits without limit.
-    func setReceiveTimeout(_ timeout: Duration?) {
-        setTimeout(SO_RCVTIMEO, timeout ?? .zero)
+    /// Closes the connection unless `firstLineArrived()` is called within `timeout`: a
+    /// deadline for the whole line, however slowly its bytes come.
+    func expectFirstLine(within timeout: Duration) {
+        output.withLock { $0.awaitsFirstLine = true }
+        limits.schedule(timeout) { [weak self] in self?.closeIfFirstLineIsMissing() }
     }
 
-    private func setTimeout(_ option: Int32, _ timeout: Duration) {
-        let (seconds, attoseconds) = timeout.components
-        var value = timeval(tv_sec: Int(seconds), tv_usec: Int32(attoseconds / 1_000_000_000_000))
-        _ = setsockopt(descriptor, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size))
+    func firstLineArrived() {
+        output.withLock { $0.awaitsFirstLine = false }
+    }
+
+    private func closeIfFirstLineIsMissing() {
+        if output.withLock({ $0.awaitsFirstLine }) { close() }
     }
 
     // MARK: Reading
 
     /// The next line without its newline. Nil at the end of the stream, after a failure or a
-    /// timeout, after `close()`, and for a line over the limit. One reader at a time.
+    /// deadline, after `close()`, and for a line over the limit. One reader at a time.
     func readLine() async -> Data? {
         await withCheckedContinuation { continuation in
             readQueue.async { [self] in continuation.resume(returning: nextLine()) }
@@ -196,18 +218,20 @@ final class BrokerChannel: Sendable {
     // MARK: Writing
 
     /// Queues `data` behind what was sent before. It never waits. After `close()`, and once
-    /// a write has failed, the data is dropped.
+    /// a write has failed, the data is dropped. Data that would take the queue past
+    /// `maxPending` closes the connection instead.
     func send(_ data: Data) {
-        let open = output.withLock { output in
-            guard !output.isShut else { return false }
+        let queued = output.withLock { output in
+            guard !output.isShut, output.pending + data.count <= limits.maxPending else { return false }
             output.pending += data.count
             return true
         }
-        guard open else { return }
+        guard queued else { return close() }
         writeQueue.async { [self] in
-            let failed = !isShut && SystemJournalFiles.writeAll(data) { Darwin.write(descriptor, $0.baseAddress, $0.count) } != 0
+            let failed = beginWrite() && SystemJournalFiles.writeAll(data) { Darwin.write(descriptor, $0.baseAddress, $0.count) } != 0
             if failed { close() }
             let waiters = output.withLock { output -> [CheckedContinuation<Void, Never>] in
+                output.writingSince = nil
                 output.pending -= data.count
                 guard output.pending <= limits.highWater else { return [] }
                 defer { output.waiters = [] }
@@ -217,7 +241,34 @@ final class BrokerChannel: Sendable {
         }
     }
 
-    private var isShut: Bool { output.withLock { $0.isShut } }
+    /// Notes when a write begins, and makes sure one check of it is scheduled. False when
+    /// the connection is closed: nothing is written then.
+    private func beginWrite() -> Bool {
+        let (open, arm) = output.withLock { output -> (Bool, Bool) in
+            guard !output.isShut else { return (false, false) }
+            output.writingSince = limits.now()
+            defer { output.watching = true }
+            return (true, !output.watching)
+        }
+        if arm { limits.schedule(limits.sendTimeout) { [weak self] in self?.checkWrite() } }
+        return open
+    }
+
+    /// Closes the connection when the write under way has had its time. A write that began
+    /// later is checked again when its own time is up; with no write under way, nothing is
+    /// scheduled until the next one.
+    private func checkWrite() {
+        let left: Duration? = output.withLock { output in
+            guard let since = output.writingSince, !output.isShut else {
+                output.watching = false
+                return nil
+            }
+            return limits.sendTimeout - (limits.now() - since)
+        }
+        guard let left else { return }
+        guard left > .zero else { return close() }
+        limits.schedule(left) { [weak self] in self?.checkWrite() }
+    }
 
     /// More is queued than the other end takes.
     var isCongested: Bool { output.withLock { !$0.isShut && $0.pending > limits.highWater } }
@@ -347,9 +398,16 @@ final class BrokerServer: Sendable {
         guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { throw .occupied }
         let probe = try BrokerSocket.check(socket(AF_UNIX, SOCK_STREAM, 0), "socket")
         defer { close(probe) }
-        let connected = try BrokerSocket.withAddress(path) { Darwin.connect(probe, $0, $1) == 0 }
-        guard !connected else { throw .alreadyRunning }
+        try checkProbe(try BrokerSocket.withAddress(path) { Darwin.connect(probe, $0, $1) == 0 ? 0 : errno })
         try BrokerSocket.check(unlink(path), "unlink")
+    }
+
+    /// What connecting to an existing socket file says. Something answered: a broker
+    /// listens. Only "nobody listens" (`ECONNREFUSED`) and "already gone" (`ENOENT`) allow
+    /// the file to be removed; with any other answer it stays.
+    static func checkProbe(_ code: Int32) throws(BrokerSocketError) {
+        guard code != 0 else { throw .alreadyRunning }
+        guard code == ECONNREFUSED || code == ENOENT else { throw .system(call: "connect", code: code) }
     }
 
     /// A bound, listening, non-blocking socket at `path`, mode 0600, and its file's identity.
@@ -421,13 +479,13 @@ final class BrokerServer: Sendable {
     // MARK: One connection
 
     private func serve(_ channel: BrokerChannel, id: UInt64) async {
-        channel.setReceiveTimeout(options.helloTimeout)
+        channel.expectFirstLine(within: options.helloTimeout)
         guard let first = await channel.readLine(), let hello = decode(first), case .hello = hello else {
             channel.close()
             return
         }
-        channel.setReceiveTimeout(nil)
-        await broker.ready()
+        channel.firstLineArrived()
+        _ = await broker.ready()
         let peer = peer(channel, id: id)
         guard case .welcome = await broker.attach(peer, hello: hello) else {
             await channel.finish()
