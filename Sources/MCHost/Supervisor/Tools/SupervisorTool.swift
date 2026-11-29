@@ -45,6 +45,11 @@ public struct SupervisorAppAccess: Sendable {
     /// A session's latest tool calls and notices, oldest first, at most `limit`, raw (the
     /// tool cleans them); none for a session the host does not know or has not been fed.
     public var sessionActivity: @Sendable (_ sessionId: String, _ limit: Int) async -> [TimelineItem] = { _, _ in [] }
+    /// One fresh sample of the Studio's health; nil when the host cannot take one.
+    public var health: @Sendable () async -> StudioHealth? = { nil }
+    /// What the processes of one session, or (nil) of every session, listen on, from one fresh
+    /// scan; nil when the host cannot scan.
+    public var ports: @Sendable (_ sessionId: String?) async -> [SessionPort]? = { _ in nil }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },

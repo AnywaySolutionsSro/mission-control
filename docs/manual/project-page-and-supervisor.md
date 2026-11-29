@@ -264,9 +264,9 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, its health and the ports sessions listen on, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
 | **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -289,7 +289,7 @@ One answer reads git at most 24 times.
 Its limits:
 
 - It never reads files that look like secrets, or git's own data.
-- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history, sessions' work (changes, diffs, artifacts) and the Studio's health and ports at most 24 times in all. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
 
@@ -337,6 +337,15 @@ In the Thread and in the supervisor panel you can ask what a session is doing ri
 - **The agents.** It can tell you which version of Claude Code and Codex the Studio has, whether Octopod can use that version (and why not), and whether each is signed in.
 
 Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
+
+### The Studio's health and ports
+
+In the Thread and in the supervisor panel you can ask how the Mac Studio is doing, for example "Why is the Studio slow?" or "Which port is the login session's dev server on?".
+
+- **Health.** Each time it looks, the Studio takes a fresh reading: how busy the processor is, how much memory is used and whether the Mac is short of it (memory pressure), how much disk space is free, and whether it is running hot. It also sees the busiest sessions, at most 20, each with the processor and memory its processes use. A reading the Mac does not give is said as unknown, and free disk space is known once housekeeping is set up.
+- **Ports.** It sees the TCP ports a session's processes listen on (a dev server, for example): the port, the program's name, and whether it listens on this Mac only (`127.0.0.1`, `::1`) or on every address (`*`). Ask about one session, or about all of them. It lists at most 60 ports. It sees program names only, never their command lines; a program name that looks like it holds a secret is shown as "withheld".
+
+In a project's Thread it sees only that project's sessions, though the processor, memory, disk and heat are the whole Studio's. Each look starts a few small system programs on the Studio (`ps`, `sysctl`, `vm_stat`, `lsof`) and counts as one of the 24 reads an answer may make of git, sessions' work and the Studio. Looking never changes anything: it does not stop a program, free memory or open a port to your laptop.
 
 ### Requests, ideas, summaries, its budget and suggestions
 

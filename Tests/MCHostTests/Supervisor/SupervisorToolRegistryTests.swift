@@ -70,7 +70,7 @@ import Testing
             == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
             + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
-            + ["propose_decision_review", "list_suggestions"]
+            + ["propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"]
             + JSONValue.planTools + JSONValue.memoryProposals)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
@@ -373,7 +373,7 @@ import Testing
                 panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
                     + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + JSONValue.liveSessionReads
-                    + ["propose_decision_review", "list_suggestions"] + JSONValue.planTools)
+                    + ["propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))
