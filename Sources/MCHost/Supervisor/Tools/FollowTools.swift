@@ -131,12 +131,15 @@ enum FollowTools {
         /// of the line and joined to what comes before only by `&&`. A check piped into another
         /// command, or followed by one, has a status that may be that command's.
         let ownStatus: Bool
+        /// Whether the host saw the whole command (`ToolCall.summaryIsWhole`): a summary that
+        /// is only part of it (a newline, a cut, `$'…'`) cannot say what followed the check.
+        let wholeCommand: Bool
         let durationMs: Int?
         /// A file-changing tool call came after it started.
         let changedSince: Bool
 
-        /// Passed for sure: it succeeded, and the status is its own.
-        var passed: Bool { ownStatus && status == .succeeded }
+        /// Passed for sure: it succeeded, the host saw the whole command, and the status is its own.
+        var passed: Bool { wholeCommand && ownStatus && status == .succeeded }
     }
 
     /// One command of a command line, and the operator that joins it to the one before (nil
@@ -159,7 +162,7 @@ enum FollowTools {
                   let found = check(call.summary, runners: runners) else { return nil }
             return CheckRun(
                 at: item.at, headline: SessionReadTools.touchesSecrets(call.summary) ? nil : found.headline, status: call.status,
-                ownStatus: found.ownStatus, durationMs: call.durationMs, changedSince: edits.contains { $0 > item.at })
+                ownStatus: found.ownStatus, wholeCommand: call.summaryIsWhole == true, durationMs: call.durationMs, changedSince: edits.contains { $0 > item.at })
         }
     }
 
@@ -288,10 +291,13 @@ enum FollowTools {
     // MARK: - Words
 
     static let unknownStatus = "status unknown (piped)"
+    static let partStatus = "status unknown (command not seen whole)"
 
-    /// The status of `run`, or `unknownStatus` when the status may be another command's.
+    /// The status of `run`, or why it is unknown: the host did not see the whole command
+    /// (`partStatus`), or the status may be another command's (`unknownStatus`).
     static func words(_ run: CheckRun) -> String {
-        run.ownStatus ? words(run.status) : unknownStatus
+        guard run.wholeCommand else { return partStatus }
+        return run.ownStatus ? words(run.status) : unknownStatus
     }
 
     static func words(_ status: ToolCall.Status) -> String {

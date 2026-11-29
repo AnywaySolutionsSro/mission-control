@@ -158,7 +158,7 @@ struct ClaudeToolMappingTests {
         #expect(named == [H.call("toolu_4", name: "mcp__x__go", summary: "x · go")])
         // No input at all is an empty one.
         let bare = mapper.map(H.assistant(#"{"type":"tool_use","id":"toolu_5","name":"Bash"}"#), at: t0)
-        #expect(bare == [H.call("toolu_5", summary: "Bash")])
+        #expect(bare == [H.call("toolu_5", summary: "Bash", whole: false)])
         // Numbers in an input are read like any other value.
         let timed = mapper.map(H.toolUse("toolu_7", input: #"{"command":"make","timeout":5}"#), at: t0)
         #expect(timed == [H.call("toolu_7", summary: "make")])

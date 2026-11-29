@@ -25,11 +25,12 @@ import Testing
 
     func call(
         _ name: String, _ summary: String, at minutes: Double, status: ToolCall.Status = .succeeded, ms: Int? = nil,
-        detail: String? = nil
+        detail: String? = nil, whole: Bool? = true
     ) -> TimelineItem {
         TimelineItem(
             id: UUID().uuidString, at: Self.at(minutes),
-            kind: .toolCall(ToolCall(toolUseId: "t", name: name, summary: summary, detail: detail, status: status, durationMs: ms)))
+            kind: .toolCall(ToolCall(
+                toolUseId: "t", name: name, summary: summary, detail: detail, status: status, durationMs: ms, summaryIsWhole: whole)))
     }
 
     func git(
@@ -202,6 +203,17 @@ import Testing
         // A piped check never makes a checkout ready.
         let piped = await read("ship_readiness", context(readinessApp(git(), calls: [call("Bash", "npm test | tee log", at: 1)])))
         #expect(piped.hasPrefix("not ready: the newest check after the last change did not pass (status unknown (piped))"))
+    }
+
+    @Test func aCommandTheHostDidNotSeeWholeHasNoStatus() async {
+        let calls = [
+            call("Bash", "swift test", at: 1, whole: false), call("Bash", "swift test", at: 2, whole: nil),
+            call("Bash", "swift test", at: 3, status: .failed, whole: false),
+        ]
+        let lines = await read("session_checks", context(work(calls))).split(separator: "\n").map { String($0.dropFirst(6)) }
+        #expect(lines == Array(repeating: "\"swift test\" · duration unknown · " + FollowTools.partStatus, count: 3))
+        let text = await read("ship_readiness", context(readinessApp(git(), calls: Array(calls.prefix(2)))))
+        #expect(text.hasPrefix("not ready: the newest check after the last change did not pass (" + FollowTools.partStatus + ")"))
     }
 
     @Test func commandsAreSplitOutsideQuotesOnly() {
