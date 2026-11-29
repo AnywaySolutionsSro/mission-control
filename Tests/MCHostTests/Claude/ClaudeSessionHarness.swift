@@ -68,6 +68,7 @@ final class HandTransport: AgentTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [JSONValue] = []
     private var stops = 0
+    private var writes = 0
     private var blocked = false
     private var stuck: [CheckedContinuation<Void, Never>] = []
     private let stream: AsyncStream<TransportEvent>
@@ -79,6 +80,8 @@ final class HandTransport: AgentTransport, @unchecked Sendable {
 
     var written: [JSONValue] { lock.withLock { lines } }
     var stopCalls: Int { lock.withLock { stops } }
+    /// Every write the session started, finished or not.
+    var writeCalls: Int { lock.withLock { writes } }
 
     func start() throws(TransportFailure) -> AsyncStream<TransportEvent> { stream }
 
@@ -98,6 +101,7 @@ final class HandTransport: AgentTransport, @unchecked Sendable {
         let value = (try? JSONDecoder().decode(JSONValue.self, from: line)) ?? .null
         await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
             let isBlocked = lock.withLock { () -> Bool in
+                writes += 1
                 if blocked { stuck.append(waiter) } else { lines.append(value) }
                 return blocked
             }

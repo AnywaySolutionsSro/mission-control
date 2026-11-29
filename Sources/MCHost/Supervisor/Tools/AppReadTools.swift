@@ -2,8 +2,9 @@ import Foundation
 import MCProtocol
 
 /// Read tools over the app itself: what the user sees in the sidebar, the Sessions area,
-/// the inbox, the dashboard and the Artifacts panel. Chat runs only. Everything returned
-/// was written by sessions, repositories or commands: the agent fences it as untrusted.
+/// the inbox, the dashboard and the Artifacts panel. Chat runs only, but for the project and
+/// session lists, which the doctor reads too. Everything returned was written by sessions,
+/// repositories or commands: the agent fences it as untrusted.
 enum AppReadTools {
     static let listProjects = "list_projects"
     static let listSessions = "list_sessions"
@@ -22,7 +23,8 @@ enum AppReadTools {
             + "dashboard. Take session ids from \(listSessions).")
 
     static let all: [SupervisorTool] = [
-        tool(listProjects, "List the user's projects: name, live sessions and whether it has a logo.") { _, context in
+        tool(listProjects, "List the user's projects: name, live sessions and whether it has a logo.", kinds: [.chat, .doctor]) {
+            _, context in
             let lines = context.projects.prefix(maxListed).map { project in
                 let live = context.sessions.filter { $0.projectPath == project.path }.count
                 return line(project.name) + " · \(live) sessions" + (project.logoHash == nil ? "" : " · has a logo")
@@ -31,7 +33,7 @@ enum AppReadTools {
         },
         tool(
             listSessions, "List the sessions the app runs (in a project's thread: that project's): id, name, project, status, agent and task.",
-            ["project": SupervisorTool.string("Only sessions of the project with this name")]
+            ["project": SupervisorTool.string("Only sessions of the project with this name")], kinds: [.chat, .doctor]
         ) { input, context in
             let wanted = input["project"]?.stringValue?.lowercased()
             let lines = context.readableSessions.filter { wanted == nil || projectName($0.projectPath).lowercased() == wanted }
@@ -74,11 +76,11 @@ enum AppReadTools {
 
     private static func tool(
         _ name: String, _ description: String, _ properties: [String: JSONValue] = [:], required: [String] = [],
-        _ run: @escaping @Sendable (JSONValue, ToolContext) async -> Result<String, ToolRefusal>
+        kinds: Set<SupervisorRunKind> = [.chat], _ run: @escaping @Sendable (JSONValue, ToolContext) async -> Result<String, ToolRefusal>
     ) -> SupervisorTool {
         SupervisorTool(
             name: name, description: description, inputSchema: SupervisorTool.schema(properties, required: required),
-            kinds: [.chat], needsProject: false, handler: .read(run))
+            kinds: kinds, needsProject: false, handler: .read(run))
     }
 
     /// The session the input names, when the host runs it and the run may read it

@@ -467,6 +467,9 @@ public actor CodexSession: AgentSession {
         phase = .ended
         correlator.failAll(failure ?? .notRunning)
         publish(mapper.processEnded(reported, at: clock()))
+        // Logged before the events end: whoever saw `exited` finds the summary written.
+        let seen = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        note("exited: \(cleaned.reason.rawValue)" + (seen.isEmpty ? "" : " lines: " + seen))
         queue.finish()
         shown = [:]
         startingTurnId = nil
@@ -474,8 +477,6 @@ public actor CodexSession: AgentSession {
         // Whoever waited to send finds the session ended.
         for sender in waitingSenders { sender.resume() }
         waitingSenders = []
-        let seen = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
-        note("exited: \(cleaned.reason.rawValue)" + (seen.isEmpty ? "" : " lines: " + seen))
         return cleaned
     }
 

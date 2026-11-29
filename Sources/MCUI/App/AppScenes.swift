@@ -136,6 +136,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             Button("Supervisor", action: actions.toggleSupervisor)
                 .keyboardShortcut("j")
+            Button("Supervisor Doctor", action: actions.toggleSupervisorDoctor)
+                .keyboardShortcut("j", modifiers: [.shift, .command])
         }
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
@@ -203,6 +205,7 @@ struct CommandActions {
 
     func endSession() { perform(.endSession) }
     func toggleSupervisor() { perform(.toggleSupervisor) }
+    func toggleSupervisorDoctor() { perform(.toggleSupervisorDoctor) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {
