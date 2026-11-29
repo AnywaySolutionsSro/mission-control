@@ -67,6 +67,8 @@ public actor CodexSession: AgentSession {
     /// The transport again, when its process runs under a broker and outlives this host.
     let durable: (any DurableTransport)?
     let clock: @Sendable () -> Date
+    /// What request deadlines are measured on: it stands still while the Mac sleeps.
+    let awake: SleepSafeClock
     let requestTimeout: Duration
     /// How long one write may take, in real time.
     let writeTimeout: Duration
@@ -215,29 +217,33 @@ public actor CodexSession: AgentSession {
     var isStopping: Bool { stopping != nil }
     private var counts: [String: Int] = [:]
 
-    /// `clock` is what request deadlines are measured on. `hooksEnabled` must be what the
-    /// transport was launched with (`make` keeps the two together). `log` gets counts and codes.
+    /// `clock` dates what the session reports. Request deadlines are measured on `awake`
+    /// (`SleepSafeClock`), which by default follows `clock`: the app passes
+    /// `SleepSafeClock.system`, which does not count system sleep. `hooksEnabled` must be
+    /// what the transport was launched with (`make` keeps the two together). `log` gets
+    /// counts and codes.
     public init(
         spec: AgentLaunchSpec, transport: any AgentTransport, clock: @escaping @Sendable () -> Date,
-        requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10), stopWait: Duration = .seconds(5),
-        hooksEnabled: Bool = true, log: @escaping @Sendable (String) -> Void
+        awake: SleepSafeClock? = nil, requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
+        stopWait: Duration = .seconds(5), hooksEnabled: Bool = true, log: @escaping @Sendable (String) -> Void
     ) {
         self.init(
-            spec: spec, transport: transport, clock: clock, requestTimeout: requestTimeout, writeTimeout: writeTimeout,
-            stopWait: stopWait, hooksEnabled: hooksEnabled, files: .real, log: log)
+            spec: spec, transport: transport, clock: clock, awake: awake, requestTimeout: requestTimeout,
+            writeTimeout: writeTimeout, stopWait: stopWait, hooksEnabled: hooksEnabled, files: .real, log: log)
     }
 
     /// The same, with the check of a message's files given: a test puts its own in.
     init(
         spec: AgentLaunchSpec, transport: any AgentTransport, clock: @escaping @Sendable () -> Date,
-        requestTimeout: Duration, writeTimeout: Duration, stopWait: Duration, hooksEnabled: Bool, files: CodexFiles,
-        log: @escaping @Sendable (String) -> Void
+        awake: SleepSafeClock? = nil, requestTimeout: Duration, writeTimeout: Duration, stopWait: Duration, hooksEnabled: Bool,
+        files: CodexFiles, log: @escaping @Sendable (String) -> Void
     ) {
         self.spec = spec
         self.files = files
         self.transport = transport
         durable = transport as? any DurableTransport
         self.clock = clock
+        self.awake = awake ?? .following(clock)
         self.requestTimeout = requestTimeout
         self.writeTimeout = writeTimeout
         self.stopWait = stopWait
@@ -265,15 +271,16 @@ public actor CodexSession: AgentSession {
     /// whatever the caller passed.
     public static func make(
         spec: AgentLaunchSpec, makeTransport: @Sendable (TransportSpec) -> any AgentTransport,
-        clock: @escaping @Sendable () -> Date, requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
-        stopWait: Duration = .seconds(5), hooksEnabled: Bool = true, log: @escaping @Sendable (String) -> Void
+        clock: @escaping @Sendable () -> Date, awake: SleepSafeClock? = nil, requestTimeout: Duration = .seconds(30),
+        writeTimeout: Duration = .seconds(10), stopWait: Duration = .seconds(5), hooksEnabled: Bool = true,
+        log: @escaping @Sendable (String) -> Void
     ) -> CodexSession {
         let launch = CodexLaunch.transportSpec(spec, hooksEnabled: hooksEnabled)
         let scrubbed = TransportSpec(
             executable: launch.executable, arguments: launch.arguments,
             environment: AgentEnvironment.scrubbed(launch.environment, path: nil), workingDirectory: launch.workingDirectory)
         return CodexSession(
-            spec: spec, transport: makeTransport(scrubbed), clock: clock, requestTimeout: requestTimeout,
+            spec: spec, transport: makeTransport(scrubbed), clock: clock, awake: awake, requestTimeout: requestTimeout,
             writeTimeout: writeTimeout, stopWait: stopWait, hooksEnabled: hooksEnabled, log: log)
     }
 

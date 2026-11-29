@@ -222,7 +222,8 @@ import Testing
         let tool = DoctorProposalTools.hookTest
         #expect(tool.kinds == [.doctor] && tool.worksInPanel && !tool.isReadOnly && !tool.needsProject)
         #expect(DoctorProposalTools.group.guidance
-            == "To reproduce a hook failure call propose_hook_test; the user runs it and you get the result.")
+            == "To reproduce a hook failure call propose_hook_test; the user runs it and you get the result. "
+                + DoctorProposalTools.configChangeGuidance)
         #expect(SupervisorAgent.defaultText(for: .hookTest(agent: .codex, event: "Stop", command: "c", source: "s", sample: "{}"))
             == SupervisorAgent.hookTestProposalText)
         #expect(!SupervisorTools.registry.offered(in: ToolContext(kind: .chat, allowsProposals: true, allowsPanelProposals: true))

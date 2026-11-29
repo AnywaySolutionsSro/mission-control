@@ -154,7 +154,7 @@ extension CodexSession {
     // MARK: Requests
 
     /// Sends one request and waits for its answer, at most `timeout` (the session's
-    /// `requestTimeout` when nil) on the injected clock.
+    /// `requestTimeout` when nil) of awake time (`awake`): time the Mac slept does not count.
     ///
     /// Under a broker the deadline runs from when the line was written: the transport's own
     /// bounds are the write's (`CodexSession+Durable.swift`). `writeId` is the id the line
@@ -165,7 +165,7 @@ extension CodexSession {
     func call(_ method: CodexMethod, timeout: Duration? = nil, writeId: UUID? = nil, id given: Int64? = nil) async -> RPCCorrelator.Reply {
         let id = given ?? correlator.next()
         let wait = Self.seconds(timeout ?? requestTimeout)
-        let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
+        let deadline = durable == nil ? awake.now().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: method.name, deadline: deadline) else { return .failed(.refused("too many requests")) }
         // Watched from before the write: the deadline covers the write too.
         watch()
@@ -183,7 +183,7 @@ extension CodexSession {
             if given == nil, !mayHaveLanded(error) { resent.forget(id) }
             return .failed(error)
         }
-        if durable != nil { correlator.setDeadline(id, clock().addingTimeInterval(wait)) }
+        if durable != nil { correlator.setDeadline(id, awake.now().addingTimeInterval(wait)) }
         return await withCheckedContinuation { correlator.await(id, $0) }
     }
 
@@ -256,7 +256,7 @@ extension CodexSession {
 
     /// Fails the requests past their deadline. False once none is open: the watchdog ends.
     private func expire() -> Bool {
-        let late = correlator.expire(at: clock())
+        let late = correlator.expire(at: awake.now())
         if late > 0 { note("requests timed out: \(late)") }
         guard correlator.isEmpty else { return true }
         watchdog = nil

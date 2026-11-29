@@ -66,6 +66,10 @@ public enum PresenceStatement: Equatable, Sendable {
     case runUpdate(suggestionId: String, facts: String)
     /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
     case openSoftwareUpdate
+    /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`,
+    /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
+    /// a proof for one message, one content, or for an apply, never fits another.
+    case configChange(messageId: UUID, undo: Bool, filesHash: String)
 
     static let version = "mc-presence-1"
 
@@ -135,8 +139,16 @@ public enum PresenceStatement: Equatable, Sendable {
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]
+        case .configChange(let messageId, let undo, let filesHash):
+            ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
+    }
+
+    /// The statement for a config change whose files will have `newHashes` (each file's
+    /// `ConfigFileChange.newSHA256`, in order), hashed one per line.
+    public static func configChange(messageId: UUID, undo: Bool, newHashes: [String]) -> PresenceStatement {
+        .configChange(messageId: messageId, undo: undo, filesHash: hash(newHashes.joined(separator: "\n")))
     }
 
     /// The command as JSON with sorted keys: the same bytes on both sides for the same command.

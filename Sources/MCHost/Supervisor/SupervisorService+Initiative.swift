@@ -370,7 +370,7 @@ extension SupervisorService {
                 for kind in recheck.kinds { try feed.replace(kind: kind, with: kept.filter { $0.kind == kind }, now: clock()) }
             case .notInstalled?:
                 for kind in recheck.kinds { try feed.replace(kind: kind, with: [], now: clock()) }
-            case .failed?, nil:
+            case .failed?, .notReady?, nil:
                 break
             }
         } catch {

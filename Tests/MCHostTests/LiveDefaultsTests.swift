@@ -62,6 +62,7 @@ import Testing
     static let liveOnly = [
         "AppEnvironment.live", "AccessEnvironment.live", "ReconnectTriggerSources.live", "LiveSystem.",
         "OrphanedForwards.sweep()", "OrphanedForwards.listing", "OrphanedForwards.terminate",
+        "SupervisorStudioSources.live",
     ]
 
     /// Every Swift file under `folder`, as (path relative to the repository, code without

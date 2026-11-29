@@ -5,7 +5,8 @@ import MCProtocol
 ///
 /// A request is opened before its line is written, so an answer that arrives while the write
 /// is still in flight is kept for the caller. Every request has a deadline: `expire` fails
-/// the ones that passed it. At most `maxPending` are open at once, so a process that answers
+/// the ones that passed it. Deadlines are instants of the session's awake clock
+/// (`SleepSafeClock`), so the time the Mac sleeps passes no deadline. At most `maxPending` are open at once, so a process that answers
 /// nothing cannot make the table grow.
 struct RPCCorrelator {
     /// How a request ended. An error's message is app-server's text: untrusted, never logged.
