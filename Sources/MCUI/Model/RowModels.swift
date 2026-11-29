@@ -247,4 +247,6 @@ public struct Toast: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let kind: Kind
     public let message: String
+    /// The toast offers Undo for the action it holds back (`AppModel.showUndoToast`).
+    public var canUndo = false
 }

@@ -82,3 +82,5 @@ Octopod also has a menu bar item. It shows **All clear** or "N waiting on you", 
 ## Toasts
 
 Short messages appear at the bottom of the window: a confirmation such as "Sent to NAME", or a reason something wasn't done, such as "Not connected to the host — couldn’t send."
+
+Removing a project source or dismissing an idea shows a toast with **Undo**. The change shows at once but is sent only when the toast closes, so **Undo** takes it back with nothing sent. Settings shows its toasts in its own window.

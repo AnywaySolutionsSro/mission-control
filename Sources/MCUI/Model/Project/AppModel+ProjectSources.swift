@@ -25,14 +25,30 @@ extension AppModel {
         }
     }
 
+    /// Removes a source after a short grace: confirmed first (Touch ID on a laptop), it
+    /// leaves the list at once and is sent when its Undo toast goes. Undo puts it back and
+    /// sends nothing.
     public func removeProjectSource(_ path: String) {
         guard connection == .connected else {
             projectSources.submitFailed(Self.sourcesOfflineMessage)
             return
         }
-        sendProven(.removeSource(path: path), reason: Self.removeSourceReason) { proof in
-            .removeProjectSource(path: path, proof: proof)
+        prove(.removeSource(path: path), reason: Self.removeSourceReason) { [weak self] proof in
+            self?.holdSourceRemoval(path, proof: proof)
         }
+    }
+
+    private func holdSourceRemoval(_ path: String, proof: PresenceProof?) {
+        let sources = projectSources
+        sources.hide(path)
+        showUndoToast(
+            Self.sourceRemovedMessage(path),
+            commit: { [weak self] in self?.onSend(.removeProjectSource(path: path, proof: proof)) },
+            undo: { sources.unhide(path) })
+    }
+
+    static func sourceRemovedMessage(_ path: String) -> String {
+        "Removed " + CardText.plain(path, maxLength: Limits.name) + " from project sources"
     }
 
     /// The sidebar's and New Session's "Add project source…": Settings opens on Projects

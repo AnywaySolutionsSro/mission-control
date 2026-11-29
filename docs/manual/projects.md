@@ -41,7 +41,7 @@ The Studio refuses, with a message that says why:
 
 ## Remove a source
 
-Press the minus button on its row (**Remove this source**). It is removed at once, without a confirmation.
+Press the minus button on its row (**Remove this source**). On the laptop, Touch ID confirms it first. The source leaves the list at once and a toast says "Removed PATH from project sources" with **Undo**. Press **Undo** to keep the source: nothing is sent. The removal goes to the Studio when the toast closes (after a few seconds, when you close it, or when another toast replaces it).
 
 ## Projects without git
 

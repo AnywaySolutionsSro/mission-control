@@ -148,6 +148,9 @@ struct ProjectSourcesModelTests {
         model.apply(preview("~/code"))
         model.addProjectSource()
         model.removeProjectSource("~/old")
+        // Confirmed first; sent once its Undo toast goes.
+        #expect(await eventually { model.toast?.canUndo == true })
+        model.dismissToast()
         #expect(await eventually { sent.all.count == 5 })
         #expect(signer.signed == [.addSource(path: "~/code", kind: .folder, depth: 1), .removeSource(path: "~/old")])
         guard case .addProjectSource(_, _, _, _, let proof)? = sent.all.first(where: {
@@ -159,6 +162,32 @@ struct ProjectSourcesModelTests {
 
     /// The user's report: a source added in Settings brought no projects to New Session.
     /// New Session asks for the list every time it opens, and a pushed list replaces it.
+    @Test func aRemovedSourceLeavesAtOnceAndIsSentWhenItsUndoToastGoes() {
+        let model = model()
+        let sources = model.projectSources
+        let listed = [ProjectSourceStatus(source: ProjectSource(path: "~/code"), projectCount: 3),
+                      ProjectSourceStatus(source: ProjectSource(path: "~/old"), projectCount: 1)]
+        model.apply(.projectSources(listed))
+        model.removeProjectSource("~/old")
+        #expect(sources.shownStatuses?.map(\.source.path) == ["~/code"])
+        #expect(model.toast?.message == "Removed ~/old from project sources")
+        #expect(!sent.all.contains { if case .removeProjectSource = $0 { true } else { false } })
+        // Undo puts it back and sends nothing.
+        model.undoToast()
+        #expect(sources.shownStatuses?.count == 2)
+        #expect(!sent.all.contains { if case .removeProjectSource = $0 { true } else { false } })
+        // Again, and this time the toast goes: sent, and still hidden until the Studio's list drops it.
+        model.removeProjectSource("~/old")
+        model.apply(.projectSources(listed))
+        #expect(sources.shownStatuses?.count == 1)
+        model.dismissToast()
+        #expect(sent.all.last == .removeProjectSource(path: "~/old", proof: nil))
+        #expect(sources.hiddenPaths == ["~/old"])
+        model.apply(.projectSources([listed[0]]))
+        #expect(sources.hiddenPaths.isEmpty)
+        #expect(sources.shownStatuses?.count == 1)
+    }
+
     @Test func newSessionAlwaysListsProjectsAfresh() {
         let model = model()
         model.apply(.projects([ProjectInfo(name: "app", path: "/u/code/app")]))

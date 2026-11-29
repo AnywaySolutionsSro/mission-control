@@ -13,6 +13,13 @@ public final class ProjectSourcesModel {
 
     /// As the Studio last scanned them; nil until it answers.
     public private(set) var statuses: [ProjectSourceStatus]?
+    /// Sources removed here that the Studio still lists: held behind an Undo toast, or sent.
+    public private(set) var hiddenPaths: Set<String> = []
+
+    /// The sources Settings lists: the Studio's, less those just removed here.
+    public var shownStatuses: [ProjectSourceStatus]? {
+        statuses?.filter { !hiddenPaths.contains($0.source.path) }
+    }
     public private(set) var isAdding = false
     public var draftPath = ProjectSourcesModel.initialPath {
         didSet { draftChanged() }
@@ -131,6 +138,14 @@ public final class ProjectSourcesModel {
         return (path, preview.kind, preview.depth, preview.needsConfirmation && confirmsHome)
     }
 
+    func hide(_ path: String) {
+        hiddenPaths.insert(path)
+    }
+
+    func unhide(_ path: String) {
+        hiddenPaths.remove(path)
+    }
+
     func submitFailed(_ message: String) {
         isSubmitting = false
         submitError = message
@@ -143,6 +158,8 @@ public final class ProjectSourcesModel {
         switch message {
         case .projectSources(let list):
             statuses = list
+            // Once the Studio no longer lists a removed source, nothing is left to hide.
+            hiddenPaths.formIntersection(list.map(\.source.path))
             if isSubmitting { cancelAdding() }
             submitError = nil
         case .projectSourcePreview(let answer):

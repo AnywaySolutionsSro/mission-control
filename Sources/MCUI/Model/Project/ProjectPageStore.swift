@@ -134,6 +134,11 @@ public final class ProjectPageStore {
         }
     }
 
+    /// Puts back an idea whose dismissal was undone.
+    func restoreIdea(_ card: IdeaCardModel) {
+        ideas = Self.visible(ideas.filter { $0.id != card.id } + [card])
+    }
+
     func openStartPicker(_ target: StartTarget) {
         startPicker = target
         startName = suggestedName(target)

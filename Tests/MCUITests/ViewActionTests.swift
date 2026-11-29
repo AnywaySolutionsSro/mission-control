@@ -105,6 +105,18 @@ struct ViewActionTests {
         #expect(!model.isEditingText)
     }
 
+    @Test func anUndoToastShowsItsButton() {
+        let model = makeModel()
+        var undone = false
+        model.showUndoToast("Idea dismissed", commit: {}, undo: { undone = true })
+        let host = NSHostingView(rootView: ToastView(model: model))
+        host.frame = CGRect(x: 0, y: 0, width: 480, height: 80)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width > 0)
+        model.undoToast()
+        #expect(undone)
+    }
+
     @Test func theReplyPlaceholderNamesTheSessionsAgent() {
         #expect(ReplyField.placeholder(for: .claude) == "Tell Claude what to do instead")
         #expect(ReplyField.placeholder(for: .codex) == "Tell Codex what to do instead")

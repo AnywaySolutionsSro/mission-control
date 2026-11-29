@@ -183,6 +183,13 @@ struct ToastView: View {
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(2)
+                if toast.canUndo {
+                    Button(action: model.undoToast) {
+                        Text("Undo").font(Typography.bodyEmphasis)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.accent)
+                }
                 Button(action: model.dismissToast) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                 }

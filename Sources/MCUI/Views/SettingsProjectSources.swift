@@ -27,7 +27,7 @@ struct ProjectSourcesCard: View {
 
     @ViewBuilder private var list: some View {
         VStack(spacing: Metrics.xxs) {
-            if let statuses = sources.statuses {
+            if let statuses = sources.shownStatuses {
                 ForEach(statuses) { status in
                     ProjectSourceRow(model: model, status: status)
                 }

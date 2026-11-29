@@ -162,11 +162,18 @@ extension AppModel {
         return true
     }
 
+    /// Hides the idea at once and sends the dismissal when its Undo toast goes; Undo puts
+    /// it back and sends nothing.
     public func dismissIdea(_ id: UUID) {
-        guard connection == .connected, let page = projectPage, page.idea(id) != nil else { return }
+        guard connection == .connected, let page = projectPage, let card = page.idea(id) else { return }
         page.removeIdea(id)
-        onSend(.dismissIdea(id: id, reason: nil))
+        showUndoToast(
+            Self.ideaDismissedMessage,
+            commit: { [weak self] in self?.onSend(.dismissIdea(id: id, reason: nil)) },
+            undo: { page.restoreIdea(card) })
     }
+
+    static let ideaDismissedMessage = "Idea dismissed"
 
     public func discussIdea(_ id: UUID) {
         guard let page = projectPage, page.idea(id) != nil else { return }

@@ -93,7 +93,11 @@ public final class AppModel {
     public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
     public let logos = ProjectLogos()
-    public private(set) var toast: Toast?
+    public internal(set) var toast: Toast? {
+        didSet { commitHeldActionIfGone() }
+    }
+    /// The action an Undo toast holds back (`AppModel+Undo`).
+    @ObservationIgnored var heldAction: HeldAction?
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
     /// Changed files per session against HEAD, from the latest change list.
