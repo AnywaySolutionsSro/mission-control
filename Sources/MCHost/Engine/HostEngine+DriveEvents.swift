@@ -102,7 +102,9 @@ extension HostEngine {
         let replaying = drive.gate.suppressesSideEffects(sessionId)
         if delta.needsLogin == true, !replaying { await signInRequired(of: session.agent) }
         switch event {
-        case .ready where !replaying: await signedIn(updated)
+        case .ready:
+            await agentRuns(updated)
+            if !replaying { await signedIn(updated) }
         case .notice(.paused(let reason)): await pauseReported(reason, session: updated)
         case .approval(let request) where drive.gate.suppressesSideEffects(sessionId):
             replayedRequest(request, of: sessionId)
@@ -288,10 +290,12 @@ extension HostEngine {
         await announceLifecycle(of: storedSessions(of: agent).map(\.id))
     }
 
-    /// A handshake or a turn succeeded: the agent is signed in, whatever was flagged.
+    /// A handshake or a turn succeeded: the agent is signed in, whatever was flagged, and the
+    /// inventory says so too (a probe already under way does not undo it).
     private func signedIn(_ session: SessionInfo) async {
         guard lifecycleRuntime.needsLogin.contains(session.id) else { return await announceLifecycle(of: session) }
         clearSignIn(of: session.agent)
+        await lifecycle?.inventory.setLoggedIn(session.agent, true)
         await announceLifecycle(of: storedSessions(of: session.agent).map(\.id))
     }
 

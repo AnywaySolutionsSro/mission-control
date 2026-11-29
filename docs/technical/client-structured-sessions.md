@@ -938,7 +938,7 @@ its target moves, so a second change redirects the first instead of restarting i
 | `unsupportedVersion(version)` | the inventory's `AgentStatus` for the session's agent: installed, not usable, and reporting a version (one with no version is not answering; Settings says so) |
 | `interrupted` | `status == .interrupted` |
 | `usageLimit(resetsAt:)` | a Claude session that is `idle` or `errored` while `AppModel.isAtLimit(usage)` (a turn the limit stopped leaves the session idle); the earliest future reset of a window at the limit |
-| `crashed` | `status == .errored` with no usage limit to explain it. Its button, **Resume**, calls `AppModel.resume(sessionId:)`, which sends `resumeSession` for an `interrupted` or `errored` session |
+| `crashed` | `SessionLifecycleState.crashed` (the host set it when the agent crashed, and clears it at the next handshake), the session still `errored`, no usage limit to explain it, and no sign-in banner. Its button, **Resume**, calls `AppModel.resume(sessionId:)`, which sends `resumeSession` for an `interrupted` or `errored` session |
 | `untrustedFolder` | `SessionInfo.restriction == .untrustedFolder` |
 | `mcpNeedsAuth(names)` | catalog MCP servers in `needsAuth`, at most 8 names, through `PanelServer.rows` |
 

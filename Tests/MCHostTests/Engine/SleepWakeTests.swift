@@ -77,6 +77,49 @@ final class SleepingClock: Sendable {
         _ = await session.stop()
     }
 
+    @Test func codexHistoryWaitsOutTheSleep() async throws {
+        let clock = SleepingClock()
+        let transport = CodexHandTransport()
+        let session = CodexSession(
+            spec: CodexHarness.spec(), transport: transport, clock: { clock.wall }, awake: clock.awake, log: { _ in })
+        try await session.start()
+        transport.silence()
+        let reading = Task { try await session.history() }
+        #expect(await codexEventually { transport.written.contains { $0["method"] == "thread/turns/list" } })
+        clock.sleepSystem(for: .seconds(3_600))
+        try await Task.sleep(for: Self.checks)
+        clock.advanceAwake(by: .seconds(1))
+        let id = try #require(transport.written.last { $0["method"] == "thread/turns/list" }?["id"])
+        transport.feed(["id": id, "result": ["data": []]])
+        #expect(try await reading.value.isEmpty)
+        _ = await session.stop()
+    }
+
+    /// Bounded work waits on awake time: the bound's sleep is what decides, never wall time.
+    @Test func boundedWorkWaitsOnAwakeTime() async {
+        // An awake clock that has not reached the bound: slow work still finishes.
+        let (never, _) = AsyncStream<Void>.makeStream()
+        let asleep: @Sendable (Duration) async throws -> Void = { _ in
+            for await _ in never {}
+            throw CancellationError()
+        }
+        let slow = await BoundedWork.run(within: .milliseconds(1), sleep: asleep) { () -> Int in
+            try? await Task.sleep(for: .milliseconds(100))
+            return 7
+        }
+        guard case .finished(7) = slow else { Issue.record("the value was expected"); return }
+        // Once awake time passes the bound, work that never ends is late.
+        let stuck = await BoundedWork.run(within: .seconds(3_600), sleep: { _ in }) { () -> Int in
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            return 1
+        }
+        guard case .late = stuck else { Issue.record("late was expected"); return }
+        try? await BoundedWork.suspendingSleep(.milliseconds(1))
+        let broker = BrokerClock.live
+        try? await broker.sleep(.milliseconds(1))
+        #expect(broker.now() >= .milliseconds(1))
+    }
+
     @Test func theLiveRuntimeMeasuresDeadlinesOnTheAwakeClock() {
         // CLOCK_UPTIME_RAW: it moves forward, and never with the wall clock's jumps.
         let first = SleepSafeClock.system.now()

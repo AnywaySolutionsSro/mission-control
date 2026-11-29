@@ -5,7 +5,8 @@ import Foundation
 /// user's own Resume does (it forgets the count, `HostEngine.resumeInterrupted`).
 ///
 /// At most `limit` crashes are kept, so the count stays small however often an agent
-/// crashes. A clock that goes back keeps what it already counted.
+/// crashes. A crash dated in the future (the clock went back) is ignored: it neither counts
+/// nor is kept.
 struct CrashLoop: Sendable, Equatable {
     /// Three crashes within this long stop automatic resuming.
     static let window: TimeInterval = 60
@@ -25,7 +26,9 @@ struct CrashLoop: Sendable, Equatable {
         recent(at: now).count >= Self.limit
     }
 
+    /// The crashes within `window` before `now`. One dated after `now` (a clock that went
+    /// back) is not counted.
     private func recent(at now: Date) -> [Date] {
-        crashes.filter { now.timeIntervalSince($0) < Self.window }
+        crashes.filter { (0..<Self.window).contains(now.timeIntervalSince($0)) }
     }
 }

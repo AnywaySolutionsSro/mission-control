@@ -42,7 +42,7 @@ Model and effort travel as launch arguments or protocol requests of that one ses
 
 ## Per-session lifecycle state
 
-`SessionLifecycleState` is sent as `ServerMessage.sessionLifecycle` on subscribe and whenever it changes: `sessionId`, `needsLogin`, `model`, `effort`, `restartAvailable`, `busy`, and `paused` (a `SessionPause`, `diskFull` or `unknown`, while the session's broker cannot keep its record; absent from an older host, and an unknown value decodes as `unknown`).
+`SessionLifecycleState` is sent as `ServerMessage.sessionLifecycle` on subscribe and whenever it changes: `sessionId`, `needsLogin`, `model`, `effort`, `restartAvailable`, `busy`, `paused` (a `SessionPause`, `diskFull` or `unknown`, while the session's broker cannot keep its record; absent from an older host, and an unknown value decodes as `unknown`), and `crashed` (its agent crashed and none has run since; false when an older host does not send it).
 
 The store keeps how each session was launched in the session's own row of `sessions` (`Store+Launch.swift`, `LaunchRecord.swift`): conversation id, model, effort, the CLI version its agent reported at its last handshake, and working directory. See [store.md](store.md#the-host-only-columns-of-sessions).
 
@@ -94,7 +94,7 @@ The client starts Claude's flow at `LoginFlow.TerminalStep.ready` and sends noth
 
 `submitLoginCode` is refused for both agents ("this agent takes no code"). `cancelLogin` closes Claude's window or stops Codex's process, and sends `loginFailed` with "Sign-in cancelled.". There is one sign-in per agent for the whole host; each is numbered (`LifecycleRuntime.loginGenerations`), and the watcher of a replaced or cancelled one ends without a message. Running sessions of the same account pick the new sign-in up themselves.
 
-The host notices that a sign-in is needed when a session's agent says so (`AgentNotice.authRequired`): every session of that agent is flagged `needsLogin` (`HostEngine+DriveEvents`), and the inventory records the agent as signed out. The inventory tick probes the CLIs; it no longer reads any screen. A probe that then finds the agent signed in clears the flag of every session of that agent, and the agents that run carry on without a restart.
+The host notices that a sign-in is needed when a session's agent says so (`AgentNotice.authRequired`): every session of that agent is flagged `needsLogin` (`HostEngine+DriveEvents`), and the inventory records the agent as signed out. The inventory tick probes the CLIs; it no longer reads any screen. A handshake or a completed turn marks the agent signed in again. A probe that was under way when a newer state was told keeps the told state (`AgentInventory.settled`). A probe that then finds the agent signed in clears the flag of every session of that agent, and the agents that run carry on without a restart.
 
 ## Updating an agent
 

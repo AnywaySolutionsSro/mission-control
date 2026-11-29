@@ -27,6 +27,8 @@ import Testing
         #expect(await eventually { rig.status(id) == .errored })
         #expect(await eventually { await rig.timelineIds(id, on: host) == before + [LiveTimeline.noticePrefix + "1"] })
         #expect(rig.pendingDecisions().isEmpty)
+        // The host says it crashed, until an agent runs for it again.
+        #expect(await host.engine.lifecycleState(id)?.crashed == true)
         // Its journal was collected: the folder is gone once the broker let go of it.
         #expect(await eventually { rig.brokers.removed == [id] })
         #expect(rig.poster.posted.last == AttentionPush.crashedHeadline(project: "demo"))
@@ -38,6 +40,7 @@ import Testing
         #expect(two.spec.conversation == .resume(id: one.spec.conversation.id))
         #expect(rig.brokers.transports.filter { $0.use == .launch }.count == 2)
         #expect(await eventually { rig.status(id) == .idle })
+        #expect(await eventually { await host.engine.lifecycleState(id)?.crashed == false })
     }
 
     @Test func theNoticeQuotesTheAgentsLastLineCleanedAndCut() {

@@ -31,6 +31,19 @@ extension HostEngine {
         drive.crashes[sessionId, default: CrashLoop()].note(at: clock())
     }
 
+    /// The agent crashed: clients show it (`SessionLifecycleState.crashed`) until an agent
+    /// runs for the session again.
+    func markCrashed(_ session: SessionInfo) async {
+        drive.crashed.insert(session.id)
+        await announceLifecycle(of: session)
+    }
+
+    /// An agent completed its handshake: the session's crash is over.
+    func agentRuns(_ session: SessionInfo) async {
+        guard drive.crashed.remove(session.id) != nil else { return }
+        await announceLifecycle(of: session)
+    }
+
     // MARK: A full disk
 
     /// The session's broker said what it can do (`AgentNotice.paused`). A change pauses or

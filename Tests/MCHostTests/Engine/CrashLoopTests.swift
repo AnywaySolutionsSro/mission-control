@@ -25,10 +25,14 @@ import Testing
         var loop = CrashLoop()
         for second in 0..<1_000 { _ = loop.note(at: t0 + Double(second)) }
         #expect(loop.crashes.count == CrashLoop.limit)
+        // A clock that goes back: crashes dated after "now" count for nothing and go.
         var back = CrashLoop()
         #expect(note(&back, t0))
+        #expect(note(&back, t0 + 5))
+        #expect(!back.isLooping(at: t0 - 1))
         #expect(note(&back, t0 - 3_600))
-        #expect(!note(&back, t0 - 7_200))
+        #expect(note(&back, t0 - 7_200))
+        #expect(back.crashes == [t0 - 7_200])
         // Extreme instants trap nothing.
         var far = CrashLoop()
         #expect(note(&far, .distantFuture))

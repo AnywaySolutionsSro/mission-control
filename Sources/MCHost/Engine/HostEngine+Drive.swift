@@ -25,6 +25,8 @@ struct DriveState {
     var launches = 0
     /// When each session's agent crashed lately (`CrashLoop`).
     var crashes: [String: CrashLoop] = [:]
+    /// Sessions whose agent crashed, until an agent runs for them again (`HostEngine+Failures`).
+    var crashed: Set<String> = []
     /// Sessions whose broker cannot keep their record, and why (`HostEngine+Failures`).
     var paused: [String: SessionPause] = [:]
     /// The host's own event log could not be written; clients were told once.
@@ -496,6 +498,7 @@ extension HostEngine {
         drive.ending.remove(sessionId)
         drive.crashes[sessionId] = nil
         drive.paused[sessionId] = nil
+        drive.crashed.remove(sessionId)
         drive.agentModes[sessionId] = nil
         drive.seeded.remove(sessionId)
         drive.looked.remove(sessionId)

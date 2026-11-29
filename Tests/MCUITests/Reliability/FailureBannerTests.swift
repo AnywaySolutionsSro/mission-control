@@ -17,26 +17,36 @@ struct FailureBannerTests {
         SessionInfo(id: "s-f", name: "repo-f", projectPath: "/p/repo", status: status, lastActivity: now, task: nil, agent: agent)
     }
 
-    static func lifecycle(paused: SessionPause?) -> SessionLifecycleState {
+    static func lifecycle(paused: SessionPause? = nil, crashed: Bool = false, needsLogin: Bool = false) -> SessionLifecycleState {
         SessionLifecycleState(
-            sessionId: "s-f", needsLogin: false, model: nil, effort: nil, restartAvailable: false, busy: false, paused: paused)
+            sessionId: "s-f", needsLogin: needsLogin, model: nil, effort: nil, restartAvailable: false, busy: false, paused: paused,
+            crashed: crashed)
     }
 
     static let atLimit = SubscriptionUsage(
         fiveHourPercent: 100, fiveHourResetsAt: now.addingTimeInterval(3_600), sevenDayPercent: nil, sevenDayResetsAt: nil,
         observedAt: now)
 
-    func banners(_ session: SessionInfo, paused: SessionPause? = nil, usage: SubscriptionUsage? = nil) -> [SessionBanner] {
+    func banners(
+        _ session: SessionInfo, paused: SessionPause? = nil, crashed: Bool = false, needsLogin: Bool = false,
+        usage: SubscriptionUsage? = nil
+    ) -> [SessionBanner] {
         SessionBanner.banners(
-            for: session, lifecycle: Self.lifecycle(paused: paused), catalog: nil, usage: usage, now: Self.now)
+            for: session, lifecycle: Self.lifecycle(paused: paused, crashed: crashed, needsLogin: needsLogin), catalog: nil,
+            usage: usage, now: Self.now)
     }
 
     @Test func bannersNameTheFailure() {
         #expect(banners(Self.session(.idle), paused: .diskFull) == [.paused(.diskFull)])
-        #expect(banners(Self.session(.errored)) == [.crashed])
-        #expect(banners(Self.session(.errored, agent: .codex)) == [.crashed])
+        #expect(banners(Self.session(.errored), crashed: true) == [.crashed])
+        #expect(banners(Self.session(.errored, agent: .codex), crashed: true) == [.crashed])
+        // Only a crash the host reported: a failed turn or a refused conversation is no crash.
+        #expect(banners(Self.session(.errored)).isEmpty)
+        // Not once an agent runs again, and never beside the sign-in, which comes first.
+        #expect(banners(Self.session(.idle), crashed: true).isEmpty)
+        #expect(banners(Self.session(.errored), crashed: true, needsLogin: true) == [.loginRequired(.claude)])
         // A pause comes first: nothing else moves until it ends.
-        #expect(banners(Self.session(.errored), paused: .unknown) == [.paused(.unknown), .crashed])
+        #expect(banners(Self.session(.errored), paused: .unknown, crashed: true) == [.paused(.unknown), .crashed])
         // A turn the limit stopped leaves the session idle: the banner says when it resets.
         #expect(banners(Self.session(.idle), usage: Self.atLimit) == [.usageLimit(resetsAt: Self.now.addingTimeInterval(3_600))])
         #expect(banners(Self.session(.errored), usage: Self.atLimit) == [.usageLimit(resetsAt: Self.now.addingTimeInterval(3_600))])
@@ -65,8 +75,7 @@ struct FailureBannerTests {
         #expect(resumed == 1)
         #expect(actions.button(for: .crashed)?.title == "Resume")
         #expect(actions.button(for: disk) == nil)
-        // A pause clears by itself: there is nothing to press. Without a resume, nothing happens.
-        SessionBannerActions(openInTerminal: {}, signIn: {}, openMcp: {}).button(for: .crashed)?.perform()
+        // A pause clears by itself: there is nothing to press.
     }
 
     @Test func resumeAsksTheHostForACrashedSession() {
@@ -85,6 +94,9 @@ struct FailureBannerTests {
         let model = SessionViewSnapshotTests.open("s-e5d2", items: nil)
         var sent: [ClientMessage] = []
         model.onSend = { sent.append($0) }
+        #expect(model.banners(for: "s-e5d2").isEmpty)
+        model.apply(.sessionLifecycle(SessionLifecycleState(
+            sessionId: "s-e5d2", needsLogin: false, model: nil, effort: nil, restartAvailable: false, busy: false, crashed: true)))
         #expect(model.banners(for: "s-e5d2") == [.crashed])
         SessionView(model: model, session: try #require(model.selectedSession), host: nil).resumeCrashed()
         #expect(sent == [.resumeSession(sessionId: "s-e5d2")])

@@ -53,11 +53,11 @@ import Testing
         let (claude, journal) = DurableHarness.make(replay: "claude/journal-idle")
         try await claude.start()
         for state in [BrokerDegradation.diskFull, .journalFull, nil, .unknown] { journal.degrade.yield(state) }
-        try await Task.sleep(for: .milliseconds(50))
+        let told = await SessionHarness.events(claude) { $0 == .notice(.paused(.unknown)) }
         await claude.detach()
         // After it let go, nothing more is told.
         await claude.tellPause(.diskFull)
-        #expect(paused(await SessionHarness.allEvents(claude)) == [.diskFull, nil, nil, .unknown])
+        #expect(paused(told + (await SessionHarness.allEvents(claude))) == [.diskFull, nil, nil, .unknown])
 
         let (codex, rpc) = CodexDurable.make(replay: "codex/journal-answered-approval")
         let events = CodexEvents(codex.events)
@@ -75,9 +75,13 @@ import Testing
             sessionId: "s", needsLogin: false, model: nil, effort: nil, restartAvailable: false, busy: false, paused: .diskFull)
         let data = try JSONEncoder().encode(state)
         #expect(try JSONDecoder().decode(SessionLifecycleState.self, from: data) == state)
+        let crashed = SessionLifecycleState(
+            sessionId: "s", needsLogin: false, model: "opus", effort: "high", restartAvailable: true, busy: true, crashed: true)
+        #expect(try JSONDecoder().decode(SessionLifecycleState.self, from: JSONEncoder().encode(crashed)) == crashed)
         // An older host sends no pause; a newer one may name a reason this version lacks.
         let older = #"{"sessionId":"s","needsLogin":false,"restartAvailable":false,"busy":false}"#
-        #expect(try JSONDecoder().decode(SessionLifecycleState.self, from: Data(older.utf8)).paused == nil)
+        let old = try JSONDecoder().decode(SessionLifecycleState.self, from: Data(older.utf8))
+        #expect(old.paused == nil && !old.crashed)
         let newer = #"{"sessionId":"s","needsLogin":false,"restartAvailable":false,"busy":false,"paused":"quotaExceeded"}"#
         #expect(try JSONDecoder().decode(SessionLifecycleState.self, from: Data(newer.utf8)).paused == .unknown)
     }

@@ -28,6 +28,12 @@ import Testing
         await h.engine.refreshInventory(lifecycle)
         #expect(await h.engine.lifecycleState(id)?.needsLogin == false)
         #expect(await h.engine.lifecycleState(other)?.needsLogin == false)
+        // Signed out again, then a turn completes: the inventory hears it is signed in.
+        stubs.launched[1].emit(.notice(.authRequired))
+        #expect(await eventually { await lifecycle.inventory.probe(.claude)?.loggedIn == false })
+        stubs.launched[1].emit(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
+        #expect(await eventually { await lifecycle.inventory.probe(.claude)?.loggedIn == true })
+        #expect(await h.engine.lifecycleState(id)?.needsLogin == false)
 
         // Same process: nothing restarts, and the message reaches the agent that runs.
         #expect(await h.engine.handle(.sendText(sessionId: id, text: "continue")).allSatisfy { !$0.isError })
@@ -47,6 +53,25 @@ import Testing
         #expect(await eventually { await h.engine.lifecycleState(id)?.needsLogin == true })
         await h.engine.refreshInventory(lifecycle)
         #expect(await h.engine.lifecycleState(id)?.needsLogin == true)
+    }
+
+    /// A probe that was under way when the agent said it was signed out does not undo that.
+    @Test func aProbeInFlightDoesNotOverwriteANewerSignOut() async throws {
+        let runner = HeldAuthRunner()
+        let inventory = AgentInventory(
+            runner: runner, environment: AgentInventory.Environment(home: "/nonexistent-octopod-home", isExecutable: { $0 == Fake.claude }),
+            configured: [.claude: Fake.claude])
+        await inventory.refresh()
+        #expect(await inventory.probe(.claude)?.loggedIn == true)
+        runner.hold()
+        let probing = Task { await inventory.refreshClaudeAuth() }
+        #expect(await eventually { runner.isHolding })
+        await inventory.setLoggedIn(.claude, false)
+        runner.release()
+        #expect(await probing.value == false)
+        #expect(await inventory.probe(.claude)?.loggedIn == false)
+        // With nothing told meanwhile, the probe's answer stands.
+        #expect(await inventory.refreshClaudeAuth() == true)
     }
 
     private func start(_ h: LifecycleHarness, _ agent: AgentKind) async throws -> String {
@@ -69,5 +94,24 @@ extension HostEngine {
 extension ServerMessage {
     var isError: Bool {
         if case .error = self { true } else { false }
+    }
+}
+
+/// Answers Claude's version and sign-in; `hold()` makes the next sign-in question wait.
+final class HeldAuthRunner: ProcessRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var held = false
+
+    var isHolding: Bool { lock.withLock { waiting != nil } }
+    func hold() { lock.withLock { held = true } }
+    func release() { lock.withLock { () -> CheckedContinuation<Void, Never>? in defer { waiting = nil }; return waiting }?.resume() }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        if args == ["--version"] { return .ok("2.1.332 (Claude Code)\n") }
+        if lock.withLock({ defer { held = false }; return held }) {
+            await withCheckedContinuation { continuation in lock.withLock { waiting = continuation } }
+        }
+        return .ok(#"{"loggedIn":true}"#)
     }
 }

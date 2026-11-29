@@ -74,7 +74,7 @@ Above the conversation, banners say what you should know before you type. A bann
 | **NAME VERSION isn't supported** | The installed agent is a version Octopod can't drive. | **Open in terminal** |
 | **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
 | **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself; your next message after the reset works. | none |
-| **NAME stopped unexpectedly** | The agent crashed. The conversation is kept. | **Resume** |
+| **NAME stopped unexpectedly** | The agent crashed, and has not run since. The conversation is kept. A turn that only failed shows no such banner, and while the agent needs you to sign in, that banner comes instead. | **Resume** |
 | **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
 | **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 

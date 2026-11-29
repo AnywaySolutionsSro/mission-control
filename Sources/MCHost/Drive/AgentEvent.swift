@@ -75,9 +75,10 @@ public enum AgentNotice: Sendable, Equatable {
 }
 
 extension SessionPause {
-    /// What a broker's degradation means to the user. A journal that is full is the
-    /// driver's to cut, at once (`journalFull`): it pauses nothing the user would see, and
-    /// it means the disk has room again.
+    /// What a broker's degradation means to the user. A journal that is full
+    /// (`journalFull`) is the driver's to cut, at once: it pauses nothing the user would
+    /// see. A broker reports one reason at a time, so `journalFull` also ends a pause for
+    /// `diskFull` or `unknown`.
     init?(_ degradation: BrokerDegradation?) {
         switch degradation {
         case .diskFull?: self = .diskFull

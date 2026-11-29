@@ -669,8 +669,10 @@ have no answer yet. Ids are `octopod_<n>`.
 - A line the transport refuses as too long is `refused("line too long")`. Any other write
   failure is `notRunning`. A write that fails because the session was already stopped for
   cause fails with that cause.
-- Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
-  injected clock does: a process that stopped reading its input blocks the transport's
+- Every write is bounded in awake time (`writeTimeout`, 10 s by default), whatever the
+  injected clock does. `BoundedWork.run` waits on a `SuspendingClock`
+  (`BoundedWork.suspendingSleep`, `Sources/MCHost/Drive/AgentEventQueue.swift`), so a
+  write under way when the Studio sleeps is not late the moment it wakes: a process that stopped reading its input blocks the transport's
   write. A write not done in time is `timedOut("write")`; the line may still be written
   later.
 - **The first write that times out ends the session** (`unresponsive`): the input is marked

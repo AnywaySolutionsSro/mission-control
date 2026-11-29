@@ -45,6 +45,7 @@ extension HostEngine {
             await flushTimeline(of: session.id)
         case .crashed:
             let looping = !noteCrash(of: session.id)
+            await markCrashed(updated)
             await closeTimeline(
                 of: session.id, reason: looping ? Self.crashLoopNotice : Self.crashNotice(stderrTail: exit.stderrTail))
             if !drive.gate.suppressesSideEffects(session.id) {

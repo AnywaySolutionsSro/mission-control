@@ -45,8 +45,9 @@ enum SessionBanner: Equatable, Identifiable {
     /// row for the session's agent (an installed agent it cannot use has an unsupported
     /// version); `now` dates the subscription's windows. A pause comes first: nothing else
     /// moves until it ends. The usage limit shows for a Claude session that no turn runs
-    /// in (a turn the limit stopped leaves it idle); an errored session the limit does not
-    /// explain crashed.
+    /// in (a turn the limit stopped leaves it idle). The crash shows only for a session the
+    /// host says crashed (`SessionLifecycleState.crashed`) and that is still errored, and
+    /// never beside a sign-in banner, which says what to do first.
     @MainActor static func banners(
         for session: SessionInfo, lifecycle: SessionLifecycleState?, catalog: SessionCatalog?,
         usage: SubscriptionUsage?, agent: AgentStatus? = nil, now: Date = Date()
@@ -67,7 +68,7 @@ enum SessionBanner: Equatable, Identifiable {
         let atLimit = session.agent == .claude && AppModel.isAtLimit(usage, now: now)
         if atLimit, let usage, session.status == .idle || session.status == .errored {
             banners.append(.usageLimit(resetsAt: resetTime(usage, now: now)))
-        } else if session.status == .errored {
+        } else if session.status == .errored, lifecycle?.crashed == true, lifecycle?.needsLogin != true {
             banners.append(.crashed)
         }
         if session.restriction == .untrustedFolder {
@@ -158,7 +159,7 @@ struct SessionBannerActions {
     let openInTerminal: () -> Void
     let signIn: () -> Void
     let openMcp: () -> Void
-    var resume: () -> Void = {}
+    let resume: () -> Void
 
     /// The button's title, key hint and action; nil for a banner without one.
     func button(for banner: SessionBanner) -> (title: String, key: String?, perform: () -> Void)? {
