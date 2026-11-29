@@ -64,8 +64,10 @@ struct LatencyRig {
         let rig = LatencyRig(h: h, time: time, timeline: timeline, transport: transport, id: id, events: events)
         let session = try #require(await h.sessions().first { $0.id == id })
         await timeline.watch(session, after: nil, client: rig.client.client)
+        await rig.settle()
         if agedWatch {
             time.advance(.seconds(1))
+            await rig.settle()
         }
         return rig
     }
@@ -135,6 +137,18 @@ struct LatencyRig {
 
     // MARK: Measuring
 
+    /// Every wait the engine and the service have scheduled is registered with `time`: the
+    /// flush the engine holds (`flushScheduled`), the service's tick loop and its paced push.
+    /// A sleeper registers in its own task; one that registered after the next `advance`
+    /// would wake late, so each step waits for this first.
+    func settle() async {
+        #expect(await eventually {
+            let flush = await engine.flushScheduled(for: id) ? 1 : 0
+            let service = (await timeline.isTailing(id) ? 1 : 0) + (await timeline.hasPacedPush(id) ? 1 : 0)
+            return time.sleeping("flush") == flush && time.sleeping("service") == service
+        })
+    }
+
     /// The assistant texts the watcher was sent, one per message that carried any.
     var texts: [String] {
         client.messages.compactMap { message in
@@ -147,8 +161,11 @@ struct LatencyRig {
     }
 
     /// The virtual time from `cause` until `arrived` holds. The clock stands still at first,
-    /// for as many polls as a busy machine needs; only if nothing arrives does it move, 10 ms
-    /// at a time, so a path that waits on it shows as a delay instead of a hang.
+    /// for 500 polls (at least 5 s of real time); only if nothing arrives does it move, 10 ms
+    /// at a time, so a path that waits on it shows as a delay instead of a hang. What a zero
+    /// proves: nothing on the path waits on the virtual clocks (the engine's clock, its flush,
+    /// the service's pacing and tick). A real sleep shorter than that grace would still read
+    /// as zero; the tests that can check it right after the call do (`decide`).
     func virtualDelay(_ cause: () async -> Void, until arrived: @escaping @Sendable () async -> Bool) async -> Duration {
         let start = time.elapsed
         await cause()
@@ -190,9 +207,11 @@ struct LatencyRig {
         rig.time.advance(.milliseconds(1))
         rig.transport.feed(rig.delta("h"))
         #expect(await eventually { await rig.timeline.itemCount(rig.id) == 1 })
-        // Held back: the pace has 49 ms to run; 48 of them pass.
+        await rig.settle()
+        // The paced push is due when the watch's answer is 50 ms old; the tick at 100 ms.
+        #expect(rig.time.deadlines("service") == [.milliseconds(50), .milliseconds(100)])
         rig.time.advance(.milliseconds(48))
-        #expect(await eventually { rig.time.sleeping("service") >= 1 })
+        await rig.settle()
         #expect(rig.texts.isEmpty)
         rig.time.advance(.milliseconds(1))
         #expect(await eventually { rig.texts == ["h"] })
@@ -208,21 +227,24 @@ struct LatencyRig {
         let rig = try await LatencyRig.make(pushInterval: pushInterval)
         defer { rig.finish() }
         rig.openTextBlock()
+        await rig.settle()
         for n in 0..<200 {
-            if n > 0, rig.time.advance(.milliseconds(5)).contains("flush") {
-                // The woken flush has made its choice before the next delta arrives.
-                #expect(await eventually { await !rig.engine.flushScheduled(for: rig.id) })
+            if n > 0 {
+                rig.time.advance(.milliseconds(5))
+                // What woke has run, and what it scheduled is registered.
+                await rig.settle()
             }
             rig.transport.feed(rig.delta("x"))
             #expect(await eventually { await rig.engine.streamedBytes(of: rig.id) == n + 1 })
+            await rig.settle()
         }
         // The last of it goes out once its interval has passed.
         rig.time.advance(.milliseconds(100))
         let full = String(repeating: "x", count: 200)
         #expect(await eventually { rig.texts.last == full })
         let texts = rig.texts
-        #expect(texts.count <= 21, "\(texts.count) messages")
-        #expect(texts.count >= 4, "\(texts.count) messages")
+        // The same count on every run: the first at once, then one per 50 ms of engine time.
+        #expect(texts.count == 21, "\(texts.count) messages")
         #expect(texts.first == "x")
         // Each message has everything up to its moment: the text only grows.
         #expect(zip(texts, texts.dropFirst()).allSatisfy { $1.count > $0.count && $1.hasPrefix($0) })
@@ -247,6 +269,73 @@ struct LatencyRig {
         let answers = rig.transport.written.filter { $0["type"] == "control_response" && $0["response"]?["request_id"] == "f1" }
         #expect(answers.count == 1)
         #expect(rig.time.elapsed == before)
+    }
+
+    /// The interrupt is written to the agent as soon as the host reads it (spec §8a.1: within
+    /// 20 ms; here no virtual time passes at all).
+    @Test func anInterruptReachesTheAgentWithoutWaiting() async throws {
+        let rig = try await LatencyRig.make()
+        defer { rig.finish() }
+        rig.openTextBlock()
+        rig.transport.feed(rig.delta("working"))
+        #expect(await eventually { await rig.h.status(rig.id) == .working })
+        let replies = Mutex<[ServerMessage]?>(nil)
+        let asked = await rig.virtualDelay({
+            Task {
+                let answer = await rig.engine.handle(.interrupt(sessionId: rig.id))
+                replies.withLock { $0 = answer }
+            }
+        }, until: { rig.transport.requests("interrupt").count == 1 })
+        #expect(asked == .zero)
+        let sent = try #require(rig.transport.requests("interrupt").first)
+        rig.answer(sent["request_id"] ?? .null)
+        #expect(await eventually { replies.withLock { $0 } != nil })
+    }
+
+    /// The host confirms a sent message (`inputState`) without waiting: the user's line is
+    /// written to the agent and the confirmation comes back with no virtual time passed.
+    @Test func aSentMessageIsConfirmedWithoutWaiting() async throws {
+        let rig = try await LatencyRig.make()
+        defer { rig.finish() }
+        let clientId = UUID()
+        let replies = Mutex<[ServerMessage]?>(nil)
+        let confirmed = await rig.virtualDelay({
+            Task {
+                let answer = await rig.engine.handle(.sendText(sessionId: rig.id, text: "fix the test", clientId: clientId))
+                replies.withLock { $0 = answer }
+            }
+        }, until: { replies.withLock { $0 } != nil })
+        #expect(confirmed == .zero)
+        #expect(rig.transport.written.contains { $0["type"] == "user" })
+        let states = (replies.withLock { $0 } ?? []).compactMap { reply -> InputState? in
+            if case .inputState(let session, let id, let state) = reply, session == rig.id, id == clientId { return state }
+            return nil
+        }
+        #expect(states == [.delivered] || states == [.queued], "\(String(describing: replies.withLock { $0 }))")
+    }
+
+    /// A paced push still waiting is cancelled, and sends nothing, when the watcher goes
+    /// (unwatch, a client that went) or the session is removed.
+    @Test(arguments: ["unwatch", "clientGone", "remove"])
+    func aWaitingPacedPushIsCancelledWithItsWatcher(_ how: String) async throws {
+        let rig = try await LatencyRig.make(agedWatch: false)
+        defer { rig.finish() }
+        rig.openTextBlock()
+        rig.time.advance(.milliseconds(1))
+        rig.transport.feed(rig.delta("h"))
+        #expect(await eventually { await rig.timeline.itemCount(rig.id) == 1 })
+        await rig.settle()
+        #expect(await rig.timeline.hasPacedPush(rig.id))
+        switch how {
+        case "unwatch": await rig.timeline.unwatch(sessionId: rig.id, clientId: rig.client.id)
+        case "clientGone": await rig.timeline.clientGone(rig.client.id)
+        default: await rig.timeline.remove(sessionId: rig.id)
+        }
+        #expect(await !rig.timeline.hasPacedPush(rig.id))
+        #expect(await eventually { rig.time.sleeping("service") == 0 })
+        // Nothing is left to wake: moving the time on sends nothing.
+        rig.time.advance(.milliseconds(200))
+        #expect(rig.texts.isEmpty)
     }
 
     /// The Agents view's Stop and its task output (`stopTask`, `taskOutput`) reach the agent
@@ -285,7 +374,7 @@ struct LatencyRig {
 /// for the request's way there (one way plus a lost segment's stall), the host (nothing:
 /// `theAgentsViewsRequestsReachTheAgentWithoutWaiting`), and the answer's 95th percentile.
 /// The Interrupt row's budget applies: 600 ms.
-@Suite struct AgentsViewDegradedLinkTests {
+@Suite(.timeLimit(.minutes(10))) struct AgentsViewDegradedLinkTests {
     static let budget: Duration = .milliseconds(600)
 
     /// The 95th percentile of a 600-byte interactive reply under history, over 20 seeds of

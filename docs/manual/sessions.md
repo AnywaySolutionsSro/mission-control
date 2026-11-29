@@ -8,7 +8,7 @@ A **session** is one Claude Code or Codex conversation working in one project on
 
 Press ⌘N, **New session** in the window, or **File › New Session**. The New session panel opens with **New** selected.
 
-With a session or a project page on screen, the panel opens on that project at **First prompt**: type the prompt and press Return. Shift-Tab goes back to the other steps (Name, Permissions, Agent, Project). Anywhere else it opens at **Project**.
+With a session or a project page on screen, the panel opens on that project at **First prompt**: type the prompt and press Return. Shift-Tab goes back to the other steps (Name, Permissions, Agent, Project). Anywhere else it opens at **Project**, on the last project you used. Right after connecting, before Octopod has the Studio's project list, it also opens at **Project**. **Resume** starts with the project on screen highlighted.
 
 ![New session](../../Tests/MCUITests/__Snapshots__/ViewSnapshotTests/newSessionComposer.new-session-light.png)
 

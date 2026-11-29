@@ -235,18 +235,19 @@ public actor TimelineService {
         schedulePacedPush(timeline)
     }
 
-    /// One push, waited for with `sleep`, at the moment the earliest watcher the pace held
-    /// back may be sent its items: at most `pushInterval` after its last message, never a
-    /// whole tick (spec §8a.1: a first token within 50 ms). One per session at a time; it
-    /// sends what is then owed and schedules the next if another watcher still waits.
+    /// One push at the moment the earliest watcher the pace held back may be sent its items:
+    /// at most `pushInterval` after its last message, never a whole tick (spec §8a.1: a first
+    /// token within 50 ms). It waits with `sleep`. One per session at a time; it sends what
+    /// is then owed and schedules the next while another watcher still waits. A cancelled
+    /// one (the last unwatch, the session's removal) sends nothing.
     private func schedulePacedPush(_ timeline: SessionTimeline) {
         guard timeline.pacedPush == nil else { return }
         let now = now()
-        let ends = timeline.watchers.values.filter(\.isOwed).map { $0.paceEnds(settings.pushInterval) }.filter { $0 > now }
-        guard let due = ends.min() else { return }
+        let ends = timeline.watchers.values.filter(\.isOwed).map { $0.paceEnds(settings.pushInterval) }
+        guard let due = ends.filter({ $0 > now }).min() else { return }
         let (id, sleep, wait) = (timeline.id, sleep, due - now)
         timeline.pacedPush = Task {
-            guard (try? await sleep(wait)) != nil else { return }
+            guard (try? await sleep(wait)) != nil, !Task.isCancelled else { return }
             self.pacedPush(id)
         }
     }
@@ -421,6 +422,7 @@ public actor TimelineService {
     // MARK: - Test hooks
 
     func watcherCount(_ sessionId: String) -> Int { sessions[sessionId]?.watchers.count ?? 0 }
+    func hasPacedPush(_ sessionId: String) -> Bool { sessions[sessionId]?.pacedPush != nil }
     func isTailing(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
     func itemCount(_ sessionId: String) -> Int? { sessions[sessionId]?.store.count }
 }

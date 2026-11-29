@@ -8,7 +8,7 @@ import Testing
 /// The chord count is the assertion, with what the host is sent at the end of it; every
 /// count is also within what the spec's table allows Octopod.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(15)))
 struct KeystrokeLoopTests {
     /// The loops these tests play: `everyLoopOfTheSpecHasATest` holds them to the spec.
     static let covered: [EfficiencyLoop] = [

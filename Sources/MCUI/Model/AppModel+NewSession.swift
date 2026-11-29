@@ -5,8 +5,9 @@ import MCProtocol
 /// permission mode, then an optional name, then write a first prompt. Return confirms each
 /// step and moves to the next, the Name step included; Return in the prompt starts the
 /// session, and ⌘↩ starts it from any step. With a listed project on screen the panel opens
-/// on that project at the prompt (spec §8a.6: ⌘N, the prompt, Return). In resume mode the project is followed by the
-/// permission mode and the project's saved conversations, and Return resumes the highlighted one.
+/// on that project at the prompt (spec §8a.6: ⌘N, the prompt, Return). In resume mode the
+/// project is followed by the permission mode and the project's saved conversations, and
+/// Return resumes the highlighted one.
 extension AppModel {
     /// How long typed letters keep adding to one project name before a new one starts.
     static let typeaheadWindow: TimeInterval = 1

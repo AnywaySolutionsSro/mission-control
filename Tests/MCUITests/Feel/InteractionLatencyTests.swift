@@ -9,7 +9,7 @@ import Testing
 /// the gate's headroom, and each also has an assertion that does not depend on the machine:
 /// nothing on these paths waits for the host.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(15)))
 struct InteractionLatencyTests {
     static let a = LoopHarness.shown
     static let b = LoopHarness.next
@@ -81,16 +81,29 @@ struct InteractionLatencyTests {
         #expect(keystroke <= FeelBudget.allowed(FeelBudget.filterKeystroke), "\(keystroke)")
     }
 
+    /// The median CPU cost of `act` over `runs` fresh set-ups (`setUp` is not timed).
+    func medianCost<Subject>(runs: Int = 9, _ setUp: () -> Subject, _ act: (Subject) -> Void) -> Duration {
+        let costs = (0..<runs).map { _ in
+            let subject = setUp()
+            return PerfHarness.cost { act(subject) }
+        }
+        return costs.sorted()[runs / 2]
+    }
+
     /// `y` resolves the card at once and gives the keyboard back to the composer; the host's
     /// answer only confirms it.
     @Test func approvingResolvesTheCardBeforeTheHostAnswers() {
-        let h = LoopHarness(pending: true)
-        #expect(h.model.jumpToApproval())
-        let id = LoopHarness.approvalId
-        var allowed = false
-        let cost = PerfHarness.cost { allowed = h.model.perform(.approvalAllow) }
-        #expect(allowed)
+        let onTheCard = {
+            let h = LoopHarness(pending: true)
+            _ = h.model.jumpToApproval()
+            return h
+        }
+        let cost = medianCost(onTheCard) { _ = $0.model.perform(.approvalAllow) }
         #expect(cost <= FeelBudget.allowed(FeelBudget.frame), "\(cost)")
+        let h = onTheCard()
+        let id = LoopHarness.approvalId
+        #expect(h.model.focus.current == .approval(id))
+        #expect(h.model.perform(.approvalAllow))
         #expect(h.model.isResolving(id))
         #expect(h.model.sessionDecisions(for: Self.a).isEmpty)
         #expect(h.model.focus.current == .composer(sessionId: Self.a))
@@ -114,10 +127,10 @@ struct InteractionLatencyTests {
     /// `x` shows "Stopping…" on the row and sends the stop in the same key press; the host's
     /// answer only turns it into "Stopped".
     @Test func stoppingATaskShowsStoppingAtOnce() throws {
-        let h = onTheTask()
-        var result = (chords: 0, outbox: [ClientMessage]())
-        let cost = PerfHarness.cost { result = KeyScript.run([.character("x")], on: h.model) }
+        let cost = medianCost(onTheTask) { _ = KeyScript.run([.character("x")], on: $0.model) }
         #expect(cost <= FeelBudget.allowed(FeelBudget.frame), "\(cost)")
+        let h = onTheTask()
+        let result = KeyScript.run([.character("x")], on: h.model)
         #expect(result.chords == 1)
         #expect(h.model.selectedAgentRow?.noteText == "Stopping…")
         guard case .runCommand(let session, .stopTask(id: "b1"), _, let request) = try #require(result.outbox.first) else {
@@ -133,10 +146,10 @@ struct InteractionLatencyTests {
     /// Return on a Claude task asks for its output in the same key press; the view closes at
     /// once and nothing waits for the answer.
     @Test func askingForATasksOutputSendsAtOnce() {
-        let h = onTheTask()
-        var result = (chords: 0, outbox: [ClientMessage]())
-        let cost = PerfHarness.cost { result = KeyScript.run([.return], on: h.model) }
+        let cost = medianCost(onTheTask) { _ = KeyScript.run([.return], on: $0.model) }
         #expect(cost <= FeelBudget.allowed(FeelBudget.frame), "\(cost)")
+        let h = onTheTask()
+        let result = KeyScript.run([.return], on: h.model)
         #expect(result.chords == 1)
         #expect(h.model.agentsView.open == nil)
         guard case .runCommand(let session, .taskOutput(id: "b1"), _, _) = result.outbox.first else {

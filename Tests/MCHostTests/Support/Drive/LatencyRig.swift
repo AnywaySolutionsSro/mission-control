@@ -35,6 +35,11 @@ final class VirtualTime: Sendable {
     var instant: ContinuousClock.Instant { base + elapsed }
 
     /// How many sleepers with `tag` wait.
+    /// When each sleeper with `tag` wakes, as time since the start, earliest first.
+    func deadlines(_ tag: String) -> [Duration] {
+        state.withLock { $0.sleepers.values.filter { $0.tag == tag }.map(\.deadline).sorted() }
+    }
+
     func sleeping(_ tag: String) -> Int {
         state.withLock { $0.sleepers.values.filter { $0.tag == tag }.count }
     }
