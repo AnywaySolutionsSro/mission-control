@@ -634,7 +634,7 @@ extension SupervisorService {
 }
 ```
 
-Errors: "empty note", "this project already has 20 notes", "that note is already saved", "unknown project", "store failure".
+Errors: "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete), "unknown project", "store failure".
 
 - [ ] **Step 1: failing tests**
 

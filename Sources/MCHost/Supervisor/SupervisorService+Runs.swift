@@ -56,11 +56,15 @@ extension SupervisorService {
         return []
     }
 
-    private func pushState(_ path: String) {
+    /// Sends the project's state to its subscribers. False (logged) when the state cannot be read.
+    @discardableResult
+    func pushState(_ path: String) -> Bool {
         do {
             broadcast(.projectState(try state(of: path)), to: path)
+            return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")
+            return false
         }
     }
 
@@ -94,7 +98,7 @@ extension SupervisorService {
             // A chat may propose a session for one of these (`propose_session`).
             ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
             let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
-            prompt = SupervisorPrompts.withNotes(asked, notes(projectPath: project.path), fence: fence)
+            prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
         } catch {
             return "store failure"
         }
