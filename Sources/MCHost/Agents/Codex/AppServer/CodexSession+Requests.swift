@@ -10,6 +10,14 @@ import MCProtocol
 /// open. No error path writes an allow, and no case here can carry an amendment decision.
 extension CodexSession {
     static let unknownRequest = "unknown request"
+    /// The request was open once and has its answer: from this session, or in its journal.
+    static let alreadyAnswered = "already answered"
+    /// Answered requests that are remembered, and refusals one fold may owe.
+    static let maxClosedRequests = 1_024
+    static let maxOwedRefusals = 128
+    /// An answer to this request was written and may have reached the process: only that
+    /// same answer may be written again.
+    static let answerPending = "answer pending"
     static let doesNotFit = "answer does not fit the request"
     static let denyOnly = "the request can only be denied"
     static let sessionNotOffered = "session scope was not offered"
@@ -20,8 +28,33 @@ extension CodexSession {
     /// The elicitation mode that names a page to open.
     private static let urlMode = "url"
 
-    /// Answers an open request, once. Throws `refused("unknown request")` for an id that is
-    /// not open (never sent, answered, withdrawn by Codex) and writes nothing then.
+    /// The requests that wait for an answer, oldest first.
+    var openRequests: [AgentRequestID] {
+        mapper.open.map { AgentRequestID(raw: $0.key) }
+    }
+
+    /// The requests that have their answer, oldest first, the most recent
+    /// `maxClosedRequests`: answered by this session, or by an earlier host according to the
+    /// journal. An engine that restored a session resolves its own records with these.
+    var answeredRequests: [AgentRequestID] {
+        closed.all.map { AgentRequestID(raw: $0) }
+    }
+
+    /// app-server asks under `id`. When that id has an answer already, it uses the id
+    /// again: this request has none yet. Its answer is another write than the first, because
+    /// the write's id is made from the request's line too (`writeId(of:)`).
+    func reopened(_ id: String) {
+        closed.remove(id)
+        pendingAnswers[id] = nil
+    }
+
+    /// Answers an open request, once, and writes nothing for any other id. An id that has
+    /// its answer already throws `refused("already answered")`; one that is not open for any
+    /// other reason (never sent, withdrawn by Codex) throws `refused("unknown request")`.
+    ///
+    /// Under a broker a write can fail and still have reached the process. The request is
+    /// then shown again, and takes only the answer that was written: the broker applies that
+    /// write once. Any other answer throws `refused("answer pending")`.
     ///
     /// The request stops being open before its answer is written, so Codex's
     /// `serverRequest/resolved` for it withdraws nothing. If the write then fails, the
@@ -30,10 +63,11 @@ extension CodexSession {
     public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
         try requireRunning()
         guard let open = mapper.open.first(where: { $0.key == id.raw }), let asked = shown[id.raw] else {
-            throw .refused(Self.unknownRequest)
+            throw .refused(closed.contains(id.raw) ? Self.alreadyAnswered : Self.unknownRequest)
         }
         let live = (thread: mapper.threadId, turn: mapper.activeTurnId)
         let result = try Self.reply(to: open.request, shown: asked, with: answer, live: live)
+        if let pending = pendingAnswers[id.raw], pending != result { throw .refused(Self.answerPending) }
         _ = mapper.takeRequest(id)
         shown[id.raw] = nil
         answering[id.raw] = false
@@ -43,9 +77,13 @@ extension CodexSession {
             let closed = answering[id.raw] == true
             answering[id.raw] = nil
             resurface(open, asked, closed: closed)
+            // Set after the request is shown again: showing it forgets an earlier answer.
+            pendingAnswers[id.raw] = mayHaveLanded(error) && shown[id.raw] != nil ? result : nil
             throw error
         }
         answering[id.raw] = nil
+        pendingAnswers[id.raw] = nil
+        closed.insert(id.raw)
         count("answered")
     }
 

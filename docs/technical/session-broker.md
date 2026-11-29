@@ -591,7 +591,9 @@ wait ends after `timeout` (15 s) on the injected `BrokerClock`; the program is t
 `BrokerTransport` is an `AgentTransport`, a `ReplayingTransport` and a `DurableTransport`
 (`Sources/MCHost/Drive/DurableTransport.swift`), so a driver's protocol code does not change,
 and a driver that knows it runs behind a broker can use `write(_:id:)`, `position()`,
-`failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps` and `degradation`.
+`failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps`, `degradation` and `detach()`.
+What `CodexSession` does with them is in
+[codex-app-server.md](codex-app-server.md#under-a-broker).
 `BrokerAttachment` is the actor behind it. One task reads the connection; every other method
 is a call into the actor.
 

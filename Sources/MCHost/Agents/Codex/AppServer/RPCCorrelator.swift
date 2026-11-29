@@ -20,7 +20,7 @@ struct RPCCorrelator {
     private struct Pending {
         /// The request's method, for `timedOut` and the log: never its params.
         let name: String
-        let deadline: Date
+        var deadline: Date
         var waiter: Waiter?
         /// An answer that came before the caller waited.
         var reply: Reply?
@@ -52,6 +52,11 @@ struct RPCCorrelator {
         guard pending.count < Self.maxPending else { return false }
         pending[id] = Pending(name: name, deadline: deadline)
         return true
+    }
+
+    /// Moves the deadline of an open request: for one whose line took its time to be written.
+    mutating func setDeadline(_ id: Int64, _ deadline: Date) {
+        pending[id]?.deadline = deadline
     }
 
     /// Waits for the answer to an open request. It resumes at once when the answer is

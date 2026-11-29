@@ -877,7 +877,13 @@ the engine does not start one yet.
 - **Restore:** over a transport that attached to a running process (`ReplayingTransport`),
   `start()` folds the journal instead of shaking hands and writes nothing. The handshake,
   the folder's trust, the running turn and the open requests come from the journal. A
-  dropped line or lost lines emit `notice(.warning("history-incomplete"))`.
+  dropped line or lost lines emit `notice(.warning("history-incomplete"))`. A restore
+  that fails lets go of the process; only an API key or a sandbox Octopod never asks for
+  stops it.
+- **Under a broker** (`DurableTransport`): every write carries a stable id, `detach()` ends
+  the session and leaves the process running, a stream that ends without `exited` is not an
+  exit (`broker-lost` when the broker was lost), the session pins its handshake and
+  `checkpoint()` cuts the journal at a rest point.
 - **Not yet:** commands, file search, history, queued messages and a fork at launch throw
   `unsupported`.
 

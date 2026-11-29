@@ -29,6 +29,7 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
 | `CodexSession+Restore.swift` | restoring a session from its broker's journal (`fold`, `restore(from:)`) |
+| `CodexSession+Durable.swift` | a session under a broker: write ids, `detach`, the pin, `checkpoint`, a full journal; `DurableAgentSession` |
 | `CodexLaunch+Broker.swift` | the ephemeral prefixes, the checkpoint rule and the end of the handshake, for the broker |
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
@@ -518,17 +519,34 @@ A session whose app-server outlived the app is restored from its broker's journa
 in `CodexSession+Restore.swift`.
 
 `start()` checks the launch spec, starts the transport and then asks it for a replay, when it
-is a `ReplayingTransport`. It waits at most `requestTimeout` of real time for the answer
-(`timedOut("replay")`); a `stop()` that comes meanwhile fails the start with
-`handshakeFailed("process ended")`.
+is a `ReplayingTransport`. A broker's transport (`DurableTransport`) bounds its own attach,
+so the session sets no deadline for it; any other transport has `requestTimeout` of real time
+(`timedOut("replay")`). A `stop()` that comes meanwhile fails the start with
+`handshakeFailed("process ended")`. A broker that was never reached (no replay, and
+`failure()` set) fails it with `launchFailed("broker")`: nothing is written.
 
 - **No replay** (a fresh launch): the handshake above runs.
-- **A replay:** `fold` restores the session from it. Nothing is written. The line pump
-  starts after the last record, unless the replay holds an exit.
+- **A replay:** `fold` restores the session from it. Nothing is written. Then the refusals
+  that are still owed are written (`settle`), and the line pump starts after the last
+  record. A replay that holds an exit ends the session, and nothing more is read.
 
-`restore(from:)` folds a replay into a session that was never started, without the transport:
-for a journal read from disk. A session that was started or restored before refuses both with
-`refused("already started")` and changes nothing.
+**A start that fails** (`refuseStart`):
+
+- A process this start launched is stopped.
+- A process that was already running is let go of (`detach`), not stopped: that this host
+  cannot restore it is no reason to end a turn that may be running. This holds for a journal
+  without a handshake, another Codex version, another thread, a sandbox the spec no longer
+  allows and a bypass the folder's trust does not allow.
+- Two failures stop a process that was already running (`mustStop`): `apiKeyInUse`, and
+  `refused("sandbox not launched")`, a journaled thread in a sandbox no load of Octopod's
+  asks for (`dangerFullAccess`, say). The stream is then read to its end, so the `exited`
+  that is emitted is one that was seen.
+
+`restore(from:)` folds a replay into a session that was never started and ends it: for a
+journal read from disk, whose process nobody is attached to. `exited` is the last event: the
+journal's exit, or without one a crash nobody saw (`lostExit`), which withdraws what was
+open. The transport is never touched. A session that was started or restored before refuses
+both with `refused("already started")` and changes nothing.
 
 `fold` runs without a suspension. Records, gaps and drops are sorted by number, and a number
 that was already folded is skipped, so a replay delivered twice or out of order restores the
@@ -541,7 +559,7 @@ same session. All its events are queued at once: nothing reads them before `star
 | an `out` result or error | the request of app-server's with that id is closed, whatever the answer said. An id that is not open closes nothing |
 | any other `out` line | nothing. A line that is not one of Octopod's is counted in the log (`replay-unread`) |
 | a gap | nothing is shown. See [Turns across a gap](#turns-across-a-gap) |
-| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long |
+| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long (`dropped`) |
 | an exit | the session ends: open requests are withdrawn, the turn is closed, `exited` is the last event |
 
 **The handshake** is read from the journal with the checks of a live start, each answer once
@@ -570,28 +588,33 @@ and in order:
   start, or at the end of the fold, from the reads that were answered.
 
 A replay without an accepted `initialize` reply, `account/read` reply and thread reply fails
-with `handshakeFailed("journal has no handshake")`. On every failure the session is stopped
-(the transport too) before `start()` throws.
+with `handshakeFailed("journal has no handshake")`. A fold stops nothing itself: `start()`
+ends the session as described above.
 
 **Requests of app-server's.** A request with no journaled answer is open after the restore:
 it is emitted as the same `approval` the first host showed, once, and waits for `answer`. So a
 stored decision still matches it (`ApprovalBroker.answer` compares the record with the
-request). A restore never answers one. A request the mapper refuses to show (an unsupported
-method, say) is owed a refusal. The refusal is written after the fold, unless the journal
-holds an `out` answer for that id. More than 256 owed refusals end the session as
-unresponsive.
+request). A restore never answers one. A request the journal holds an `out` answer for is
+closed: `answer` throws `refused("already answered")` for it, and `answeredRequests` lists
+it, so an engine can resolve its own record. `openRequests` lists the ones that wait.
+
+A request the mapper refuses to show (an unsupported method, say) is owed a refusal. The
+refusal is written after the fold, unless the journal holds an `out` answer for that id. At
+most 128 are owed. A request past that gets no answer from this host, and
+`notice(.warning("unanswerable-request"))` says so once. It never ends the session.
 
 **Requests of Octopod's.** `RPCCorrelator.reserve(through:)` moves the id counter above the
 journal's highest number and above every id an `out` request names. Each request took a
 number of the journal, so an id that a gap may hide is not used again. A request whose answer
 is not in the journal stays in `journaled` (at most 256; past that the lowest id is
-forgotten). When its answer arrives live it is read, not counted as unexpected: a
-`turn/start` answer names the turn a message then steers.
+forgotten, and a gap forgets them all). When its answer arrives live it is read, not counted
+as unexpected: a `turn/start` answer names the turn a message then steers.
 
-**Incomplete history.** A drop in the replay, or an exit whose `lost` is above 0, emits
-`notice(.warning("history-incomplete"))` once, after the last record and before the exit's
-events. A gap alone does not: a checkpoint and the ring of streamed pieces drop only what the
-complete lines repeat or what history holds.
+**Incomplete history.** `notice(.warning("history-incomplete"))` is emitted once per
+session: with the first line that was too long to keep, live or in a replay, or else with an
+exit whose `lost` is above 0, before that exit's events. A gap does not raise it: a
+checkpoint and the ring of streamed pieces drop only what the complete lines repeat or what
+history holds.
 
 #### Turns across a gap
 
@@ -609,6 +632,82 @@ session's thread about an item (`item/…`) or a turn's end settles which turn r
 
 A gap also forgets a `turn/start` whose turn had not begun: the turn that begins after the
 gap is not counted as the user's.
+
+### Under a broker
+
+When the transport is a `DurableTransport` (`BrokerTransport`), the process outlives the
+host. The code is in `CodexSession+Durable.swift`. `CodexSession` conforms to
+`DurableAgentSession` (`detach()`, `checkpoint()`, `brokerFailure()`), declared in the same
+file.
+
+**Write ids.** Every line goes out through `write(_:id:)`, never without an id. The broker
+applies an id once, so a line that is written again is not doubled.
+
+| Line | Its id |
+|---|---|
+| a message (`turn/start`, or `turn/steer` into a running turn) | the message's `clientId` |
+| the `turn/start` that follows a steer that found no turn | `derivedId("start", <clientId>, "")` |
+| any other request of Octopod's | `derivedId("request", <JSON-RPC id>, "")`. A restore never reuses a JSON-RPC id |
+| an answer or a refusal | `derivedId("answer", <request id>, <SHA-256 of the request's line>)`. Every host that read the line, live or from the journal, makes the same id; a later request under the same JSON-RPC id is another line, so its answer is another write |
+| `initialized` | `derivedId("notification", "initialized", "")` |
+
+`derivedId` is a version-5-shaped UUID from a SHA-256 of its parts.
+
+**Deadlines.** The transport reconnects and waits out a busy broker, so the session sets no
+write deadline over it. `ETIMEDOUT` is written again under the same id, three times in all,
+then the call fails with `timedOut("write")`; the session goes on and the process is not
+stopped. Other failures are mapped by `failure(ofWrite:)` (`refused("journal full")`,
+`refused("disk full")`, `notRunning`, …). A request's own deadline (`requestTimeout`) runs
+from when its line was written.
+
+**An answer that may have landed.** When the write of an answer fails with
+`timedOut("write")` or `notRunning`, the line may still reach the process. The request is
+shown again, and takes only the same answer: it goes out under the same id. Another answer
+throws `refused("answer pending")`. A refused write reached nothing, so any answer fits
+again. A `turn/start` whose write may have landed keeps the next turn the user's.
+
+**Letting go.** `detach()` ends the session and leaves the process running: the events end
+without `exited`, waiting calls fail with `notRunning`, and nothing is interrupted, answered
+or withdrawn. A consumer that cancels the event stream detaches too. For a process of the
+host's own, `detach()` is `stop()`.
+
+**The end of the stream.**
+
+| What the transport says | What the session does |
+|---|---|
+| `exited` | the process ended: `ended`, as ever |
+| `exited` with the bare crash (`lostExit`) while `failure()` is `.gone` | the broker recorded no exit. `letGo(lost: true)`: `notice(.warning("broker-lost"))`, nothing withdrawn, no `exited` |
+| the stream ends without `exited`, `failure()` nil | the host let go: the events end, nothing is said |
+| the stream ends without `exited`, `failure()` set | `broker-lost`, no `exited` |
+
+`stop()` returns an exit in every case, because it must. Under a broker that value is no
+proof: only `exited` among the events is. `brokerFailure()` passes the transport's
+`failure()` on.
+
+**The pin.** After a launch the session pins the journal through the transport's position
+once `catalog` is out, the last event of a start. After a restore it pins through the record
+at which the fold found the handshake to end (`pinSeq`): the answer to `skills/list`, or the
+record before the first request of a started session, or the journal's last record.
+
+**Cutting the journal.** After every live line the session notes the transport's position.
+When it is at rest (`mayCheckpoint`: no turn running or asked for, no request open or being
+answered, no refusal owed or waiting, no request of Octopod's or of an earlier host without
+an answer), that position is a rest point. A fold that ends at rest notes one too.
+`checkpoint()` cuts at the last rest point and returns true. It returns false when there is
+no broker, nothing new to cut, the session does not run, something written has no answer
+yet, or the consumer has not taken every event emitted up to the rest point: a crash would
+then lose those events for good.
+
+**A full journal.** The session reads the transport's `degradation`. While it says
+`journalFull`, the journal is cut at once and again after every line that is read: at a new
+rest point when there is one, else at the reader's position, and never at or past the record
+of the oldest open request of app-server's, which a restore needs to show it. A cut that is
+not at a rest point goes through a turn; `notice(.warning("journal-cut"))` says so once.
+
+**Lines the live stream skips.** The session reads the transport's `gaps`. A gap the fold
+already covered is ignored. Any other one is counted in the log (`gap`) and nothing is said:
+only streamed pieces are skipped, each piece names its item, and the complete item that
+follows replaces what the pieces built.
 
 ### The broker's side
 
@@ -644,6 +743,11 @@ followed by `handshake-reads`; `turn`, `steer`, `steer-idle`, `approval-accept`,
 continue from there, and `api-key` and `wrong-version` are starts that fail. Only
 `handshake` is a recording; the others are written by hand from the 0.172 schema. No test
 runs `codex` or reads `~/.codex`.
+
+A session under a broker is tested by `CodexDurableTests`, over `CodexDurableDouble`
+(`CodexDurableHarness.swift`), and by `CodexDurableRoundTripTests`: a `CodexSession` over a
+real `BrokerTransport` and broker on a temporary data root (`RoundTrip`), with a `/bin/sh`
+process that answers as app-server does, through two restarts of the host.
 
 Restore is tested by `CodexRestoreTests`, `CodexRestoreEdgeTests` and
 `CodexRestoreJournalTests`, with `CodexRestoreHarness.swift`. The journals are `journal-idle` (a folder Codex does not trust),

@@ -148,11 +148,12 @@ import Testing
         _ = await session.stop()
         await events.waitForEnd()
         let after = Array(events.all.dropFirst(before))
-        #expect(after.count == 4)
+        #expect(after.count == 5)
         #expect(after.first?.codexToolCall?.status == .failed)
+        // The hand transport's exit says two lines were lost: that is told before the exit.
         #expect(after.dropFirst() == [
             .approvalCancelled(AgentRequestID(raw: "0")), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)),
-            .exited(CodexHandTransport.stoppedExit),
+            .notice(.warning(CodexSession.incompleteHistoryWarning)), .exited(CodexHandTransport.stoppedExit),
         ])
     }
 
@@ -185,9 +186,9 @@ import Testing
         #expect(tail.compactMap(\.codexToolCall).map(\.status) == [.failed])
         #expect(tail.contains { $0.codexApproval != nil })
         #expect(tail.contains(.notice(.warning("careful"))))
-        #expect(tail.suffix(3) == [
+        #expect(tail.suffix(4) == [
             .approvalCancelled(AgentRequestID(raw: "0")), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)),
-            .exited(CodexHandTransport.stoppedExit),
+            .notice(.warning(CodexSession.incompleteHistoryWarning)), .exited(CodexHandTransport.stoppedExit),
         ])
         // Every delta is either delivered or counted as left out, with the two rows.
         let delivered = events.all.filter { if case .textDelta = $0 { true } else { false } }.count
@@ -232,7 +233,8 @@ import Testing
         let harness = try await H.started([], then: lines + CodexStep.turnStarts() + [CodexStep.turnEnds()])
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
         await harness.events.wait { $0.contains(where: Self.isTurnEnd) }
-        #expect(harness.events.notices.prefix(2) == [.oversizedLine(9 << 20), .oversizedLine(0)])
+        // The first line that is gone also says that the history is incomplete, once.
+        #expect(harness.events.notices.prefix(3) == [.oversizedLine(9 << 20), .warning(CodexSession.incompleteHistoryWarning), .oversizedLine(0)])
         _ = await harness.session.stop()
         #expect(harness.log.lines.last?.contains("oversized=2") == true)
     }

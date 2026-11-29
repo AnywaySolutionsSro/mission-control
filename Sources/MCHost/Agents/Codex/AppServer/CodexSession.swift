@@ -19,6 +19,9 @@ import MCProtocol
 /// - **Bounded.** Events wait in an `AgentEventQueue`; while it is full no line is read.
 /// - **Restore.** Over a transport that attached to a process that was already running,
 ///   `start()` sends nothing: it folds the journal (`CodexSession+Restore.swift`).
+/// - **Under a broker** (`DurableTransport`) the process outlives the host: writes carry
+///   ids, the session can let go of the process, and an end of the stream without `exited`
+///   is not an exit (`CodexSession+Durable.swift`).
 ///
 /// Every line of the process is untrusted. Logs name counts and codes, never its text.
 public actor CodexSession: AgentSession {
@@ -35,6 +38,11 @@ public actor CodexSession: AgentSession {
     static let maxUnsentReplies = 256
     /// `AgentNotice.warning` codes, not text for a reader.
     static let unresponsiveWarning = "unresponsive"
+    /// The broker that holds the process was lost, or a stop got no exit from it: the
+    /// session ended, and what the process does is not known.
+    static let brokerLostWarning = "broker-lost"
+    /// A request of app-server's that this host will not answer: the user is told once.
+    static let unanswerableRequestWarning = "unanswerable-request"
     static let extraDirectoriesWarning = "codex-extra-directories-ignored"
     static let mentionsAsTextWarning = "codex-mentions-sent-as-text"
     /// The step `timedOut` names when a write did not return.
@@ -53,6 +61,8 @@ public actor CodexSession: AgentSession {
 
     let spec: AgentLaunchSpec
     let transport: any AgentTransport
+    /// The transport again, when its process runs under a broker and outlives this host.
+    let durable: (any DurableTransport)?
     let clock: @Sendable () -> Date
     let requestTimeout: Duration
     /// How long one write may take, in real time.
@@ -106,14 +116,45 @@ public actor CodexSession: AgentSession {
     /// The requests an earlier host wrote that the journal holds no answer to, by id, with
     /// the method of those whose answer the session reads.
     var journaled: [Int64: String] = [:]
+    /// The refusals a fold found no answer to, oldest first, and whether one could not be kept.
+    var owed: [JSONRPCMessage] = []
+    var owedOverflowed = false
+    /// The requests that were answered, by this session or in the journal it was restored from.
+    var closed = CodexRecentIds(limit: CodexSession.maxClosedRequests)
+    /// A digest of the line of each recent request of app-server's, by id: part of the id
+    /// its answer is written under.
+    var requestDigests = CodexRecentTable<String>(limit: CodexSession.maxClosedRequests)
+    /// Answers whose write may have reached the process, by request: only the same answer
+    /// is written again.
+    var pendingAnswers: [String: JSONValue] = [:]
+    /// Where in the journal each open request of app-server's is: a cut stays before the oldest.
+    var openSeqs: [String: Int64] = [:]
+    /// The broker says its journal is full, and `journal-cut` was said.
+    var journalIsFull = false
+    var toldJournalCut = false
+    /// `history-incomplete` was raised: it is raised once.
+    private var toldIncomplete = false
+    /// How many events were emitted so far.
+    var emitted = 0
+    /// The last place in the journal at which the session was at rest, the number the
+    /// journal was last cut at, the record a fold found the handshake ends with, and the
+    /// highest number a fold covered.
+    var rest: CodexRestPoint?
+    var cutThrough: Int64 = 0
+    var pinSeq: Int64 = 0
+    var foldedThrough: Int64 = 0
+    var journalWatch: Task<Void, Never>?
+    var gapWatch: Task<Void, Never>?
+    /// The session let go of a process that runs on: nothing ended, and there is no exit.
+    var released = false
     /// `stop()` began: the consumer no longer holds the reading back (`publish`).
     private var isDraining = false
     /// One message or interrupt is sent at a time; the others wait here, in order.
     var sending = false
     var waitingSenders: [CheckedContinuation<Void, Never>] = []
     var watchdog: Task<Void, Never>?
-    private var exit: AgentExit?
-    private var pump: Task<Void, Never>?
+    private(set) var exit: AgentExit?
+    private(set) var pump: Task<Void, Never>?
     private var stopping: Task<AgentExit, Never>?
     /// The one shutdown has begun.
     var isStopping: Bool { stopping != nil }
@@ -128,6 +169,7 @@ public actor CodexSession: AgentSession {
     ) {
         self.spec = spec
         self.transport = transport
+        durable = transport as? any DurableTransport
         self.clock = clock
         self.requestTimeout = requestTimeout
         self.writeTimeout = writeTimeout
@@ -144,9 +186,10 @@ public actor CodexSession: AgentSession {
         let queue = AgentEventQueue(limit: Self.maxQueuedEvents)
         self.queue = queue
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.abandon() })
-        // A consumer that cancels takes the process with it, through the one shutdown.
+        // A consumer that cancels takes the process with it, through the one shutdown. A
+        // process under a broker is let go of instead: it outlives its host on purpose.
         queue.whenAbandoned { [weak self] in
-            Task { await self?.halt(interruptFirst: false, grace: Self.stopGrace) }
+            Task { await self?.abandoned() }
         }
     }
 
@@ -174,7 +217,8 @@ public actor CodexSession: AgentSession {
     /// end. A spec that cannot be started from spawns nothing. A transport that attached to
     /// a process that was already running is asked for its replay first: the session is
     /// then restored from it, nothing is sent, and the live stream is read only after the
-    /// last record. On any later failure the process is stopped before this throws.
+    /// last record. On a later failure the process is stopped before this throws; a process
+    /// that was already running is let go of instead (`refuseStart`).
     public func start() async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
@@ -187,17 +231,26 @@ public actor CodexSession: AgentSession {
             ended(Self.lostExit)
             throw .launchFailed("spawn")
         }
+        // Until the transport says it launched the process, it may have been running before.
+        var attached = true
         do {
-            if let replay = try await journaledReplay() {
+            let replay = try await journaledReplay()
+            attached = replay != nil
+            if let replay {
                 try fold(replay)
-                // A process the journal says has exited writes nothing more.
-                if phase == .running { pump = Task { await self.run(lines) } }
+                // A process the journal says has exited is asked and read no more.
+                if phase == .running {
+                    settle()
+                    pump = Task { await self.run(lines) }
+                    await secure(through: pinSeq)
+                }
             } else {
                 pump = Task { await self.run(lines) }
                 try await handshake()
+                await secure(through: nil)
             }
         } catch {
-            throw await refuseStart(error)
+            throw await refuseStart(error, attached: attached, lines)
         }
     }
 
@@ -213,14 +266,32 @@ public actor CodexSession: AgentSession {
         }
     }
 
-    /// A start that failed: the process is stopped, and what `start()` throws is returned.
-    /// A process that went away under the start is said as that, not as what the call says.
-    func refuseStart(_ error: AgentFailure) async -> AgentFailure {
+    /// A start that failed. What `start()` throws is returned: a process that went away
+    /// under the start is said as that, not as what the call says.
+    /// - A process this start launched is stopped.
+    /// - A process that was already running (`attached`) is stopped only when it must not
+    ///   run at all (`mustStop`). For any other failure the session lets go of it
+    ///   (`detach`): that this host cannot restore it is no reason to end what may be a
+    ///   running turn.
+    func refuseStart(_ error: AgentFailure, attached: Bool, _ lines: AsyncStream<TransportEvent>) async -> AgentFailure {
         let reason: AgentFailure = error == .notRunning ? .handshakeFailed("process ended") : error
-        if reason == .apiKeyInUse { failure = reason }
+        let stops = Self.mustStop(reason)
+        if stops { failure = reason }
         note("handshake failed: \(Self.code(of: reason))")
+        guard !attached || stops else {
+            await detach()
+            return reason
+        }
+        // The stream is read to its end: only `exited` on it says that the process ended.
+        if pump == nil, phase != .ended { pump = Task { await self.run(lines) } }
         await halt(interruptFirst: false, grace: .zero)
         return reason
+    }
+
+    /// The failures after which a process that was already running is stopped: an account
+    /// that would be billed per token, and a thread in a sandbox Octopod never asks for.
+    static func mustStop(_ error: AgentFailure) -> Bool {
+        error == .apiKeyInUse || error == .refused(sandboxNotLaunched)
     }
 
     // MARK: Lines
@@ -230,15 +301,35 @@ public actor CodexSession: AgentSession {
         for await event in lines {
             await queue.room()
             switch event {
-            case .line(let data): received(data)
-            case .oversizedLine(let bytes):
-                count("oversized")
-                publish([.notice(.oversizedLine(max(0, bytes)))])
-            case .exited(let exit): ended(exit)
+            case .line(let data):
+                received(data)
+                await lineHandled()
+            case .oversizedLine(let bytes): dropped(bytes: bytes)
+            case .exited(let exit): await processExited(exit)
             }
         }
-        // A stream that ends without `exited`: the transport still knows how its process ended.
-        if exit == nil { ended(await transport.stop(grace: .zero)) }
+        // A stream that ends without `exited`: the transport still knows how its process
+        // ended. Not so under a broker: there it says nothing about the process. Either this
+        // host let go of it, or the broker was lost, and the transport says which.
+        guard let durable else {
+            if exit == nil { ended(await transport.stop(grace: .zero)) }
+            return
+        }
+        letGo(lost: await durable.failure() != nil)
+    }
+
+    /// A line of the process that was too long to keep, live or in a journal. It is shown
+    /// where it was, and the first one also says that the history is incomplete.
+    func dropped(bytes: Int) {
+        count("oversized")
+        publish([.notice(.oversizedLine(max(0, bytes)))] + incomplete())
+    }
+
+    /// `history-incomplete`, the first time: lines of the process are gone for good.
+    func incomplete() -> [AgentEvent] {
+        guard !toldIncomplete else { return [] }
+        toldIncomplete = true
+        return [.notice(.warning(Self.incompleteHistoryWarning))]
     }
 
     /// One line of the process. `time` is when a journal took it; a live line has the clock's.
@@ -254,7 +345,11 @@ public actor CodexSession: AgentSession {
             guard admit(method, params) else { return }
             if method == Self.resolvedMethod { closedByCodex(params) }
             mapped(message, at: time)
-        case .request: mapped(message, at: time)
+        case .request(let id, _, _):
+            // The answer's write id is made from this very line, so it is the same for
+            // every host that reads the line, live or from the journal.
+            requestDigests.set(Self.idText(id), Self.digest(of: data))
+            mapped(message, at: time)
         }
     }
 
@@ -367,7 +462,8 @@ public actor CodexSession: AgentSession {
         failure = reason
         note("stopped: \(Self.code(of: reason))")
         correlator.failAll(reason)
-        Task { await self.halt(interruptFirst: false, grace: .zero) }
+        // A fold stops nothing itself: whoever folds ends the session when the fold throws.
+        if !restoring.folding { Task { await self.halt(interruptFirst: false, grace: .zero) } }
     }
 
     /// Sends events to the consumer and keeps what the session itself needs of them: the
@@ -376,9 +472,13 @@ public actor CodexSession: AgentSession {
         let tracked = events.map(track)
         // Once `stop()` began the consumer no longer holds the reading back. Everything is
         // still told while there is room; past it, streamed text and rows are left out.
-        guard isDraining, queue.count >= Self.maxQueuedEvents else { return queue.append(tracked) }
+        guard isDraining, queue.count >= Self.maxQueuedEvents else {
+            emitted += tracked.count
+            return queue.append(tracked)
+        }
         let kept = tracked.filter(Self.isKeptWhenFull)
         for _ in kept.count..<tracked.count { count("dropped-after-stop") }
+        emitted += kept.count
         queue.append(kept)
     }
 
@@ -396,8 +496,12 @@ public actor CodexSession: AgentSession {
 
     private func track(_ event: AgentEvent) -> AgentEvent {
         switch event {
-        case .approval(let request): shown[request.id.raw] = request
-        case .approvalCancelled(let id): shown[id.raw] = nil
+        case .approval(let request):
+            shown[request.id.raw] = request
+            reopened(request.id.raw)
+        case .approvalCancelled(let id):
+            shown[id.raw] = nil
+            pendingAnswers[id.raw] = nil
         case .turnStarted(let id):
             lastStartedTurn = id
             startingTurnId = nil
@@ -425,17 +529,27 @@ public actor CodexSession: AgentSession {
     /// One shutdown, whoever asks: later callers get the same exit.
     @discardableResult
     func halt(interruptFirst: Bool, grace: Duration) async -> AgentExit {
+        await shutdown { await self.shutDown(interruptFirst: interruptFirst, grace: grace) }
+    }
+
+    /// Runs `end` unless an end is already under way: then that one's result is returned.
+    func shutdown(_ end: @escaping @Sendable () async -> AgentExit) async -> AgentExit {
         if let stopping { return await stopping.value }
-        let task = Task { await self.shutDown(interruptFirst: interruptFirst, grace: grace) }
+        let task = Task { await end() }
         stopping = task
         return await task.value
+    }
+
+    /// `stop()` began: the consumer no longer holds the reading back.
+    func drain() {
+        isDraining = true
+        queue.drain()
     }
 
     private func shutDown(interruptFirst: Bool, grace: Duration) async -> AgentExit {
         // From here on a consumer that is behind no longer holds the reading back, so the
         // interrupted turn's end is read even when nobody takes events.
-        isDraining = true
-        queue.drain()
+        drain()
         if interruptFirst, phase == .running, let turn = currentTurnId {
             // The interrupt goes out in its own task: its write and its answer are not waited for.
             Task { _ = await self.call(.turnInterrupt(threadId: self.thread, turnId: turn), timeout: self.stopWait) }
@@ -448,7 +562,10 @@ public actor CodexSession: AgentSession {
         let reported = await transport.stop(grace: grace)
         // The pump delivers `exited` when the transport's stream ends.
         await pump?.value
-        return ended(reported)
+        // Under a broker, what `stop` returns is no proof that the process ended: only
+        // `exited` on the stream is. Without it the session has lost the process.
+        guard let durable else { return ended(reported) }
+        return letGo(lost: await durable.failure() != nil)
     }
 
     /// The process is gone: every waiter fails, every open request is withdrawn, the turn
@@ -461,13 +578,16 @@ public actor CodexSession: AgentSession {
             stderrTail: CodexShown.tail(reported.stderrTail, maxBytes: CodexEventMapper.maxStderrBytes), lost: reported.lost)
         exit = cleaned
         phase = .ended
+        journalWatch?.cancel()
+        gapWatch?.cancel()
         correlator.failAll(failure ?? .notRunning)
-        publish(mapper.processEnded(reported, at: clock()))
+        publish((cleaned.lost > 0 ? incomplete() : []) + mapper.processEnded(reported, at: clock()))
         queue.finish()
         shown = [:]
         startingTurnId = nil
         unsentReplies = []
         journaled = [:]
+        pendingAnswers = [:]
         // Whoever waited to send finds the session ended.
         for sender in waitingSenders { sender.resume() }
         waitingSenders = []

@@ -76,8 +76,8 @@ import Testing
             for answer in [Self.once, Self.forSession, Self.deny] { await refused(harness, unknown, answer, "unknown request") }
         }
         try await harness.session.answer(Self.id("0"), with: Self.once)
-        await refused(harness, "0", Self.once, "unknown request")
-        await refused(harness, "0", Self.deny, "unknown request")
+        await refused(harness, "0", Self.once, "already answered")
+        await refused(harness, "0", Self.deny, "already answered")
         #expect(harness.written.filter { $0["id"] == 0 && $0["result"] != nil }.count == 1)
         // The other one is still open.
         try await harness.session.answer(Self.id("1"), with: Self.deny)
@@ -435,7 +435,8 @@ import Testing
         #expect(await events.wait { $0.contains(.turnStarted(id: "turn-1")) })
         #expect(await session.failure == nil)
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(transport.stopCalls == 1)
         await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
     }
@@ -452,7 +453,8 @@ import Testing
         #expect(await session.failure == nil)
         transport.feed(Self.toolCall(CodexSession.maxUnsentReplies))
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(transport.stopCalls == 1)
         #expect(!transport.written.contains { $0["error"] != nil })
         await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
@@ -475,7 +477,7 @@ import Testing
         harness.transport.refuse(nil)
         try await harness.session.answer(request.id, with: Self.once)
         #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
-        await refused(harness, "0", Self.once, "unknown request")
+        await refused(harness, "0", Self.once, "already answered")
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(!harness.events.all.contains(.approvalCancelled(request.id)))
         #expect(harness.transport.inner.unmetExpectations.isEmpty)

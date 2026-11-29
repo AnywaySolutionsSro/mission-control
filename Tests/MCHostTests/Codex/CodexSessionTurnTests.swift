@@ -383,7 +383,8 @@ import Testing
         async let second: Void? = try? session.write(.initialized, name: "two")
         #expect(await first == nil); #expect(await second == nil)
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(log.lines.filter { $0.hasSuffix("stopped: timed out: write") }.count == 1)
         #expect(log.lines.filter { $0.contains("write timed out") }.count == 2)
         #expect(transport.stopCalls == 1)

@@ -84,7 +84,10 @@ struct CodexRestoreEdgeTests {
 
     @Test(arguments: CodexRestore.fixtures)
     func aCompleteJournalRaisesNoWarning(_ fixture: String) async throws {
-        let events = try await R.events(replay: fixture)
+        let (session, transport) = R.make(replay: fixture)
+        try await session.start()
+        transport.live.end(AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: ""))
+        let events = await R.allEvents(session)
         #expect(!events.contains(Self.incomplete))
         #expect(!events.contains { if case .notice(.oversizedLine) = $0 { true } else { false } })
     }
@@ -136,12 +139,29 @@ struct CodexRestoreEdgeTests {
         #expect(transport.replayCalls == 0 && transport.stopCalls == 0 && transport.written.isEmpty)
     }
 
-    @Test func aRestoreByItselfThatFailsStopsTheSession() async {
+    @Test func aRestoreByItselfThatFailsEndsTheSessionAndTouchesNoTransport() async {
         let (session, transport) = R.make(replay: nil)
         await #expect(throws: Self.noHandshake) { try await session.restore(from: TransportReplay(records: [], gaps: [], exit: nil)) }
-        #expect(transport.stopCalls == 1)
-        #expect(await R.allEvents(session) == [.exited(CodexHandTransport.stoppedExit)])
+        #expect(transport.stopCalls == 0 && transport.written.isEmpty)
+        #expect(await R.allEvents(session) == [.exited(CodexSession.lostExit)])
         await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(codexInput("go")) }
+    }
+
+    @Test func aJournalAloneWithoutAnExitEndsAsACrashNobodySaw() async throws {
+        let (session, transport) = R.make(replay: nil)
+        try await session.restore(from: R.replay("codex/journal-open-approval"))
+        let events = await R.allEvents(session)
+        // What was open is withdrawn, the turn is closed, and nothing was started or stopped.
+        #expect(events.suffix(3) == [
+            .approvalCancelled(R.approval), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(CodexSession.lostExit),
+        ])
+        #expect(events.compactMap(\.codexApproval).map(\.id) == [R.approval])
+        #expect(transport.stopCalls == 0 && transport.replayCalls == 0 && transport.written.isEmpty)
+        // An API key in the journal is thrown, and the session is ended all the same.
+        let (billed, _) = R.make(replay: nil)
+        let key = Self.journal(replacing: 5, with: ["id": 2, "result": ["account": ["type": "apiKey"]]])
+        await #expect(throws: AgentFailure.apiKeyInUse) { try await billed.restore(from: key) }
+        #expect(await R.allEvents(billed).last == .exited(CodexSession.lostExit))
     }
 
     @Test func aSpecNoSessionCanStartFromRestoresNothing() async {
@@ -270,13 +290,19 @@ struct CodexRestoreEdgeTests {
         #expect(transport.written.map { $0["method"] } == ["turn/interrupt"])
     }
 
-    @Test func tooManyRequestsNobodyAnsweredEndTheSession() async {
-        let asked = (0...CodexSession.maxUnsentReplies + 3).map { (JournalRecord.Direction.agentToHost, Self.unsupported(100 + $0)) }
+    @Test func tooManyRequestsNobodyAnsweredAreToldOnceAndNeverEndTheSession() async throws {
+        let asked = (0..<CodexSession.maxOwedRefusals + 5).map { (JournalRecord.Direction.agentToHost, Self.unsupported(100 + $0)) }
         let (session, transport) = R.make(replay: R.replay(Self.midTurn, then: asked))
-        await #expect(throws: AgentFailure.timedOut("write")) { try await session.start() }
-        #expect(transport.stopCalls == 1)
-        #expect(!transport.written.contains { $0["result"]?["decision"] == "accept" })
-        #expect(await R.allEvents(session).contains(.notice(.warning(CodexSession.unresponsiveWarning))))
+        try await session.start()
+        // The first 128 get their "no", in the order they came. The others get none from this host.
+        #expect(await codexEventually { transport.written.count == CodexSession.maxOwedRefusals })
+        #expect(transport.written.first?["id"] == 100 && transport.written.last?["id"] == 227)
+        #expect(transport.written.allSatisfy { $0["result"] == ["decision": "denied"] })
+        #expect(try await session.send(codexInput("more")) == .injected)
+        _ = await session.stop()
+        let events = await R.allEvents(session)
+        #expect(events.count { $0 == .notice(.warning(CodexSession.unanswerableRequestWarning)) } == 1)
+        #expect(!events.contains(.notice(.warning(CodexSession.unresponsiveWarning))))
     }
 
     @Test func anOutRecordCanCloseARequestAndNeverOpenOrAnswerOne() async throws {
@@ -288,10 +314,13 @@ struct CodexRestoreEdgeTests {
         ])
         let (session, transport) = R.make(replay: replay)
         try await session.start()
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(R.approval, with: .deny(message: nil)) }
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        // Both have an answer in the journal; neither is open.
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(R.approval, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(AgentRequestID(raw: "77"), with: .allow(scope: .once, switchMode: nil))
         }
+        #expect(await session.openRequests.isEmpty)
+        #expect(await session.answeredRequests.map(\.raw) == ["77", "0"])
         #expect(transport.written.isEmpty)
     }
 
@@ -454,7 +483,12 @@ struct CodexRestoreEdgeTests {
         result["sandbox"] = ["type": "dangerFullAccess"]
         members["result"] = .object(result)
         let (wide, _) = R.make(replay: Self.journal(replacing: 9, with: .object(members)))
-        await #expect(throws: AgentFailure.handshakeFailed("unexpected sandbox")) { try await wide.start() }
+        await #expect(throws: AgentFailure.refused("sandbox not launched")) { try await wide.start() }
+        // A reply that names no sandbox at all is not accepted either.
+        result["sandbox"] = nil
+        members["result"] = .object(result)
+        let (none, _) = R.make(replay: Self.journal(replacing: 9, with: .object(members)))
+        await #expect(throws: AgentFailure.handshakeFailed("unexpected sandbox")) { try await none.start() }
         result["thread"] = ["id": "not-a-uuid"]
         members["result"] = .object(result)
         let (unreadable, _) = R.make(replay: Self.journal(replacing: 9, with: .object(members)))
@@ -646,7 +680,8 @@ struct CodexRestoreEdgeTests {
         _ = await session.stop()
         await #expect(throws: AgentFailure.handshakeFailed("process ended")) { try await starting.value }
         #expect(transport.written.isEmpty)
-        #expect(await R.allEvents(session) == [.exited(CodexHandTransport.stoppedExit)])
+        // The hand transport's exit says two lines were lost.
+        #expect(await R.allEvents(session) == [Self.incomplete, .exited(CodexHandTransport.stoppedExit)])
     }
 
     // MARK: The log and the ids

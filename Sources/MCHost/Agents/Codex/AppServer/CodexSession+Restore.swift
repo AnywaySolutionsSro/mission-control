@@ -16,10 +16,11 @@ import MCProtocol
 /// only when the launch spec says so and the journaled `config/read` reply records it in
 /// the user's own layer (`CodexTrust.recordsTrust`), as at a live start.
 ///
-/// A restore writes nothing while it folds. The one thing it may write afterwards is the
-/// "no" to a request that nobody was shown and that the journal holds no answer to:
-/// app-server still waits on it. It never writes an allow, and an `out` record never opens
-/// anything. A request that is open at the end is shown as it was, and waits for `answer`.
+/// A restore writes nothing while it folds, and stops nothing. The one thing it may write
+/// afterwards is the "no" to a request that nobody was shown and that the journal holds no
+/// answer to: app-server still waits on it (`settle`). It never writes an allow, and an
+/// `out` record never opens anything. A request that is open at the end is shown as it
+/// was, and waits for `answer`.
 ///
 /// Every record is untrusted, the `out` ones too: the journal is a file. All of a replay's
 /// events are queued at once, without waiting for the consumer: nothing reads them before
@@ -30,6 +31,11 @@ extension CodexSession {
     static let noHandshake = "journal has no handshake"
     /// `timedOut`'s text for a replay the transport did not hand over in time.
     static let replayStep = "replay"
+    /// `launchFailed`'s text when the broker of the process could not be reached.
+    static let brokerStep = "broker"
+    /// `refused`'s text for a journaled thread in a sandbox no load of Octopod's asks for:
+    /// its process is stopped, not let go of.
+    static let sandboxNotLaunched = "sandbox not launched"
     /// An `AgentNotice.warning` code: lines of the process are gone for good, so what is
     /// shown is not all it wrote.
     static let incompleteHistoryWarning = "history-incomplete"
@@ -52,8 +58,9 @@ extension CodexSession {
     struct Restoring: Sendable {
         /// A journal is being folded: nothing is written, and its records are the past.
         var folding = false
-        /// When the record in hand was journaled.
+        /// When the record in hand was journaled, and its number.
         var time = Date(timeIntervalSince1970: 0)
+        var seq: Int64 = 0
         /// The `initialize` reply named the supported version.
         var greeted = false
         /// The `account/read` reply named the subscription.
@@ -70,8 +77,6 @@ extension CodexSession {
         /// Lines are missing since the last one that named a turn: the turn that runs may
         /// not be the one the mapper knows.
         var turnUnknown = false
-        /// Refusals nobody has written: they go out after the fold.
-        var owed: [JSONRPCMessage] = []
         /// The highest id of a request of Octopod's in the journal.
         var highestId: Int64 = 0
     }
@@ -90,34 +95,48 @@ extension CodexSession {
         }
     }
 
-    /// Restores a session that was never started from `replay` alone: for a journal read
-    /// from disk, whose process nobody is attached to. `start()` does the same with its
-    /// transport's replay and then reads the live stream. Throws `refused("already started")`
-    /// for a session that was started or restored before, and changes nothing then. A launch
-    /// spec no session can start from is refused as `start()` refuses it. On any other
-    /// failure the session is stopped before this throws.
+    /// Folds `replay` into a session that was never started, and ends it: for a journal read
+    /// from disk, whose process nobody is attached to. The events say what the session was
+    /// when the journal stopped; `exited` is the last of them. It is the journal's exit, or
+    /// without one a crash nobody saw (`lostExit`), which withdraws what was open. The
+    /// transport is never touched: nothing is started, written or stopped.
+    ///
+    /// Throws `refused("already started")` for a session that was started or restored
+    /// before, and changes nothing then. A launch spec no session can start from is refused
+    /// as `start()` refuses it. Throws what `fold` throws after ending the session.
     func restore(from replay: TransportReplay) async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
         try checkLaunch()
+        defer { ended(Self.lostExit) }
         do {
             try fold(replay)
         } catch {
-            throw await refuseStart(error)
+            note("restore failed: \(Self.code(of: error))")
+            throw error
         }
     }
 
     /// The transport's replay, when it attached to a process that was already running; nil
-    /// for a fresh launch. Waits at most `requestTimeout` of real time for it, then throws
-    /// `timedOut("replay")`. A `stop()` that came meanwhile stands: `notRunning`.
+    /// for a fresh launch. A `stop()` that came meanwhile stands: `notRunning`. A transport
+    /// that is not a broker's has `requestTimeout` of real time to hand it over
+    /// (`timedOut("replay")`).
     func journaledReplay() async throws(AgentFailure) -> TransportReplay? {
         guard let replaying = transport as? any ReplayingTransport else { return nil }
-        let outcome = await BoundedWork.run(within: requestTimeout) { await replaying.replay() }
-        guard !isStopping else { throw .notRunning }
-        switch outcome {
-        case .finished(let replay): return replay
-        case .late: throw .timedOut(Self.replayStep)
+        guard let durable else {
+            let outcome = await BoundedWork.run(within: requestTimeout) { await replaying.replay() }
+            guard !isStopping else { throw .notRunning }
+            guard case .finished(let replay) = outcome else { throw .timedOut(Self.replayStep) }
+            return replay
         }
+        // A broker's transport bounds its own attach (retries, a busy broker, the replay):
+        // a shorter wait here would give up a session that is about to arrive.
+        let replay = await durable.replay()
+        guard !isStopping else { throw .notRunning }
+        // No replay and a failure: the broker was never reached, so there is nobody to
+        // shake hands with.
+        if replay == nil, await durable.failure() != nil { throw .launchFailed(Self.brokerStep) }
+        return replay
     }
 
     // MARK: The fold
@@ -127,12 +146,14 @@ extension CodexSession {
     ///
     /// - Records are folded in sequence order, each number once: a repeat is skipped.
     /// - A gap is what a checkpoint or the ring of streamed pieces dropped (`skipped`).
-    /// - A dropped line is shown where it was, as a live one is (`oversizedLine`). Any
-    ///   dropped line, and an exit that lost lines, also raise `history-incomplete`, once.
+    /// - A dropped line is shown where it was, as a live one is (`oversizedLine`). The first
+    ///   dropped line, or else an exit that lost lines, also raises `history-incomplete`.
     /// - An exit in the replay ends the session: `exited` is its last event.
+    /// - Refusals the journal holds no answer to are kept in `owed`, for `settle`.
     ///
     /// Throws what stopped the session while folding (an API key), why the journaled
-    /// handshake is not accepted, or `handshakeFailed("journal has no handshake")`.
+    /// handshake is not accepted, or `handshakeFailed("journal has no handshake")`. It
+    /// stops nothing itself.
     func fold(_ replay: TransportReplay) throws(AgentFailure) {
         restoring = Restoring(folding: true)
         var folded: Int64 = 0
@@ -145,19 +166,18 @@ extension CodexSession {
                 fold(record)
             case .record: count("replay-repeated")
             case .gap: skipped()
-            case .drop(let drop):
-                count("oversized")
-                publish([.notice(.oversizedLine(max(0, drop.bytes)))])
+            case .drop(let drop): dropped(bytes: drop.bytes)
             }
         }
-        announceCatalog()
+        // With no answer to the last read, the handshake ends where the journal does.
+        announceCatalog(through: folded)
         let state = restoring
         restoring = Restoring()
+        foldedThrough = highest
         // A request an earlier host sent may be among what is gone. Each took a number of
         // the journal, so the ids go on above its highest number and above every id it names.
         correlator.reserve(through: max(highest, state.highestId))
         let lost = replay.exit?.lost ?? 0
-        if !replay.drops.isEmpty || lost > 0 { publish([.notice(.warning(Self.incompleteHistoryWarning))]) }
         note("restored: records=\(replay.records.count) gaps=\(replay.gaps.count) drops=\(replay.drops.count) lost=\(lost)")
         let loaded = !thread.isEmpty && failure == nil && state.refusal == nil
         if loaded { phase = .running }
@@ -165,9 +185,16 @@ extension CodexSession {
         if let failure { throw failure }
         if let refusal = state.refusal { throw refusal }
         guard loaded else { throw .handshakeFailed(Self.noHandshake) }
-        // What the journal holds no answer to is refused now. After an exit nobody waits.
-        if phase == .running { refuse(state.owed) }
-        if let failure { throw failure }
+        // The journal ends at a session at rest: it may be cut up to here.
+        if mayCheckpoint { rest = CodexRestPoint(seq: highest, emitted: emitted) }
+    }
+
+    /// After a fold, on a session that runs and is read: what is still owed is written, in
+    /// the order the requests came.
+    func settle() {
+        let waiting = owed
+        owed = []
+        refuse(waiting)
     }
 
     /// Lines are missing here. Nothing is shown for them: what a checkpoint cut was a
@@ -175,11 +202,14 @@ extension CodexSession {
     /// after them is settled by the next line that says (`reconcileTurn`). A `turn/start`
     /// whose turn had not begun is forgotten: the turn that begins after the gap may be
     /// another one, so it is not counted as the user's and no message is steered into it.
+    /// The answers to an earlier host's requests may be among the missing lines too: none
+    /// is waited for any more.
     private func skipped() {
         count("replay-gap")
         restoring.turnUnknown = true
         awaitingOwnTurn = false
         startingTurnId = nil
+        journaled = [:]
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -193,12 +223,14 @@ extension CodexSession {
 
     private func fold(_ record: JournalRecord) {
         restoring.time = record.at
+        restoring.seq = record.seq
         switch record.direction {
         case .agentToHost:
             reconcileTurn(record.line, at: record.at)
             received(record.line, at: record.at)
         case .hostToAgent: wrote(record.line)
         }
+        place(openRequestsAt: record.seq)
     }
 
     /// A line an earlier host wrote to the process. It is read with the decoder of the
@@ -216,7 +248,8 @@ extension CodexSession {
             restoring.highestId = max(restoring.highestId, id)
             remember(id, method)
             if method == Self.turnStartMethod { awaitingOwnTurn = true }
-            if !Self.handshakeMethods.contains(method) { announceCatalog() }
+            // The handshake ended before this request: it is not part of what is pinned.
+            if !Self.handshakeMethods.contains(method) { announceCatalog(through: restoring.seq - 1) }
         case .result(let id, _)?, .error(let id?, _, _)?:
             closed(id)
         case .notification?:
@@ -243,16 +276,23 @@ extension CodexSession {
     /// close a request and never opens or answers one.
     private func closed(_ id: JSONRPCID) {
         guard let key = CodexEventMapper.requestKey(id) else { return count("replay-unread") }
-        restoring.owed.removeAll { $0.answeredId == id }
+        owed.removeAll { $0.answeredId == id }
         _ = mapper.takeRequest(AgentRequestID(raw: key))
         shown[key] = nil
+        closed.insert(key)
     }
 
-    /// Refusals the fold may not write. One more than `maxUnsentReplies` are kept: the
-    /// session then ends as unresponsive when they are handed to `refuse` after the fold.
+    /// Refusals the fold may not write: the journal may hold them further on. At most
+    /// `maxOwedRefusals` are kept: a request past that gets no answer from this host, and
+    /// the user is told once. That a journal holds many of them says nothing about whether
+    /// the process reads its input, so it never ends the session.
     func owe(_ replies: [JSONRPCMessage]) {
-        let room = Self.maxUnsentReplies + 1 - restoring.owed.count
-        restoring.owed.append(contentsOf: replies.prefix(max(0, room)))
+        let kept = replies.prefix(max(0, Self.maxOwedRefusals - owed.count))
+        owed.append(contentsOf: kept)
+        guard kept.count < replies.count else { return }
+        count("refusal-not-owed")
+        if !owedOverflowed { publish([.notice(.warning(Self.unanswerableRequestWarning))]) }
+        owedOverflowed = true
     }
 
     // MARK: The journaled handshake
@@ -294,7 +334,7 @@ extension CodexSession {
     private func read(_ method: String, _ value: JSONValue?) {
         guard Self.optionalReads.contains(method), !thread.isEmpty, !restoring.catalogSaid else { return }
         if restoring.reads[method] == nil { restoring.reads[method] = value }
-        if method == Self.skillsList { announceCatalog() }
+        if method == Self.skillsList { announceCatalog(through: restoring.seq) }
     }
 
     /// The journaled reply to the thread's load, judged as a live one is: with the trust
@@ -305,15 +345,20 @@ extension CodexSession {
         guard trusted || mode != .bypass else { return .refused(Self.untrustedFolder) }
         if !trusted, mode == .acceptEdits { mode = .rules }
         threadLoaded(opened)
-        return threadFailure
+        // A sandbox Octopod never asks for is not a thread to let run: see `mustStop`.
+        let reported = opened["sandbox"]?["type"]
+        guard thread.isEmpty, reported != nil, !Self.restorableSandboxes.contains(reported) else { return threadFailure }
+        return .refused(Self.sandboxNotLaunched)
     }
 
     /// `catalog`, the limits and the warnings, once, from the reads the journal answered,
-    /// at the time of the record in hand. Nothing before the thread is loaded.
-    private func announceCatalog() {
+    /// at the time of the record in hand. Nothing before the thread is loaded. `seq` is the
+    /// last record of the handshake: what a pin must keep.
+    private func announceCatalog(through seq: Int64) {
         let state = restoring
         guard !state.catalogSaid, !thread.isEmpty else { return }
         restoring.catalogSaid = true
+        pinSeq = seq
         announce(
             limits: state.reads[Self.rateLimitsRead], models: state.reads[Self.modelList], modes: state.reads[Self.modeList],
             skills: state.reads[Self.skillsList], at: state.time)

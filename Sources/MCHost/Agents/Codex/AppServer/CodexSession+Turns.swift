@@ -29,22 +29,26 @@ extension CodexSession {
         defer { leave() }
         try requireRunning()
         let clientId = input.clientId.uuidString.lowercased()
+        // The message's own id is its write id: a message that is sent again is written once.
+        var writeId = input.clientId
         if let turn = currentTurnId {
-            switch await call(.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId)) {
+            switch await call(.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId), writeId: writeId) {
             case .result: return .injected
             case .failed(let failure): throw failure
             case .error(let code, let message):
                 guard code == Self.noActiveTurnCode, message.contains(Self.noActiveTurnText) else { throw Self.refusal(code) }
                 count("steer-found-no-turn")
+                // The steer went out under the message's id; the start that follows is another line.
+                writeId = Self.derivedId("start", clientId, "")
             }
         }
-        try await startTurn(parts, clientId: clientId)
+        try await startTurn(parts, clientId: clientId, writeId: writeId)
         return .startedTurn
     }
 
     /// `turn/start` with the policy of the mode as it is now and of the folder's trust. An
     /// untrusted folder gets the read-only sandbox whatever the mode (`CodexLaunch.policy`).
-    private func startTurn(_ parts: [CodexInput], clientId: String) async throws(AgentFailure) {
+    private func startTurn(_ parts: [CodexInput], clientId: String, writeId: UUID) async throws(AgentFailure) {
         guard let model else { throw .refused("no model") }
         let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
         let turn = CodexTurnParams(
@@ -52,9 +56,10 @@ extension CodexSession {
             model: model, effort: effort, clientId: clientId)
         awaitingOwnTurn = true
         do {
-            _ = try await request(.turnStart(turn))
+            _ = try await request(.turnStart(turn), writeId: writeId)
         } catch {
-            awaitingOwnTurn = false
+            // A line that may still reach the process may still start the user's turn.
+            if !mayHaveLanded(error) { awaitingOwnTurn = false }
             throw error
         }
     }
@@ -171,25 +176,31 @@ extension CodexSession {
 
     /// Sends one request and waits for its answer, at most `timeout` (the session's
     /// `requestTimeout` when nil) on the injected clock.
-    func call(_ method: CodexMethod, timeout: Duration? = nil) async -> RPCCorrelator.Reply {
+    ///
+    /// Under a broker the deadline runs from when the line was written: the transport's own
+    /// bounds are the write's (`CodexSession+Durable.swift`). `writeId` is the id the line
+    /// goes out under there; nil is the one made from the request's id.
+    func call(_ method: CodexMethod, timeout: Duration? = nil, writeId: UUID? = nil) async -> RPCCorrelator.Reply {
         let id = correlator.next()
-        let deadline = clock().addingTimeInterval(Self.seconds(timeout ?? requestTimeout))
+        let wait = Self.seconds(timeout ?? requestTimeout)
+        let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: method.name, deadline: deadline) else { return .failed(.refused("too many requests")) }
         // Watched from before the write: the deadline covers the write too.
         watch()
         do {
-            try await write(.request(id: .number(id), method), name: method.name)
+            try await write(.request(id: .number(id), method), name: method.name, id: writeId)
         } catch {
             correlator.discard(id)
             return .failed(error)
         }
+        if durable != nil { correlator.setDeadline(id, clock().addingTimeInterval(wait)) }
         return await withCheckedContinuation { correlator.await(id, $0) }
     }
 
     /// `call`, with anything but a result thrown: `timedOut(<method>)`, `refused` with
     /// app-server's error code (never its message), or what the session ended with.
-    func request(_ method: CodexMethod) async throws(AgentFailure) -> JSONValue {
-        switch await call(method) {
+    func request(_ method: CodexMethod, writeId: UUID? = nil) async throws(AgentFailure) -> JSONValue {
+        switch await call(method, writeId: writeId) {
         case .result(let value): return value
         case .error(let code, _): throw Self.refusal(code)
         case .failed(let failure): throw failure
@@ -200,15 +211,20 @@ extension CodexSession {
         .refused("rpc error \(code)")
     }
 
+    /// Under a broker (`CodexSession+Durable.swift`) the line goes out with a write id (`id`,
+    /// or the one made from the message) and the transport's own deadline; the rest of this
+    /// is for a process of this host's own.
+    ///
     /// Writes one line, waiting at most `writeTimeout` of real time: a process that stopped
     /// reading its input blocks the transport's write, and must not block the caller. A
     /// line the transport cannot carry is `refused`, one that was not written in time is
     /// `timedOut("write")` (it may still be written later), and any other failure means the
     /// process is not there. The first write that times out ends the session
     /// (`unresponsive`); after it no write is tried.
-    func write(_ message: JSONRPCMessage, name: String) async throws(AgentFailure) {
+    func write(_ message: JSONRPCMessage, name: String, id: UUID? = nil) async throws(AgentFailure) {
         guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = try Self.line(of: message)
+        if let durable { return try await write(line, id: id ?? writeId(of: message), named: name, to: durable) }
         let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
             do throws(TransportFailure) {
                 try await transport.write(line)

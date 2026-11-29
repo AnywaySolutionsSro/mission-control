@@ -65,8 +65,10 @@ struct CodexRestoreTests {
         try await session.start()
         try await session.answer(R.approval, with: allow)
         #expect(transport.written == [["id": 0, "result": ["decision": "accept"]]])
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(R.approval, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(R.approval, with: .deny(message: nil)) }
         #expect(transport.written.count == 1)
+        #expect(await session.openRequests.isEmpty)
+        #expect(await session.answeredRequests == [R.approval])
     }
 
     @Test func anOpenApprovalIsShownOnceAndNeverAnsweredByTheRestore() async throws {
@@ -74,6 +76,8 @@ struct CodexRestoreTests {
         transport.live.silence()
         try await session.start()
         #expect(transport.written.isEmpty)
+        #expect(await session.openRequests == [R.approval])
+        #expect(await session.answeredRequests.isEmpty)
         _ = await session.stop()
         let shown = await R.allEvents(session).compactMap(\.codexApproval)
         #expect(shown.map(\.id) == [R.approval])
@@ -89,7 +93,14 @@ struct CodexRestoreTests {
     @Test func anApprovalAnsweredBeforeTheRestartIsClosed() async throws {
         let (session, transport) = R.make(replay: "codex/journal-answered-approval")
         try await session.start()
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(R.approval, with: .deny(message: nil)) }
+        // The journal holds its answer: an engine resolves its own record with that.
+        #expect(await session.openRequests.isEmpty)
+        #expect(await session.answeredRequests == [R.approval])
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(R.approval, with: .deny(message: nil)) }
+        // An id that was never asked under is not "answered".
+        await #expect(throws: AgentFailure.refused("unknown request")) {
+            try await session.answer(AgentRequestID(raw: "41"), with: .deny(message: nil))
+        }
         #expect(transport.written.isEmpty)
     }
 
