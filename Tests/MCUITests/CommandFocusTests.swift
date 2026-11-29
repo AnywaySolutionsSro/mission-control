@@ -42,7 +42,7 @@ struct CommandFocusTests {
         #expect(model.handle(Self.escape))
         #expect(model.commandArgument == nil && model.isComposerFocused)
         model.isComposerFocused = false
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .done))
         #expect(model.handle(Self.escape))
         #expect(model.commandOutputs.isEmpty)
     }
@@ -164,7 +164,7 @@ struct CommandFocusTests {
 
     @Test func aSessionThatGoesTakesItsPaletteRowsAndAnswers() {
         let model = makeModel()
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .done))
         model.togglePalette()
         let others = Fixtures.sessions.filter { $0.id != Self.id }
         model.apply(.event(seq: 2, .snapshot(sessions: others, pending: [])))

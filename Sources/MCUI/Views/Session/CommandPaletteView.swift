@@ -152,6 +152,7 @@ struct PaletteRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(Self.reason(for: row) ?? "")
         .accessibilityLabel(Self.accessibilityText(for: row))
         .accessibilityAddTraits(isHighlighted ? .isSelected : [])
     }
@@ -172,7 +173,13 @@ struct PaletteRowView: View {
     }
 
     static func accessibilityText(for row: PaletteRow) -> String {
-        [row.title, row.summary, badge(for: row)?.text].compactMap { $0 }.joined(separator: ", ")
+        [row.title, row.summary, badge(for: row)?.text, reason(for: row)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Why a terminal row needs the terminal (the catalog's reason).
+    static func reason(for row: PaletteRow) -> String? {
+        guard case .openTerminal(let reason) = row.action else { return nil }
+        return reason
     }
 }
 

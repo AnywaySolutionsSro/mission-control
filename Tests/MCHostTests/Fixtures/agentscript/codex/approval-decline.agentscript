@@ -1,0 +1,17 @@
+{"comment":"Two command approvals in one turn, neither offering the session: the first is accepted, the second declined, and the turn goes on. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'touch a.txt'","cwd":"${CWD}","status":"inProgress","commandActions":[{"type":"unknown","command":"touch a.txt"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"id":0,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"${SESSION}","turnId":"turn-1","itemId":"exec-1","startedAtMs":1800000000000,"reason":"Allow touch a.txt to write in the workspace?","command":"/bin/zsh -lc 'touch a.txt'","cwd":"${CWD}","commandActions":[{"type":"unknown","command":"touch a.txt"}],"availableDecisions":["accept","decline","cancel"]}}}
+{"expect":{"id":0,"result":{"decision":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":0}}}
+{"send":{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-2","command":"/bin/zsh -lc 'rm b.txt'","cwd":"${CWD}","status":"inProgress","commandActions":[{"type":"unknown","command":"rm b.txt"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"id":1,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"${SESSION}","turnId":"turn-1","itemId":"exec-2","startedAtMs":1800000000000,"reason":"Allow rm b.txt to write in the workspace?","command":"/bin/zsh -lc 'rm b.txt'","cwd":"${CWD}","commandActions":[{"type":"unknown","command":"rm b.txt"}],"availableDecisions":["accept","decline","cancel"]}}}
+{"expect":{"id":1,"result":{"decision":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":1}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-2","command":"/bin/zsh -lc 'rm b.txt'","cwd":"${CWD}","status":"declined","commandActions":[{"type":"unknown","command":"rm b.txt"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"ski","threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"pped","threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"skipped","phase":"final_answer"},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}

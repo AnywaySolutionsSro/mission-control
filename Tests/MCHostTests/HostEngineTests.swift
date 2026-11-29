@@ -157,6 +157,23 @@ import Testing
         }
     }
 
+    /// A rule would allow it, but a command that asks to leave the sandbox always waits.
+    @Test func aCommandOutsideTheSandboxIsNeverRuleAllowed() async throws {
+        try await withHarness { h in
+            try h.addSession()
+            let quiet = gitStatus(cwd: .string(h.projectPath), more: ["dangerouslyDisableSandbox": false, "timeout": 5_000])
+            #expect(await h.engine.handleHook(quiet).verdict == .allow)
+            let recorder = await h.subscribe()
+            let envelope = gitStatus(cwd: .string(h.projectPath), more: ["dangerouslyDisableSandbox": true])
+            let (task, pending) = try await pendingRequest(h, recorder, envelope: envelope)
+            #expect(pending.status == .pending)
+            #expect(pending.ruleReason == ApprovalBroker.sandboxReason)
+            #expect(pending.detail == "git status")
+            _ = await h.engine.handle(.decide(id: pending.id, verdict: .deny, message: nil))
+            #expect(await task.value.verdict == .deny)
+        }
+    }
+
     /// Read-only git is allowed only when Claude's live shell cwd is the project root.
     @Test func readOnlyGitUsesThePayloadCwd() async throws {
         try await withHarness { h in
@@ -814,10 +831,10 @@ import Testing
 }
 
 /// A `git status` permission request from session s-1 with the given payload `cwd`.
-private func gitStatus(cwd: JSONValue?) -> HookEnvelope {
+private func gitStatus(cwd: JSONValue?, more: [String: JSONValue] = [:]) -> HookEnvelope {
     var payload: [String: JSONValue] = [
         "hook_event_name": .string("PermissionRequest"), "tool_name": .string("Bash"),
-        "tool_input": .object(["command": .string("git status")]),
+        "tool_input": .object(["command": .string("git status")].merging(more) { _, new in new }),
     ]
     payload["cwd"] = cwd
     return HookEnvelope(kind: .permissionRequest, sessionId: "s-1", requestId: UUID(), payload: .object(payload))

@@ -153,27 +153,49 @@ struct CommandModelTests {
 
     @Test func nativeRowsRunOrOpenAndSurfacesOpen() {
         let model = makeModel()
-        // Panels open with the session panels; until then nothing is sent, and it says so.
+        // Panel rows open the session panel, which asks the agent.
         choose("/mcp", in: model)
+        #expect(model.panels.open == SessionPanels.Target(sessionId: Self.id, panel: .mcp))
         choose("/context", in: model)
-        #expect(sent.all.isEmpty)
-        #expect(model.toast?.message == "This panel isn't available in this version.")
+        #expect(model.panels.open?.panel == .context)
+        #expect(commands == [.mcpList, .context])
         choose("/model", in: model)
         #expect(model.composerMenu == .model)
         choose("/rename", in: model)
         #expect(model.renamingSessionId == Self.id)
         model.cancelRename()
+        // A terminal row hands the session to a terminal (this one is working: it asks first).
         choose("/login", in: model)
-        #expect(model.toast?.message == "Signing in is an interactive browser flow in a terminal.")
-        #expect(model.sessionPane == .conversation && sent.all.isEmpty)
+        #expect(model.terminalAsk?.sessionId == Self.id)
     }
 
-    @Test func noPanelSendsAnythingYet() {
+    @Test func everyPanelRowOpensItsPanel() {
         let model = makeModel()
         for panel in SessionPanel.allCases {
-            #expect(!model.perform(.openPanel(panel), sessionId: Self.id))
+            #expect(model.perform(.openPanel(panel), sessionId: Self.id))
+            #expect(model.panels.open?.panel == panel)
         }
-        #expect(sent.all.isEmpty)
+        #expect(commands == SessionPanel.allCases.map(\.runCommand))
+    }
+
+    /// Rewind and fork rows go to the rewind surface: rewinds to the last message of the
+    /// user's, a fork from the newest item.
+    @Test func rewindRowsGoToTheRewindSurface() {
+        let id = Self.settled
+        let model = makeModel(sessionId: id)
+        #expect(!model.perform(.rewind(.files), sessionId: id))
+        #expect(model.toast?.message == AppModel.nothingToRewindMessage)
+        model.apply(.timeline(sessionId: id, items: [
+            TimelineItem(id: "u1", at: Fixtures.now, kind: .userMessage(text: "Fix it")),
+            TimelineItem(id: "a1", at: Fixtures.now, kind: .assistantText(text: "Done")),
+        ], reset: true))
+        #expect(model.perform(.rewind(.fork), sessionId: id))
+        #expect(commands == [.fork(itemId: "a1")])
+        #expect(model.perform(.rewind(.conversation), sessionId: id))
+        #expect(model.rewind?.itemId == "u1" && model.rewind?.kind == .conversation)
+        model.cancelRewind()
+        #expect(model.perform(.rewind(.files), sessionId: id))
+        #expect(commands.last == .rewindFiles(itemId: "u1", dryRun: true))
     }
 
     @Test func aCommandIsNeverQueuedWhileTheLinkIsDown() {
@@ -237,10 +259,10 @@ struct CommandModelTests {
         #expect(commands == [.addDirectory(path: "/srv/extra")])
         #expect(texts.isEmpty)
         #expect(model.composerDraft(for: Self.id).isEmpty)
-        // A panel command is not sent as text either; it keeps the draft until panels open.
+        // A panel command is not sent as text either: it opens the panel.
         model.setComposerDraft("/context", for: Self.id)
         model.sendComposer()
-        #expect(texts.isEmpty && model.composerDraft(for: Self.id) == "/context")
+        #expect(texts.isEmpty && model.panels.open?.panel == .context && model.composerDraft(for: Self.id).isEmpty)
         // An agent's own command and plain text are sent as typed.
         model.setComposerDraft("/compact keep it", for: Self.id)
         model.sendComposer()
@@ -250,21 +272,27 @@ struct CommandModelTests {
     }
 
     @Test func aTypedCommandOctopodCannotRunIsRefusedAndKept() {
-        let model = makeModel()
-        model.setComposerDraft("/rewind", for: Self.id)
+        let catalog = CommandPaletteTests.catalog([CommandPaletteTests.command("stop", "Stop a task", .native(.stopTask))])
+        let model = makeModel(catalog: catalog)
+        model.setComposerDraft("/stop", for: Self.id)
         model.sendComposer()
         #expect(sent.all.isEmpty)
-        #expect(model.composerDraft(for: Self.id) == "/rewind")
-        #expect(model.toast?.message == "Octopod can't run /rewind from the composer.")
+        #expect(model.composerDraft(for: Self.id) == "/stop")
+        #expect(model.toast?.message == "Octopod can't run /stop from the composer.")
+        // A rewind with no message to go back to keeps its draft too.
+        model.apply(.sessionCatalog(CommandPaletteTests.claude))
+        model.setComposerDraft("/rewind", for: Self.id)
+        model.sendComposer()
+        #expect(model.composerDraft(for: Self.id) == "/rewind" && model.toast?.message == AppModel.nothingToRewindMessage)
     }
 
     @Test func aTypedCommandThatCouldNotGoKeepsTheDraft() {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
-        model.setComposerDraft("/context", for: Self.id)
+        model.setComposerDraft("/add-dir /srv/extra", for: Self.id)
         model.sendComposer()
         #expect(sent.all.isEmpty)
-        #expect(model.composerDraft(for: Self.id) == "/context")
+        #expect(model.composerDraft(for: Self.id) == "/add-dir /srv/extra")
     }
 
     // MARK: Argument sheet
@@ -331,11 +359,11 @@ struct CommandModelTests {
 
     @Test func anAnswerShowsSanitizedForItsSessionOnly() {
         let model = makeModel()
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .text("ok\u{1B}[31m red")))
-        model.apply(.commandOutput(sessionId: "s-gone", command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .text("ok\u{1B}[31m red")))
+        model.apply(.commandOutput(sessionId: "s-gone", command: .review, output: .done))
         #expect(model.commandOutputs.count == 1)
         #expect(model.commandOutputs[Self.id]?.content == .text("ok red"))
-        #expect(model.commandOutputs[Self.id]?.title == "Context")
+        #expect(model.commandOutputs[Self.id]?.title == "Review")
         model.dismissCommandOutput(sessionId: Self.id)
         #expect(model.commandOutputs.isEmpty)
     }
@@ -347,21 +375,30 @@ struct CommandModelTests {
         #expect(model.commandOutputs.isEmpty && model.palette == nil && sent.all.isEmpty)
     }
 
-    /// Rewind answers belong to the rewind surface: no card shows them here.
-    @Test func rewindAnswersAreNotShownAsCards() {
+    /// What a panel, the rewind, a sign-in or a toast takes is not a card; the rest is.
+    @Test func onlyAnswersNothingElseTakesBecomeCards() {
         let model = makeModel()
         let preview = CommandOutput.rewindPreview(files: ["a.swift"], added: 3, removed: 1)
         model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: preview))
+        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .text("12%")))
+        model.apply(.commandOutput(sessionId: Self.id, command: .stopTask, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .fork, output: .forked(conversationId: "c")))
         #expect(model.commandOutputs.isEmpty)
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: preview))
-        #expect(model.commandOutputs[Self.id]?.content == .done("The command ran."))
+        model.apply(.commandOutput(sessionId: Self.id, command: .export, output: .openURL("https://example.com/e")))
+        #expect(model.commandOutputs[Self.id]?.content == .link(text: "https://example.com/e", url: URL(string: "https://example.com/e")))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .forked(conversationId: "c")))
+        #expect(model.commandOutputs[Self.id]?.content == .done("Forked into a new conversation."))
+        model.apply(.commandOutput(sessionId: Self.id, command: .compact, output: .done))
+        #expect(model.commandOutputs[Self.id]?.content == .done("Done."))
+        #expect(ShownCommandOutput(command: .review, output: preview).content == .done("The command ran."))
     }
 
     @Test func eachAnswerIsANewCardWithItsOwnId() {
         let model = makeModel()
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .done))
         let first = model.commandOutputs[Self.id]?.id
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .done))
         let second = model.commandOutputs[Self.id]?.id
         #expect(first != nil && second != nil && first != second)
         #expect(model.commandOutputs[Self.id] == model.commandOutputs[Self.id])

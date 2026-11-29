@@ -2,7 +2,7 @@
 
 > **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today Octopod reads the conversation from the agent's own records and types your messages into its terminal. This page describes today's behaviour, and this part will change.
 
-The **Conversation** view (⌘T switches between it and the Terminal) shows the session as a chat: your messages, the agent's replies, the tools it ran, and the approvals and questions waiting on you.
+The **Conversation** view shows the session as a chat: your messages, the agent's replies, the tools it ran, and the approvals and questions waiting on you.
 
 ![The conversation view](../../Tests/MCUITests/__Snapshots__/SessionViewSnapshotTests/conversationWithPlanToolsAndApproval.session-conversation-light.png)
 
@@ -17,7 +17,7 @@ The **Conversation** view (⌘T switches between it and the Terminal) shows the 
 - **Subagent work** shows under the step that started it, indented behind a line. The newest 24 of its steps show, and older ones are counted ("3 earlier steps").
 - **"edited"** on a step means you changed what the tool would run before it ran.
 
-When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The terminal still shows the session." with **Open terminal**.
+When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The host can't read this agent's conversation." **Open in terminal** (⌘T) still works.
 
 ## Sending a message
 
@@ -91,8 +91,8 @@ The commands come from the session itself: the agent's built-in commands, your o
 
 The palette lists:
 
-- **Octopod:** commands Octopod does itself, such as `/model`, `/rename`, `/review` or `/add-dir`. They open a menu, a field or a sheet. Their answers show in a card above the composer; close it with × or Escape. Panel commands (`/context`, `/mcp`, `/usage`, `/status`, `/permissions`, `/hooks`, `/memory`) are listed, but this version says "This panel isn't available in this version." instead of opening one.
-- **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal; this version shows the reason.
+- **Octopod:** commands Octopod does itself, such as `/model`, `/rename`, `/review` or `/add-dir`. They open a menu, a field or a sheet. `/context`, `/mcp`, `/usage`, `/status`, `/permissions`, `/hooks` and `/memory` open the session's panel. `/rewind` asks to rewind to your last message, and `/fork` forks from the newest message (see [Rewind and fork](sessions.md#rewind-and-fork)). Answers that no panel shows (for example an export's link) appear in a card above the composer; close it with × or Escape.
+- **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal: choosing one opens the session in a terminal (a working session asks first). Point at the row to see why.
 - **Skills** and **Agents:** choosing an agent puts `@name` into the composer.
 
 A command marked **Changes your Claude settings** (or Codex settings) writes your agent's configuration. A command marked **Asks for details** opens a small sheet first:
@@ -109,11 +109,11 @@ When you type a command and press Return:
 - If what follows the command can't be used (for example `/add-dir ../x`), the command's sheet opens with it and says why. What you typed stays in the composer until the command runs.
 - `/review main` reviews against the branch when `main` is the session's branch or upstream, and `/review a1b2c3d` a commit when it starts one of the session's recent commits. Anything else is review instructions.
 - A skill or your own command can't take the name of a command Octopod does itself.
-- A command Octopod can't run from the composer (for example `/rewind`) stays in the composer with a message.
+- A command Octopod can't run from the composer (for example `/stop`, which needs a task) stays in the composer with a message.
 - Anything else, including your own commands and skills, is sent to the agent as you typed it.
 
 Commands need the connection. Offline, Octopod shows "Not connected: the command was not sent."
 
 Escape or × closes an answer card. A link in an answer (for example a sign-in page) is shown as text with **Copy** (⌘⇧C) and **Open** (⌘⇧O). Octopod never opens it by itself, and offers **Open** only for plain web links (not ones with a user name in them).
 
-In a session the Studio drives through its terminal, every command is sent to the agent as text. Some open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't switch to the terminal for you: press ⌘T to answer it there. If the session stays on such a screen, the conversation shows **This session is waiting in its terminal**.
+In a session the Studio drives through its terminal, every command is sent to the agent as text. Some open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't open the terminal for you: press ⌘T to open the session in a terminal and answer it there (see [Open in terminal](sessions.md#open-in-terminal)).

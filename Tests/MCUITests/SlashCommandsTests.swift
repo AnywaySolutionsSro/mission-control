@@ -124,8 +124,8 @@ struct SlashSuggestionsTests {
     @Test func theListComesFromTheCatalog() {
         let catalog = CommandPaletteTests.claude
         let titles = SlashSuggestions().items(for: "/co", agent: .claude, catalog: catalog).map(\.title)
-        #expect(titles == ["/context", "/compact", "/config"])
-        #expect(SlashSuggestions().items(for: "/code", agent: .claude, catalog: catalog).isEmpty)
+        #expect(titles == ["/context", "/compact", "/config", "/rewind"])
+        #expect(SlashSuggestions().items(for: "/code", agent: .claude, catalog: catalog).map(\.title) == ["/rewind"])
         #expect(SlashSuggestions().items(for: "plain", agent: .claude, catalog: catalog).isEmpty)
     }
 

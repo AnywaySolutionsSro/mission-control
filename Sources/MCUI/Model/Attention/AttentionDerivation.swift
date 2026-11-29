@@ -54,7 +54,7 @@ enum AttentionDerivation {
     static func kind(of session: SessionInfo, now: Date, stuckAfter: TimeInterval, signals: AttentionSignals) -> AttentionKind? {
         if signals.loginRequired(session) { return .loginRequired }
         if signals.limitReached(session) { return .limitReached }
-        // A trust question is answered by the user alone: on its card, or in the terminal.
+        // A trust question is answered by the user alone, in the terminal.
         if session.needsTerminal == true || session.trustPrompt != nil { return .needsTerminal }
         switch session.status {
         case .errored: return .errored
@@ -73,15 +73,13 @@ enum AttentionDerivation {
         else { return nil }
         let name = CardText.plain(session.displayName, maxLength: AppModel.Limits.name)
         let project = CardText.projectName(session.projectPath)
-        let trust = TrustQuestion(session)
-        let reason = trust.map { Self.reason($0, session: session) } ?? reason(kind, session: session, stuckAfter: input.stuckAfter)
+        let reason = reason(kind, session: session, stuckAfter: input.stuckAfter)
         let raisedAt = kind == .stuck ? session.lastActivity.addingTimeInterval(input.stuckAfter) : session.lastActivity
         return AttentionItem(
             id: "\(kind.rawValue):\(session.id):\(Int64(session.lastActivity.timeIntervalSince1970 * 1000))",
             kind: kind, sessionId: session.id, sessionName: name, projectName: project,
             since: session.lastActivity, raisedAt: raisedAt, reason: reason, decisionId: nil, isSeen: false,
-            searchKey: [name, project, reason, trust?.title ?? kind.title].joined(separator: " ").lowercased(),
-            trust: trust
+            searchKey: [name, project, reason, kind.title].joined(separator: " ").lowercased()
         )
     }
 
@@ -92,17 +90,6 @@ enum AttentionDerivation {
             since: card.createdAt, raisedAt: card.createdAt, reason: card.headline, decisionId: card.id,
             isSeen: false, searchKey: card.searchKey
         )
-    }
-
-    /// What trusting means and which folder it is about, so the card says all the user
-    /// needs to decide. The path is the host's, sanitized.
-    static func reason(_ trust: TrustQuestion, session: SessionInfo) -> String {
-        let line = switch (trust.prompt, trust.answersHere) {
-        case (.folder, true): "Its own hooks and MCP servers run once trusted"
-        case (.folder, false): "Answer in the terminal: trusting is saved in your Codex settings"
-        case (.hooks, _): "Answer in the terminal: Codex asks before it runs new hooks"
-        }
-        return CardText.plain(line + " · " + session.projectPath, maxLength: AppModel.Limits.summary)
     }
 
     /// Our own words, plus the session's sanitized task where it helps.

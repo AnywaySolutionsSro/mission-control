@@ -1,12 +1,11 @@
 import Foundation
 import MCProtocol
 
-/// Command answers (`commandOutput`) as cards above the composer. Rewind answers belong to
-/// the rewind surface and are not shown here.
+/// Command answers no panel, sign-in or rewind takes (`applyCommandOutput`), as cards above
+/// the composer: an export's link, a review's text, a compact's "Done.".
 extension AppModel {
-    /// A command's answer for a session this client knows, as a new card.
-    func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
-        guard command != .rewindFiles, sessions.contains(where: { $0.id == sessionId }) else { return }
+    /// A new card for `sessionId`'s answer (the caller checked the session is live).
+    func showCommandCard(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
         commandOutputSequence &+= 1
         commandOutputs[sessionId] = ShownCommandOutput(id: commandOutputSequence, command: command, output: output)
     }

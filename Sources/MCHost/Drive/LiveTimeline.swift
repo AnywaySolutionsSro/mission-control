@@ -46,6 +46,9 @@ struct LiveTimeline {
     private var finished = Recent<Void>(capacity: maxTracked)
     /// Raw bytes held by every open stream.
     private(set) var rawBytes = 0
+    /// Raw bytes the open streams moved to new storage as they grew. Growing in place keeps
+    /// it linear in the bytes received; a copy of the text per delta would make it quadratic.
+    var rawBytesCopied: Int { streams.keys.reduce(0) { $0 + streams[$1]!.copiedBytes } }
     private var notices = 0
 
     /// Items ready to store now. Events other than `item` and `textDelta` add none.
@@ -177,6 +180,8 @@ struct StreamState {
     let at: Date
     private(set) var raw = ""
     private(set) var rawBytes = 0
+    /// Raw bytes moved to new storage as the text grew.
+    private(set) var copiedBytes = 0
     /// It takes no more text: the raw bound was reached, or the shown text was cut.
     private(set) var cut = false
     /// The hash and byte count of the text last returned: an unchanged text is not
@@ -241,9 +246,17 @@ struct StreamState {
             kept = Self.prefix(of: text, bytes: room)
             cut = true
         }
+        let storage = Self.address(of: raw)
         raw += kept
+        // (Storage that moved took the text held so far with it.)
+        if Self.address(of: raw) != storage { copiedBytes += rawBytes }
         rawBytes += kept.utf8.count
         return kept.utf8.count
+    }
+
+    /// Where the text's bytes live now.
+    private static func address(of text: String) -> UnsafeRawPointer? {
+        text.utf8.withContiguousStorageIfAvailable { UnsafeRawPointer($0.baseAddress) }.flatMap { $0 }
     }
 
     private static func prefix(of text: String, bytes limit: Int) -> String {

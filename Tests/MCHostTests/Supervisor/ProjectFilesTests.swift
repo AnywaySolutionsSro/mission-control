@@ -176,11 +176,13 @@ private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Voi
 @Suite struct SupervisorToolsTests {
     @Test func definitionsPerKind() {
         let names = { (kind: SupervisorRunKind) in SupervisorTools.definitions(for: kind).compactMap { $0["name"]?.stringValue } }
-        #expect(names(.summary) == ["read_file", "list_dir", "search"])
+        #expect(names(.summary) == ["read_file", "list_dir", "search", "git_log", "project_tree", "find_files"])
         #expect(names(.chat) == ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
             + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
-            + JSONValue.housekeepingReads + ["propose_cleanup"])
-        #expect(names(.ideas) == ["read_file", "list_dir", "search", "submit_ideas"])
+            + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
+            + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject)
+        #expect(names(.ideas)
+            == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "project_tree", "find_files", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]
         #expect(read["input_schema"]?["required"] == .array([.string("path")]))
     }

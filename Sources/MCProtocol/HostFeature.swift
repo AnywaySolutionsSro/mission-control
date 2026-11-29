@@ -10,10 +10,16 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// commands, modes, catalog and input states of protocol version 3. Not in `current` yet.
     case structuredSessions
 
+    /// Answers pings ahead of everything else and reads the acknowledgement a ping's nonce
+    /// carries (`LinkAck`). Only with such a host does a client send those nonces and use the
+    /// fast liveness limits (`Heartbeat.default`): an older host answers a ping in turn,
+    /// behind a slow request, and would be declared dead.
+    case linkAck
+
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it. `structuredSessions` is not announced yet; the task that
     /// makes `HostEngine` drive sessions through the structured drivers adds it here.
-    public static let current: Set<HostFeature> = [.ping]
+    public static let current: Set<HostFeature> = [.ping, .linkAck]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.

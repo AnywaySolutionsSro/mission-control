@@ -1,0 +1,12 @@
+{"comment":"A steer that finds no turn: Codex answers -32600, and the same input starts a turn. The first turn's end never reached the client. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"expect":{"method":"turn/steer","params":{"threadId":"${SESSION}","expectedTurnId":"turn-1"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","error":{"code":-32600,"message":"no active turn to steer"}}}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-2","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-2","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"userMessage","id":"item-3","clientId":"${cid}","content":[{"type":"text","text":"also","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-2"}}}
+{"send":{"method":"item/completed","params":{"item":{"type":"userMessage","id":"item-3","clientId":"${cid}","content":[{"type":"text","text":"also","text_elements":[]}]},"threadId":"${SESSION}","turnId":"turn-2"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-2","status":"completed","error":null,"items":[],"durationMs":310}}}}

@@ -101,13 +101,46 @@ struct ClaudeApprovalMappingTests {
     }
 
     @Test func aSessionSuggestionOffersSessionScopeAndASettingsOneDoesNot() {
-        let session = #"[{"type":"addRules","destination":"localSettings"},{"type":"setMode","mode":"acceptEdits","destination":"session"}]"#
+        let session = #"[{"type":"addRules","destination":"localSettings"},{"type":"addRules","destination":"session"}]"#
         let settings = #"[{"type":"addRules","destination":"userSettings"},{"type":"addRules","destination":"localSettings"}]"#
-        let bypass = #"[{"type":"setMode","mode":"bypassPermissions","destination":"session"}]"#
         #expect(asked(Self.canUseTool("Write", suggestions: session))?.offersSessionScope == true)
         #expect(asked(Self.canUseTool("Write", suggestions: settings))?.offersSessionScope == false)
-        // Bypass is a mode the user picks, never an approval's side effect.
-        #expect(asked(Self.canUseTool("Write", suggestions: bypass))?.offersSessionScope == false)
+        // "For this session" adds rules and nothing else: a mode switch, more folders or
+        // removed rules are not what the card says, so they are never an offer.
+        for other in ["setMode\",\"mode\":\"acceptEdits", "setMode\",\"mode\":\"bypassPermissions", "addDirectories", "removeRules", "replaceRules"] {
+            let suggestions = #"[{"type":"\#(other)","destination":"session"}]"#
+            #expect(asked(Self.canUseTool("Write", suggestions: suggestions))?.offersSessionScope == false, "\(other)")
+        }
+    }
+
+    @Test func aBashMemberTheCardDoesNotShowMakesTheRequestDenyOnly() {
+        let shown = #"{"command":"make","description":"Build","timeout":600000,"run_in_background":true}"#
+        #expect(asked(Self.canUseTool("Bash", shown))?.readable == true)
+        #expect(asked(Self.canUseTool("Bash", shown))?.alwaysEscalate == false)
+        for extra in [#""env":{"A":"1"}"#, #""sandbox":false"#, #""shell":"/bin/zsh""#, #""Timeout":1"#] {
+            #expect(asked(Self.canUseTool("Bash", #"{"command":"make",\#(extra)}"#))?.readable == false, "\(extra)")
+        }
+    }
+
+    @Test func aCommandOutsideTheSandboxIsNeverARulesToAllow() {
+        let session = #"[{"type":"addRules","destination":"session"}]"#
+        for flag in ["true", #""yes""#, "1"] {
+            let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
+            #expect(request?.alwaysEscalate == true, "\(flag)")
+            #expect(request?.offersSessionScope == false)
+            // A flag that is not a Boolean cannot be shown truly: deny-only as well.
+            #expect(request?.readable == (flag == "true"))
+        }
+        // A command that carries a note and holds a note mark of its own is deny-only.
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make \u00b7 timeout 5 s","dangerouslyDisableSandbox":true}"#))?.readable == false)
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make # \u2022 in background","run_in_background":true}"#))?.readable == false)
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make \u00b7 timeout 5 s"}"#))?.readable == true)
+        for flag in ["false", "null"] {
+            let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
+            #expect(request?.alwaysEscalate == false && request?.offersSessionScope == true, "\(flag)")
+        }
+        // Another tool's member of that name is that tool's own business, and is shown as JSON.
+        #expect(asked(Self.canUseTool("Write", #"{"dangerouslyDisableSandbox":true}"#))?.alwaysEscalate == false)
     }
 
     @Test func theRecordedRequestsMap() throws {
@@ -118,7 +151,9 @@ struct ClaudeApprovalMappingTests {
         let requests = events.compactMap { event in
             if case .approval(let request) = event { request } else { nil }
         }
-        #expect(requests.map(\.offersSessionScope) == [true, true, false, false, false, false])
+        // The recorded session suggestions switch the mode or add folders: none adds rules, so
+        // none is offered as "for this session".
+        #expect(requests.map(\.offersSessionScope) == [false, false, false, false, false, false])
         #expect(requests.map(\.readable) == [true, true, true, true, true, true])
         #expect(events.contains(.approvalCancelled(AgentRequestID(raw: "00000000-0000-4000-8000-000000000011"))))
         #expect(events.count == 7)
@@ -187,68 +222,113 @@ struct ClaudeApprovalMappingTests {
 
     // MARK: Elicitations
 
-    @Test func aFlatFormBecomesFields() {
-        let schema = #""requested_schema":{"type":"object","properties":{"name":{"type":"string","title":"Your \u001b[1mname"},"#
-            + #""age":{"type":"integer"},"ratio":{"type":"number"},"ok":{"type":"boolean","title":"\u202e"},"#
-            + #""size":{"type":"string","enum":["S","M"]},"blob":{"type":"array"}},"required":["name","blob",7]},"#
-            + #""property_order":["size","name","missing","size"]"#
+    private func form(_ members: String, server: String = "github", message: String = "Sign in") -> (FormPrompt?, String?, Bool?) {
+        let request = asked(Self.elicitation(members, server: server, message: message))
+        guard case .elicitation(_, _, let form, let url)? = request?.kind else { return (nil, nil, nil) }
+        return (form, url, request?.readable)
+    }
+
+    @Test func aFlatFormBecomesFieldsThroughFormSchema() {
+        let schema = #""requested_schema":{"type":"object","properties":{"name":{"type":"string","title":"Your name"},"#
+            + #""age":{"type":"integer"},"ok":{"type":"boolean"},"size":{"type":"string","enum":["S","M"]}},"required":["name"]},"#
+            + #""property_order":["size","name"]"#
         let form = FormPrompt(
             message: "Sign in", fields: [
-                FormField(key: "size", label: "size", kind: .choice(["S", "M"]), required: false),
-                FormField(key: "name", label: "Your name", kind: .text, required: true),
                 FormField(key: "age", label: "age", kind: .number, required: false),
-                FormField(key: "blob", label: "blob", kind: .unknown, required: true),
+                FormField(key: "name", label: "Your name", kind: .text, required: true),
                 FormField(key: "ok", label: "ok", kind: .boolean, required: false),
-                FormField(key: "ratio", label: "ratio", kind: .number, required: false),
+                FormField(key: "size", label: "size", kind: .choice(["S", "M"]), required: false),
             ], url: nil)
         #expect(asked(Self.elicitation(schema)) == ApprovalRequest(
             id: AgentRequestID(raw: "e1"), kind: .elicitation(server: "github", message: "Sign in", form: form, url: nil),
             toolUseId: nil, cwd: "/ws", offersSessionScope: false, alwaysEscalate: false, readable: true))
+        // No schema is a form without fields: a message to accept or decline.
+        #expect(self.form("").0 == FormPrompt(message: "Sign in", fields: [], url: nil))
+        #expect(self.form("").2 == true)
     }
 
-    @Test func choicesMustBeAFewPlainStrings() {
-        func kind(_ options: String) -> FormField.Kind? {
-            let schema = #""requested_schema":{"properties":{"pick":{"type":"string","enum":\#(options)}}}"#
-            guard case .elicitation(_, _, let form, _)? = asked(Self.elicitation(schema))?.kind else { return nil }
-            return form?.fields.first?.kind
-        }
-        let many = "[" + (0...ClaudeEventMapper.maxFormChoices).map { #""o\#($0)""# }.joined(separator: ",") + "]"
-        #expect(kind(#"["a","b"]"#) == .choice(["a", "b"]))
-        for bad in ["[]", #"["a",1]"#, #"["a\u202e"]"#, #"[""]"#, many, #""a""#] {
-            #expect(kind(bad) == .unknown)
-        }
+    @Test(arguments: [
+        #"{"type":"object","properties":{"a":{"type":"string","default":"x"}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","pattern":"^x$"}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","const":"x"}}}"#,
+        #"{"type":"object","properties":{"a":{"oneOf":[{"type":"string"}]}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string"}},"oneOf":[{"required":["a"]}]}"#,
+        #"{"type":"object","properties":{"a":{"type":"string"}},"default":{"a":"x"}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":true}"#,
+        #"{"type":"object","properties":{"a":{"type":"array"}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string","enum":["ok","hid‮den"]}}}"#,
+        #"{"type":"object","properties":{"na‮me":{"type":"string"}}}"#,
+        #"{"type":"object","properties":{"a":{"type":"string"}},"required":["b"]}"#,
+        #"{"properties":{"a":{"type":"string"}}}"#,
+        #"{"type":"object","properties":[]}"#,
+    ])
+    func aSchemaTheFormCannotShowInFullIsDenyOnly(schema: String) {
+        let (form, url, readable) = form(#""requested_schema":\#(schema)"#)
+        #expect(form == nil && url == nil)
+        #expect(readable == false)
     }
 
-    @Test func aFormThatCannotBeShownInFullCanOnlyBeDeclined() {
-        let many = (0...ClaudeEventMapper.maxFormFields).map { #""f\#($0)":{"type":"string"}"# }.joined(separator: ",")
-        let unreadable = [
-            "",
-            #""mode":"form""#,
-            #""requested_schema":{"properties":[]}"#,
-            #""requested_schema":{"properties":{"na\u202eme":{"type":"string"}}}"#,
-            #""requested_schema":{"properties":{\#(many)}}"#,
-        ]
-        for members in unreadable {
-            let request = asked(Self.elicitation(members))
-            #expect(request?.kind == .elicitation(server: "github", message: "Sign in", form: nil, url: nil))
-            #expect(request?.readable == false)
+    @Test func aTitleThatWouldBeCutIsDenyOnly() {
+        let long = String(repeating: "t", count: FormSchema.maxLabel + 1)
+        let fits = String(repeating: "t", count: FormSchema.maxLabel)
+        func schema(_ title: String) -> String {
+            #""requested_schema":{"type":"object","properties":{"a":{"type":"string","title":"\#(title)"}}}"#
         }
-        // No fields at all is still a form: a message to accept or decline.
-        let empty = asked(Self.elicitation(#""requested_schema":{"properties":{}}"#))
-        #expect(empty?.kind == .elicitation(
-            server: "github", message: "Sign in", form: FormPrompt(message: "Sign in", fields: [], url: nil), url: nil))
-        #expect(empty?.readable == true)
+        #expect(form(schema(long)).2 == false)
+        #expect(form(schema(long)).0 == nil)
+        #expect(form(schema(fits)).2 == true)
+    }
+
+    @Test func tooManyFieldsAreDenyOnly() {
+        func schema(_ count: Int) -> String {
+            let fields = (0..<count).map { #""f\#($0)":{"type":"string"}"# }.joined(separator: ",")
+            return #""requested_schema":{"type":"object","properties":{\#(fields)}}"#
+        }
+        #expect(form(schema(FormSchema.maxFields)).2 == true)
+        #expect(form(schema(FormSchema.maxFields + 1)).2 == false)
+    }
+
+    @Test func aMessageIsCarriedAsSentAndOneThatIsCutIsDenyOnly() {
+        // Line breaks are shown as spaces: every word is there, so it can be accepted.
+        let lines = asked(Self.elicitation("", message: #"Line one\r\ntwo"#))
+        #expect(lines?.kind == .elicitation(
+            server: "github", message: "Line one\r\ntwo", form: FormPrompt(message: "Line one two", fields: [], url: nil), url: nil))
+        #expect(lines?.readable == true)
+        // Longer than the form shows: cut in the form, so not all of it is read.
+        let long = String(repeating: "m", count: FormSchema.maxMessage + 1)
+        #expect(form("", message: long).2 == false)
+        #expect(form("", message: String(repeating: "m", count: FormSchema.maxMessage)).2 == true)
+        // One grapheme of many bytes: short in characters, cut by bytes all the same.
+        for wide in FormSchemaTests.wideMessages {
+            #expect(wide.utf8.count <= ClaudeEventMapper.maxElicitationBytes)
+            let (cut, _, readable) = form("", message: wide)
+            #expect(cut != nil && readable == false)
+        }
+        // Past the bound nothing is a form, and the message is no longer the raw one.
+        let huge = String(repeating: "m", count: ClaudeEventMapper.maxElicitationBytes + 1)
+        let request = asked(Self.elicitation("", message: huge))
+        guard case .elicitation(_, let message, let form, _)? = request?.kind else { Issue.record("not an elicitation"); return }
+        #expect(form == nil && request?.readable == false)
+        #expect(message.utf8.count <= ClaudeEventMapper.maxElicitationBytes)
     }
 
     @Test func aPageToOpenMustBeAWebAddress() {
-        let good = asked(Self.elicitation(#""mode":"url","url":"https://example.com/auth?state=1""#))
-        #expect(good?.kind == .elicitation(server: "github", message: "Sign in", form: nil, url: "https://example.com/auth?state=1"))
-        #expect(good?.readable == true)
-        #expect(asked(Self.elicitation(#""mode":"url","url":"HTTP://localhost:8080/cb""#))?.readable == true)
-        let long = "https://example.com/" + String(repeating: "a", count: ClaudeEventMapper.maxURLLength)
+        let (page, url, readable) = form(#""mode":"url","url":"https://example.com/auth?state=1""#)
+        #expect(page == FormPrompt(message: "Sign in", fields: [], url: "https://example.com/auth?state=1"))
+        #expect(url == "https://example.com/auth?state=1" && readable == true)
+        #expect(form(#""mode":"url","url":"HTTP://localhost:8080/cb""#).2 == true)
+        // A mode Octopod does not know is neither a form nor a page.
+        let unknown = asked(Self.elicitation(#""mode":"voice","requested_schema":{"type":"object","properties":{}}"#))
+        #expect(unknown?.kind == .elicitation(server: "github", message: "Sign in", form: nil, url: nil))
+        #expect(unknown?.readable == false)
+        #expect(form(#""mode":"form""#).2 == true)
+        // A page never takes fields from a schema sent along.
+        let both = form(#""mode":"url","url":"https://example.com/","requested_schema":{"type":"object","properties":{"a":{"type":"string"}}}"#)
+        #expect(both.0?.fields == [])
+        let long = "https://example.com/" + String(repeating: "a", count: FormSchema.maxURL)
         let bad = [
             #""mode":"url""#, #""mode":"url","url":"javascript:alert(1)""#, #""mode":"url","url":"example.com/auth""#,
-            #""mode":"url","url":"https://exa mple.com""#, #""mode":"url","url":"https://example.com/\u202e""#,
+            #""mode":"url","url":"https://exa mple.com""#, #""mode":"url","url":"https://example.com/‮""#,
             #""mode":"url","url":"https:///nohost""#, #""mode":"url","url":"\#(long)""#,
             #""mode":"url","url":"https://example.com@evil.test/auth""#, #""mode":"url","url":"https://user:pw@example.com/""#,
         ]
@@ -259,14 +339,20 @@ struct ClaudeApprovalMappingTests {
         }
     }
 
-    @Test func theServersWordsAreCleaned() {
-        let request = asked(Self.elicitation(
-            #""requested_schema":{"properties":{}}"#, server: #"git\u001b[1mhub"#, message: #"Line \u202eone\r\ntwo"#))
-        #expect(request?.kind == .elicitation(
-            server: "github", message: "Line one\ntwo", form: FormPrompt(message: "Line one\ntwo", fields: [], url: nil), url: nil))
-        guard case .elicitation(let server, _, _, _)? = asked(Self.elicitation("", server: #"\u202e"#))?.kind else {
-            Issue.record("not an elicitation"); return
+    @Test func aServerNameThatIsCleanedOrCutIsDenyOnly() {
+        func server(_ name: String) -> (String?, Bool?) {
+            let request = asked(Self.elicitation("", server: name))
+            guard case .elicitation(let server, _, _, _)? = request?.kind else { return (nil, nil) }
+            return (server, request?.readable)
         }
-        #expect(server == ClaudeEventMapper.unnamedServer)
+        #expect(server("github") == ("github", true))
+        #expect(server(#"git\u001b[1mhub"#) == ("github", false))
+        #expect(server(#"git‮hub"#) == ("github", false))
+        #expect(server(#"‮"#) == (ClaudeEventMapper.unnamedServer, false))
+        let fits = String(repeating: "s", count: FormSchema.maxKey)
+        #expect(server(fits) == (fits, true))
+        let cut = server(fits + "s")
+        #expect(cut.1 == false)
+        #expect((cut.0?.count ?? 0) <= FormSchema.maxKey)
     }
 }

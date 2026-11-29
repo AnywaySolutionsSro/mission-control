@@ -9,6 +9,13 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
     public enum Action: Equatable, Sendable {
         case run(SessionCommand), needsArgument(SessionCommand.Name), insert(String), openPanel(SessionPanel)
         case show(AgentCommandInfo.Surface, argument: String?), openTerminal(reason: String)
+        /// Rewind files or the conversation to the session's last message, or fork from its
+        /// newest item (the rewind surface asks before anything changes).
+        case rewind(RewindKind)
+    }
+
+    public enum RewindKind: Equatable, Sendable {
+        case files, conversation, fork
     }
 
     public let id: String
@@ -220,13 +227,15 @@ public enum CommandPalette {
 
     /// A native command's row: a panel, a command run at once, or the argument sheet. A
     /// typed argument runs only when it passes the sheet's checks (`CommandArgument`);
-    /// otherwise the sheet opens with it. Nil for commands that act on one message or task
-    /// (their menus offer them).
+    /// otherwise the sheet opens with it. Rewinds and fork go to the rewind surface. Nil for
+    /// commands that act on one task or queued message (their menus offer them).
     static func nativeAction(_ name: SessionCommand.Name, argument: String?, refs: KnownRefs = .none) -> PaletteRow.Action? {
         if let panel = panel(for: name) { return .openPanel(panel) }
         switch name {
         case .newConversation: return .run(.newConversation)
-        case .fork: return .run(.fork(itemId: nil))
+        case .rewindFiles: return .rewind(.files)
+        case .rewindConversation: return .rewind(.conversation)
+        case .fork: return .rewind(.fork)
         case .reloadPlugins: return .run(.reloadPlugins)
         case .reloadSkills: return .run(.reloadSkills)
         case .export: return .run(.export)

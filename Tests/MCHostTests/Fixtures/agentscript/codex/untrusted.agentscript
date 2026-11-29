@@ -1,0 +1,9 @@
+{"comment":"A turn in a folder Codex does not trust: the turn is read-only and on-request, and a patch arrives as an approval. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}","approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly"}}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"fileChange","id":"patch-1","status":"inProgress","changes":[{"path":"${CWD}/note.txt","kind":{"type":"add"},"diff":"hi\n"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"send":{"id":0,"method":"item/fileChange/requestApproval","params":{"threadId":"${SESSION}","turnId":"turn-1","itemId":"patch-1","startedAtMs":1800000000000,"reason":null,"grantRoot":null}}}
+{"expect":{"id":0,"result":{"decision":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":0}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}

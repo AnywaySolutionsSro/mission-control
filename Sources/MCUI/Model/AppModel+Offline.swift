@@ -75,6 +75,21 @@ extension AppModel {
         let pendingIds = Set(pending.map(\.id))
         let sessionIds = Set(sessions.map(\.id))
         prune(isPending: pendingIds.contains, hasSession: sessionIds.contains)
+        dropChangedVerdicts(pending)
+    }
+
+    /// A queued verdict is sent only on the record it was given on: when the host now lists the
+    /// decision changed, or `admitted` no longer accepts the verdict, it is dropped and the card
+    /// comes back, as a lost verdict does (`retryLostVerdicts`).
+    private func dropChangedVerdicts(_ pending: [DecisionRecord]) {
+        let current = Dictionary(pending.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in queue.items {
+            guard case .decide(let queued, let verdict, _) = item.kind, let record = current[queued.id],
+                  record != queued || Self.admitted(.empty, for: record, verdict: verdict) == nil
+            else { continue }
+            queue = queue.removing(item.id)
+            showToast(.error, Self.lostMessage(record))
+        }
     }
 
     /// Drops what can no longer be sent: expired messages, actions on vanished sessions.
@@ -112,7 +127,8 @@ extension AppModel {
         for item in items {
             switch item.kind {
             case .decide(let record, let verdict, let message):
-                inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
+                inFlight[record.id] = InFlightVerdict(
+                    record: record, verdict: verdict, message: message, resendable: record.plan == nil && record.form == nil)
                 onSend(item.message)
             case .sendText(let sessionId, let text, let clientId):
                 // Its chip shows from now on, under the id it was queued with.

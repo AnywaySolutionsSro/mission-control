@@ -30,18 +30,18 @@ enum AppReadTools {
             return .success(listing(lines))
         },
         tool(
-            listSessions, "List the sessions the app runs: id, name, project, status, agent and task.",
+            listSessions, "List the sessions the app runs (in a project's thread: that project's): id, name, project, status, agent and task.",
             ["project": SupervisorTool.string("Only sessions of the project with this name")]
         ) { input, context in
             let wanted = input["project"]?.stringValue?.lowercased()
-            let lines = context.sessions.filter { wanted == nil || projectName($0.projectPath).lowercased() == wanted }
+            let lines = context.readableSessions.filter { wanted == nil || projectName($0.projectPath).lowercased() == wanted }
                 .prefix(maxListed).map(describe)
             return .success(listing(lines))
         },
         tool(
             listDecisions,
-            "List approval requests: those waiting for the user, then the latest decided ones. A request that touches "
-                + "secrets is listed without its command."
+            "List approval requests, each with its id: those waiting for the user, then the latest decided ones. A "
+                + "request that touches secrets is listed without its command."
         ) { _, context in
             .success(listing(context.decisions.prefix(maxListed).map { describe($0, sessions: context.sessions) }))
         },
@@ -81,10 +81,11 @@ enum AppReadTools {
             kinds: [.chat], needsProject: false, handler: .read(run))
     }
 
-    /// The session the input names, when the host runs it.
+    /// The session the input names, when the host runs it and the run may read it
+    /// (`ToolContext.readableSessions`).
     static func session(_ input: JSONValue, _ context: ToolContext) -> SessionInfo? {
         let id = input["sessionId"]?.stringValue
-        return context.sessions.first { $0.id == id }
+        return context.readableSessions.first { $0.id == id }
     }
 
     private static func line(_ text: String) -> String {
@@ -106,13 +107,15 @@ enum AppReadTools {
         ].joined(separator: " · ")
     }
 
-    /// One decision; never the command of one that touches secrets.
+    /// One decision, led by its id (for `read_decision`); never the command of one that touches
+    /// secrets, in its detail or its headline.
     static func describe(_ record: DecisionRecord, sessions: [SessionInfo]) -> String {
         let session = sessions.first { $0.id == record.sessionId }.map(\.displayName) ?? record.sessionId
         let detail = SupervisorContext.isSecretRelated(record)
             ? "(command withheld: it touches secrets)"
             : SupervisorText.line(record.detail, maxBytes: maxDetailBytes)
-        return [record.status.rawValue, line(record.toolName), line(record.headline), line(session), detail]
+        let headline = SupervisorContext.shownHeadline(record, sessions: sessions)
+        return [record.id.uuidString, record.status.rawValue, line(record.toolName), line(headline), line(session), detail]
             .joined(separator: " · ")
     }
 

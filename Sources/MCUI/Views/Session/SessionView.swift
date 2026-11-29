@@ -1,11 +1,13 @@
 import MCProtocol
 import SwiftUI
 
-/// The open session: its header, then either the conversation (Now card, the conversation
-/// list, this session's approvals, the composer) or the raw terminal (⌘T).
+/// The open session: its header, then either the conversation (banners, the Now card, the
+/// conversation list, this session's approvals, the composer) or, while the conversation is
+/// handed to a terminal (`SessionInfo.drive`), that terminal and the bar that returns it.
 ///
 /// The conversation is what the keyboard drives by default: the window keeps its shortcut
-/// keys (`j`/`k` turns, `r`/⌘L the composer). The terminal takes the keyboard while shown.
+/// keys (`j`/`k` turns, `r`/⌘L the composer). The terminal takes the keyboard while shown;
+/// ⌘T hands the conversation back.
 struct SessionView: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
@@ -23,16 +25,21 @@ struct SessionView: View {
     static let spacing: CGFloat = Metrics.lg
 
     var body: some View {
-        let pane = isEnded ? SessionPane.conversation : model.sessionPane
         VStack(spacing: Self.spacing) {
-            SessionHeader(model: model, session: session, isEnded: isEnded, pane: pane, isLocal: host == nil)
+            SessionHeader(model: model, session: session, isEnded: isEnded, isLocal: host == nil)
                 .column()
-            switch pane {
-            case .conversation: conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
-            case .terminal: terminal.column()
+            // The bar and the composer swap in the same update as the drive.
+            if !isEnded, model.isInTerminal(session.id) {
+                terminal.column()
+                TerminalHandoffBar(
+                    agent: session.agent, isReturning: model.isHandingOff(session.id), onReturn: returnFromTerminal)
+                    .column()
+            } else {
+                conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
             }
         }
         .overlay(alignment: .top) { commandTransients }
+        .sheet(isPresented: isPanelShown, content: panelSheet)
     }
 
     // MARK: Commands
@@ -58,6 +65,39 @@ struct SessionView: View {
         .task(id: model.commandBackdrop, model.lingerBackdrop)
     }
 
+    // MARK: Panels
+
+    /// A panel of this session is open (never another session's).
+    var isPanelShown: Binding<Bool> {
+        let (model, id) = (model, session.id)
+        return Binding(get: { model.panels.open?.sessionId == id }, set: { if !$0 { model.closePanel() } })
+    }
+
+    @ViewBuilder func panelSheet() -> some View {
+        if let open = model.panels.open, open.sessionId == session.id {
+            SessionPanelSheet(
+                panel: open.panel, state: model.panels.state(open.panel, sessionId: session.id), agent: session.agent,
+                signIn: model.mcpSignIn(sessionId: session.id), isOffline: model.connection != .connected, now: model.now,
+                onSignIn: signInMcp, onClose: model.closePanel)
+        }
+    }
+
+    func signInMcp(_ server: String) {
+        model.signInMcp(server: server, sessionId: session.id)
+    }
+
+    func returnFromTerminal() {
+        model.returnFromTerminal(sessionId: session.id)
+    }
+
+    func openInTerminal() {
+        model.openInTerminal(sessionId: session.id)
+    }
+
+    func openMcp() {
+        model.open(.mcp, sessionId: session.id)
+    }
+
     // MARK: Conversation
 
     /// Drops attach only while the composer is live.
@@ -74,9 +114,12 @@ struct SessionView: View {
     private var conversation: some View {
         // This session's own timeline, never whatever happens to be selected.
         let store = model.timelines[session.id]
+        let banners = isEnded ? [] : model.banners(for: session.id)
         return VStack(spacing: Self.spacing) {
-            if !isEnded, model.lifecycle(for: session).needsLogin {
-                NeedsLoginBanner(agent: session.agent, onSignIn: signIn)
+            if !banners.isEmpty {
+                SessionBanners(
+                    banners: banners, agent: session.agent, now: model.now,
+                    actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp))
                     .column()
             }
             // An ended session has no "now" (its last status would mislead); the header says Ended.
@@ -87,7 +130,8 @@ struct SessionView: View {
                     modelName: session.modelName,
                     contextUsed: session.contextUsed,
                     canInterrupt: session.canInterrupt,
-                    onInterrupt: model.interruptSelected
+                    onInterrupt: model.interruptSelected,
+                    onStopTask: stopTask
                 )
                 .column()
             }
@@ -99,8 +143,14 @@ struct SessionView: View {
                 SignInCards(model: model.signIn, sessionId: session.id)
                     .column()
             }
-            if session.needsTerminal, !isEnded {
-                NeedsTerminalBar(onOpen: model.openTerminalPane)
+            if !isEnded, model.pendingTerminalOpen == session.id {
+                OpenInTerminalConfirmBar(onConfirm: model.confirmOpenInTerminal, onCancel: model.cancelOpenInTerminal)
+                    .column()
+            }
+            // The rewind's bar sits under its message; here only while that message is not drawn.
+            if !isEnded, let request = model.rewind, request.sessionId == session.id,
+               store?.visibleRows.contains(where: { $0.id == request.itemId }) != true {
+                RewindConfirmBar(request: request, onConfirm: model.confirmRewind, onCancel: model.cancelRewind)
                     .column()
             }
             if !model.sessionDecisions(for: session.id).isEmpty {
@@ -212,6 +262,10 @@ struct SessionView: View {
         model.resumeEnded(session)
     }
 
+    func stopTask(_ taskId: String) {
+        model.stopBackgroundTask(taskId, sessionId: session.id)
+    }
+
     // MARK: Terminal
 
     private var terminal: some View {
@@ -295,8 +349,7 @@ struct ConversationBody: View {
             EmptyStateView(
                 symbol: "text.bubble",
                 title: "Conversation view isn't available from this host",
-                message: "The host can't read this agent's conversation. The terminal still shows the session.",
-                action: EmptyStateAction(title: "Open terminal", symbol: "terminal", perform: model.openTerminalPane)
+                message: "The host can't read this agent's conversation."
             )
         }
     }
@@ -318,8 +371,34 @@ struct ConversationBody: View {
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),
             onToggleStrip: toggleStrip,
+            userRowActions: userRowActions,
+            rewind: rewindBar,
             onShowEarlier: store.showEarlier
         )
+    }
+
+    /// A live session's user messages offer rewind and fork; an ended one's offer nothing.
+    var userRowActions: UserRowActions? {
+        guard model.selectedSession?.id == session.id else { return nil }
+        return UserRowActions(rewindFiles: rewindFiles, fork: fork, rewindConversation: rewindConversation)
+    }
+
+    /// This session's rewind question, drawn under its message.
+    var rewindBar: RewindBar? {
+        guard let request = model.rewind, request.sessionId == session.id else { return nil }
+        return RewindBar(request: request, confirm: model.confirmRewind, cancel: model.cancelRewind)
+    }
+
+    func rewindFiles(_ itemId: String) {
+        model.rewindFiles(to: itemId, sessionId: session.id)
+    }
+
+    func fork(_ itemId: String) {
+        model.fork(from: itemId, sessionId: session.id)
+    }
+
+    func rewindConversation(_ itemId: String) {
+        model.rewindConversation(to: itemId, sessionId: session.id)
     }
 
     func toggleStrip(_ stripId: String) {
@@ -368,43 +447,6 @@ struct ConversationSkeleton: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "Loading the conversation"))
-    }
-}
-
-/// Shown over the composer while the host cannot drive the session (`needsTerminal`): what
-/// it shows has to be answered in its terminal.
-struct NeedsTerminalBar: View {
-    static let title = "This session is waiting in its terminal"
-    static let message = "It shows something only you can answer there. The conversation carries on afterwards."
-
-    let onOpen: () -> Void
-
-    var body: some View {
-        HStack(spacing: Metrics.md) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Palette.warning)
-            VStack(alignment: .leading, spacing: Metrics.xxs) {
-                Text(verbatim: Self.title)
-                    .font(Typography.bodyEmphasis)
-                    .foregroundStyle(Palette.textPrimary)
-                Text(verbatim: Self.message)
-                    .font(Typography.secondary)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: Metrics.md)
-            Button(action: onOpen) {
-                PillLabel(title: "Open terminal", symbol: "terminal", key: "⌘T")
-            }
-            .buttonStyle(PillStyle(kind: .outline))
-            .fixedSize()
-        }
-        .padding(.horizontal, Metrics.lg)
-        .padding(.vertical, Metrics.md)
-        .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: Self.title))
     }
 }
 

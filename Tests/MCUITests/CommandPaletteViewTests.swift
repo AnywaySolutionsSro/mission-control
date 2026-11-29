@@ -204,7 +204,9 @@ struct CommandPaletteViewTests {
         #expect(PaletteRowView.badge(for: row("/login"))?.text == "Opens a terminal")
         #expect(PaletteRowView.badge(for: row("/review"))?.text == "Asks for details")
         #expect(PaletteRowView.badge(for: row("/context")) == nil)
-        #expect(PaletteRowView.accessibilityText(for: row("/login")) == "/login, Sign in, Opens a terminal")
+        #expect(PaletteRowView.accessibilityText(for: row("/login"))
+            == "/login, Sign in, Opens a terminal, Signing in is an interactive browser flow in a terminal.")
+        #expect(PaletteRowView.reason(for: row("/context")) == nil)
         #expect(CommandPaletteView.startsSection(at: 0, in: rows))
         #expect(!CommandPaletteView.startsSection(at: 1, in: rows))
         var chosen: [Int] = []
@@ -240,7 +242,7 @@ struct CommandPaletteViewTests {
         model.perform(.needsArgument(.goal), sessionId: Self.id)
         sheet.cancel()
         #expect(model.commandArgument == nil)
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .done))
         let output = OutputActions(model: model, sessionId: Self.id)
         #expect(model.commandOutputs[Self.id] != nil)
         output.dismiss()
@@ -325,7 +327,7 @@ struct CommandPaletteViewTests {
         #expect(renderPNG(NSHostingController(rootView: view), size: size) != nil)
         model.closePalette()
         model.perform(.needsArgument(.goal), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .text("Context: 12%")))
+        model.apply(.commandOutput(sessionId: Self.id, command: .review, output: .text("Context: 12%")))
         #expect(renderPNG(NSHostingController(rootView: view), size: size) != nil)
     }
 

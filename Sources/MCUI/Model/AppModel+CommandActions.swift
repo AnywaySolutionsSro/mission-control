@@ -11,12 +11,10 @@ extension AppModel {
         case .run(let command): return runSessionCommand(command, sessionId: sessionId)
         case .needsArgument(let name): askArgument(name, sessionId: sessionId)
         case .insert(let text): insertIntoComposer(text, sessionId: sessionId)
-        case .openPanel: return panelUnavailable()
+        case .openPanel(let panel): open(panel, sessionId: sessionId)
         case .show(let surface, let argument): return show(surface, argument: argument, sessionId: sessionId)
-        case .openTerminal(let reason):
-            // The terminal hand-off (U5) opens it; until then the row only says why.
-            showToast(.info, reason)
-            return false
+        case .openTerminal: openInTerminal(sessionId: sessionId)
+        case .rewind(let kind): return rewind(kind, sessionId: sessionId)
         }
         return true
     }
@@ -33,10 +31,23 @@ extension AppModel {
         return true
     }
 
-    /// A panel row before the session panels (U5) exist: nothing is sent, and it says so.
-    func panelUnavailable() -> Bool {
-        showToast(.info, "This panel isn't available in this version.")
-        return false
+    static let nothingToRewindMessage = "There is no message to go back to yet."
+
+    /// A rewind or fork row, through the rewind surface: rewinds to the session's last
+    /// message of the user's, a fork from its newest item. False when there is none.
+    func rewind(_ kind: PaletteRow.RewindKind, sessionId: String) -> Bool {
+        let rows = timelines[sessionId]?.rows ?? []
+        let lastUser = rows.last { if case .user = $0 { true } else { false } }?.id
+        guard let target = kind == .fork ? timelines[sessionId]?.lastId : lastUser else {
+            showToast(.info, Self.nothingToRewindMessage)
+            return false
+        }
+        switch kind {
+        case .files: rewindFiles(to: target, sessionId: sessionId)
+        case .conversation: rewindConversation(to: target, sessionId: sessionId)
+        case .fork: fork(from: target, sessionId: sessionId)
+        }
+        return true
     }
 
     /// A passthrough row: its text goes into the composer, which takes the keyboard with the

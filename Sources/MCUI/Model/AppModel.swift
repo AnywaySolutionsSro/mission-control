@@ -7,6 +7,8 @@ public enum TextInput: Hashable, Sendable {
     case search, reply, newSessionPrompt, threadMessage
     /// A question card's "Other…" field.
     case questionOther
+    /// A field of a form card (an MCP server's elicitation).
+    case formField
     /// Settings › Projects: the path of a source to add.
     case projectSourcePath
     /// The open session's name in its header (W4-NAME), New session's Name step, and the
@@ -115,21 +117,31 @@ public final class AppModel {
 
     /// Conversations of recently watched sessions, at most `timelineCacheSize`.
     public internal(set) var timelines: [String: TimelineStore] = [:]
-    /// The open session shows its conversation or its raw terminal.
-    public var sessionPane: SessionPane = .conversation {
-        didSet {
-            if sessionPane == .terminal {
-                isComposerFocused = false
-            }
-            syncWatch()
-        }
-    }
+    /// "Interrupt and open in a terminal?" waiting for its yes (`AppModel+Handoff`).
+    public internal(set) var terminalAsk: TerminalAsk?
+    /// Opens and returns sent and not yet seen in the session's drive, by session id.
+    public internal(set) var terminalFlights: [String: HandoffFlight] = [:]
+    /// The sessions in a terminal at the last host event: a session leaving it is noticed.
+    @ObservationIgnored var terminalSessions: Set<String> = []
+    /// The open panel and each panel's last content (`AppModel+Handoff`).
+    public internal(set) var panels = SessionPanels()
+    /// A rewind of files or of the conversation while its dry run or its yes is awaited
+    /// (`AppModel+Rewind`).
+    public internal(set) var rewind: RewindRequest?
+    /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
+    /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
+    var owedDryRuns: [String: Date] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
     /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
     /// live terminal. Set by the composer itself, and by `focusComposer()`.
-    public internal(set) var isComposerFocused = false
+    public internal(set) var isComposerFocused = false {
+        didSet {
+            // Typing in the composer withdraws a card's request for the keyboard.
+            if isComposerFocused { cardFocusRequest = nil }
+        }
+    }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
     /// of the shown session.
     public internal(set) var turnCursorId: String?
@@ -209,6 +221,11 @@ public final class AppModel {
     public internal(set) var openedDetails: Set<UUID> = []
     /// What the user picked and typed so far on each pending question card.
     public internal(set) var questionDrafts: [UUID: QuestionDraft] = [:]
+    /// What the user has entered on each pending form card, by decision (`AppModel+Approvals`).
+    public internal(set) var formDrafts: [UUID: FormCardModel] = [:]
+    /// A one-shot request for a card to take the keyboard (`focusCard(id:)`), consumed by
+    /// that card. Never set while the user is typing elsewhere.
+    public internal(set) var cardFocusRequest: UUID?
 
     // MARK: Derived
 
@@ -287,11 +304,11 @@ public final class AppModel {
         sessionRows.first { $0.id == selection.sessionId }
     }
 
-    /// A session's live terminal is on screen (its pane is `.terminal`). Plain keys then
-    /// belong to the terminal, so the window's shortcut focus steps aside; ⌘-shortcuts
-    /// (menu commands) still work. In the conversation pane the keys stay the app's.
+    /// The shown session's conversation is open in a terminal (`SessionInfo.drive`), which is
+    /// on screen. Plain keys then belong to the terminal, so the window's shortcut focus steps
+    /// aside; ⌘-shortcuts (menu commands, ⌘T back) still work.
     public var showsLiveTerminal: Bool {
-        isShowingSession && selectedSession != nil && sessionPane == .terminal
+        isShowingSession && selectedSession.map { isInTerminal($0.id) } == true
     }
 
     /// A text input has the keyboard: the session composer, or a field that reports its
@@ -396,13 +413,17 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
+            commandsFailed()
             revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
+            // A logo that is gone is not worth a toast; its place in the batch is freed.
+            guard !logos.noteError(text) else { return }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
+            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -526,6 +547,7 @@ public final class AppModel {
         }
         agents.keepLifecycles(of: Set(sessions.map(\.id)))
         reconcileTimelines()
+        reconcileHandoff()
         rebuild(userInitiated: false)
         syncWatch()
         flushQueueIfLive()
@@ -544,14 +566,18 @@ public final class AppModel {
             }
         } else {
             linkLost()
+            handoffLinkLost()
             housekeepingLinkLost()
             linkReset()
         }
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.
-    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?) {
-        inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
+    /// `resendable` is false for a verdict that carried more than a verdict and a message (a
+    /// scope, a form's values, a mode switch, a presence proof, a question's answers) or sits
+    /// on a plan or a form: such a verdict is never re-sent after a lost link (`retryLostVerdicts`).
+    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?, resendable: Bool) {
+        inFlight[record.id] = InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
     }
@@ -601,26 +627,41 @@ public final class AppModel {
     }
 
     /// A snapshot that still lists a decision whose verdict is in flight means the verdict
-    /// may have been lost with the old connection. It is re-sent once (deciding is idempotent
-    /// on the host); if the next snapshot still lists it, the card comes back with a toast.
+    /// may have been lost with the old connection. A plain verdict (`resendable`) on a record
+    /// the snapshot lists unchanged, which `admitted` still accepts, is re-sent once (deciding
+    /// is idempotent on the host). Anything else, or a second loss, is never sent again: the
+    /// card comes back (with its form draft) and a toast asks the user to decide again.
     private func retryLostVerdicts(_ newPending: [DecisionRecord]) {
         for record in newPending {
             guard let entry = inFlight[record.id] else { continue }
-            if entry.resent {
-                inFlight[record.id] = nil
+            let unchanged = entry.record == record
+            if entry.resent || !entry.resendable || !unchanged
+                || Self.admitted(.empty, for: record, verdict: entry.verdict) == nil {
+                restoreLost(entry)
                 showToast(.error, Self.lostMessage(record))
             } else {
-                inFlight[record.id] = InFlightVerdict(verdict: entry.verdict, message: entry.message, resent: true)
+                inFlight[record.id] = entry.resending()
                 onSend(.decide(id: record.id, verdict: entry.verdict, message: entry.message))
             }
         }
+    }
+
+    /// Brings a lost verdict's card back as the user left it: its form and question drafts were
+    /// kept while it was in flight, and a note it carried (Keep planning, a reply) is the reply
+    /// draft again, unless the user is replying to something else by now.
+    private func restoreLost(_ entry: InFlightVerdict) {
+        inFlight[entry.record.id] = nil
+        guard let note = entry.message, !isReplying else { return }
+        selection.decisionId = entry.record.id
+        replyDraft = note
+        isReplying = true
     }
 
     static func newDeviceMessage(_ device: ClientDevice) -> String {
         "A new device connected from \(device.address). Review it in Settings › Security on the Studio."
     }
 
-    private static func lostMessage(_ record: DecisionRecord) -> String {
+    static func lostMessage(_ record: DecisionRecord) -> String {
         "“" + CardText.plain(record.headline, maxLength: Limits.headline) + "”: couldn’t send — try again."
     }
 
@@ -655,6 +696,7 @@ public final class AppModel {
     public func tick() {
         now = clock()
         expireModeChanges()
+        expireCommands()
         pruneQueue()
         rebuildAttention()
     }
@@ -667,9 +709,16 @@ public final class AppModel {
     }
 }
 
-/// A verdict sent to the host and not yet confirmed.
+/// A verdict sent to the host and not yet confirmed, with the record it was given on.
 struct InFlightVerdict: Equatable {
+    let record: DecisionRecord
     let verdict: Verdict
     let message: String?
+    /// A plain verdict that may be re-sent as it is (see `removeOptimistically`).
+    let resendable: Bool
     var resent = false
+
+    func resending() -> InFlightVerdict {
+        InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable, resent: true)
+    }
 }

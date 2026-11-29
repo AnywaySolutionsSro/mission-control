@@ -82,15 +82,15 @@ struct CommandPaletteTests {
     /// commands (they live on a message's menu) and surfaces of a newer host.
     @Test func rowsWithNothingToDoAreLeftOut() {
         let titles = CommandPalette.rows(catalog: claude, agent: .claude, query: "", limit: 500).map(\.title)
-        #expect(!titles.contains("/rewind"))
+        #expect(titles.contains("/rewind"))
         #expect(!titles.contains("/octo"))
     }
 
     @Test func everyNativeCommandHasAPlaceOrIsLeftOut() {
         let expected: [SessionCommand.Name: PaletteRow.Action?] = [
             .compact: .run(.compact(instructions: nil)), .newConversation: .run(.newConversation),
-            .review: .needsArgument(.review), .rewindFiles: nil, .rewindConversation: nil,
-            .fork: .run(.fork(itemId: nil)), .mcpList: .openPanel(.mcp), .mcpReconnect: .openPanel(.mcp),
+            .review: .needsArgument(.review), .rewindFiles: .rewind(.files),
+            .rewindConversation: .rewind(.conversation), .fork: .rewind(.fork), .mcpList: .openPanel(.mcp), .mcpReconnect: .openPanel(.mcp),
             .mcpToggle: .openPanel(.mcp), .mcpLogin: .openPanel(.mcp), .context: .openPanel(.context),
             .usage: .openPanel(.usage), .status: .openPanel(.info), .permissionRules: .openPanel(.rules),
             .hooks: .openPanel(.hooks), .memoryFiles: .openPanel(.memory), .stopTask: nil, .taskOutput: nil,
@@ -256,7 +256,7 @@ struct CommandPaletteTests {
         #expect(CommandPalette.resolve(typed: "/login", catalog: claude)
             == .openTerminal(reason: "Signing in is an interactive browser flow in a terminal."))
         // Native and UI commands Octopod has nothing for are refused, never sent as text.
-        #expect(CommandPalette.resolve(typed: "/rewind", catalog: claude) == .show(.unknown, argument: nil))
+        #expect(CommandPalette.resolve(typed: "/rewind", catalog: claude) == .rewind(.files))
         #expect(CommandPalette.resolve(typed: "/octo", catalog: claude) == .show(.unknown, argument: nil))
     }
 

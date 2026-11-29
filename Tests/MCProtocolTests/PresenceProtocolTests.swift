@@ -17,13 +17,31 @@ struct PresenceProtocolTests {
             .approve(id: id, detailHash: PresenceStatement.hash("git push --force")),
             .start(projectPath: "/p", mode: .bypass), .start(projectPath: "/p", mode: .acceptEdits),
             .start(projectPath: "/q", mode: .bypass), .trust(sessionId: "s-1"), .trust(sessionId: "s-2"),
+            .openInTerminal(sessionId: "s-1", interrupt: false), .openInTerminal(sessionId: "s-2", interrupt: false),
+            .openInTerminal(sessionId: "s-1", interrupt: true),
         ].map { $0.message(signedAt: at) }
         #expect(Set(messages).count == messages.count)
+        // Opening a terminal never signs the same bytes as trusting the folder.
+        #expect(String(decoding: PresenceStatement.openInTerminal(sessionId: "s-1", interrupt: true).message(signedAt: at), as: UTF8.self)
+            == "mc-presence-1|terminal|interrupt|\(PresenceStatement.hash("s-1"))|1800000000")
         #expect(approve.message(signedAt: at) != approve.message(signedAt: at.addingTimeInterval(1)))
         let record = DecisionRecord(
             id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,
             decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil)
         #expect(PresenceStatement.approve(record) == approve)
+        // Notes are signed with the detail: a proof for the plain command never fits the
+        // one in the background, nor a command that only says so.
+        func noted(_ detail: String, _ notes: [String]) -> PresenceStatement {
+            .approve(DecisionRecord(
+                id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: detail, status: .pending,
+                decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil, notes: notes))
+        }
+        let variants = [
+            noted("git push", []), noted("git push", ["in background"]), noted("git push  · in background", []),
+            noted("git push", ["in background", "timeout 5 s"]), noted("git push", ["in backgroundtimeout 5 s"]),
+        ]
+        #expect(variants[0] == approve)
+        #expect(Set(variants.map { $0.message(signedAt: at) }).count == variants.count)
     }
 
     @Test func keysTravelAsStrictBase64URL() {

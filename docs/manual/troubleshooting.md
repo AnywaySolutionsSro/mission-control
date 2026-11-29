@@ -12,6 +12,14 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 - With **Allowed networks** set: the laptop's address must be in one of them. On Wi-Fi without Tailscale, add your home network.
 - **Update Octopod on this Mac**: the Studio runs a newer Octopod. Update the laptop.
 
+## The link is slow, or drops
+
+- When the link dies (the lid closes, Wi-Fi drops, the Studio sleeps), the laptop notices within about 8 seconds and the sidebar shows **reconnecting · attempt N**.
+- It then tries again after a quarter second, and at most every 3 seconds. After about half a minute without success it tries every 20 seconds. When the Mac wakes or the network changes, it checks the link at once.
+- With a Studio that runs an older Octopod, noticing a dead link takes up to 45 seconds.
+- On a slow link, approvals and your own actions go ahead of downloads, uploads and conversation history. A large download makes other things slower, but it does not hold them up for long.
+- "Not connected to the host — couldn’t send." can also mean the link stopped taking data. Wait for **connected** and send again.
+
 ## The Studio doesn't start the host
 
 - **Octopod is already hosting on this Mac.** Another copy runs. Quit it, or use that one.
@@ -19,7 +27,7 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 
 ## A request didn't show up, or the agent asks in its terminal
 
-When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session's **Terminal** (⌘T) and answer there.
+When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session in a terminal (⌘T) and answer there.
 
 ## A card has no Approve button
 
@@ -35,8 +43,8 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 
 ## The session is stuck
 
-- **This session is waiting in its terminal**: open the terminal and answer the screen there.
-- A message shows **May not have been received**: open the terminal to see what the agent got.
+- The agent shows a screen Octopod doesn't offer: open the session in a terminal (⌘T) and answer it there.
+- A message shows **May not have been received**: open the session in a terminal (⌘T) to see what the agent got.
 - A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
 

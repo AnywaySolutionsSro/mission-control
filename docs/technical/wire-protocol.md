@@ -48,6 +48,8 @@ A record whose detail changed is marked `detailTruncated`. The UI never offers A
 {"event":{"_1":{"sessionRemoved":{"id":"…"}},"seq":41}}
 ```
 
+A ping's nonce is echoed in the `pong`. To a host that announces `HostFeature.linkAck`, a client also packs into it the bytes it has received, which the host uses for flow control (`LinkAck`, see [remote-link.md](remote-link.md#flow-control)).
+
 `HostEvent` has hand-written coding with the same shape (`Sources/MCProtocol/Messages.swift`). It differs in two ways:
 
 - An event case this side does not know decodes as `HostEvent.unknown`. The stream goes on. `.unknown` is never encoded.
@@ -140,7 +142,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping` and `structuredSessions`. `HostFeature.current` is what the host announces. It is listed by hand and holds only `ping`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)` and pings only a host that announces it.
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck` and `structuredSessions`. `HostFeature.current` is what the host announces. It is listed by hand and holds `ping` and `linkAck`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
 
 Compatibility inside one version rests on optional fields:
 
@@ -196,6 +198,8 @@ All cases of `ServerMessage`.
 | Attachments | `attachmentProgress`, `attachmentStored`, `attachmentError` |
 | Housekeeping | `housekeeping`, `housekeepingResult` |
 
+`FileDiff` has an optional `note`: a sentence from the host about what it left out of a diff it does show. It is absent when nothing was left out, and an older peer ignores it.
+
 Three kinds of delivery exist:
 
 - **Reply:** to the requesting connection, from `HostEngine.handle`.
@@ -211,7 +215,7 @@ Three kinds of delivery exist:
 - `AgentKind`: `claude`, `codex`, `unknown`.
 - `PermissionMode`: `rules`, `acceptEdits`, `plan`, `bypass`.
 - `SessionDrive`: `structured`, `terminal`. `SessionRestriction`: `untrustedFolder`.
-- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`, `plan`, `form`, `offersSessionScope`.
+- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`, `plan`, `form`, `offersSessionScope`, `notes` (what a command asks beyond its text, in the host's words; empty from an older host).
 - `DecisionScope`: `once`, `session`.
 - `DecisionStatus`: `pending`, `allowed`, `denied`, `expired`.
 - `DecidedBy`: `rule(String)`, `user`, `phone`.
@@ -314,10 +318,10 @@ What each side does with an unknown value:
 
 - `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
 - `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
-- The host does not send the four new server messages. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) ignores them.
+- The host does not send the four new server messages yet. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState` and `commandOutput` (see [client-structured-sessions.md](client-structured-sessions.md)), and ignores `fileMatches`.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
-- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits and bypass (`Sources/MCUI/Views/PermissionModeViews.swift`). They do not offer plan mode.
+- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).
 
 ## Text that crosses the wire
 

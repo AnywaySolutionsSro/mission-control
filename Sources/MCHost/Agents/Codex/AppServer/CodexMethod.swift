@@ -161,7 +161,8 @@ extension CodexMethod {
         // Always the subscription: the API-key login is not offered (spec §7.1).
         case .accountLoginStart: obj(["type": .string("chatgpt")])
         case .accountLoginCancel(let id): obj(["loginId": .string(id)])
-        case .configRead(let cwd): obj(["cwd": .string(cwd), "includeLayers": .bool(false)])
+        // With its layers: folder trust counts only from the user's own layer (`CodexTrust`).
+        case .configRead(let cwd): obj(["cwd": .string(cwd), "includeLayers": .bool(true)])
         case .fuzzyFileSearch(let query, let roots): obj(["query": .string(query), "roots": .array(roots.map(JSONValue.string))])
         case .queueAdd(let thread, let clientId, let input):
             obj(["threadId": .string(thread), "clientUserMessageId": .string(clientId), "input": .array(input.map(\.json))])

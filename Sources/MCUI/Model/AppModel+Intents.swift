@@ -19,8 +19,11 @@ extension AppModel {
         }
     }
 
+    /// `a` today. A plan or a form is never approved by a key: the key focuses its card,
+    /// where the user picks how to go on (or fills the form in).
     public func approveSelected() {
         guard let card = decidableCard else { return }
+        guard !requiresTheCard(card.id) else { return focusCard(id: card.id) }
         decide(id: card.id, verdict: .allow)
     }
 
@@ -30,13 +33,20 @@ extension AppModel {
         decide(id: card.id, verdict: .deny, message: message)
     }
 
-    /// Sends the verdict and removes the card at once. `decisionResolved` reconciles.
-    /// While the link is coming back the verdict is queued instead (`AppModel+Offline`);
-    /// refused after a failed connection, and at most one verdict is ever sent per
-    /// decision. Approve is refused for a request the user cannot see in full (see
-    /// `canApprove(id:)`).
-    public func decide(id: UUID, verdict: Verdict, message: String? = nil) {
-        decide(id: id, verdict: verdict, message: message, authorized: false)
+    /// Sends the verdict and removes the card at once (it is resolving: `isResolving(_:)`).
+    /// `decisionResolved` reconciles, and one that still says pending brings the card back.
+    /// While the link is coming back a plain verdict is queued instead (`AppModel+Offline`);
+    /// refused after a failed connection, and at most one verdict is ever sent per decision.
+    /// Approve is refused for a request the user cannot see in full (see `canApprove(id:)`).
+    ///
+    /// `scope`, `form` and `switchMode` go only where the record asked for them (see
+    /// `admitted(_:for:verdict:)`); anything else refuses the verdict. A deny carries none.
+    public func decide(
+        id: UUID, verdict: Verdict, message: String? = nil, scope: DecisionScope? = nil,
+        form: [String: JSONValue]? = nil, switchMode: PermissionMode? = nil
+    ) {
+        let extras = DecisionExtras(scope: scope, form: form, switchMode: switchMode)
+        decide(id: id, verdict: verdict, message: message, extras: extras, authorized: false)
     }
 
     static let authenticationRequiredMessage = "Not approved: authentication is required."
@@ -45,9 +55,13 @@ extension AppModel {
 
     /// `authorized` is true only on the way back from the approval gate. Until the user
     /// has authenticated nothing is sent and the card stays; a refusal sends nothing.
-    private func decide(id: UUID, verdict: Verdict, message: String?, authorized: Bool, proof: PresenceProof? = nil) {
+    private func decide(
+        id: UUID, verdict: Verdict, message: String?, extras: DecisionExtras, authorized: Bool,
+        proof: PresenceProof? = nil
+    ) {
         guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }) else { return }
-        guard verdict == .deny || canApprove(id: id) else { return }
+        guard verdict == .deny || canApprove(id: id), let extras = Self.admitted(extras, for: record, verdict: verdict)
+        else { return }
         // A dangerous approval is signed with the approval key (W4-SEC2): the Enclave's
         // Touch ID prompt is the authentication, and the host checks the proof.
         if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record) {
@@ -60,7 +74,7 @@ extension AppModel {
                 let proof = await signer.sign(.approve(record), reason: AppLock.approveReason)
                 authorizing.remove(id)
                 guard let proof else { return showToast(.error, Self.authenticationRequiredMessage) }
-                decide(id: id, verdict: verdict, message: message, authorized: true, proof: proof)
+                decide(id: id, verdict: verdict, message: message, extras: extras, authorized: true, proof: proof)
             }
             return
         }
@@ -70,36 +84,59 @@ extension AppModel {
                 let passed = await gate.authorize(record)
                 authorizing.remove(id)
                 if passed {
-                    decide(id: id, verdict: verdict, message: message, authorized: true)
+                    decide(id: id, verdict: verdict, message: message, extras: extras, authorized: true)
                 } else {
                     showToast(.error, Self.authenticationRequiredMessage)
                 }
             }
             return
         }
+        send(record, verdict: verdict, message: message, extras: extras, proof: proof)
+    }
+
+    /// The last step of `decide`: the card resolves in the same update that sends it. A
+    /// verdict refused here (one that cannot wait for the link) changes nothing: the reply
+    /// draft and the selection stay as they were.
+    private func send(
+        _ record: DecisionRecord, verdict: Verdict, message: String?, extras: DecisionExtras, proof: PresenceProof?
+    ) {
+        let onItsCard = record.plan != nil || record.form != nil
+        // The queue keeps plain verdicts only: a scope, a form, a mode switch or a plan's
+        // approval waits for the link rather than being sent later, or without them.
+        if isQueueing, !extras.isEmpty || (verdict == .allow && onItsCard) {
+            return showToast(.error, Self.reconnectToApproveMessage)
+        }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // A reply in progress belongs to the selected card: deciding another card (from a
         // notification or the menu bar) leaves it, its draft and the selection alone.
-        if !isReplying || selection.decisionId == id {
-            selection.decisionId = id
+        if !isReplying || selection.decisionId == record.id {
+            selection.decisionId = record.id
             endReply()
             replyDraft = ""
         }
         let text = trimmed.isEmpty ? nil : trimmed
-        guard !isQueueing else {
-            enqueueVerdict(record, verdict: verdict, message: text)
-            return
-        }
-        removeOptimistically(record, verdict: verdict, message: text)
-        onSend(.decide(id: id, verdict: verdict, message: text, proof: proof))
+        guard !isQueueing else { return enqueueVerdict(record, verdict: verdict, message: text) }
+        let resendable = extras.isEmpty && proof == nil && !onItsCard
+        removeOptimistically(record, verdict: verdict, message: text, resendable: resendable)
+        onSend(.decide(
+            id: record.id, verdict: verdict, message: text, proof: proof, scope: extras.scope, form: extras.form,
+            switchMode: extras.switchMode))
     }
 
     // MARK: Full detail
 
     /// Whether Approve may be sent for a pending decision: never when the host cut its
     /// detail, and only after the full detail was opened when the card's well hides anything.
+    /// A plan must have been on screen in full (`notePlanShown(id:)`, or its source opened);
+    /// a form must be drawn in full, with no required field this version cannot show.
     public func canApprove(id: UUID) -> Bool {
         guard let decision = sanitized[id], !decision.unapprovable else { return false }
+        if let plan = decision.record.plan {
+            return openedDetails.contains(id) && PlanCardModel.sourceFits(plan)
+        }
+        if let form = decision.record.form {
+            return FormCardModel.fits(form) && form.canBeAccepted
+        }
         return !decision.needsFullView || openedDetails.contains(id)
     }
 
@@ -139,6 +176,8 @@ extension AppModel {
     /// Called by each text field as it gains or loses focus.
     public func setEditing(_ input: TextInput, _ isEditing: Bool) {
         if isEditing {
+            // Typing anywhere withdraws a card's request for the keyboard.
+            cardFocusRequest = nil
             editingFields.insert(input)
         } else {
             editingFields.remove(input)

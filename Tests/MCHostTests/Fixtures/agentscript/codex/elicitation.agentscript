@@ -1,0 +1,11 @@
+{"comment":"MCP elicitations: a form from a server, then Codex's approval of an MCP tool call. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"id":3,"method":"mcpServer/elicitation/request","params":{"threadId":"${SESSION}","turnId":"turn-1","serverName":"zoo","mode":"form","message":"Which animal?","requestedSchema":{"type":"object","properties":{"animal":{"type":"string"}},"required":["animal"]},"_meta":null}}}
+{"expect":{"id":3,"result":{"action":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":3}}}
+{"send":{"id":5,"method":"mcpServer/elicitation/request","params":{"threadId":"${SESSION}","turnId":"turn-1","serverName":"node_repl","mode":"form","message":"Allow the node_repl MCP server to run tool \"js\"?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"js","tool_params":{"code":"nodeRepl.write(6*7)"}}}}}
+{"expect":{"id":5,"result":{"action":"*"}}}
+{"send":{"method":"serverRequest/resolved","params":{"threadId":"${SESSION}","requestId":5}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"completed","error":null,"items":[],"durationMs":310}}}}

@@ -196,7 +196,8 @@ public actor PhoneApprovals {
     func push(_ record: DecisionRecord, project: String, hookInProject: Bool) async {
         let offer = PhoneScope.offer(for: record, project: project, hookInProject: hookInProject)
         let approve: [(String, PhoneVerdict)] = offer.mayApprove ? [("Approve", .allow)] : []
-        await post(offer.text, decision: record.id, command: record.detail, buttons: approve + [("Deny", .deny)])
+        await post(
+            offer.text, decision: record.id, command: record.detail, notes: record.notes, buttons: approve + [("Deny", .deny)])
     }
 
     /// Sends a push whose only button proves the round trip (phone → ntfy → this Mac →
@@ -215,9 +216,10 @@ public actor PhoneApprovals {
 
     @discardableResult
     private func post(
-        _ text: String, decision: UUID, command: String, buttons: [(label: String, verdict: PhoneVerdict)]
+        _ text: String, decision: UUID, command: String, notes: [String] = [],
+        buttons: [(label: String, verdict: PhoneVerdict)]
     ) async -> Bool {
-        let hash = PhoneToken.commandHash(of: command)
+        let hash = PhoneToken.commandHash(of: command, notes: notes)
         let now = Int64(clock().timeIntervalSince1970)
         nonces = nonces.filter { $0.value.expiry > now }
         var headers = ["Title": Self.title]
