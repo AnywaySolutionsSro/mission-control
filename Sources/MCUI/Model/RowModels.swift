@@ -27,12 +27,15 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     public let createdAt: Date
     /// Claude's `AskUserQuestion`: drawn as a question card, answered, never approved.
     public var question: QuestionCardModel?
+    /// A plan or a form: approved on its own card only, where it is shown in full.
+    public var decidedOnItsCard = false
     let searchKey: String
 
     /// One-click approval outside the inbox is only offered when the whole command
-    /// fits in the menu bar and nothing in it was hidden.
+    /// fits in the menu bar and nothing in it was hidden, and never for a plan or a form.
     public var canApproveInline: Bool {
-        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated && !fullDetail.truncated
+        !decidedOnItsCard && !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated
+            && !fullDetail.truncated
     }
 }
 

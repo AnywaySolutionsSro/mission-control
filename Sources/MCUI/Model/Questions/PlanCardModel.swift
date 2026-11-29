@@ -7,9 +7,10 @@ import MCProtocol
 /// source revealed line by line for the opened well.
 ///
 /// Approve needs the user to have seen all of it. `rendersInFull` says when the rendered
-/// plan is the whole plan: small enough that the renderer cuts nothing, no tables (their
-/// cells are cut), no hidden characters. Any other plan offers "Open full plan" first, and
-/// a plan whose source is cut even there is never approved (`sourceFits`).
+/// plan is the whole plan: small enough that the renderer cuts nothing, no `|` (tables cut
+/// their cells), no images, no link longer than the renderer shows, no hidden characters.
+/// Any other plan offers "Open full plan" first, and a plan whose source is cut even there
+/// is never approved (`sourceFits`).
 public struct PlanCardModel: Equatable, Sendable {
     public enum Limits {
         public static let renderedBytes = 16_384
@@ -32,10 +33,18 @@ public struct PlanCardModel: Equatable, Sendable {
         guard plan.utf8.count <= Limits.renderedBytes else { return false }
         let lines = plan.split(separator: "\n", omittingEmptySubsequences: false)
         guard lines.count <= Limits.renderedLines else { return false }
-        let fits = lines.allSatisfy { line in
-            line.count <= Limits.renderedLine && !line.trimmingCharacters(in: .whitespaces).hasPrefix("|")
-        }
+        let fits = lines.allSatisfy { line in line.count <= Limits.renderedLine && !Self.isLossy(line) }
         return fits && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
+    }
+
+    /// A line the renderer may draw with less than it holds: any `|` (the renderer reads a
+    /// table without outer pipes too, and cuts its cells), an image (drawn as its alt text),
+    /// or a link or URL longer than the renderer shows (`MarkdownRenderer.Limits.url`).
+    static func isLossy(_ line: Substring) -> Bool {
+        guard !line.contains("|"), !line.contains("![") else { return true }
+        return line.split(whereSeparator: \.isWhitespace).contains { word in
+            word.count > MarkdownRenderer.Limits.url && word.contains(":")
+        }
     }
 
     /// True when the opened well shows the whole source: otherwise the plan is deny-only.

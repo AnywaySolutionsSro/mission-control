@@ -88,7 +88,9 @@ struct DecisionCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
-            OfflineDecisionChip(canDecide: canDecide, isQueueing: model.isQueueing)
+            // The actions never squeeze; the offline note gives way instead.
+            .fixedSize()
+            ApprovalOfflineChip(canDecide: canDecide, isQueueing: model.isQueueing, needsConnection: offlineNote)
             Spacer(minLength: Metrics.sm)
             Button(action: openLiveView) { PillLabel(title: "Open live view", symbol: "macwindow", key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
@@ -115,6 +117,13 @@ struct DecisionCard: View {
     }
 
     static let reviewTitle = "Review in session"
+
+    /// Plans, forms and session-wide approvals are not queued while reconnecting.
+    private var offlineNote: String? {
+        guard model.canApprove(card) else { return nil }
+        if model.requiresTheCard(card.id) { return PlanApprovalCard.offlineNote }
+        return model.offersSessionScope(card.id) ? ScopeControl.offlineNote : nil
+    }
 
     func select() {
         model.select(decision: card.id)

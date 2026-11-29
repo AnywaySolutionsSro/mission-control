@@ -17,6 +17,8 @@ struct PlanApprovalCard: View {
     /// "1 of 3" when more approvals wait behind this one.
     var position: (index: Int, count: Int)?
     var isReplying = false
+    /// Whether this card's window is the key window: the plan counts as seen only there.
+    @Environment(\.controlActiveState) private var activeState
 
     /// What each action does, for the key hints (`ApprovalIntent.key`). Approve and accept
     /// edits has no key of its own.
@@ -24,6 +26,7 @@ struct PlanApprovalCard: View {
     static let keepPlanningIntent = ApprovalIntent.deny
 
     static let notePlaceholder = "What should the plan change?"
+    static let offlineNote = "reconnecting · approve once connected"
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous)
@@ -48,7 +51,8 @@ struct PlanApprovalCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: card)))
         .accessibilityActions { accessibilityActions }
-        .onAppear(perform: noteShown)
+        .onAppear(perform: noteShownIfVisible)
+        .onChange(of: activeState, noteShownIfVisible)
     }
 
     static func accessibilityLabel(for card: DecisionCardModel) -> String {
@@ -110,7 +114,7 @@ struct PlanApprovalCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!model.canDecide)
-            OfflineDecisionChip(canDecide: model.canDecide, isQueueing: model.isQueueing)
+            ApprovalOfflineChip(canDecide: model.canDecide, isQueueing: model.isQueueing, needsConnection: model.canApprove(id: card.id) ? Self.offlineNote : nil)
             Spacer(minLength: 0)
         }
     }
@@ -139,7 +143,18 @@ struct PlanApprovalCard: View {
         }
     }
 
-    func noteShown() {
+    /// The plan counts as seen only while the card is on screen in the key window: a card
+    /// mounted in a background or hidden window shows nobody anything.
+    static func isSeen(in state: ControlActiveState) -> Bool {
+        state == .key
+    }
+
+    func noteShownIfVisible() {
+        noteShown(in: activeState)
+    }
+
+    func noteShown(in state: ControlActiveState) {
+        guard Self.isSeen(in: state) else { return }
         model.notePlanShown(id: card.id)
     }
 

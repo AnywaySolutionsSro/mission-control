@@ -27,14 +27,20 @@ clicked. The URL text stays visible.
 
 Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`):
 
-- `rendersInFull`: at most 16 KiB, 200 lines, 2 000 characters per line, no table lines and no
-  hidden characters. The card calls `notePlanShown(id:)` when it appears, which marks it seen.
+- `rendersInFull`: at most 16 KiB, 200 lines, 2 000 characters per line, no hidden characters,
+  and nothing the renderer draws with less than it holds: no `|` anywhere (it reads tables
+  without outer pipes too, and cuts cells), no image, no link or URL longer than
+  `MarkdownRenderer.Limits.url` (`PlanCardModel.isLossy`).
+- The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window
+  (`controlActiveState == .key`, checked on appear and on every change). Mounting the card in
+  a background window marks nothing.
 - Otherwise the card offers **Open full plan** (the source, revealed line by line), and opening
   it marks it seen.
 - A plan the host cut (`detailTruncated`), or whose source is cut even in the opened well
   (`sourceFits`), is deny-only.
 
-So the menu bar cannot approve a plan that no card has shown. The actions are
+The menu bar never approves a plan or a form: `DecisionCardModel.decidedOnItsCard` makes
+`canApproveInline` false, so it offers Open instead. The actions are
 `approvePlan(id:acceptingEdits:)` (`switchMode` `nil` or `.acceptEdits`) and Keep planning,
 which opens `ReplyField` and sends `decide(.deny, message: note)`.
 
@@ -51,9 +57,16 @@ false), the form is decline-only: there is no Submit, `canApprove` is false, `va
 any values, and the card's chip explains why (`FormCard.declineOnlyReason`). An optional one is
 left out of the answers.
 
-`answers` is `nil` while a required field is empty or a number is not finite. A switch always
-has a value, and an empty optional field is left out. The card holds the model as `@State`.
-`submitForm(id:_:)` sends `decide(.allow, form: answers)`.
+`answers` is `nil` while a required field is empty or a number is not a plain decimal
+(`FormCardModel.number`: digits, an optional leading `-` and fraction; no hex, exponent, `inf`
+or `+`). A switch always has a value, and an empty optional field is left out. Choices whose
+labels clean up to the same text get their position appended ("main · 2").
+
+What the user enters is kept in the model per decision (`AppModel.formDrafts`, through
+`updateForm(id:_:)`), so a rebuilt card keeps it; drafts of decisions that left are dropped in
+`rebuild`. `submitForm(id:)` sends `decide(.allow, form: answers)`. Form fields report editing
+as `TextInput.formField`. Fields are laid out by position, so a decline-only form that repeats
+a key still draws.
 
 ## What `decide` admits
 
@@ -68,8 +81,10 @@ and refuses the verdict on any mismatch:
   refused.
 - `switchMode` is accepted only on a plan, and only `.acceptEdits` or `.rules` (never `bypass`).
 
-While the link is coming back, a verdict that carries extras is not queued. A toast asks the
-user to wait for the reconnect. The offline queue keeps only plain verdicts.
+While the link is coming back, a verdict that carries extras, or an allow on a plan or a
+form, is not queued. A toast asks the user to wait for the reconnect. The offline queue keeps
+only plain verdicts. The cards' offline chip (`ApprovalOfflineChip`) says which action needs a
+connection instead of promising to send it later.
 
 ## Resolving
 
@@ -89,8 +104,14 @@ decision keys target:
 - On a plan or a form, `a` only focuses the card. On a form, `y` does too.
 - Today's `a` key (`KeyIntent.approve`) also only focuses a plan or a form.
 
-The key router (task U6) binds `y`, `n` and `a` to `performApproval`. `focusCard(id:)` selects the
-decision. A focused form moves the keyboard to its first typed field (`firstTypedKey`).
+The key router (task U6) binds `y`, `n` and `a` to `performApproval`.
+
+`focusCard(id:)` selects the decision and, only when no text input has the keyboard
+(`isTextInputFocused`: the composer, any field, the supervisor panel), sets the one-shot
+`cardFocusRequest`. The form card consumes it (`takeCardFocus(id:)`, which refuses again if the
+user started typing since) and moves the keyboard to its first typed field (`firstTypedKey`). A
+card never takes the keyboard because the selection moved onto it. The Submit pill shows "↩" only
+while a form field has the keyboard, which is when Return submits.
 
 ## Secrets
 

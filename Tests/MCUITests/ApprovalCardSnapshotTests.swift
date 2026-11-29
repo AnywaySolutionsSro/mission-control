@@ -65,6 +65,32 @@ struct ApprovalCardSnapshotTests {
         assertAppearances(of: stack(model), size: CGSize(width: 760, height: 360), named: "form-card-unsupported")
     }
 
+    @Test func scopeControlWhileReconnecting() {
+        let model = model([ApprovalCardFixtures.scoped(1)])
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: stack(model), size: CGSize(width: 760, height: 260), named: "scope-control-reconnecting")
+    }
+
+    @Test func formCardWhileReconnecting() {
+        let model = model([ApprovalCardFixtures.form(1)])
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: stack(model), size: CGSize(width: 760, height: 360), named: "form-card-reconnecting")
+    }
+
+    @Test func planCardWhileReconnecting() {
+        let model = model([ApprovalCardFixtures.plan(1)])
+        model.notePlanShown(id: Fixtures.id(1))
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: stack(model), size: CGSize(width: 760, height: 440), named: "plan-card-reconnecting")
+    }
+
+    @Test func planInTheInboxWhileReconnecting() {
+        let model = model([ApprovalCardFixtures.plan(1), ApprovalCardFixtures.scoped(2)], area: .inbox)
+        model.notePlanShown(id: Fixtures.id(1))
+        model.apply(.reconnecting(attempt: 1))
+        assertAppearances(of: InboxView(model: model), size: CGSize(width: 900, height: 760), named: "plan-inbox-reconnecting")
+    }
+
     @Test func scopeControl() {
         let model = model([ApprovalCardFixtures.scoped(1)])
         assertAppearances(of: stack(model), size: CGSize(width: 760, height: 260), named: "scope-control")

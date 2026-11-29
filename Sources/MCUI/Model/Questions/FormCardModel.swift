@@ -88,12 +88,23 @@ public struct FormCardModel: Equatable, Sendable {
         case .number: .number
         case .boolean: .boolean
         case .choice(let options):
-            .choice(options.prefix(Limits.choices).map { Choice(value: $0, label: CardText.plain($0, maxLength: Limits.label)) })
+            .choice(choices(options.prefix(Limits.choices)))
         case .unknown: .unsupported
         }
         let label = CardText.plain(field.label, maxLength: Limits.label)
         return Field(key: field.key, label: label.isEmpty ? CardText.plain(field.key, maxLength: Limits.label) : label,
                      kind: kind, required: field.required)
+    }
+
+    /// The choices, labelled for display. Two values that clean up to the same label are
+    /// told apart by their position ("main · 2"), so the user never picks blind.
+    static func choices(_ options: ArraySlice<String>) -> [Choice] {
+        let labels = options.map { CardText.plain($0, maxLength: Limits.label) }
+        return zip(options, labels).enumerated().map { index, pair in
+            let (value, label) = pair
+            let shared = labels.filter { $0 == label }.count > 1
+            return Choice(value: value, label: shared ? "\(label) · \(index + 1)" : label)
+        }
     }
 
     static func fits(_ prompt: FormPrompt) -> Bool {
@@ -185,11 +196,19 @@ public struct FormCardModel: Equatable, Sendable {
         case .number:
             let typed = text(field.key).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !typed.isEmpty else { return .some(nil) }
-            guard let number = Double(typed), number.isFinite else { return nil }
+            guard let number = Self.number(typed) else { return nil }
             return .some(.number(number))
         case .unsupported:
             return .some(nil)
         }
+    }
+
+    /// A plain decimal (`-12`, `3.5`) as a finite number; nothing else: no hex, exponent,
+    /// `inf`, `nan`, sign `+` or spaces.
+    static func number(_ text: String) -> Double? {
+        guard text.wholeMatch(of: /-?[0-9]{1,300}(\.[0-9]{1,300})?/) != nil, let number = Double(text), number.isFinite
+        else { return nil }
+        return number
     }
 
     /// The field that takes the keyboard when the card does: the first one typed into.

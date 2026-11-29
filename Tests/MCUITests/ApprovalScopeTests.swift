@@ -139,6 +139,20 @@ struct ApprovalScopeTests {
         #expect(sent.all.isEmpty)
     }
 
+    @Test func offlineAPlanIsSentBackButNeverApprovedLater() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1), ApprovalCardFixtures.plan(2)], sent: sent)
+        model.notePlanShown(id: Fixtures.id(1))
+        model.apply(.reconnecting(attempt: 1))
+        model.approvePlan(id: Fixtures.id(1), acceptingEdits: false)
+        #expect(model.queuedActions.isEmpty)
+        #expect(model.toast?.message == AppModel.reconnectToApproveMessage)
+        model.decide(id: Fixtures.id(2), verdict: .deny, message: "not yet")
+        #expect(model.queuedActions.count == 1)
+        #expect(PlanApprovalCard.offlineNote == "reconnecting · approve once connected")
+        #expect(FormCard.offlineNote == "reconnecting · submit once connected")
+        #expect(ScopeControl.offlineNote.contains("for this session"))
+    }
+
     // MARK: Secrets
 
     @Test func aSecretQuestionUsesASecureFieldAndHidesItsAnswer() throws {
@@ -147,7 +161,10 @@ struct ApprovalScopeTests {
         #expect(question.sections[0].secret)
         #expect(!QuestionCardModel(QuestionUIFixtures.restore).sections[0].secret)
         let field = QuestionOtherField(model: model, cardId: Fixtures.id(1), section: 0, secret: question.sections[0].secret)
-        #expect(field.secret)
+        field.text.wrappedValue = "tok-123"
+        #expect(field.read() == "tok-123")
+        #expect(model.questionDraft(for: Fixtures.id(1)).other == ["tok-123"])
+        #expect(!"\(model.questionDraft(for: Fixtures.id(1)))".contains("tok-123"))
         #expect(QuestionOtherField.secretPlaceholder == "Secret answer…")
         let answered = QuestionCardModel(ApprovalCardFixtures.secretPrompt.answered([QuestionAnswer(selected: [], other: "tok-123")]))
         #expect(answered.sections[0].answer == QuestionCardModel.secretAnswer)

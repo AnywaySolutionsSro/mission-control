@@ -137,7 +137,16 @@ struct PlanApprovalTests {
         #expect(!model.canApprove(id: Fixtures.id(1)))
         view.approve()
         #expect(sent.all.isEmpty)
-        view.noteShown()
+        // Mounted in a window that is not the key one, the plan has been shown to nobody.
+        for state in [ControlActiveState.inactive, .active] {
+            #expect(!PlanApprovalCard.isSeen(in: state))
+            view.noteShown(in: state)
+        }
+        #expect(!model.canApprove(id: Fixtures.id(1)))
+        // Out of a window the environment reads as the key window's default.
+        view.noteShownIfVisible()
+        #expect(model.canApprove(id: Fixtures.id(1)))
+        view.noteShown(in: .key)
         #expect(model.canApprove(id: Fixtures.id(1)))
         // Shown in full, the plan's card does not switch to its source.
         #expect(PlanCardModel.rendersInFull(ApprovalCardFixtures.planText))
@@ -146,7 +155,7 @@ struct PlanApprovalTests {
     @Test func approveSendsAPlainAllow() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
         let view = card(model)
-        view.noteShown()
+        view.noteShown(in: .key)
         view.approve()
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, switchMode: nil)])
         #expect(model.isResolving(Fixtures.id(1)))
@@ -155,7 +164,7 @@ struct PlanApprovalTests {
     @Test func approveAndAcceptEditsSwitchesTheMode() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
         let view = card(model)
-        view.noteShown()
+        view.noteShown(in: .key)
         view.approveAcceptingEdits()
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, switchMode: .acceptEdits)])
     }
@@ -174,7 +183,7 @@ struct PlanApprovalTests {
     @Test func aPlanTheHostCutCanOnlyBeSentBack() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1, hostCut: true)], sent: sent)
         let view = card(model)
-        view.noteShown()
+        view.noteShown(in: .key)
         #expect(!model.canApprove(id: Fixtures.id(1)))
         view.approve()
         view.approveAcceptingEdits()
@@ -190,7 +199,7 @@ struct PlanApprovalTests {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1, table)], sent: sent)
         let view = card(model)
         #expect(!view.plan.rendersInFull)
-        view.noteShown()
+        view.noteShown(in: .key)
         #expect(!model.canApprove(id: Fixtures.id(1)))
         view.openFullPlan()
         #expect(model.isShowingFullDetail(Fixtures.id(1)))
@@ -203,6 +212,13 @@ struct PlanApprovalTests {
         #expect(!PlanCardModel.rendersInFull(String(repeating: "a", count: PlanCardModel.Limits.renderedLine + 1)))
         #expect(!PlanCardModel.rendersInFull("Run it\u{202E}gnp.exe"))
         #expect(!PlanCardModel.rendersInFull("  | a | b |"))
+        // A table without outer pipes is still a table, and its cells are cut.
+        #expect(!PlanCardModel.rendersInFull("Step | Action\n--- | ---\n1 | Run tests | then force-push main"))
+        #expect(!PlanCardModel.rendersInFull("See ![diagram](https://example.com/d.png)"))
+        let long = "https://example.com/" + String(repeating: "a", count: MarkdownRenderer.Limits.url)
+        #expect(!PlanCardModel.rendersInFull("Read [this](\(long)) first"))
+        #expect(!PlanCardModel.rendersInFull("Read <\(long)>"))
+        #expect(PlanCardModel.rendersInFull("Read [this](https://example.com/short) and a long word " + String(repeating: "b", count: 200)))
         #expect(PlanCardModel.rendersInFull("Fine plan"))
     }
 
@@ -255,6 +271,19 @@ struct PlanApprovalTests {
         model.cancelReply()
         #expect(model.performApproval(.allow))
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil)])
+    }
+
+    @Test func theMenuBarNeverApprovesAPlanOrAForm() {
+        let model = ApprovalCardFixtures.model(
+            [ApprovalCardFixtures.plan(1, "Short plan"), ApprovalCardFixtures.form(2), ApprovalCardFixtures.scoped(3)], sent: sent)
+        model.notePlanShown(id: Fixtures.id(1))
+        let cards = model.sessionDecisions(for: ApprovalCardFixtures.session)
+        #expect(cards.map(\.decidedOnItsCard) == [true, true, false])
+        #expect(cards.map(\.canApproveInline) == [false, false, true])
+        MenuBarRow(model: model, card: cards[0], onOpen: {}).approve()
+        #expect(sent.all.isEmpty)
+        #expect(MenuBarRow.openHelp(cards[0]) == "Review it in Octopod")
+        #expect(MenuBarRow.openHelp(cards[2]) == "Review the full command in Octopod")
     }
 
     @Test func labels() {

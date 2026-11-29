@@ -7,6 +7,8 @@ public enum TextInput: Hashable, Sendable {
     case search, reply, newSessionPrompt, threadMessage
     /// A question card's "Other…" field.
     case questionOther
+    /// A field of a form card (an MCP server's elicitation).
+    case formField
     /// Settings › Projects: the path of a source to add.
     case projectSourcePath
     /// The open session's name in its header (W4-NAME), New session's Name step, and the
@@ -175,6 +177,11 @@ public final class AppModel {
     public internal(set) var openedDetails: Set<UUID> = []
     /// What the user picked and typed so far on each pending question card.
     public internal(set) var questionDrafts: [UUID: QuestionDraft] = [:]
+    /// What the user has entered on each pending form card, by decision (`AppModel+Approvals`).
+    public internal(set) var formDrafts: [UUID: FormCardModel] = [:]
+    /// A one-shot request for a card to take the keyboard (`focusCard(id:)`), consumed by
+    /// that card. Never set while the user is typing elsewhere.
+    public internal(set) var cardFocusRequest: UUID?
 
     // MARK: Derived
 

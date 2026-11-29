@@ -16,17 +16,19 @@ address, but you can't click them.
 - **Keep planning:** opens a note field. Type what should change and press Return, and the
   agent goes back to planning with your note.
 
-Approve appears only once you can see the whole plan. A plan the card can't show in full (a
-table, or a very long plan) offers **Open full plan** first. A plan too long even for that can
-only be sent back.
+Approve appears only once the plan card has been on screen in the front window with the whole
+plan visible. A plan the card can't show in full (a table, an image, a very long link, or a
+very long plan) offers **Open full plan** first. A plan too long even for that can only be sent
+back.
 
 In the Inbox a plan shows **Review in session**, which opens the session where the plan card is.
+The menu bar never approves a plan or a form: it offers **Open**.
 
 ## Filling in a form
 
 Sometimes an MCP server needs details from you, such as a name, a choice or a switch. The card
 is headed **Asks for details**. Fields marked **required** must be filled in before **Submit**
-works. **Decline** answers no.
+works. **Decline** answers no. Number fields take plain decimals such as `3` or `-2.5`.
 
 ![A form card](../../Tests/MCUITests/__Snapshots__/ApprovalCardSnapshotTests/formCard.form-card-light.png)
 
@@ -50,12 +52,16 @@ buttons:
 ## Keys
 
 The plan and form cards are never approved by a single key. Pressing `a` moves you to the card
-instead. The `y`, `n` and `a` keys for focused cards come with the keyboard update.
+instead; a form's first field takes the keyboard, unless you are typing in the composer or
+another field. A card never takes the keyboard on its own while you type. The `y`, `n` and `a` keys for focused cards come with the keyboard update.
 
 ## Secret answers
 
 When an agent asks for a secret, such as a token, the answer field hides what you type. The
 conversation then shows **Answered (hidden)** instead of the answer.
 
-While the link is reconnecting, a session-wide approval, a plan's mode switch and a form aren't
-queued. Wait for the Studio to reconnect, then decide.
+## While the Studio reconnects
+
+Approving a plan, submitting a form and **Approve for this session** need a live connection:
+they aren't queued. The card says so ("approve once connected"). Sending a plan back,
+declining a form and a plain approval are queued as usual and sent when the Studio is back.

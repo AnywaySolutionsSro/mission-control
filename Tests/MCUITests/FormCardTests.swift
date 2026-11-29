@@ -156,10 +156,10 @@ struct FormCardTests {
 
     @Test func submitRefusesAnEmptyRequiredFieldThenSendsTheValues() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
-        let form = model.formCard(for: Fixtures.id(1))!
-        model.submitForm(id: Fixtures.id(1), form)
+        model.submitForm(id: Fixtures.id(1))
         #expect(sent.all.isEmpty)
-        model.submitForm(id: Fixtures.id(1), form.setting("name", text: "x").setting("ok", flag: true))
+        model.updateForm(id: Fixtures.id(1)) { $0.setting("name", text: "x").setting("ok", flag: true) }
+        model.submitForm(id: Fixtures.id(1))
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, form: ["name": .string("x"), "ok": .bool(true)])])
         #expect(model.isResolving(Fixtures.id(1)))
     }
@@ -182,32 +182,106 @@ struct FormCardTests {
     @Test func aFormTheHostCutCanOnlyBeDeclined() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, hostCut: true)], sent: sent)
         #expect(!model.canApprove(id: Fixtures.id(1)))
-        model.submitForm(id: Fixtures.id(1), model.formCard(for: Fixtures.id(1))!.setting("name", text: "x"))
+        model.updateForm(id: Fixtures.id(1)) { $0.setting("name", text: "x") }
+        model.submitForm(id: Fixtures.id(1))
         #expect(sent.all.isEmpty)
     }
 
     // MARK: The view
 
-    @Test func theViewsBindingsAndActions() {
+    @Test func theViewsFieldsWriteTheModelsDraftAndSubmitIt() {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, ApprovalCardFixtures.richPrompt)], sent: sent)
         let card = view(model)
-        // Out of a window the card's state does not change, but every binding is wired.
         card.text("replicas").wrappedValue = "2"
-        #expect(card.text("replicas").wrappedValue == "")
-        card.flag("x").wrappedValue = true
-        #expect(!card.flag("x").wrappedValue)
-        card.choice("region").wrappedValue = 0
-        #expect(card.choice("region").wrappedValue == nil)
+        card.flag("region").wrappedValue = true
+        card.choice("region").wrappedValue = 1
+        #expect(card.text("replicas").wrappedValue == "2")
+        #expect(!card.flag("region").wrappedValue)
+        #expect(card.choice("region").wrappedValue == 1)
+        // The draft lives in the model: a new card for the same decision shows it.
+        #expect(view(model).text("replicas").wrappedValue == "2")
         card.submit()
-        #expect(sent.all.isEmpty)
-        card.focusIfSelected()
+        #expect(sent.all == [.decide(
+            id: Fixtures.id(1), verdict: .allow, message: nil,
+            form: ["region": .string("us-east-1"), "replicas": .number(2)])])
+        #expect(model.formDrafts[Fixtures.id(1)] == nil)
+    }
+
+    @Test func aDraftIsForgottenWhenItsFormLeavesAndUnknownIdsAreIgnored() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1), ApprovalCardFixtures.scoped(2)], sent: sent)
+        model.updateForm(id: Fixtures.id(1)) { $0.setting("name", text: "x") }
+        model.updateForm(id: Fixtures.id(2)) { $0.setting("name", text: "x") }
+        #expect(model.formDrafts.keys.sorted() == [Fixtures.id(1)])
+        let view = view(model)
+        #expect(view.text("name").wrappedValue == "x")
+        view.decline()
+        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(ApprovalCardFixtures.form(1), .denied))))
+        #expect(model.formDrafts.isEmpty)
+        #expect(view.text("name").wrappedValue == "")
+        #expect(!view.flag("ok").wrappedValue)
+        #expect(view.choice("ok").wrappedValue == nil)
+    }
+
+    @Test func theCardTakesTheKeyboardOnlyWhenAskedOnce() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        let card = view(model)
+        card.takeFocusIfAsked()
+        #expect(model.cardFocusRequest == nil)
         model.focusCard(id: Fixtures.id(1))
-        card.focusIfSelected()
+        #expect(model.cardFocusRequest == Fixtures.id(1))
+        #expect(!model.takeCardFocus(id: Fixtures.id(9)))
+        card.takeFocusIfAsked()
+        #expect(model.cardFocusRequest == nil)
         card.reportFocus()
+        #expect(!model.editingFields.contains(.formField))
+        model.setEditing(.formField, true)
         card.endEditing()
-        #expect(!model.isEditingText)
-        card.decline()
-        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+        #expect(!model.editingFields.contains(.formField))
+        #expect(FormCard.submitKey(nil) == nil)
+        #expect(FormCard.submitKey("name") == "↩")
+    }
+
+    @Test func aFormNeverTakesTheKeyboardWhileTheUserTypesInTheComposer() {
+        let model = ApprovalCardFixtures.model(
+            [ApprovalCardFixtures.scoped(1), ApprovalCardFixtures.form(2)], sent: sent)
+        model.select(decision: Fixtures.id(1))
+        #expect(model.focusComposer())
+        // The scoped card is decided elsewhere: the selection clamps onto the form.
+        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(ApprovalCardFixtures.scoped(1), .allowed))))
+        #expect(model.selection.decisionId == Fixtures.id(2))
+        #expect(model.cardFocusRequest == nil)
+        // Even asked by a key, the card waits while the composer has the keyboard.
+        model.focusCard(id: Fixtures.id(2))
+        #expect(model.cardFocusRequest == nil)
+        let card = FormCard(model: model, card: model.pendingCards[0], form: model.formCard(for: Fixtures.id(2))!)
+        card.takeFocusIfAsked()
+        #expect(model.isComposerFocused)
+        // A request made before the user started typing is dropped once they do.
+        model.isComposerFocused = false
+        model.focusCard(id: Fixtures.id(2))
+        model.focusComposer()
+        #expect(!model.takeCardFocus(id: Fixtures.id(2)))
+        #expect(model.cardFocusRequest == nil)
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func numbersArePlainDecimalsOnly() {
+        #expect(FormCardModel.number("-12") == -12)
+        #expect(FormCardModel.number("3.5") == 3.5)
+        for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", ""] {
+            #expect(FormCardModel.number(text) == nil)
+        }
+    }
+
+    @Test func choicesThatCleanUpAlikeAreToldApart() {
+        let prompt = FormPrompt(message: "", fields: [FormField(
+            key: "b", label: "Branch", kind: .choice(["main", "ma\u{200B}in", "dev"]), required: true)], url: nil)
+        guard case .choice(let choices) = FormCardModel(prompt).fields[0].kind else {
+            Issue.record("not a choice")
+            return
+        }
+        #expect(choices.map(\.label) == ["main · 1", "main · 2", "dev"])
+        #expect(choices.map(\.value) == ["main", "ma\u{200B}in", "dev"])
     }
 
     @Test func labels() {

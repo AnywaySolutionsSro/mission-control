@@ -59,9 +59,17 @@ extension AppModel {
         sanitized[id]?.record.plan.map { PlanCardModel($0) }
     }
 
-    /// The pending form of a decision, for its card; `nil` when it is not a form.
+    /// The pending form of a decision with what the user entered so far, for its card;
+    /// `nil` when it is not a form. Kept per decision, so a rebuild of the card keeps it.
     public func formCard(for id: UUID) -> FormCardModel? {
-        sanitized[id]?.record.form.map(FormCardModel.init)
+        guard let prompt = sanitized[id]?.record.form else { return nil }
+        return formDrafts[id] ?? FormCardModel(prompt)
+    }
+
+    /// Changes what the user entered on a pending form card.
+    public func updateForm(id: UUID, _ change: (FormCardModel) -> FormCardModel) {
+        guard let form = formCard(for: id) else { return }
+        formDrafts[id] = change(form)
     }
 
     /// Whether the agent offered "for this session" on this decision.
@@ -80,16 +88,29 @@ extension AppModel {
         inFlight[id] != nil
     }
 
-    /// Moves the keyboard to a card: it becomes the selected decision, and its first field
-    /// (a form's) takes focus. The focus coordinator (spec §8a.4) builds on this.
+    /// Moves the keyboard to a card: it becomes the selected decision and, unless the user
+    /// is typing elsewhere (the composer or any field has the keyboard), asks the card once to
+    /// take focus (`cardFocusRequest`): a form's first field. A card never takes the keyboard
+    /// just because it became selected. The focus coordinator (spec §8a.4) builds on this.
     public func focusCard(id: UUID) {
         select(decision: id)
+        guard !isTextInputFocused else { return }
+        cardFocusRequest = id
+    }
+
+    /// The card took the keyboard it was asked to: the request is spent. True when `id` was
+    /// the card asked.
+    @discardableResult
+    public func takeCardFocus(id: UUID) -> Bool {
+        guard cardFocusRequest == id else { return false }
+        cardFocusRequest = nil
+        return !isTextInputFocused
     }
 
     // MARK: Plans
 
-    /// The plan card was drawn with the whole plan rendered: Approve may be offered. A plan
-    /// the card cannot render in full must have its source opened instead.
+    /// The plan card is visible in the key window with the whole plan rendered: Approve may
+    /// be offered. A plan the card cannot render in full must have its source opened instead.
     public func notePlanShown(id: UUID) {
         guard let plan = sanitized[id]?.record.plan, PlanCardModel.rendersInFull(plan) else { return }
         openedDetails.insert(id)
@@ -102,9 +123,10 @@ extension AppModel {
 
     // MARK: Forms
 
-    /// Sends a form the user filled in; nothing while it cannot be sent (`answers` is nil).
-    public func submitForm(id: UUID, _ form: FormCardModel) {
-        guard let answers = form.answers else { return }
+    /// Sends the form as the user filled it in (`formDrafts`); nothing while it cannot be
+    /// sent (`answers` is nil).
+    public func submitForm(id: UUID) {
+        guard let answers = formCard(for: id)?.answers else { return }
         decide(id: id, verdict: .allow, form: answers)
     }
 

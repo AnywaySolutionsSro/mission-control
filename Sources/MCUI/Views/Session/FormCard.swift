@@ -8,14 +8,18 @@ import SwiftUI
 /// Submit stays disabled until every required field has a value that fits it
 /// (`FormCardModel.answers`). A form the card cannot draw in full, one the host cut, or one
 /// with a required field of a kind this version cannot show has no Submit: it can only be
-/// declined, and a chip says why. The card keeps what the user typed as its own state; the keys `y` and
-/// `a` only focus it (`AppModel.performApproval(_:)`), and its first field takes the keyboard when
-/// the card is focused.
+/// declined, and a chip says why.
+///
+/// What the user enters is kept in the model per decision (`AppModel.formDrafts`), so a
+/// rebuild of the card keeps it. The keys `y` and `a` only focus the card
+/// (`AppModel.performApproval(_:)`). Its first field takes the keyboard only when asked once
+/// (`cardFocusRequest`): never because the card became selected, never while the user types
+/// elsewhere.
 struct FormCard: View {
     @Bindable var model: AppModel
     let card: DecisionCardModel
+    let form: FormCardModel
     var position: (index: Int, count: Int)?
-    @State private var form: FormCardModel
     @FocusState private var focused: String?
 
     static let unsupportedField = "Octopod can't show this kind of field"
@@ -23,12 +27,7 @@ struct FormCard: View {
     static let submitIntent = ApprovalIntent.allow
     static let declineIntent = ApprovalIntent.deny
 
-    init(model: AppModel, card: DecisionCardModel, form: FormCardModel, position: (index: Int, count: Int)? = nil) {
-        self.model = model
-        self.card = card
-        self.position = position
-        _form = State(initialValue: form)
-    }
+    static let offlineNote = "reconnecting · submit once connected"
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous)
@@ -47,7 +46,8 @@ struct FormCard: View {
             if let url = form.url {
                 FormLinkWell(url: url)
             }
-            ForEach(form.fields) { field in
+            // By position: a decline-only form may repeat a key.
+            ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
                 fieldRow(field)
             }
             if let reason = Self.declineOnlyReason(form, hostTruncated: card.hostTruncated) {
@@ -60,8 +60,8 @@ struct FormCard: View {
         .flatLayer(shape, fill: Layers.panel, stroke: Palette.accent.opacity(0.45))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: card)))
-        .onAppear(perform: focusIfSelected)
-        .onChange(of: model.selection.decisionId, focusIfSelected)
+        .onAppear(perform: takeFocusIfAsked)
+        .onChange(of: model.cardFocusRequest, takeFocusIfAsked)
         .onChange(of: focused, reportFocus)
         .onDisappear(perform: endEditing)
     }
@@ -154,7 +154,9 @@ struct FormCard: View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
                 if canSubmitHere {
-                    Button(action: submit) { PillLabel(title: "Submit", symbol: "arrow.up", key: "↩") }
+                    Button(action: submit) {
+                        PillLabel(title: "Submit", symbol: "arrow.up", key: Self.submitKey(focused))
+                    }
                         .buttonStyle(PillStyle(kind: .approve))
                         .disabled(!form.canSubmit)
                 }
@@ -162,7 +164,7 @@ struct FormCard: View {
                     .buttonStyle(PillStyle(kind: .deny))
             }
             .disabled(!model.canDecide)
-            OfflineDecisionChip(canDecide: model.canDecide, isQueueing: model.isQueueing)
+            ApprovalOfflineChip(canDecide: model.canDecide, isQueueing: model.isQueueing, needsConnection: canSubmitHere ? Self.offlineNote : nil)
             Spacer(minLength: 0)
         }
     }
@@ -172,42 +174,51 @@ struct FormCard: View {
         model.canApprove(id: card.id)
     }
 
+    /// "↩" only while a typed field has the keyboard: that is when Return submits.
+    static func submitKey(_ focused: String?) -> String? {
+        focused == nil ? nil : "↩"
+    }
+
     // MARK: Bindings
 
     func text(_ key: String) -> Binding<String> {
-        Binding(get: { form.text(key) }, set: { form = form.setting(key, text: $0) })
+        Binding(get: { model.formCard(for: card.id)?.text(key) ?? "" },
+                set: { value in model.updateForm(id: card.id) { $0.setting(key, text: value) } })
     }
 
     func flag(_ key: String) -> Binding<Bool> {
-        Binding(get: { form.flag(key) }, set: { form = form.setting(key, flag: $0) })
+        Binding(get: { model.formCard(for: card.id)?.flag(key) ?? false },
+                set: { value in model.updateForm(id: card.id) { $0.setting(key, flag: value) } })
     }
 
     func choice(_ key: String) -> Binding<Int?> {
-        Binding(get: { form.choice(key) }, set: { form = form.setting(key, choice: $0) })
+        Binding(get: { model.formCard(for: card.id)?.choice(key) },
+                set: { value in model.updateForm(id: card.id) { $0.setting(key, choice: value) } })
     }
 
     // MARK: Actions
 
     func submit() {
-        model.submitForm(id: card.id, form)
+        model.submitForm(id: card.id)
     }
 
     func decline() {
         model.decide(id: card.id, verdict: .deny)
     }
 
-    /// The card is the selected decision (it was focused): its first field takes the keyboard.
-    func focusIfSelected() {
-        guard model.selection.decisionId == card.id else { return }
+    /// The card was asked once to take the keyboard (`focusCard(id:)`): its first field takes
+    /// it, unless the user is typing elsewhere by now.
+    func takeFocusIfAsked() {
+        guard model.takeCardFocus(id: card.id) else { return }
         focused = form.firstTypedKey
     }
 
     func reportFocus() {
-        model.setEditing(.questionOther, focused != nil)
+        model.setEditing(.formField, focused != nil)
     }
 
     func endEditing() {
-        model.setEditing(.questionOther, false)
+        model.setEditing(.formField, false)
     }
 }
 

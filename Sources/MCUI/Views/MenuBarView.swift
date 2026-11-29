@@ -133,9 +133,14 @@ struct MenuBarRow: View {
             } else {
                 Button(action: open) { Text("Open") }
                     .buttonStyle(PillStyle(kind: .primary))
-                    .help("Review the full command in Octopod")
+                    .help(Self.openHelp(card))
             }
         }
+    }
+
+    /// A plan or a form is reviewed on its own card; anything else needs its full command seen.
+    static func openHelp(_ card: DecisionCardModel) -> String {
+        card.decidedOnItsCard ? "Review it in Octopod" : "Review the full command in Octopod"
     }
 
     func approve() {

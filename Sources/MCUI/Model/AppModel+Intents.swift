@@ -108,9 +108,11 @@ extension AppModel {
         }
         let text = trimmed.isEmpty ? nil : trimmed
         guard !isQueueing else {
-            // The queue keeps plain verdicts only: a scope, a form or a mode switch waits for
-            // the link rather than being sent without them later.
-            guard extras.isEmpty else { return showToast(.error, Self.reconnectToApproveMessage) }
+            // The queue keeps plain verdicts only: a scope, a form, a mode switch or a plan's
+            // approval waits for the link rather than being sent later, or without them.
+            guard extras.isEmpty, verdict == .deny || !requiresTheCard(record.id) else {
+                return showToast(.error, Self.reconnectToApproveMessage)
+            }
             enqueueVerdict(record, verdict: verdict, message: text)
             return
         }

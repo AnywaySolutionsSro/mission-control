@@ -154,7 +154,9 @@ struct InlineApprovalCard: View {
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!model.canDecide)
-            OfflineDecisionChip(canDecide: model.canDecide, isQueueing: model.isQueueing)
+            ApprovalOfflineChip(
+                canDecide: model.canDecide, isQueueing: model.isQueueing,
+                needsConnection: model.canApprove(card) && model.offersSessionScope(card.id) ? ScopeControl.offlineNote : nil)
             Spacer(minLength: 0)
         }
     }
@@ -248,6 +250,27 @@ struct QueuedApprovalRow: View {
     }
 }
 
+/// The offline chip of a card some of whose actions are refused while the link is coming
+/// back: it says they need a connection instead of promising to send them later.
+struct ApprovalOfflineChip: View {
+    let canDecide: Bool
+    let isQueueing: Bool
+    /// What needs a connection, said while reconnecting; nil when every action queues.
+    let needsConnection: String?
+
+    var body: some View {
+        if canDecide, isQueueing, let needsConnection {
+            // The actions keep their room; a narrow card cuts the note instead.
+            Chip(text: needsConnection, tone: .neutral, symbol: "wifi.exclamationmark")
+                .lineLimit(1)
+                .layoutPriority(-1)
+                .help(needsConnection)
+        } else {
+            OfflineDecisionChip(canDecide: canDecide, isQueueing: isQueueing)
+        }
+    }
+}
+
 /// "This time" / "For this session": Approve, split in two when the agent offered to remember
 /// the answer for the rest of the session (Codex `acceptForSession`, Claude a session-scoped
 /// suggestion). Nothing here writes a rule anywhere but in the running session.
@@ -257,6 +280,7 @@ struct ScopeControl: View {
 
     static let onceTitle = "Approve this time"
     static let sessionTitle = "Approve for this session"
+    static let offlineNote = "reconnecting · “for this session” needs a connection"
     /// The keys' meanings, for the hints: `y` this time, `a` for the session.
     static let onceIntent = ApprovalIntent.allow
     static let sessionIntent = ApprovalIntent.allowForSession
@@ -270,6 +294,7 @@ struct ScopeControl: View {
             }
             .buttonStyle(PillStyle(kind: .outline))
         }
+        .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "Approval scope"))
     }
