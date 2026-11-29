@@ -52,3 +52,27 @@ version, passed through `TextSanitizer.plain` and cut to 64 characters.
   checks the value types and the failure messages.
 - `Tests/MCProtocolTests/StructuredWireTests.swift` covers the wire types (see
   `wire-protocol.md`).
+
+## Scripted agents (tests)
+
+Drivers and the engine are tested against recorded protocol lines, never against a real
+`claude` or `codex`. The pieces live in `Tests/MCHostTests/Support/Drive/`.
+
+- **Fixtures.** `AgentScript.swift` parses `.agentscript` fixtures from
+  `Tests/MCHostTests/Fixtures/agentscript/`. They are JSON Lines, one step per line: `expect`
+  (with `capture`), `expectAny`, `send`, `sendRaw`, `oversized`, `exit` and `signal`. The
+  folder's `README.md` describes the format and the redaction rule. The parser is strict: an
+  unknown key, two actions on one line, or a step after `exit` is an error that names its line.
+- **Transport.** `ScriptedTransport.swift` is an `AgentTransport` that replays a script.
+  `written` holds every client line; `unmetExpectations` is empty once the script has run to
+  its end; `stopCalls` counts stops. `delayMs` is virtual time (`virtualElapsed`), so nothing
+  sleeps. A mismatch records a test issue that prints both lines.
+- **Runtime.** `ScriptedRuntime.swift` builds an `AgentRuntime`. Scripts are keyed by the
+  executable's file name, and every spawn gets a fresh replay. A `Recorder` keeps every launch
+  spec, transport spec and transport.
+- **Home guard.** `HomeGuard.swift` fails a test when a spawn's executable, working directory,
+  arguments, environment or extra directories reach the real `~/.claude`, `~/.codex` or
+  `~/Library/Application Support/Octopod`. `ScriptedRuntime` applies it to every spec.
+- **Fake executable.** `scripts/fake-agent.py` replays the same format as a real process,
+  for the end-to-end script. `python3 scripts/fake-agent.py --self-test` replays both
+  handshakes against themselves.
