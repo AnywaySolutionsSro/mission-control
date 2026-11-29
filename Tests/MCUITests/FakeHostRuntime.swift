@@ -48,9 +48,4 @@ extension HostRuntime {
             loginItem: loginItem, loginPath: loginPath, keys: keys, powerAssertions: powerAssertions, bootTime: bootTime,
             agentRuntime: agentRuntime, orphanProbe: orphanProbe, runsInitiative: runsInitiative, log: log)
     }
-
-    /// `AppEnvironment.makeRuntime` for tests: a fake host for the shell.
-    @MainActor static func fakeForShell(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
-        fake(paths: paths, hookBinary: hookBinary, loginItem: loginItem)
-    }
 }

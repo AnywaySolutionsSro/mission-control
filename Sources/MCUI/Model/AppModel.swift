@@ -369,7 +369,17 @@ public final class AppModel {
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
-    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel { [weak self] in self?.sendScoped($0) }
+    /// Where downloaded artifacts go. The shell sets it from its environment before
+    /// `artifacts` is first used; until then it is a folder in the temporary directory.
+    @ObservationIgnored public private(set) var downloadRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("Octopod-downloads", isDirectory: true)
+    @ObservationIgnored public private(set) lazy var artifacts = ArtifactsModel(downloadRoot: downloadRoot) { [weak self] in
+        self?.sendScoped($0)
+    }
+
+    public func useDownloadRoot(_ root: URL) {
+        downloadRoot = root
+    }
     /// Sign-in pages the sessions show and this Mac's sign-ins through them (R1-auth).
     @ObservationIgnored public private(set) lazy var signIn = SignInModel(ports: ports)
     /// The composer's attachments and their uploads (`AppModel+Attachments`).

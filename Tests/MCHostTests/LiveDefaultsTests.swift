@@ -9,9 +9,11 @@ import Testing
 ///   only in the files listed here. `Sources/Octopod/OctopodApp.swift` is the composition
 ///   root. The other entries are default arguments that were there before this rule: each
 ///   is listed by file, so a new one fails the test, and so does a stale entry.
-/// - `Tests/`: nothing calls the app's factory, launches a headless host without naming
-///   its factory, or builds a host or a tmux controller without naming its runner and its
-///   tmux server.
+/// - `Tests/`: nothing names the app's live environment or its live pieces (`liveOnly`: tests
+///   give the shell an `AppEnvironment` of fakes), installs an event monitor without
+///   naming it, sweeps forwards without a listing, calls the app's factory, launches a
+///   headless host without naming its factory, or builds a host or a tmux controller
+///   without naming its runner and its tmux server.
 @Suite struct LiveDefaultsTests {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -24,6 +26,7 @@ import Testing
         "Probe.live": [compositionRoot],
         "LoginShellPath.live()": [compositionRoot],
         "KeychainSecretStore()": [compositionRoot],
+        "homeDirectoryForCurrentUser": [compositionRoot],
         "SystemProcessRunner(": [
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
@@ -31,7 +34,7 @@ import Testing
             "Sources/MCHost/Artifacts/ArtifactService.swift", "Sources/MCHost/Git/GitInstall.swift",
             "Sources/MCHost/Git/GitService.swift", "Sources/MCHost/Ports/HostEngine+Ports.swift",
             "Sources/MCHost/Process/LoginShellPath.swift", "Sources/MCHost/Review/ChangeReview.swift",
-            "Sources/MCHost/Supervisor/SupervisorService.swift", "Sources/MCUI/App/AccessSetup.swift",
+            "Sources/MCHost/Supervisor/SupervisorService.swift",
         ],
         "NSHomeDirectory()": [
             compositionRoot,
@@ -39,8 +42,15 @@ import Testing
             "Sources/MCClient/Network/SSHControlDirectory.swift", "Sources/MCClient/Offline/OfflineCache.swift",
             "Sources/MCHost/Housekeeping/HousekeepingConfig.swift", "Sources/MCHost/Initiative/InitiativeSetup.swift",
             "Sources/MCHost/Resilience/RelaunchAgent.swift", "Sources/MCHost/Review/ReviewFileReader.swift",
-            "Sources/MCHost/Supervisor/SupervisorService+Runs.swift", "Sources/MCUI/App/AppShell.swift",
+            "Sources/MCUI/App/AppShell.swift",
         ],
+    ]
+
+    /// Names of live factories no test may use: the app's environment and its pieces that
+    /// read or signal the real system.
+    static let liveOnly = [
+        "AppEnvironment.live", "AccessEnvironment.live", "ReconnectTriggerSources.live", "LiveSystem.",
+        "OrphanedForwards.sweep()", "OrphanedForwards.listing", "OrphanedForwards.terminate",
     ]
 
     /// Every Swift file under `folder`, as (path relative to the repository, code without
@@ -93,6 +103,16 @@ import Testing
         let tests = try Self.swiftFiles(under: "Tests").filter { !$0.path.hasSuffix("/LiveDefaultsTests.swift") }
         #expect(tests.count > 100)
         for file in tests {
+            for live in Self.liveOnly {
+                #expect(!file.code.contains(live), "\(file.path) names \(live), which only the composition root may")
+            }
+            // `UndoKeyMonitor.install(for:add:)` has no default either: the compiler holds it.
+            for call in Self.calls(of: "ActivityMonitor.install", in: file.code) {
+                #expect(call.contains("add:"), "\(file.path) installs a real event monitor: \(call.prefix(120))")
+            }
+            for call in Self.calls(of: "OrphanedForwards.sweep", in: file.code) {
+                #expect(call.contains("listing:"), "\(file.path) sweeps the real process list")
+            }
             #expect(!file.code.contains("HostRuntime.standard("), "\(file.path) calls the app's own host factory")
             #expect(!file.code.contains("HostRuntime.headless("), "\(file.path) calls the app's own host factory")
             for call in Self.calls(of: "HeadlessHost.launch", in: file.code) {

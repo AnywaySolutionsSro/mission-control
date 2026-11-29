@@ -49,6 +49,17 @@ func readyEvent(_ conversation: String, mode: PermissionMode = .rules, version: 
 let crashExit = AgentExit(status: nil, signal: 9, reason: .crashed, stderrTail: "warming up\n\u{1B}[31mfatal\u{1B}[0m: out of memory\n")
 let endedExit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
 
+/// A transport that only names its process.
+struct NamedProcess: AgentTransport {
+    let process: ProcessIdentity
+
+    func start() throws(TransportFailure) -> AsyncStream<TransportEvent> { throw .notRunning }
+    func write(_ line: Data) async throws(TransportFailure) {}
+    func closeInput() async {}
+    func stop(grace: Duration) async -> AgentExit { endedExit }
+    func identity() async -> ProcessIdentity? { process }
+}
+
 /// A durable transport whose broker is gone.
 struct LostBroker: DurableTransport {
     let gaps = AsyncStream<ClosedRange<Int64>> { $0.finish() }

@@ -206,7 +206,7 @@ These follow from the code as it is:
 | `ntfy` | `NtfyConfig`: `server`, `topic`, `enabled`, `kinds` |
 | `claudePath`, `tmuxPath` | Absolute paths, resolved at first run |
 | `codexPath` | Optional. Filled in once a `codex` executable exists |
-| `supervisor` | `SupervisorConfig`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay` |
+| `supervisor` | `SupervisorConfig`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, `brain` (`apiOnly` when absent or unknown; nothing reads it yet) |
 | `defaultAgent`, `claudeDefaults`, `codexDefaults` | What New Session preselects |
 | `phone` | `PhoneApprovalsConfig`: `enabled`, `replyTopic`, `delaySeconds` |
 | `housekeeping` | `HousekeepingConfig`: `cleansAutomatically` |

@@ -250,9 +250,10 @@ final class ReadinessRunner: ProcessRunning, Sendable {
         await shell.shutdown()
     }
 
-    @Test func theLiveEnvironmentNamesTheRelaunchAgentOnlyInABundle() {
-        let environment = AppEnvironment.live(notifications: { FakeNotificationCenter() }, makeRuntime: HostRuntime.fakeForShell)
-        #expect((environment.relaunchAgent == nil) == (Bundle.main.bundleIdentifier == nil))
+    /// The app names its relaunch agent from its bundle identifier; without one there is none.
+    @Test func theRelaunchAgentIsNamedOnlyInABundle() {
+        #expect(RelaunchAgent.standard(bundleIdentifier: nil, home: "/Users/me") == nil)
+        #expect(RelaunchAgent.standard(bundleIdentifier: "a.b", home: "/Users/me") != nil)
     }
 }
 

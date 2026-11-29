@@ -44,7 +44,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
     @Test func aBadHookPathFailsTheStartWithoutASession() async throws {
         try await withCodexHarness { h, _ in
             let engine = HostEngine(
-                store: h.store, rules: .init(), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"),
+                store: h.store, rules: .init(home: HostEngine.noHome), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"),
                 notifier: nil, paths: h.paths, config: h.config, hookBinary: URL(fileURLWithPath: "/a\nb"),
                 clock: { Date() }, git: .none(hostRoot: h.paths.root), review: .none)
             #expect(await engine.handle(

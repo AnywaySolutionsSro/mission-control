@@ -276,7 +276,7 @@ public final class HostRuntime {
         self.supervisor = supervisor
         let engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: home),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,

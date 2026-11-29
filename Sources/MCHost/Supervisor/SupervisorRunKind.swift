@@ -7,6 +7,9 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
     /// The supervisor panel's "Doctor" mode: a diagnosis of the agents' setup, which needs more
     /// reads, longer answers and a higher cap than a chat (spec §15.1, ruling R19).
     case doctor
+    /// A daily or weekly briefing: what finished, what waits and what is next, for the feed
+    /// (assistant spec §5.4). Nothing starts one yet.
+    case briefing
 
     /// The models the supervisor may use. Never Fable or Opus: those limits are the user's.
     static let allowedModels: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-5"]
@@ -18,7 +21,7 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
     var model: String {
         switch self {
         case .summary: "claude-haiku-5-5"
-        case .ideas, .chat, .doctor: "claude-sonnet-5-5"
+        case .ideas, .chat, .doctor, .briefing: "claude-sonnet-5-5"
         }
     }
 
@@ -27,7 +30,7 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
         switch self {
         case .summary: 2048
         case .ideas, .doctor: 4096
-        case .chat: 2048
+        case .chat, .briefing: 2048
         }
     }
 
@@ -39,6 +42,7 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
         case .ideas: 1.00
         case .chat: 0.50
         case .doctor: SupervisorContext.doctorRunCapUSD
+        case .briefing: 0.50
         }
     }
 
@@ -57,14 +61,23 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
     /// Requests per run, tool rounds included. The last one may not call read tools.
     var maxRequests: Int {
         switch self {
-        case .summary, .ideas, .chat: 8
+        case .summary, .ideas, .chat, .briefing: 8
         case .doctor: 16
         }
     }
 }
 
-/// Why a run happens: the user asked (on demand), or a schedule fired. Past the budget's
-/// warning threshold only on-demand runs are admitted.
-public enum SupervisorRunOrigin: String, Codable, Sendable {
-    case onDemand, scheduled
+/// Why a run happens: the user asked (on demand), a schedule fired, or the host started it
+/// after something happened (an event, such as a followed session finishing). Past the
+/// budget's warning threshold only on-demand runs are admitted. Nothing starts an event run yet.
+public enum SupervisorRunOrigin: String, Codable, Sendable, CaseIterable {
+    case onDemand, scheduled, event
+
+    /// Whether the user asked for the run. Only such a run is admitted past the warning threshold.
+    var isAttended: Bool {
+        switch self {
+        case .onDemand: true
+        case .scheduled, .event: false
+        }
+    }
 }

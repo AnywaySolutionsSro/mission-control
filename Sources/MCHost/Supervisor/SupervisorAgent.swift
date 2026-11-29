@@ -165,10 +165,18 @@ struct SupervisorAgent: Sendable {
     static let noteProposalText = "Here is a note I can keep for this project. It is saved only if you save it."
     static let sessionControlProposalText = "Here is what I suggest for that session. Nothing happens until you click."
     static let decisionReviewProposalText = "Here is that request. The decision is yours."
+    static let planProposalText = "Here is a plan. It is saved only if you save it."
+    static let batchProposalText = "Here are sessions you can start. Pick which, and they start."
+    static let retireNoteProposalText = "Here is a note I think is out of date. Nothing changes until you confirm."
+    static let grantProposalText = "Here is a grant you could give. Nothing is granted until you confirm it."
 
     static func defaultText(for action: ThreadAction) -> String {
         switch action {
-        case .startSession, .unknown: proposalText
+        case .startSession, .startBrief, .unknown: proposalText
+        case .savePlan: planProposalText
+        case .startBriefs: batchProposalText
+        case .retireNote: retireNoteProposalText
+        case .giveGrant: grantProposalText
         case .chooseProjectLogo: logoProposalText
         case .replyToSession: replyProposalText
         case .cleanUp: cleanupProposalText

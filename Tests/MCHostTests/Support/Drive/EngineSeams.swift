@@ -20,8 +20,11 @@ extension HostEngine {
 
     /// Registers `driver` as the live agent of `sessionId` behind the engine's back, as only
     /// a bug could: for the launch that must then refuse to register a second one.
-    func plant(_ driver: any AgentSession, conversation: String? = nil, for sessionId: String) throws {
-        try registry.insert(driver, pump: Task {}, generation: -1, conversation: conversation, for: sessionId)
+    func plant(
+        _ driver: any AgentSession, transport: (any AgentTransport)? = nil, conversation: String? = nil, for sessionId: String
+    ) throws {
+        try registry.insert(
+            driver, pump: Task {}, transport: transport, generation: -1, conversation: conversation, for: sessionId)
     }
 
     /// The mode the session's live agent reported at its handshake.
