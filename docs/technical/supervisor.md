@@ -329,6 +329,51 @@ The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No M
 `Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
 
 
+## Cards
+
+The client draws a supervisor message's proposal as a card under it (spec §8). A card only offers: the click sends a request the app already sends elsewhere.
+
+### Card models
+
+`Sources/MCUI/Model/Supervisor/ActionCardModels.swift` turns the v2 actions into models, once, when a message arrives. `ThreadBubbleModel.actions` (the project thread) and `SupervisorBubbleModel.actions` (the panel) hold them as `ActionProposals`. A user's message has none.
+
+- `GitActionProposalModel`: the `GitTarget` and `GitAction`. Nil when the session id or project path is empty, over its bound (128 or 4 096 bytes), or would be changed by `TextSanitizer.plain`.
+- `NoteProposalModel`: the text, through `SupervisorText.multiline`, cut to `SupervisorNoteLimits.maxBytes` UTF-8 bytes on a Character boundary, ending in `…` when cut. Nil for another project's note or an empty one.
+- `SessionControlProposalModel`: the session id and the control. Compact's instructions are sanitized like a prompt; empty ones become none. A task id, model or effort that sanitizing would change is refused, not rewritten, and a model change with neither value is nil.
+- `DecisionReviewProposalModel`: the decision id and the suggestion.
+- The reasons of the last two go through `SupervisorText.multiline` and are cut to 300 bytes (`ActionCardLimits.reasonBytes`).
+
+"Would be changed by sanitizing" compares the value with an uncut `TextSanitizer.plain(value, maxLength: value.utf8.count + 1)`, so a cut never passes for a match.
+
+### The full-text gate
+
+`Sources/MCUI/Model/Supervisor/FullTextGate.swift` decides whether a card has drawn all of what its button sends (spec §8.1).
+
+- A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
+- Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
+- `allowsAction` is true exactly when `shownText == text`: an allow-list, not a guess from layout.
+- `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
+
+`Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
+
+The gate guards these buttons:
+
+- `ReplyProposalCard` (`Views/Project/ConfirmationCards.swift`). `canSend` needs the gate open. `send()` checks it again, and checks that the page's live proposal is still the one drawn.
+- `ProposalCard` (`Views/Project/StartSessionViews.swift`). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open, and `StartKeys.allowsStart` ignores every start key until then.
+- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+
+### The v2 cards
+
+`Views/Supervisor/Cards/ThreadActionCards.swift` draws a message's `ActionProposals` for a `CardSurface`. `ThreadActionCards.kinds` lists what is drawn:
+
+- On `.project` (`ProjectThread.swift`): git action, note, session control and decision review.
+- On `.panel` (`SupervisorPanel.swift`): session control and decision review only. The panel draws v1's clean-up card itself.
+
+`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+
+- the session's name and status (`SessionRowModel`), or "Session ended";
+- the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
 ## Sessions started from proposals
 
 A session started from a proposal carries a `StartOrigin` in `startSession`.

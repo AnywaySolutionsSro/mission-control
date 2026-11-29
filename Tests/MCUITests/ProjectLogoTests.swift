@@ -279,9 +279,9 @@ struct ProjectLogoModelTests {
         let proposal = try #require(page.replyProposal(message.id))
         #expect(proposal.text == "Please run the tests.")
         #expect(ReplyProposalCard.sessionName(proposal, in: model) == session.name)
-        #expect(ReplyProposalCard.canSend(proposal, in: model))
+        #expect(ReplyProposalCard.canSend(proposal, in: model, gate: FullTextGate(proposal.text)))
         let ghost = try #require(page.replyProposal(gone.id))
-        #expect(ReplyProposalCard.sessionName(ghost, in: model) == "session ended" && !ReplyProposalCard.canSend(ghost, in: model))
+        #expect(ReplyProposalCard.sessionName(ghost, in: model) == "session ended" && !ReplyProposalCard.canSend(ghost, in: model, gate: FullTextGate(ghost.text)))
 
         model.sendProposedReply(messageId: foreign.id)
         model.sendProposedReply(messageId: gone.id)
@@ -296,7 +296,7 @@ struct ProjectLogoModelTests {
         offline.apply(.threadMessage(message))
         offline.apply(.failed("no route"))
         offline.sendProposedReply(messageId: message.id)
-        #expect(!ReplyProposalCard.canSend(proposal, in: offline))
+        #expect(!ReplyProposalCard.canSend(proposal, in: offline, gate: FullTextGate(proposal.text)))
         #expect(sent.all.count == 1)
     }
 

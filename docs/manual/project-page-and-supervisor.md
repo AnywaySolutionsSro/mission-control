@@ -104,6 +104,26 @@ A proposed session starts once only. After starting it shows **Session started**
 
 ![Proposal cards](../../Tests/MCUITests/__Snapshots__/ProposalStartUITests/startedRunningEndedAndStartableCards.project-proposal-starts-light.png)
 
+### Cards
+
+Every proposal card shows the whole text it would send before its button does anything.
+
+- **A long text opens first.** A proposed message, a proposed session's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. This way nothing can hide below the fold.
+- **Text is shown as plain text.** Hidden characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
+
+Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
+
+| Card | What it shows |
+|---|---|
+| **Proposed git action** | The action (push, draft pull request, remove worktree) and its project or session. Never a command. |
+| **Proposed note** | The whole note for this project. |
+| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
+| **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
+
+The supervisor panel shows the session and review cards only; the git and note cards appear in a project's Thread.
+
+![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
+
 ### The start picker
 
 **Start session** on an idea or proposal opens a picker in place:

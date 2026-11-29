@@ -136,6 +136,8 @@ struct StartSessionButton: View {
     let model: AppModel
     let target: StartTarget
     let help: String
+    /// False while the card has not drawn all of the prompt: Start is disabled, Dismiss is not.
+    var canStart = true
 
     var body: some View {
         switch model.startState(target) {
@@ -146,6 +148,7 @@ struct StartSessionButton: View {
                 }
                 .buttonStyle(PillStyle(kind: .primary))
                 .help(help)
+                .disabled(!canStart)
                 if case .message = target {
                     Button(action: dismiss) {
                         PillLabel(title: "Dismiss", symbol: nil, key: nil)
@@ -182,6 +185,7 @@ struct StartSessionButton: View {
     }
 
     func open() {
+        guard canStart else { return }
         model.openStartPicker(target)
     }
 
@@ -195,6 +199,8 @@ struct StartSessionButton: View {
 struct StartKeys: ViewModifier {
     let model: AppModel
     let target: StartTarget
+    /// False while the card has not drawn all of the prompt: no start key is taken.
+    var allowsStart = true
     @FocusState private var focused: Bool
 
     private var isOpen: Bool {
@@ -211,7 +217,8 @@ struct StartKeys: ViewModifier {
     }
 
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
-        model.handleStartKey(KeyInput(event), target: target) ? .handled : .ignored
+        guard allowsStart else { return .ignored }
+        return model.handleStartKey(KeyInput(event), target: target) ? .handled : .ignored
     }
 
     func focusWhenOpened() {
@@ -222,15 +229,27 @@ struct StartKeys: ViewModifier {
 }
 
 /// A session the supervisor proposed in the thread: what it would do, the idea it carries
-/// out, and Start session with the same picker as the idea cards.
+/// out, and Start session with the same picker as the idea cards. A long prompt must be
+/// opened ("Show all") before Start, its picker or its keys do anything.
 struct ProposalCard: View {
     let model: AppModel
     let messageId: UUID
     let proposal: SessionProposalModel
     /// The title of the idea it carries out, while that is on the page.
     let ideaTitle: String?
+    /// The prompt the user opened with "Show all"; it counts only while it is this prompt.
+    @State private var openedText: String?
 
     private var target: StartTarget { .message(messageId) }
+
+    private var gate: FullTextGate {
+        Self.gate(proposal, openedText: openedText)
+    }
+
+    /// The gate on the prompt a start sends.
+    static func gate(_ proposal: SessionProposalModel, openedText: String?) -> FullTextGate {
+        FullTextGate.opened(proposal.prompt, openedText: openedText)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm + 2) {
@@ -245,24 +264,22 @@ struct ProposalCard: View {
             }
             // A dismissed proposal collapses to its header and "Dismissed".
             if model.startState(target) != .dismissed {
-                Text(verbatim: proposal.preview)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(4)
-                    .padding(Metrics.sm + 2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-                    .help("The prompt the session starts with")
+                ExpandableText(gate: gate, help: "The prompt the session starts with", expand: expand)
             }
-            if model.projectPage?.startPicker == target {
+            if model.projectPage?.startPicker == target, gate.allowsAction {
                 StartSessionPicker(model: model, target: target)
             } else {
-                StartSessionButton(model: model, target: target, help: "Pick permissions and start this session now")
+                StartSessionButton(
+                    model: model, target: target, help: "Pick permissions and start this session now", canStart: gate.allowsAction)
                     .disabled(!model.canDecide)
             }
         }
         .padding(Metrics.lg)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous), stroke: Palette.accent.opacity(0.35))
-        .modifier(StartKeys(model: model, target: target))
+        .modifier(StartKeys(model: model, target: target, allowsStart: gate.allowsAction))
+    }
+
+    func expand() {
+        openedText = proposal.prompt
     }
 }

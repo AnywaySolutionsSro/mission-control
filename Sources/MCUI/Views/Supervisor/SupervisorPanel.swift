@@ -226,6 +226,9 @@ struct SupervisorPanelThread: View {
                     if let proposal = message.cleanup {
                         CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
                     }
+                    if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
+                        ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .panel)
+                    }
                 }
                 if panel.isAwaitingReply {
                     HStack(spacing: Metrics.sm) {

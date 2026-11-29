@@ -69,6 +69,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let replyProposal: ReplyProposalModel?
     /// Leftovers it proposes to remove from the Studio's disk, for the user to confirm.
     public let cleanup: CleanupProposalModel?
+    /// A git action, note, session control or request review it proposes (v2 cards).
+    public let actions: ActionProposals
     /// The session the host recorded as started from its proposal: never startable again.
     public let started: ProposalStart?
 
@@ -83,6 +85,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)
         cleanup = action.flatMap(CleanupProposalModel.init)
+        actions = ActionProposals(action, projectPath: message.projectPath)
         started = proposal == nil ? nil : message.started
     }
 }
