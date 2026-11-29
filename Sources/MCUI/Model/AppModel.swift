@@ -100,6 +100,7 @@ public final class AppModel {
     @ObservationIgnored var heldAction: HeldAction?
     @ObservationIgnored var undoDeadline: Task<Void, Never>?
     @ObservationIgnored var undoLifetime = AppModel.defaultUndoLifetime
+    @ObservationIgnored var undoMaxLife = AppModel.defaultUndoMaxLife
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
     /// Changed files per session against HEAD, from the latest change list.

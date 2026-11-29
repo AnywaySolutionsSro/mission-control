@@ -409,11 +409,19 @@ public final class AppShell {
         return role
     }
 
+    /// Quitting, while the app waits (`applicationShouldTerminate` answers `.terminateLater`):
+    /// what an Undo toast holds back is committed, and the outbox gets up to `limit` to
+    /// write it to the connection. Only then does the app go on to `willTerminate`.
+    public func prepareToQuit(within limit: Duration = AppShell.quitFlushLimit) async {
+        model.flushHeldAction()
+        _ = await coordinator?.drainOutbox(within: limit)
+    }
+
+    public static let quitFlushLimit: Duration = .seconds(2)
+
     /// Quitting: the host's sockets are removed before the app exits (synchronously, as
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
-        // First, while the connection is up: what an Undo toast holds back is sent, not lost.
-        model.flushHeldAction()
         coordinator?.stopHost()
         // Forwards first: they ride the shared master closed next.
         model.ports.stopAll()

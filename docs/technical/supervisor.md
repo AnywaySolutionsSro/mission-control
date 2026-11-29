@@ -34,7 +34,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `refreshProjectSummary(projectPath:)` | Starts a summary run |
 | `requestIdeas(projectPath:)` | Starts an ideas run |
 | `acceptIdea(id:startsSession:)` | Marks the idea accepted. Answers with `newSessionDraft` unless `startsSession` is true |
-| `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until then `ProjectPageStore` keeps the id in `dismissedIds`, so a `projectState` or `ideaUpdated` push cannot bring it back; Undo restores it and its discussion |
+| `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |

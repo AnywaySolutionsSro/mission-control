@@ -303,9 +303,10 @@ struct RemotePartsTests {
 
         var committed = false
         shell.model.showUndoToast("held", commit: { committed = true }, undo: {})
-        shell.prepareForTermination()
-        // What an Undo toast held back is sent before the app exits.
+        // Quitting waits for what an Undo toast held back (offline here: up to the limit).
+        await shell.prepareToQuit(within: .milliseconds(50))
         #expect(committed)
+        shell.prepareForTermination()
         #expect(rig.launcher.launches.withLock { $0.contains { $0.contains("-O") && $0.contains("exit") } })
         // The laptop starts locked, and a locked app keeps its role.
         await shell.lock.unlock()

@@ -61,6 +61,26 @@ struct UndoToastTests {
         model.undoToastHovered(true) // nothing held: nothing happens
     }
 
+    @Test func hoveringNeverKeepsItPastItsLongestLife() async {
+        let model = makeModel()
+        model.undoLifetime = .seconds(60)
+        model.undoMaxLife = .milliseconds(60)
+        var committed = false
+        model.showUndoToast("held", commit: { committed = true }, undo: {})
+        model.undoToastHovered(true)
+        #expect(await eventually { committed })
+    }
+
+    @Test func aReplacingUndoToastHasItsOwnDeadline() async {
+        let model = makeModel()
+        model.undoLifetime = .milliseconds(40)
+        var first = false, second = false
+        model.showUndoToast("first", commit: { first = true }, undo: {})
+        model.showUndoToast("second", commit: { second = true }, undo: {})
+        #expect(first)
+        #expect(await eventually { second })
+    }
+
     @Test func aStaleDeadlineLeavesANewerToast() {
         let model = makeModel()
         model.showUndoToast("held", commit: {}, undo: {})
@@ -73,8 +93,14 @@ struct UndoToastTests {
         var committed = 0
         model.flushHeldAction() // nothing held
         model.showUndoToast("held", commit: { committed += 1 }, undo: {})
-        model.flushHeldAction()
+        // A window closing with another toast sends nothing; with this one, it does.
+        model.flushHeldAction(toastId: UUID())
+        #expect(committed == 0)
+        model.flushHeldAction(toastId: model.toast?.id)
         #expect(committed == 1)
+        model.showUndoToast("held", commit: { committed += 1 }, undo: {})
+        model.flushHeldAction()
+        #expect(committed == 2)
         #expect(model.toast == nil)
     }
 
@@ -90,6 +116,25 @@ struct UndoToastTests {
         #expect(undone)
         #expect(model.toast == nil)
         #expect(!AppModel.isUndo(KeyInput(key: "z", modifiers: [])))
+    }
+
+    @Test func commandZStaysWithTextFieldsAndTheNewSessionPanel() {
+        let model = makeModel()
+        let undo = KeyInput(key: "z", modifiers: .command)
+        model.showUndoToast("held", commit: {}, undo: {})
+        #expect(model.undoKeyIsActive)
+        model.setEditing(.search, true)
+        #expect(!model.undoKeyIsActive)
+        #expect(!model.handle(undo))
+        #expect(model.toast?.canUndo == true)
+        model.setEditing(.search, false)
+        model.beginNewSession()
+        #expect(!model.undoKeyIsActive)
+        #expect(!model.handle(undo))
+        model.cancelNewSession()
+        // The button still works by click.
+        model.undoToast()
+        #expect(model.toast == nil)
     }
 
     // MARK: Ideas
@@ -115,6 +160,52 @@ struct UndoToastTests {
         model.dismissIdea(Fixtures.id(101)) // not under discussion: stays as it was
         model.undoToast()
         #expect(page.discussingIdeaId == Fixtures.id(102))
+    }
+
+    @Test func aDismissalThatCannotBeSentBringsTheIdeaBack() throws {
+        let model = openedProject()
+        let page = try #require(model.projectPage)
+        model.dismissIdea(Fixtures.id(102))
+        model.apply(.reconnecting(attempt: 1))
+        model.flushHeldAction()
+        #expect(page.ideas.count == 3)
+        #expect(page.dismissing.isEmpty)
+        #expect(model.toast?.message == AppModel.ideaNotDismissedMessage)
+        #expect(!sent.all.contains(.dismissIdea(id: Fixtures.id(102), reason: nil)))
+    }
+
+    @Test func theHostsDismissalEndsTheHold() throws {
+        let model = openedProject()
+        let page = try #require(model.projectPage)
+        model.dismissIdea(Fixtures.id(102))
+        model.flushHeldAction()
+        #expect(sent.all.last == .dismissIdea(id: Fixtures.id(102), reason: nil))
+        #expect(page.dismissing.keys.contains(Fixtures.id(102)))
+        model.apply(.ideaUpdated(F.idea(2, title: "x", status: .dismissed)))
+        #expect(page.dismissing.isEmpty)
+        model.dismissIdea(Fixtures.id(101))
+        model.flushHeldAction()
+        model.apply(.projectState(F.state(ideas: [F.idea(1, title: "y", status: .dismissed)])))
+        #expect(page.dismissing.isEmpty)
+        page.restoreIdea(Fixtures.id(101)) // no longer held: nothing comes back
+        #expect(page.ideas.isEmpty)
+        page.removeIdea(Fixtures.id(999)) // not on the page: nothing held
+        #expect(page.dismissing.isEmpty)
+    }
+
+    @Test func aFailedWriteBringsARemovalBack() {
+        let model = openedProject()
+        model.apply(.projectSources(Self.listed))
+        model.removeProjectSource("~/old")
+        model.flushHeldAction()
+        model.sendFailed(.removeProjectSource(path: "~/old", proof: nil))
+        #expect(model.projectSources.shownStatuses?.count == 2)
+        #expect(model.projectSources.removalsInFlight.isEmpty)
+        model.dismissIdea(Fixtures.id(102))
+        model.flushHeldAction()
+        model.sendFailed(.dismissIdea(id: Fixtures.id(102), reason: nil))
+        #expect(model.projectPage?.ideas.count == 3)
+        model.sendFailed(.listAgents) // carries nothing to bring back
     }
 
     // MARK: Sources
@@ -154,6 +245,8 @@ struct UndoToastTests {
         #expect(sources.shownStatuses?.count == 2)
         #expect(sources.removalsInFlight.isEmpty)
         #expect(sources.submitError == "not a project source")
+        // The error is not swallowed: it may be about something else.
+        #expect(model.toast?.message == "not a project source")
     }
 
     // MARK: Decided for you

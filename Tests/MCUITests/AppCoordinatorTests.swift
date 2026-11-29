@@ -109,6 +109,38 @@ struct AppCoordinatorTests {
         #expect(center.delegate != nil)
     }
 
+    @Test func quittingWritesAHeldRemovalBeforeTeardown() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.removeProjectSource("~/old")
+        #expect(model.toast?.canUndo == true)
+        #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        // What `AppShell.prepareToQuit` does, before `stopHost` tears the connection down.
+        model.flushHeldAction()
+        #expect(await coordinator.drainOutbox(within: .seconds(2)))
+        #expect(channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        coordinator.stopHost()
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func drainingGivesUpAtItsLimit() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
+            host: nil, notifications: router(model)
+        )
+        coordinator.enqueue(.listAgents) // never started: never written
+        #expect(await !coordinator.drainOutbox(within: .milliseconds(20)))
+        #expect(coordinator.unsent == 1)
+    }
+
     @Test func sendingWhileOfflineShowsAToast() async throws {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         let channel = ScriptedChannel(greeting: nil)

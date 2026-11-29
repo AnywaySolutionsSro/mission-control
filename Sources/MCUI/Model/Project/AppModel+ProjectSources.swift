@@ -55,8 +55,7 @@ extension AppModel {
     /// The toast went: sent now, or put back with the reason when the Studio is out of reach.
     func sendSourceRemoval(_ path: String, proof: PresenceProof?) {
         guard connection == .connected else {
-            projectSources.unhide(path)
-            projectSources.submitFailed(Self.sourcesOfflineMessage)
+            projectSources.removalFailed(path, reason: Self.sourcesOfflineMessage)
             return
         }
         projectSources.removalSent(path)

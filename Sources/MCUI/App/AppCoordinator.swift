@@ -66,6 +66,8 @@ public final class AppCoordinator {
     private let outbox: AsyncStream<ClientMessage>
     private let outboxSink: AsyncStream<ClientMessage>.Continuation
     private var connection: HostConnection?
+    /// Messages queued and not yet written (or failed).
+    private(set) var unsent = 0
     private var started = false
     private var stopped = false
 
@@ -109,8 +111,7 @@ public final class AppCoordinator {
         await cache?.restore(into: model)
         let connection = makeConnection(role)
         self.connection = connection
-        let sink = outboxSink
-        model.onSend = { sink.yield($0) }
+        model.onSend = { [weak self] in self?.enqueue($0) }
         await connection.start()
         await withDiscardingTaskGroup { group in
             group.addTask { await self.notifications.activate() }
@@ -170,8 +171,8 @@ public final class AppCoordinator {
             // Each connection asks for the agents (New session, Settings → Agents) and the
             // projects (the sidebar lists them all, each with its logo).
             if state == .connected {
-                outboxSink.yield(.listAgents)
-                outboxSink.yield(.listProjects)
+                enqueue(.listAgents)
+                enqueue(.listProjects)
             }
         }
     }
@@ -202,7 +203,25 @@ public final class AppCoordinator {
                 try await connection.send(message)
             } catch {
                 model.showToast(.error, Self.notConnectedMessage)
+                model.sendFailed(message)
             }
+            unsent -= 1
         }
+    }
+
+    func enqueue(_ message: ClientMessage) {
+        unsent += 1
+        outboxSink.yield(message)
+    }
+
+    /// Waits until every message queued so far was written to the connection (or failed),
+    /// at most `limit`. True when none is left. Quitting uses it before the host and the
+    /// connection are torn down.
+    public func drainOutbox(within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while unsent > 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return unsent == 0
     }
 }

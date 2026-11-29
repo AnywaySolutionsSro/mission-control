@@ -180,14 +180,25 @@ public final class ProjectSourcesModel {
         return true
     }
 
-    /// An error while an add or a removal was in flight is its refusal; true when it was
-    /// taken. A refused removal's source comes back into the list.
+    /// An error while an add was in flight is its refusal; true when it was taken. An error
+    /// while a removal is in flight puts its source back with the reason, but is not taken:
+    /// it may be about something else, so it still shows.
     func noteError(_ text: String) -> Bool {
-        guard isSubmitting || !removalsInFlight.isEmpty else { return false }
-        hiddenPaths.subtract(removalsInFlight)
-        removalsInFlight = []
+        if !removalsInFlight.isEmpty {
+            hiddenPaths.subtract(removalsInFlight)
+            removalsInFlight = []
+            submitError = text
+        }
+        guard isSubmitting else { return false }
         submitFailed(text)
         return true
+    }
+
+    /// A removal could not be written to the Studio: its source comes back with `reason`.
+    func removalFailed(_ path: String, reason: String) {
+        removalsInFlight.remove(path)
+        hiddenPaths.remove(path)
+        submitFailed(reason)
     }
 
     // MARK: Asking the Studio
