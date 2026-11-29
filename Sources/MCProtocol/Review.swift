@@ -211,8 +211,9 @@ public enum ReviewLimits {
     public static let maxFileBytes = 1 << 20
     /// Lines per `fileChunk`.
     public static let chunkLines = 4_000
-    /// Sanitized text per `fileChunk`, in UTF-8 bytes.
-    public static let chunkBytes = 384 * 1024
+    /// Sanitized text per `fileChunk`, in UTF-8 bytes. Small on purpose: a chunk is one line
+    /// on the link, and a line that has started cannot be overtaken by an approval.
+    public static let chunkBytes = 32 * 1024
     /// Characters kept of one diff or file line.
     public static let maxLineCharacters = 2_000
     /// A path's UTF-8 bytes (`PATH_MAX`).

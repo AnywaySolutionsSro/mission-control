@@ -26,7 +26,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
         // The v1 groups hold the v1 tools. A new group holds nothing until its task fills it.
-        let filled: Set<String> = ["git", "review"]
+        let filled: Set<String> = ["git", "review", "self"]
         for group in SupervisorTools.groups.dropFirst(4) {
             #expect((group.tools.isEmpty && group.guidance.isEmpty) != filled.contains(group.name), "\(group.name)")
         }
@@ -69,7 +69,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(5).map(\.guidance) + [ReviewReadTools.group.guidance])
+        #expect(chat.guidance == SupervisorTools.groups.prefix(5).map(\.guidance)
+            + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

@@ -34,6 +34,7 @@ Start with [architecture.md](architecture.md).
 | [session-broker.md](session-broker.md) | The durable per-session broker. **Being built**: the journal, the host–broker wire, paths, `meta.json` and the replay contract |
 | [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, notices and nested tool calls |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
+| [remote-link.md](remote-link.md) | The laptop's link under the messages: flow control, priority lanes, liveness and reconnects, ssh options and masters, chunk sizes, measured thresholds |
 | [resilience.md](resilience.md) | Start order, restart causes, interrupted sessions, keep-awake, relaunch after a crash, readiness, logging |
 
 ### Features

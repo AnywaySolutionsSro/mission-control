@@ -8,7 +8,7 @@ import MCProtocol
 /// - The session must be one the host runs; its project wins over the one the client named.
 /// - The project must be one the host lists; only then may the supervisor read it.
 /// - A decision the host knows and the rules flag as touching secrets is described by the
-///   host's own tool and headline only, whatever excerpt the client sent.
+///   host's own tool and project only, whatever excerpt the client sent.
 /// - Item and excerpt are cleaned again and the whole bounded to `SupervisorContext.maxBytes`.
 enum SupervisorContextCheck {
     struct Checked: Equatable {
@@ -28,8 +28,9 @@ enum SupervisorContextCheck {
         var item = raw.item.map { SupervisorText.line($0, maxBytes: SupervisorContext.maxItemBytes) }
         var excerpt = SupervisorText.clean(raw.excerpt, maxBytes: SupervisorContext.maxBytes)
         if let decision, SupervisorContext.isSecretRelated(decision) {
-            item = SupervisorText.line(decision.headline, maxBytes: SupervisorContext.maxItemBytes)
-            excerpt = secretExcerpt(decision)
+            item = SupervisorText.line(
+                SupervisorContext.shownHeadline(decision, sessions: sessions), maxBytes: SupervisorContext.maxItemBytes)
+            excerpt = secretExcerpt(decision, sessions: sessions)
         }
         let context = SupervisorContext(
             area: raw.area, projectPath: project?.path, sessionId: session?.id, decisionId: decision?.id, item: item,
@@ -37,12 +38,13 @@ enum SupervisorContextCheck {
         return Checked(context: context, project: project)
     }
 
-    /// What may be said about a decision that touches secrets: never its command.
-    static func secretExcerpt(_ record: DecisionRecord) -> String {
+    /// What may be said about a decision that touches secrets: never its command, and a
+    /// headline without the tool's input (`SupervisorContext.shownHeadline`).
+    static func secretExcerpt(_ record: DecisionRecord, sessions: [SessionInfo]) -> String {
         [
             "Approval request (\(record.status.rawValue))",
             "Tool: " + SupervisorText.line(record.toolName, maxBytes: 80),
-            "Headline: " + SupervisorText.line(record.headline, maxBytes: 400),
+            "Headline: " + SupervisorText.line(SupervisorContext.shownHeadline(record, sessions: sessions), maxBytes: 400),
             "Rule: " + SupervisorText.line(record.ruleReason ?? "none", maxBytes: 200),
             "The command is withheld: it touches secrets.",
         ].joined(separator: "\n")
