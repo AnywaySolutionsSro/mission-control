@@ -39,6 +39,12 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
     /// interrupting its running turn or not: a proof for one never fits the other.
     case openInTerminal(sessionId: String, interrupt: Bool)
+    /// Running `command` on session `sessionId` (`ClientMessage.runCommand`), for a command
+    /// that needs presence (`SessionCommand.needsPresence`). Bound to the whole command, its
+    /// arguments too.
+    case command(sessionId: String, command: SessionCommand)
+    /// Switching session `sessionId` to `mode`, when that lets its agent do more than before.
+    case mode(sessionId: String, mode: PermissionMode)
 
     static let version = "mc-presence-1"
 
@@ -61,12 +67,40 @@ public enum PresenceStatement: Equatable, Sendable {
         case .removeSource(let path): ["source-remove", Self.hash(path)]
         case .openInTerminal(let sessionId, let interrupt):
             ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
+        case .command(let sessionId, let command):
+            ["command", command.name.rawValue, Self.hash(sessionId), Self.hash(Self.canonical(command))]
+        case .mode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
 
+    /// The command as JSON with sorted keys: the same bytes on both sides for the same command.
+    static func canonical(_ command: SessionCommand) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(command)).map { String(decoding: $0, as: UTF8.self) } ?? command.name.rawValue
+    }
+
     public static func hash(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension PermissionMode {
+    /// How much the agent may do without asking, from plan (reads only) to bypass (asks
+    /// nothing). A switch to a mode of greater breadth widens what the agent may do.
+    public var breadth: Int {
+        switch self {
+        case .plan: 0
+        case .rules: 1
+        case .acceptEdits: 2
+        case .bypass: 3
+        }
+    }
+
+    /// True when `self` lets the agent do less without asking than `other`.
+    public func isNarrower(than other: PermissionMode) -> Bool {
+        breadth < other.breadth
     }
 }
 

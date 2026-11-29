@@ -36,7 +36,8 @@ public struct HealthSampler: Sendable {
     /// `ProcessInfo.ThermalState.rawValue`.
     let thermalState: @Sendable () -> Int
     let diskSpace: @Sendable () -> (free: UInt64, total: UInt64)?
-    let codexLimits: @Sendable () -> CodexLimits?
+    /// Codex's subscription windows as a Codex session last reported them (`HostEngine.codexLimits`).
+    let codexLimits: @Sendable () async -> CodexLimits?
     let sessions: @Sendable () async -> [HealthSessionRef]
 
     public init(
@@ -47,15 +48,14 @@ public struct HealthSampler: Sendable {
         clock: @escaping @Sendable () -> Date = { Date() },
         thermalState: @escaping @Sendable () -> Int = { ProcessInfo.processInfo.thermalState.rawValue },
         diskSpace: (@Sendable () -> (free: UInt64, total: UInt64)?)? = nil,
-        codexLimits: (@Sendable () -> CodexLimits?)? = nil
+        codexLimits: @escaping @Sendable () async -> CodexLimits? = { nil }
     ) {
         self.runner = runner
         self.tools = tools
         self.clock = clock
         self.thermalState = thermalState
         self.diskSpace = diskSpace ?? { Self.diskSpace(home: home) }
-        let reader = CodexLimitsReader(home: home)
-        self.codexLimits = codexLimits ?? { reader.read() }
+        self.codexLimits = codexLimits
         self.sessions = sessions
     }
 
@@ -83,7 +83,7 @@ public struct HealthSampler: Sendable {
             uptimeSeconds: info.bootTime.map { now.timeIntervalSince1970 - $0 },
             tmuxSessionCount: paneText.map { _ in panes.count },
             sessions: loads,
-            codex: codexLimits()
+            codex: await codexLimits()
         )
     }
 

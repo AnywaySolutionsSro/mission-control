@@ -116,6 +116,8 @@ public actor HostEngine {
     var limits: [AgentKind: AgentLimits] = [:]
     /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
     var drive = DriveState()
+    /// What the composer, the commands and the catalogs keep (`HostEngine+Compose`).
+    var compose = ComposeState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).
     let agentEnvironment: @Sendable () -> [String: String]
     /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).

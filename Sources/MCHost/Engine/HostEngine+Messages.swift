@@ -35,12 +35,14 @@ extension HostEngine {
                     model: model, effort: effort, isolation: isolation ?? .sameCheckout, origin: origin, title: title))
         case .renameSession(let sessionId, let title):
             return renameSession(sessionId, title: title)
-        case .sendText(let sessionId, let raw, _, _, _):
-            return await send(raw, to: sessionId, now: false)
-        case .sendNow(let sessionId, let raw):
-            return await send(raw, to: sessionId, now: true)
+        case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
+            let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
+            return await sendText(message, client: client)
+        case .sendNow:
+            // The TUI's "send now": a message sent while the agent works is taken at once.
+            return [.error(Self.structuredUnavailable)]
         case .interrupt(let sessionId):
-            return await withSession(sessionId) { session in try await self.interrupt(session) }
+            return await interruptSession(sessionId)
         case .retire(let sessionId):
             return await retire(sessionId)
         case .answerTrustPrompt(let sessionId, let trust, _):
@@ -93,8 +95,16 @@ extension HostEngine {
         case .runCommand(_, let command, _) where command.isUnknown:
             // A newer client's command, or one with an argument this host cannot read.
             return [.error(Self.unsupportedCommand)]
-        case .runCommand, .setSessionMode, .searchFiles, .openInTerminal, .returnFromTerminal, .cancelInput:
-            // Structured sessions: answered once the engine drives sessions through them.
+        case .runCommand(let sessionId, let command, _):
+            return await runCommand(command, in: sessionId, client: client)
+        case .setSessionMode(let sessionId, let mode, _):
+            return await setSessionMode(mode, of: sessionId)
+        case .searchFiles(let sessionId, let query, let requestId):
+            return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
+        case .cancelInput(let sessionId, let clientId):
+            return await cancelInput(clientId, in: sessionId)
+        case .openInTerminal, .returnFromTerminal:
+            // The terminal hand-off: answered once the engine serves it.
             return [.error(Self.structuredUnavailable)]
         }
     }

@@ -638,39 +638,6 @@ import Testing
         }
     }
 
-    @Test func sendTextAndInterruptReachTmux() async throws {
-        try await withHarness { h in
-            let session = try h.addSession()
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "hello")).isEmpty)
-            #expect(await h.engine.handle(.interrupt(sessionId: "s-1")).isEmpty)
-            #expect(h.runner.calls == [
-                ["send-keys", "-t", "=\(session.name):", "-l", "--", "hello"],
-                ["send-keys", "-t", "=\(session.name):", "Enter"],
-                ["send-keys", "-t", "=\(session.name):", "Escape"],
-            ])
-        }
-    }
-
-    /// F9: text sent to a session sets it working again.
-    @Test(arguments: [SessionStatus.idle, .waitingOnMe, .errored])
-    func sendTextSetsTheSessionWorking(_ status: SessionStatus) async throws {
-        try await withHarness { h in
-            try h.addSession(status: status)
-            let recorder = await h.subscribe()
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "go on")).isEmpty)
-            #expect(try h.session()?.status == .working)
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .working } })
-        }
-    }
-
-    @Test func failedSendTextLeavesTheStatus() async throws {
-        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }) { h in
-            try h.addSession(status: .idle)
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "t")) == [.error("tmux failed")])
-            #expect(try h.session()?.status == .idle)
-        }
-    }
-
     @Test func sessionCommandsNeedAKnownSession() async throws {
         try await withHarness { h in
             for message in [ClientMessage.sendText(sessionId: "x", text: "t"), .interrupt(sessionId: "x"), .retire(sessionId: "x")] {
@@ -706,27 +673,12 @@ import Testing
         }
     }
 
-    @Test func sendTextAllowsNewlinesAndTabs() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "a\nb\tc")).isEmpty)
-        }
-    }
-
     @Test func sendTextIsCapped() async throws {
         try await withHarness { h in
             try h.addSession()
             let over = String(repeating: "t", count: HostEngine.maxTextBytes + 1)
             #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: over)) == [.error("text too long")])
             #expect(h.runner.calls.isEmpty)
-        }
-    }
-
-    @Test func tmuxFailuresAreReported() async throws {
-        try await withHarness(respond: { _ in ProcessResult(status: 1, stdout: Data(), stderr: Data()) }) { h in
-            try h.addSession()
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "t")) == [.error("tmux failed")])
-            #expect(await h.engine.handle(.interrupt(sessionId: "s-1")) == [.error("tmux failed")])
         }
     }
 

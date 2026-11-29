@@ -29,13 +29,12 @@ extension HostEngine {
         case .sessionStart, .preToolUse:
             // Both agents report these two; each has its own handling.
             await sharedLifecycle(envelope)
-        case .postToolUse, .postToolUseFailure:
-            toolFinished(envelope)
-        case .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
+        case .postToolUse, .postToolUseFailure, .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
             // The session's state follows its driver's events now, not these hooks.
             break
         case .statusLine:
-            statusLine(envelope)
+            // Usage and metrics come from the drivers' events now (`HostEngine+Usage`).
+            break
         }
         return none
     }

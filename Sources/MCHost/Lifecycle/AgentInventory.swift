@@ -11,9 +11,12 @@ struct AgentProbe: Sendable, Equatable {
     var loginExpiresAt: Date?
     var latestVersion: AgentVersion?
     var catalog: ModelCatalog
+    /// Why an agent that answered `--version` cannot be used: a Codex outside the one
+    /// supported minor (`CodexVersionGate`). Words for the user.
+    var unusableReason: String?
 
     var installed: Bool { path != nil }
-    var usable: Bool { version != nil }
+    var usable: Bool { version != nil && unusableReason == nil }
     /// Codex only: `~/.codex/version.json` names a newer release.
     var updateAvailable: Bool? {
         guard let latestVersion, let version else { return nil }
@@ -100,6 +103,7 @@ public actor AgentInventory {
         if agent == .claude {
             (probe.loggedIn, probe.loginExpiresAt) = await claudeAuth(path)
         } else {
+            probe.unusableReason = Self.unsupportedCodex(version)
             probe.loggedIn = await exitState(path, ["login", "status"])
             probe.latestVersion = codexLatestVersion()
             if modelsReadFor != version, let catalog = await codexModels(path) {
@@ -133,6 +137,13 @@ public actor AgentInventory {
     private func version(of path: String) async -> AgentVersion? {
         guard let result = await run(path, ["--version"]), result.status == 0 else { return nil }
         return AgentVersion.parse(String(decoding: result.stdout.prefix(AgentVersion.maxTextBytes), as: UTF8.self))
+    }
+
+    /// Why a Codex of `version` cannot be used, or nil when Octopod supports it (spec §4.3,
+    /// R10): "Octopod supports Codex 0.172; this Mac has 0.180.0".
+    static func unsupportedCodex(_ version: AgentVersion) -> String? {
+        guard case .failure = CodexVersionGate.check(versionOutput: version.description) else { return nil }
+        return "Octopod supports Codex \(CodexVersionGate.supported); this Mac has \(version.description)"
     }
 
     /// Exit 0 is signed in, exit 1 signed out (both CLIs); anything else is unknown.

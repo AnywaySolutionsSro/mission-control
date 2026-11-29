@@ -77,43 +77,11 @@ extension Result {
     }
 }
 
-@Suite struct LaunchFlagsTests {
-    @Test func claudeFlags() {
-        #expect(LaunchFlags.claude(LaunchChoice()) == [])
-        #expect(LaunchFlags.claude(LaunchChoice(model: "opus", effort: "high")) == ["--model", "opus", "--effort", "high"])
-        #expect(LaunchFlags.claude(LaunchChoice(effort: "low")) == ["--effort", "low"])
-    }
-
-    @Test func codexFlagsAlwaysTurnTheUpdateCheckOff() {
-        #expect(LaunchFlags.codex(LaunchChoice()) == ["-c", "check_for_update_on_startup=false"])
-        #expect(LaunchFlags.codex(LaunchChoice(model: "gpt-6.2-sol", effort: "high")) == [
-            "-m", "gpt-6.2-sol", "-c", #"model_reasoning_effort="high""#, "-c", "check_for_update_on_startup=false",
-        ])
-    }
-
-    @Test func claudeResumeRepeatsEveryFlag() {
-        let args = LaunchFlags.claudeResume(
-            claudePath: "/c", conversationId: "id-1", settings: URL(fileURLWithPath: "/s/1.json"), mode: .bypass,
-            choice: LaunchChoice(model: "sonnet", effort: "max"))
-        #expect(args == [
-            "/c", "--resume", "id-1", "--settings", "/s/1.json", "--permission-mode", "bypassPermissions",
-            "--model", "sonnet", "--effort", "max",
-        ])
-    }
-
-    @Test func codexResumeKeepsTheLaunchFlags() {
-        let launch = ["/x/codex", "--cd", "/p", "--sandbox", "workspace-write", "-c", "hooks.Stop=[]"]
-        #expect(LaunchFlags.codexResume(launch: launch, threadId: "t", choice: LaunchChoice(model: "m1")) == [
-            "/x/codex", "resume", "t", "--cd", "/p", "--sandbox", "workspace-write", "-c", "hooks.Stop=[]",
-            "-m", "m1", "-c", "check_for_update_on_startup=false",
-        ])
-        #expect(LaunchFlags.codexResume(launch: [], threadId: "t", choice: LaunchChoice()) == [])
-    }
-
+@Suite struct ConversationIdTests {
     @Test func conversationIdsAreLowercaseUUIDs() {
-        #expect(LaunchFlags.conversationId("0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C90") == "0f8e2c1a-6b1d-4c4e-9a37-5d2f1e8b7c90")
-        #expect(LaunchFlags.conversationId("not-a-uuid") == nil)
-        #expect(LaunchFlags.conversationId("{0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C9}") == nil)
+        #expect(ConversationIndex.conversationId("0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C90") == "0f8e2c1a-6b1d-4c4e-9a37-5d2f1e8b7c90")
+        #expect(ConversationIndex.conversationId("not-a-uuid") == nil)
+        #expect(ConversationIndex.conversationId("{0F8E2C1A-6B1D-4C4E-9A37-5D2F1E8B7C9}") == nil)
     }
 }
 
@@ -188,66 +156,6 @@ extension Result {
         #expect(LoginScreen.outcome(agent: .claude, screen: "Login failed") == .failed("The sign-in failed."))
         #expect(LoginScreen.command(agent: .claude, executable: "/c") == ["/c", "auth", "login", "--claudeai"])
         #expect(LoginScreen.command(agent: .codex, executable: "/x") == ["/x", "login", "--device-auth"])
-    }
-
-    @Test func signInErrorsPerAgent() {
-        #expect(SignInErrors.matches(agent: .claude, screen: "Login expired · Please run /login"))
-        #expect(SignInErrors.matches(agent: .codex, screen: "Your access token could not be refreshed."))
-        #expect(!SignInErrors.matches(agent: .claude, screen: "could not be refreshed"))
-        #expect(!SignInErrors.matches(agent: .unknown, screen: "Not logged in"))
-    }
-}
-
-@Suite struct ClaudeEffortSliderTests {
-    @Test func readsTheFooter() {
-        #expect(ClaudeEffortSlider.currentLevel(in: "  ◐ medium · /effort  ") == "medium")
-        #expect(ClaudeEffortSlider.currentLevel(in: "medium effort") == nil)
-        #expect(ClaudeEffortSlider.isOpen("Effort\n low  [medium]  high"))
-        #expect(!ClaudeEffortSlider.isOpen("◐ medium · /effort"))
-        #expect(!ClaudeEffortSlider.isOpen("nothing here"))
-    }
-
-    /// The slider as Claude Code 2.1.332 draws it (live capture, 100 columns).
-    static func slider(marker: Int) -> String {
-        let track = String(repeating: "─", count: 41)
-        let marked = String(track.prefix(marker)) + "▲" + String(track.dropFirst(marker + 1))
-        return """
-          Effort
-                           Faster                             Smarter
-                           \(marked)      Ultracode  off
-                           low     medium     high     xhigh      max      Tab to toggle
-                                          The default effort for this model
-          ←/→ to adjust · s to use this session only · Enter to save · Esc to cancel
-        """
-    }
-
-    @Test(arguments: [(0, "low"), (10, "medium"), (20, "high"), (30, "xhigh"), (40, "max"), (14, "medium"), (26, "xhigh")])
-    func readsTheLevelUnderTheSlidersMarker(marker: Int, level: String) {
-        #expect(ClaudeEffortSlider.sliderLevel(in: Self.slider(marker: marker)) == level)
-    }
-
-    @Test func aScreenWithoutTheMarkerOrTheLabelsHasNoSliderLevel() {
-        #expect(ClaudeEffortSlider.sliderLevel(in: "❯ \n ◐ medium · /effort") == nil)
-        // The marker with nothing under it, or a label row without "max": not the slider.
-        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──") == nil)
-        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──\nlow medium high xhigh") == nil)
-        #expect(ClaudeEffortSlider.sliderLevel(in: "──▲──\n\nlow medium high xhigh max") == nil)
-    }
-
-    @Test func theConfirmationLineSaysWhichLevelWasSetForThisSession() {
-        let set = "❯ /effort\n  ⎿  Set effort level to high (this session only): Comprehensive implementation\n"
-        #expect(ClaudeEffortSlider.confirms("high", in: set))
-        #expect(!ClaudeEffortSlider.confirms("low", in: set))
-        // Wrapped at a narrow pane.
-        #expect(ClaudeEffortSlider.confirms("max", in: "  ⎿  Set effort level to max\n     (this session only): Maximum"))
-        // Only the latest line counts: an earlier change is still on the screen.
-        #expect(ClaudeEffortSlider.confirms("low", in: set + "❯ /effort\n  ⎿  Set effort level to low (this session only)\n"))
-        #expect(!ClaudeEffortSlider.confirms("high", in: set + "  ⎿  Set effort level to low (this session only)\n"))
-        // Saved as the default (Enter) is not this session only.
-        #expect(!ClaudeEffortSlider.confirms("high", in: "  ⎿  Set effort level to high: Comprehensive"))
-        // Without any such line, the footer (older builds) decides.
-        #expect(ClaudeEffortSlider.confirms("high", in: "● high · /effort"))
-        #expect(!ClaudeEffortSlider.confirms("high", in: "❯ "))
     }
 }
 

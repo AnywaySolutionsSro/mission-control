@@ -7,6 +7,12 @@ import MCProtocol
 /// `~/.codex/sessions/Y/M/D/rollout-…-<uuid>.jsonl`. Only metadata and the first prompt
 /// are read, from a bounded head of each file; nothing is followed through a symlink.
 struct ConversationIndex: Sendable {
+    /// A conversation id as the agents write it: a UUID, lowercased. Nil for anything else.
+    static func conversationId(_ raw: String) -> String? {
+        guard raw.utf8.count == 36, let uuid = UUID(uuidString: raw) else { return nil }
+        return uuid.uuidString.lowercased()
+    }
+
     let home: String
 
     static let maxItems = 20
@@ -40,7 +46,7 @@ struct ConversationIndex: Sendable {
     func claude(projectPath: String) -> [ConversationSummary] {
         let directory = home + "/.claude/projects/" + Self.claudeDirectoryName(projectPath)
         let files = Self.entries(of: directory).compactMap { name -> (String, String)? in
-            guard name.hasSuffix(".jsonl"), let id = LaunchFlags.conversationId(String(name.dropLast(6))) else {
+            guard name.hasSuffix(".jsonl"), let id = ConversationIndex.conversationId(String(name.dropLast(6))) else {
                 return nil
             }
             return (id, directory + "/" + name)
@@ -145,7 +151,7 @@ enum CodexHead {
               let record = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
               record["type"] as? String == "session_meta",
               let payload = record["payload"] as? [String: Any],
-              let id = (payload["id"] as? String).flatMap(LaunchFlags.conversationId),
+              let id = (payload["id"] as? String).flatMap(ConversationIndex.conversationId),
               let cwd = payload["cwd"] as? String, cwd.hasPrefix("/"), cwd.utf8.count <= 4_096
         else { return nil }
         return Meta(id: id, cwd: cwd)

@@ -83,8 +83,8 @@ public struct McpServerInfo: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// What a session offers right now: its commands, agents, models, modes and MCP servers
-/// (`ServerMessage.sessionCatalog`, sent again whenever it changes).
+/// What a session offers right now: its commands, agents, apps, models, modes and MCP
+/// servers (`ServerMessage.sessionCatalog`, sent again whenever it changes).
 public struct SessionCatalog: Codable, Sendable, Hashable {
     public let sessionId: String
     public let commands: [AgentCommandInfo]
@@ -93,10 +93,13 @@ public struct SessionCatalog: Codable, Sendable, Hashable {
     /// The modes the session can switch to, in the order Shift-Tab cycles them.
     public let modes: [PermissionMode]
     public let mcp: [McpServerInfo]
+    /// Codex's apps and connectors, by name, for the `@` picker. Empty for Claude, and from
+    /// a host that predates them.
+    public let apps: [String]
 
     public init(
         sessionId: String, commands: [AgentCommandInfo], agents: [String], models: [AgentModelOption],
-        modes: [PermissionMode], mcp: [McpServerInfo]
+        modes: [PermissionMode], mcp: [McpServerInfo], apps: [String] = []
     ) {
         self.sessionId = sessionId
         self.commands = commands
@@ -104,10 +107,11 @@ public struct SessionCatalog: Codable, Sendable, Hashable {
         self.models = models
         self.modes = modes
         self.mcp = mcp
+        self.apps = apps
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionId, commands, agents, models, modes, mcp
+        case sessionId, commands, agents, models, modes, mcp, apps
     }
 
     /// Lenient, so a newer host's catalog still arrives and never ends the connection:
@@ -129,6 +133,7 @@ public struct SessionCatalog: Codable, Sendable, Hashable {
         modes = (try container.decodeIfPresent([PermissionMode].self, forKey: .modes) ?? [])
             .filter { seen.insert($0).inserted }
         mcp = (try container.decodeIfPresent([Readable<McpServerInfo>].self, forKey: .mcp) ?? []).compactMap(\.value)
+        apps = (try? container.decodeIfPresent([String].self, forKey: .apps)) ?? []
     }
 
     /// An array element that may not decode: `nil` instead of failing the whole array.

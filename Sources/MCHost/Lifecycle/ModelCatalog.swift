@@ -61,6 +61,24 @@ struct ModelCatalog: Sendable, Equatable {
         return ModelCatalog(models: models, efforts: codexEfforts.filter(used.contains), acceptsClaudeIds: false)
     }
 
+    /// The models a session's agent listed in its catalog (`SessionCatalog.models`), each
+    /// checked again: ids and efforts that could not be passed safely are left out. Claude
+    /// also keeps taking full model ids. Nil when nothing usable is listed.
+    static func listed(_ options: [AgentModelOption], agent: AgentKind) -> ModelCatalog? {
+        var seen: Set<String> = []
+        let models = options.prefix(maxModels).compactMap { option -> AgentModelOption? in
+            guard LaunchRecord.isSafeOption(option.id), seen.insert(option.id).inserted else { return nil }
+            return AgentModelOption(
+                id: option.id, label: option.label, efforts: option.efforts.filter(LaunchRecord.isSafeOption),
+                defaultEffort: option.defaultEffort.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil })
+        }
+        guard !models.isEmpty else { return nil }
+        guard agent == .claude else { return codex(models) }
+        var efforts: [String] = []
+        for effort in models.flatMap(\.efforts) where !efforts.contains(effort) { efforts.append(effort) }
+        return ModelCatalog(models: models, efforts: efforts, acceptsClaudeIds: true)
+    }
+
     /// The built-in list for `agent` (Codex's until its own catalog is read).
     static func curated(for agent: AgentKind) -> ModelCatalog {
         agent == .codex ? .codexFallback : .claude

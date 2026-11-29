@@ -5,8 +5,6 @@ import MCProtocol
 extension HostEngine {
     /// `StopFailure.error` values that mean the agent must sign in again.
     static let signInErrors: Set<String> = ["authentication_failed", "oauth_org_not_allowed"]
-    /// Lines from the bottom of a pane searched for a sign-in error.
-    static let signInScanLines = 15
 
     func handleLifecycle(_ message: ClientMessage) async -> [ServerMessage] {
         guard let lifecycle else { return [.error("agent management not available")] }
@@ -44,10 +42,12 @@ extension HostEngine {
     // MARK: Model and effort
 
     /// The client's model and effort, or (when it sent neither) the host's defaults for
-    /// `agent`. Defaults that no longer validate are dropped, never passed on.
+    /// `agent`. Defaults that no longer validate are dropped, never passed on. An agent the
+    /// inventory found unusable (a Codex Octopod does not support) is refused with its reason.
     func launchChoice(
         for agent: AgentKind, model: String?, effort: String?
     ) async -> Result<LaunchChoice, LifecycleFailure> {
+        if let reason = await lifecycle?.inventory.probe(agent)?.unusableReason { return .failure(LifecycleFailure(reason)) }
         let catalog = await catalog(for: agent)
         guard model == nil, effort == nil else { return catalog.validate(model: model, effort: effort) }
         let defaults = config.defaults(for: agent)
@@ -77,7 +77,7 @@ extension HostEngine {
     /// The conversation a session runs, as its agent's SessionStart hook reports it: Claude's
     /// session id (it changes on `/clear` and fork) or the Codex thread.
     func noteConversation(of sessionId: String, conversationId raw: String) {
-        guard let id = LaunchFlags.conversationId(raw) else { return }
+        guard let id = ConversationIndex.conversationId(raw) else { return }
         var launch = storedLaunch(sessionId)
         guard launch.conversationId != id else { return }
         launch.conversationId = id
@@ -137,14 +137,15 @@ extension HostEngine {
         await announceLifecycle(of: session)
     }
 
-    /// What a new subscriber needs after its snapshot: the inventory and the lifecycle
-    /// state of every session that still exists.
+    /// What a new subscriber needs after its snapshot: the inventory, and the lifecycle
+    /// state and catalog of every session that still exists.
     func lifecycleGreeting() -> [ServerMessage] {
         let live = Set(storedSessions().map(\.id))
         let states = lifecycleRuntime.sessions.values.filter { live.contains($0.sessionId) }
             .sorted { $0.sessionId < $1.sessionId }
         let inventory = lifecycleRuntime.inventory
         return (inventory.isEmpty ? [] : [.agentInventory(inventory)]) + states.map { .sessionLifecycle($0) }
+            + catalogGreeting(live: live)
     }
 
     // MARK: Inventory
@@ -157,7 +158,7 @@ extension HostEngine {
                 version: probe.version?.description, loggedIn: probe.loggedIn, loginExpiresAt: probe.loginExpiresAt,
                 updateAvailable: probe.updateAvailable, latestVersion: probe.latestVersion?.description,
                 models: probe.catalog.models, defaultModel: defaults.model, defaultEffort: defaults.effort,
-                isDefault: (config.defaultAgent ?? .claude) == probe.agent)
+                isDefault: (config.defaultAgent ?? .claude) == probe.agent, unusableReason: probe.unusableReason)
         }
     }
 
@@ -208,22 +209,10 @@ extension HostEngine {
         await announceInventory(lifecycle)
     }
 
-    /// Looks for the agents' sign-in errors at the bottom of every session's screen.
-    func scanForSignInErrors(_ lifecycle: AgentLifecycle) async {
-        for session in storedSessions() where !lifecycleRuntime.needsLogin.contains(session.id) {
-            guard let screen = try? await tmux.capture(name: session.name, lines: Self.signInScanLines),
-                  SignInErrors.matches(agent: session.agent, screen: screen)
-            else { continue }
-            log("host: session \(session.id) shows a sign-in error")
-            flagSignIn(of: session.agent, only: [session.id])
-            await lifecycle.inventory.setLoggedIn(session.agent, false)
-        }
-        await announceInventory(lifecycle)
-    }
-
     // MARK: Maintenance
 
-    /// Every `inventoryInterval`: probe the agents and scan the screens, in the background.
+    /// Every `inventoryInterval`: probe the agents, in the background. A session's agent says
+    /// itself when its sign-in ended (`AgentNotice.authRequired`).
     func lifecycleTick() {
         guard let lifecycle, !lifecycleRuntime.probing else { return }
         let now = clock()
@@ -234,33 +223,11 @@ extension HostEngine {
         lifecycleRuntime.probing = true
         Task {
             await self.refreshInventory(lifecycle)
-            await self.scanForSignInErrors(lifecycle)
             self.finishProbe()
         }
     }
 
     private func finishProbe() {
         lifecycleRuntime.probing = false
-    }
-}
-
-/// The agents' "sign in again" texts (research lifecycle.md §7.1).
-enum SignInErrors {
-    static let claude = [
-        "Please run /login", "Not logged in", "Login expired", "reached its time limit", "OAuth token revoked",
-        "OAuth token has expired",
-    ]
-    static let codex = [
-        "could not be refreshed", "sign in again", "re-run codex login", "Not logged in", "Sign in with ChatGPT",
-    ]
-
-    static func matches(agent: AgentKind, screen: String) -> Bool {
-        let texts: [String]
-        switch agent {
-        case .claude: texts = claude
-        case .codex: texts = codex
-        case .unknown: return false
-        }
-        return texts.contains { screen.contains($0) }
     }
 }

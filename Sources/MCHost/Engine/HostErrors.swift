@@ -93,6 +93,12 @@ extension HostErrorCode {
         "empty message": .invalid,
         "invalid code": .invalid,
         "invalid conversation": .invalid,
+        "unknown model or effort": .invalid,
+        HostEngine.tooManyMentions: .invalid,
+        HostEngine.invalidMention: .invalid,
+        HostEngine.slowDown: .busy,
+        HostEngine.mayNotHaveBeenSent: .failed,
+        HostEngine.exportFailed: .failed,
         "tmux failed": .failed,
         "could not resume the conversation": .failed,
     ]

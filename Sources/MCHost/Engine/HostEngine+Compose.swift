@@ -1,0 +1,184 @@
+import Foundation
+import MCProtocol
+
+/// The composer: messages to a session's agent, taking one back, and interrupting a turn
+/// (spec §6.4, §8 Composer).
+///
+/// - A message reaches the agent only through its driver (`AgentSession.send`). A session
+///   without a live agent gets one first: its own conversation is resumed (`ensureRunning`).
+/// - Every message with a `clientId` is answered with its `inputState`, or with an error that
+///   says why it was not sent. A repeated `clientId` is acknowledged and not sent again.
+/// - What the agent later says about a message (`AgentEvent.inputState`) goes to the
+///   connection that sent it, and to no other.
+/// - A write that timed out may still have landed: it is answered "may not have been sent",
+///   never "dropped", so nothing invites a blind resend.
+extension HostEngine {
+    static let inTerminalReason = "this conversation is open in a terminal"
+    static let emptyMessageReason = "empty message"
+    static let mayNotHaveBeenSent = "The message may not have been sent. Check the conversation before sending it again."
+    static let tooManyMentions = "too many mentions"
+    static let invalidMention = "invalid mention"
+    /// The driver's refusal of a typed slash command that only the palette runs, and what
+    /// the user is told instead of "the agent refused".
+    static let palettePrefix = "Use the command palette for /"
+    static let maxMentions = 64
+    static let maxMentionNameBytes = 256
+    static let maxMentionPathBytes = 4_096
+
+    /// One message from a client (`ClientMessage.sendText`).
+    struct Outgoing {
+        let sessionId: String
+        let text: String
+        let clientId: UUID?
+        let mentions: [Mention]?
+        let queue: Bool?
+    }
+
+    func sendText(_ message: Outgoing, client: ClientOutbox?) async -> [ServerMessage] {
+        let text = Self.normalizeLineBreaks(message.text)
+        guard text.utf8.count <= Self.maxTextBytes else { return [.error("text too long")] }
+        guard !Self.hasControlCharacters(text) else { return [.error("invalid characters")] }
+        let mentions: [Mention]
+        switch checkedMentions(message.mentions, sessionId: message.sessionId) {
+        case .success(let checked): mentions = checked
+        case .failure(let refusal): return [.error(refusal.message)]
+        }
+        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !blank || !mentions.isEmpty else { return [.error(Self.emptyMessageReason)] }
+        let found: SessionInfo?
+        do {
+            found = try session(message.sessionId)
+        } catch {
+            return [.error(HostErrorText.storeFailure)]
+        }
+        guard let session = found else { return [.error(HostErrorText.unknownSession)] }
+        guard session.drive != .terminal else { return [.error(Self.inTerminalReason)] }
+        if let clientId = message.clientId, let known = compose.sent[clientId] {
+            // A resend after a reconnect, or a second press: acknowledged, never sent twice.
+            guard known.sessionId == session.id else { return [.error("invalid message")] }
+            return [.inputState(sessionId: session.id, clientId: clientId, state: known.state ?? .queued)]
+        }
+        let input = AgentInput(
+            clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
+        compose.track(input.clientId, sessionId: session.id, client: client)
+        return await deliver(input, to: session, answering: message.clientId != nil)
+    }
+
+    /// Hands the message to the session's agent, started first when it has none.
+    private func deliver(_ input: AgentInput, to session: SessionInfo, answering: Bool) async -> [ServerMessage] {
+        let receipt: SendReceipt
+        do throws(AgentFailure) {
+            let driver = try await ensureRunning(session)
+            receipt = try await driver.send(input)
+        } catch {
+            return sendFailed(input.clientId, of: session.id, error, answering: answering)
+        }
+        noteActivity(of: session.id)
+        // The agent took a message: its conversation exists from here on.
+        keepConversation(of: session.id)
+        if receipt == .startedTurn { _ = setStatus(of: session.id, to: .working) }
+        compose.note(input.clientId, receipt == .queued ? .queued : .delivered)
+        guard answering else { return [] }
+        let state = compose.sent[input.clientId]?.state ?? .delivered
+        return [.inputState(sessionId: session.id, clientId: input.clientId, state: state)]
+    }
+
+    /// A message the agent did not take. One that may have landed stays tracked as it is;
+    /// any other is dropped, and the user is told why in fixed words.
+    private func sendFailed(_ clientId: UUID, of sessionId: String, _ failure: AgentFailure, answering: Bool) -> [ServerMessage] {
+        log("host: a message to session \(sessionId) was not sent (\(ClaudeSession.code(of: failure)))")
+        if case .timedOut = failure { return [.error(Self.mayNotHaveBeenSent)] }
+        compose.note(clientId, .dropped)
+        let reason = Self.paletteHint(failure) ?? failure.message
+        let dropped: [ServerMessage] = answering ? [.inputState(sessionId: sessionId, clientId: clientId, state: .dropped)] : []
+        return dropped + [.error(reason)]
+    }
+
+    /// "Use the command palette for /mcp": the driver refused a typed command that only its
+    /// palette row may run. The name is one of the drivers' own built-in names, so the hint
+    /// quotes nothing the agent wrote; it is cleaned and cut all the same.
+    static func paletteHint(_ failure: AgentFailure) -> String? {
+        guard case .refused(let reason) = failure, reason.hasPrefix(palettePrefix) else { return nil }
+        return TextSanitizer.plain(reason, maxLength: 120)
+    }
+
+    // MARK: Mentions
+
+    /// What a client says it mentions, before any of it reaches a driver: only kinds this
+    /// version knows (`[Mention].known`), at most `maxMentions`, with bounded names and paths.
+    /// An image may name the session's own upload folder by its absolute path; every other
+    /// path is relative. The driver checks each file again when it reads it.
+    func checkedMentions(_ given: [Mention]?, sessionId: String) -> Result<[Mention], PromptError> {
+        let known = (given ?? []).known
+        guard known.count <= Self.maxMentions else { return .failure(PromptError(Self.tooManyMentions)) }
+        for mention in known {
+            guard mention.name.utf8.count <= Self.maxMentionNameBytes, !Self.hasControlCharacters(mention.name) else {
+                return .failure(PromptError(Self.invalidMention))
+            }
+            guard let path = mention.path else { continue }
+            guard path.utf8.count <= Self.maxMentionPathBytes else { return .failure(PromptError(Self.invalidMention)) }
+            let upload = mention.kind == .image && isUpload(path, of: sessionId)
+            guard upload || ClaudeReplies.isRelativePath(path) else { return .failure(PromptError(Self.invalidMention)) }
+        }
+        return .success(known)
+    }
+
+    /// The folder the session's composer uploads are stored in (`AttachmentService`).
+    func uploadFolder(of sessionId: String) -> URL {
+        attachmentService.configuration.root.appendingPathComponent(sessionId, isDirectory: true)
+    }
+
+    /// True when `path` names a file directly inside the session's upload folder: no `..`,
+    /// no further folder. The driver opens it without following a symlink.
+    func isUpload(_ path: String, of sessionId: String) -> Bool {
+        let folder = uploadFolder(of: sessionId).path + "/"
+        guard path.hasPrefix(folder) else { return false }
+        let name = String(path.dropFirst(folder.count))
+        return !name.contains("/") && ClaudeReplies.isRelativePath(name)
+    }
+
+    // MARK: Taking a message back
+
+    /// Takes back a message the agent still holds. Always answered: `dropped` when it was
+    /// taken back, or never reached an agent that still runs (an unknown id, too); `delivered`
+    /// when the agent already took it, or could not say.
+    func cancelInput(_ clientId: UUID, in sessionId: String) async -> [ServerMessage] {
+        guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
+        let known = compose.sent[clientId].flatMap { $0.sessionId == sessionId ? $0 : nil }
+        let answer = { (state: InputState) in [ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: state)] }
+        guard let known, known.state != .dropped else { return answer(.dropped) }
+        guard known.state != .delivered else { return answer(.delivered) }
+        guard let driver = registry.session(sessionId) else {
+            compose.note(clientId, .dropped)
+            return answer(.dropped)
+        }
+        do throws(AgentFailure) {
+            try await driver.cancelInput(clientId)
+            compose.note(clientId, .dropped)
+            return answer(.dropped)
+        } catch {
+            log("host: a message to session \(sessionId) could not be taken back (\(ClaudeSession.code(of: error)))")
+            let now = compose.sent[clientId]?.state
+            return answer(now == .dropped ? .dropped : .delivered)
+        }
+    }
+
+    /// The agent's word about a message: kept, and sent to the connection that sent it.
+    func inputStateArrived(_ clientId: UUID, _ state: InputState, of sessionId: String) {
+        guard let sent = compose.sent[clientId], sent.sessionId == sessionId else { return }
+        compose.note(clientId, state)
+        guard let now = compose.sent[clientId]?.state else { return }
+        sent.client?.send(.inputState(sessionId: sessionId, clientId: clientId, state: now))
+    }
+
+    // MARK: Interrupting
+
+    /// Interrupts the running turn. A session without a live agent has none to interrupt.
+    func interruptSession(_ sessionId: String) async -> [ServerMessage] {
+        await withSession(sessionId) { session in
+            guard let driver = self.registry.session(session.id) else { return }
+            self.noteActivity(of: session.id)
+            try await driver.interrupt()
+        }
+    }
+}

@@ -16,7 +16,7 @@ extension HealthMonitor {
     ) -> HealthMonitor {
         let sampler = HealthSampler(
             runner: runner, tools: HealthSampler.Tools(tmux: tmux, tmuxServer: tmuxServer), home: home,
-            sessions: { await engine.healthSessions() })
+            sessions: { await engine.healthSessions() }, codexLimits: { await engine.codexLimits() })
         return HealthMonitor(sampler: sampler)
     }
 }
