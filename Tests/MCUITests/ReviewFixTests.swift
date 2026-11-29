@@ -45,7 +45,7 @@ struct ReviewFixTests {
         #expect(!press(model, "j"))
         // ⌘ chords are the window's (they never decide anything): they still work.
         #expect(press(model, "f", .command))
-        #expect(!sent.all.contains { if case .decide = $0 { true } else { false } })
+        #expect(sent.all.isEmpty)
         model.setEditing(input, false)
         #expect(!model.isEditingText)
         #expect(press(model, "a"))

@@ -282,9 +282,11 @@ extension AppModel {
         return perform(intent, isCommandChord: input.modifiers.contains(.command))
     }
 
-    /// `isCommandChord`: the intent came from a ⌘ shortcut (a menu item or ⌘-key). Those
-    /// belong to the window, so a focused text field never swallows them; the same intents
-    /// from a plain key (`/`, `n`…) still wait while text is being typed.
+    /// `isCommandChord`: the intent came from a ⌘ shortcut (a menu item or ⌘-key). Window
+    /// shortcuts (New session, search, the areas) then run even while a text field has the
+    /// keyboard; the same intents from a plain key (`/`, `n`…) still wait while text is being
+    /// typed. Nothing else is widened: a decision never runs while a field or a reply is open,
+    /// whatever the caller says.
     public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
             return cancel()
@@ -297,7 +299,7 @@ extension AppModel {
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
-        guard isCommandChord || (!isReplying && !isEditingText) else { return false }
+        guard (isCommandChord && intent.isWindowShortcut) || (!isReplying && !isEditingText) else { return false }
         switch intent {
         case .moveNext: moveCursor(by: 1)
         case .movePrevious: moveCursor(by: -1)

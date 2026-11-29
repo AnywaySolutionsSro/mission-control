@@ -160,6 +160,34 @@ struct KeyboardTests {
         #expect(model.isComposingSession)
     }
 
+    /// A ⌘ chord widens only the window's shortcuts: no caller can approve, deny or reply
+    /// while a field or a reply is open by claiming a command chord.
+    @Test(arguments: [KeyIntent.approve, .deny, .reply])
+    func aCommandChordNeverDecidesWhileTyping(intent: KeyIntent) {
+        let sent = SentMessages()
+        let model = makeModel()
+        model.onSend = { sent.record($0) }
+        model.setEditing(.search, true)
+        #expect(!model.perform(intent, isCommandChord: true))
+        model.setEditing(.search, false)
+        model.beginReply()
+        #expect(!model.perform(intent, isCommandChord: true))
+        #expect(!sent.all.contains { if case .decide = $0 { true } else { false } })
+    }
+
+    /// No ⌘ or ⌘⇧ key maps to a decision at all.
+    @Test func noCommandKeyIsADecision() {
+        let decisions: [KeyIntent] = [.approve, .deny, .reply]
+        for code in UInt8(32)...UInt8(126) {
+            let key = Character(UnicodeScalar(code))
+            for modifiers in [EventModifiers.command, [.command, .shift]] {
+                if let intent = KeyMap.intent(for: KeyInput(key: key, modifiers: modifiers)) {
+                    #expect(!decisions.contains(intent))
+                }
+            }
+        }
+    }
+
     @Test func slashFocusesSearchAndEscapeClearsIt() {
         let model = makeModel()
         #expect(press(model, "/"))
