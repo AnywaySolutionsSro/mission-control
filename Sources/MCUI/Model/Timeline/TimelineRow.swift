@@ -49,6 +49,8 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
     public let question: QuestionCardModel?
     /// The user changed the call's input before it ran ("edited").
     public let isEdited: Bool
+    /// A subagent call: the tokens its subagent used, as the host last reported.
+    public let tokens: Int?
     /// The calls made under this one (a subagent's work), oldest first, one level deep.
     public let children: [ToolCallRow]
     /// Older calls made under this one that the store counts and no longer keeps
@@ -75,6 +77,7 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
         symbol = Self.symbol(for: call.name)
         question = call.question.map(QuestionCardModel.init)
         isEdited = call.userModified == true
+        tokens = TokenCount.valid(call.tokens)
         self.children = children
         self.hiddenChildren = max(0, hiddenChildren)
         self.hiddenFailed = min(max(0, hiddenFailed), self.hiddenChildren)
@@ -88,7 +91,7 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
         "Edit": "pencil", "Write": "pencil", "MultiEdit": "pencil", "NotebookEdit": "pencil",
         "Grep": "magnifyingglass", "Glob": "magnifyingglass",
         "WebFetch": "globe", "WebSearch": "globe",
-        "Task": "person.2", "Agent": "person.2",
+        "Task": "person.2", "Agent": "person.2", "Agents": "person.2",
     ]
 
     /// Known tools by name, any `mcp__…` tool a puzzle piece, everything else a wrench.
