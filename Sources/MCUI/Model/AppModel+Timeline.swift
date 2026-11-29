@@ -134,6 +134,7 @@ extension AppModel {
         }
         reconcileSentInputs()
         reconcileModes(live: live)
+        reconcileCommands(live: live)
         attachments.prune(keeping: live)
     }
 

@@ -159,6 +159,12 @@ public final class AppModel {
     public internal(set) var composerCaretRequest = 0
     /// The item of each session's last rewind dry run: what its preview's confirm rewinds.
     @ObservationIgnored var rewindPreviews: [String: String] = [:]
+    /// Each session's palette rows, built once per catalog (`AppModel+Commands`).
+    public internal(set) var paletteIndexes: [String: PaletteIndex] = [:]
+    /// The click-catcher behind the palette or the argument sheet.
+    public internal(set) var commandBackdrop: CommandBackdrop?
+    @ObservationIgnored var commandBackdropGeneration = 0
+    @ObservationIgnored var commandOutputSequence = 0
     /// The row of a removed session whose ended conversation is still shown.
     public internal(set) var endedSessions: [String: SessionRowModel] = [:]
     /// The session whose timeline the host is streaming to us, if any.
@@ -448,6 +454,7 @@ public final class AppModel {
             flushQueuedProjectAdd()
         case .sessionCatalog(let catalog):
             applyCatalog(catalog)
+            rebuildPaletteIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
         case .commandOutput(let sessionId, let command, let output):

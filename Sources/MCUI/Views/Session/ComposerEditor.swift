@@ -37,6 +37,8 @@ enum EditorCommand: Equatable, Sendable {
 final class ComposerTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     private(set) var keyFlags: NSEvent.ModifierFlags?
+    /// The key being handled is held down: a held Return sends once.
+    var keyIsRepeat = false
     /// Whether the editor should have the keyboard: taken as soon as the view is in a
     /// window (the first update runs before it is).
     var wantsKeyboard = false
@@ -62,8 +64,10 @@ final class ComposerTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         keyFlags = event.modifierFlags
+        keyIsRepeat = event.isARepeat
         super.keyDown(with: event)
         keyFlags = nil
+        keyIsRepeat = false
     }
 
     // MARK: Attachments (the composer only)
@@ -199,6 +203,10 @@ extension EditorCommandHandling {
 
     func perform(_ selector: Selector, shift: Bool, option: Bool = false) -> Bool {
         guard let command = EditorCommand(selector, shift: shift, option: option) else { return false }
+        // A held Return sends (or accepts) once; the repeats do nothing.
+        if command == .submit, textView.keyIsRepeat {
+            return true
+        }
         if command == .newline {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
@@ -346,6 +354,7 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         isPlacing = true
         defer { isPlacing = false }
         if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
             textView.unmarkText()
         }
         if textView.string != text {

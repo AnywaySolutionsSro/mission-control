@@ -42,12 +42,135 @@ struct CommandPaletteViewTests {
         #expect(coordinator.perform(#selector(NSResponder.cancelOperation(_:))))
         #expect(coordinator.perform(#selector(NSResponder.moveUp(_:))))
         #expect(coordinator.perform(#selector(NSResponder.moveDown(_:))))
-        #expect(!coordinator.perform(#selector(NSResponder.insertTab(_:))))
+        // Tab and Shift-Tab stay in the palette and do nothing.
+        #expect(coordinator.perform(#selector(NSResponder.insertTab(_:))))
+        #expect(coordinator.perform(#selector(NSResponder.insertBacktab(_:))))
         #expect(log.submits == 1 && log.cancels == 1 && log.moves == [-1, 1])
         #expect(coordinator.control(coordinator.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
         // Without a move action the arrows stay the field's own.
         coordinator.actions = log.actions(moves: false)
         #expect(!coordinator.perform(#selector(NSResponder.moveDown(_:))))
+    }
+
+    func keyEvent(_ characters: String, flags: NSEvent.ModifierFlags = [], repeating: Bool = false, code: UInt16 = 0) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeating, keyCode: code)!
+    }
+
+    /// ←/→ move the sheet's target only while its field is empty; a held Return submits once.
+    @Test func sideArrowsAndHeldReturn() {
+        let log = FieldLog()
+        var sides: [Int] = []
+        var actions = log.actions(moves: false)
+        actions.onSide = { sides.append($0) }
+        let left = #selector(NSResponder.moveLeft(_:)), right = #selector(NSResponder.moveRight(_:))
+        #expect(PaletteKeys.perform(left, actions: actions, isEmpty: true, isRepeat: false))
+        #expect(PaletteKeys.perform(right, actions: actions, isEmpty: true, isRepeat: false))
+        #expect(!PaletteKeys.perform(right, actions: actions, isEmpty: false, isRepeat: false))
+        #expect(!PaletteKeys.perform(left, actions: log.actions(moves: false), isEmpty: true, isRepeat: false))
+        #expect(sides == [-1, 1])
+        #expect(PaletteKeys.perform(#selector(NSResponder.insertNewline(_:)), actions: actions, isEmpty: true, isRepeat: true))
+        #expect(log.submits == 0)
+        let coordinator = PaletteFieldCoordinator(actions: actions)
+        coordinator.isRepeat = { true }
+        #expect(coordinator.perform(#selector(NSResponder.insertNewline(_:))))
+        #expect(log.submits == 0)
+    }
+
+    @Test func onlyCommandDigitsAreTargetKeys() {
+        #expect(PaletteKeys.digit(of: keyEvent("2", flags: .command)) == 2)
+        #expect(PaletteKeys.digit(of: keyEvent("2")) == nil)
+        #expect(PaletteKeys.digit(of: keyEvent("2", flags: [.command, .shift])) == nil)
+        #expect(PaletteKeys.digit(of: keyEvent("0", flags: .command)) == nil)
+        #expect(PaletteKeys.digit(of: keyEvent("k", flags: .command)) == nil)
+        let mouse = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!
+        #expect(PaletteKeys.digit(of: mouse) == nil)
+        #expect(!PaletteKeys.isRepeat(nil) && !PaletteKeys.isRepeat(mouse))
+        #expect(PaletteKeys.isRepeat(keyEvent("\r", repeating: true)) && !PaletteKeys.isRepeat(keyEvent("\r")))
+    }
+
+    @Test func theFieldTakesCommandDigitsOnlyWhenAsked() {
+        let log = FieldLog()
+        var digits: [Int] = []
+        var actions = log.actions()
+        actions.onDigit = { digits.append($0) }
+        let coordinator = PaletteFieldCoordinator(actions: actions)
+        #expect(coordinator.field.performKeyEquivalent(with: keyEvent("3", flags: .command)))
+        coordinator.actions = log.actions()
+        coordinator.sync(text: "", placeholder: "")
+        #expect(!coordinator.field.performKeyEquivalent(with: keyEvent("3", flags: .command)))
+        #expect(digits == [3])
+    }
+
+    /// Clicking elsewhere ends the field's editing: the palette closes.
+    @Test func theFieldLosingTheKeyboardClosesThePalette() {
+        let log = FieldLog()
+        var ended = 0
+        var actions = log.actions()
+        actions.onEnd = { ended += 1 }
+        let coordinator = PaletteFieldCoordinator(actions: actions)
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        coordinator.actions = log.actions()
+        coordinator.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        #expect(ended == 1)
+    }
+
+    /// The review sheet on "Uncommitted" has no field: the catcher holds the keyboard.
+    @Test func theKeyCatcherHoldsTheKeyboardWithoutAField() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let log = FieldLog()
+        var sides: [Int] = []
+        var digits: [Int] = []
+        var actions = log.actions()
+        actions.onSide = { sides.append($0) }
+        actions.onDigit = { digits.append($0) }
+        let catcher = KeyCatcher(actions: actions)
+        let view = KeyCatcherView()
+        view.actions = actions
+        window.contentView?.addSubview(view)
+        #expect(window.firstResponder === view && view.acceptsFirstResponder)
+        view.keyDown(with: keyEvent("\r", code: 36))
+        view.keyDown(with: keyEvent("\r", repeating: true, code: 36))
+        view.keyDown(with: keyEvent(String(UnicodeScalar(NSRightArrowFunctionKey)!), code: 124))
+        view.keyDown(with: keyEvent("x", code: 7))
+        view.doCommand(by: #selector(NSResponder.moveWordForward(_:)))
+        #expect(view.performKeyEquivalent(with: keyEvent("4", flags: .command)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("k", flags: .command)))
+        #expect(log.submits == 1 && sides == [1] && digits == [4] && log.changes.isEmpty)
+        view.actions = nil
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(!view.performKeyEquivalent(with: keyEvent("4", flags: .command)))
+        #expect(log.submits == 1)
+        _ = catcher
+        view.removeFromSuperview()
+    }
+
+    @Test func theBackdropClosesOnlyWhileInUse() {
+        var taps = 0
+        CommandBackdropView(backdrop: CommandBackdrop(sessionId: "s", generation: 1)) { taps += 1 }.tap()
+        CommandBackdropView(backdrop: CommandBackdrop(sessionId: "s", lingering: true, generation: 1)) { taps += 1 }.tap()
+        #expect(taps == 1)
+        #expect(CommandMotion.animation(reduceMotion: true) != CommandMotion.animation(reduceMotion: false))
+        _ = CommandMotion.transition(reduceMotion: true)
+        _ = CommandMotion.transition(reduceMotion: false)
+        #expect(CommandPaletteView.moreText(20) == "20 more. Keep typing to narrow the list.")
+    }
+
+    @Test func theSheetsKeysChooseTargetsOnlyInAReview() {
+        let model = model()
+        model.perform(.needsArgument(.review), sessionId: Self.id)
+        let review = CommandArgumentSheet(request: model.commandArgument!, actions: ArgumentActions(model: model))
+        review.keys.onSide?(1)
+        #expect(model.commandArgument?.review == .baseBranch)
+        review.keys.onDigit?(4)
+        #expect(model.commandArgument?.review == .custom)
+        model.cancelArgument()
+        model.perform(.needsArgument(.goal), sessionId: Self.id)
+        let goal = CommandArgumentSheet(request: model.commandArgument!, actions: ArgumentActions(model: model))
+        #expect(goal.keys.onSide == nil && goal.keys.onDigit == nil)
     }
 
     @Test func theFieldShowsTheModelsTextAndReportsTyping() {
@@ -207,6 +330,20 @@ struct CommandPaletteViewTests {
         model.perform(.needsArgument(.goal), sessionId: Self.id)
         model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .text("Context: 12%")))
         #expect(renderPNG(NSHostingController(rootView: view), size: size) != nil)
+    }
+
+    /// A held Return in the composer sends once; the repeats are swallowed.
+    @Test func aHeldReturnInTheComposerSendsOnce() {
+        var submits = 0
+        let editor = ComposerEditor(text: .constant("hi"), isFocused: .constant(false), onSubmit: { submits += 1 }, onCommand: { _ in false })
+        let coordinator = ComposerEditorCoordinator(parent: editor)
+        coordinator.textView.keyIsRepeat = true
+        #expect(coordinator.perform(#selector(NSResponder.insertNewline(_:)), shift: false))
+        coordinator.textView.keyIsRepeat = false
+        #expect(coordinator.perform(#selector(NSResponder.insertNewline(_:)), shift: false))
+        #expect(submits == 1)
+        coordinator.textView.keyDown(with: keyEvent("a", repeating: true, code: 0))
+        #expect(!coordinator.textView.keyIsRepeat)
     }
 
     // MARK: Caret

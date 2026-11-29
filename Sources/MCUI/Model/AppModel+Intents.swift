@@ -346,10 +346,21 @@ extension AppModel {
         return true
     }
 
-    /// Escape: close the composer, else the reply, else "End this session?", else the turn
+    /// Escape: close the command palette or its sheet, else the composer, else a command's
+    /// answer card (with no field taking text), else the reply, else "End this session?", else the turn
     /// cursor, else clear the search, else leave the project page. If a text field had
     /// focus, focus also returns to the window so the keys work again (and the page stays).
     private func cancel() -> Bool {
+        // The command palette and its sheet are in front of everything else, and give the
+        // keyboard back themselves.
+        if palette != nil {
+            closePalette()
+            return true
+        }
+        if commandArgument != nil {
+            cancelArgument()
+            return true
+        }
         let wasEditing = isEditingText
         if isComposingSession {
             cancelNewSession()
@@ -357,6 +368,8 @@ extension AppModel {
             cancelRename()
         } else if composerMenu != nil {
             composerMenu = nil
+        } else if !wasEditing, dismissShownOutput() {
+            // A command's answer card closes.
         } else if isReplying {
             cancelReply()
         } else if endingSessionId != nil {

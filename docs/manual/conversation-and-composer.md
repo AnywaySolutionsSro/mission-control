@@ -85,9 +85,9 @@ Attachments need the connection. Offline: "Not connected. Send again when the St
 
 The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.
 
-**Type `/` at the start of the composer** to see matching commands. Up to six show as you type; ↑ and ↓ move, Tab or Return puts the command into the composer with the cursor after it, and Escape closes the list. Choosing a command never runs it by itself: press Return to send it.
+**Type `/` at the start of the composer** to see matching commands. Up to six show as you type, and the list says how many more match; ↑ and ↓ move, Tab or Return puts the command into the composer with the cursor after it, and Escape closes the list. Choosing a command never runs it by itself: press Return to send it.
 
-**Press ⌘K for the command palette.** It opens over the session with the cursor in its search field. Type to filter, use ↑ and ↓, and press Return to run the highlighted command, or click one. Escape closes it.
+**Press ⌘K for the command palette.** It opens over the session with the cursor in its search field. Type to filter, use ↑ and ↓, and press Return to run the highlighted command, or click one. Right after ⌘K, Return doesn't run a command until you type or move. Escape, a click outside the palette, or ⌘K again closes it, and the keyboard goes back to where you were.
 
 The palette lists:
 
@@ -97,7 +97,7 @@ The palette lists:
 
 A command marked **Changes your Claude settings** (or Codex settings) writes your agent's configuration. A command marked **Asks for details** opens a small sheet first:
 
-- **Review:** **Uncommitted**, **Branch**, **Commit** or **Instructions**.
+- **Review:** **Uncommitted**, **Branch**, **Commit** or **Instructions**. ← and → (with the field empty) or ⌘1–⌘4 switch between them.
 - **Add a folder:** an absolute path.
 - **Set the goal:** one line.
 
@@ -105,13 +105,16 @@ Return runs it; if the text can't be used, the sheet says why and stays open.
 
 When you type a command and press Return:
 
-- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/context` opens the context answer and `/model opus` switches the model.
+- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/context` opens the context answer and `/model opus` switches the model. During a turn the model can't change: Octopod says so and keeps what you typed.
+- If what follows the command can't be used (for example `/add-dir ../x`), the command's sheet opens with it and says why. What you typed stays in the composer until the command runs.
+- `/review main` reviews against the branch when `main` is the session's branch or upstream, and `/review a1b2c3d` a commit when it starts one of the session's recent commits. Anything else is review instructions.
+- A skill or your own command can't take the name of a command Octopod does itself.
 - A command Octopod can't run from the composer (for example `/rewind`) stays in the composer with a message.
 - Anything else, including your own commands and skills, is sent to the agent as you typed it.
 
 Commands need the connection. Offline, Octopod shows "Not connected: the command was not sent."
 
-A link in an answer (for example a sign-in page) is shown as text with **Copy** and **Open**. Octopod never opens it by itself, and offers **Open** only for web links.
+Escape or × closes an answer card. A link in an answer (for example a sign-in page) is shown as text with **Copy** (⌘⇧C) and **Open** (⌘⇧O). Octopod never opens it by itself, and offers **Open** only for plain web links (not ones with a user name in them).
 
 **Rewind files** shows which files go back and how many lines change. Nothing changes until you press **Rewind files**.
 

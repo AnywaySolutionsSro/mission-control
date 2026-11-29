@@ -86,11 +86,15 @@ public enum SlashCommands {
     /// 0 for an exact name, 1 for a name starting with `query`, 2 for a name containing it,
     /// 3 for a summary containing it (ignoring case); nil otherwise. `query` is lowercase.
     static func rank(name: String, summary: String, query: String) -> Int? {
-        let name = name.lowercased()
+        rank(folded: name.lowercased(), summary: summary.lowercased(), query: query)
+    }
+
+    /// `rank` over a name and summary already lowercased (`PaletteIndex` folds them once).
+    static func rank(folded name: String, summary: String, query: String) -> Int? {
         if name == query { return 0 }
         if name.hasPrefix(query) { return 1 }
         if name.contains(query) { return 2 }
-        if summary.range(of: query, options: .caseInsensitive) != nil { return 3 }
+        if summary.contains(query) { return 3 }
         return nil
     }
 }
@@ -105,12 +109,16 @@ struct SlashSuggestions: Equatable {
     /// The text at which Escape closed the list; typing reopens it.
     var dismissed: String?
 
-    /// The commands matching the `/word` being typed, best first (`CommandPalette.rows`,
-    /// from the session's catalog or the fallback list), at most `SlashCommands.limit`.
-    func items(for text: String, agent: AgentKind, catalog: SessionCatalog? = nil) -> [PaletteRow] {
-        guard dismissed != text, let query = SlashCommands.query(in: text) else { return [] }
-        return CommandPalette.rows(catalog: catalog, agent: agent, query: query, limit: SlashCommands.limit)
-            .filter { $0.title.hasPrefix("/") }
+    /// The commands matching the `/word` being typed, best first, ranked over the session's
+    /// prebuilt rows (`PaletteIndex`), at most `SlashCommands.limit` of them after leaving
+    /// out agents; `hidden` counts the rest.
+    func listing(for text: String, index: PaletteIndex) -> RankedRows {
+        guard dismissed != text, let query = SlashCommands.query(in: text) else { return .none }
+        return index.ranked(query: query, limit: SlashCommands.limit) { $0.title.hasPrefix("/") }
+    }
+
+    func items(for text: String, index: PaletteIndex) -> [PaletteRow] {
+        listing(for: text, index: index).rows
     }
 
     /// The highlighted row in `items` (non-empty) for `text`; the first after any typing.
@@ -150,5 +158,22 @@ struct SlashSuggestions: Equatable {
 
     private func moved(to row: Int, text: String) -> SlashSuggestions {
         SlashSuggestions(selection: row, anchor: text, dismissed: dismissed)
+    }
+}
+
+/// The composer's last `/` listing, kept while neither the text, the list state nor the
+/// session's rows change: the body and the key handler of one update rank once.
+@MainActor
+final class SuggestionMemo {
+    private var key: (text: String, state: SlashSuggestions, version: UUID)?
+    private var value = RankedRows.none
+
+    func listing(_ suggestions: SlashSuggestions, text: String, index: PaletteIndex) -> RankedRows {
+        if let key, key.text == text, key.state == suggestions, key.version == index.version {
+            return value
+        }
+        value = suggestions.listing(for: text, index: index)
+        key = (text, suggestions, index.version)
+        return value
     }
 }

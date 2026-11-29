@@ -35,13 +35,23 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         public static let url = 2_048
     }
 
-    public let id = UUID()
+    /// Given by the model, one per answer: a new answer is a new card.
+    public let id: Int
     public let command: SessionCommand.Name
     public let title: String
     public let content: Content
+    /// The item of the dry run this preview answers (set only on a rewind preview that
+    /// came while this client's dry run was the last one sent).
+    public let rewindItem: String?
 
-    public init(command: SessionCommand.Name, output: CommandOutput) {
+    public init(id: Int = 0, command: SessionCommand.Name, output: CommandOutput, rewindItem: String? = nil) {
+        self.id = id
         self.command = command
+        if command == .rewindFiles, case .rewindPreview = output {
+            self.rewindItem = rewindItem
+        } else {
+            self.rewindItem = nil
+        }
         title = Self.title(for: command)
         content = Self.content(of: output)
     }
@@ -88,13 +98,14 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// The link as plain text; openable only when it is one `http(s)` URL with a host.
+    /// The link as plain text; openable only when it is one `http(s)` URL with a host and
+    /// no user name or password (`https://bank.example@evil.example` reads as the first).
     static func link(_ text: String) -> Content {
         let shown = CardText.plain(text, maxLength: Limits.url)
         let isClean = shown == text && text.utf8.count <= Limits.url && !text.contains(where: \.isWhitespace)
         let url = URL(string: text).flatMap { url -> URL? in
             guard isClean, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-                  url.host?.isEmpty == false else { return nil }
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
             return url
         }
         return .link(text: shown, url: url)

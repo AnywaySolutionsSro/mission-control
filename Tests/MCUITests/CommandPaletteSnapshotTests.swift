@@ -11,10 +11,23 @@ struct CommandPaletteSnapshotTests {
 
     var model: AppModel { AppModel(now: Fixtures.now, clock: { Fixtures.now }) }
 
-    func palette(query: String, selection: Int = 0) -> some View {
-        let rows = CommandPalette.rows(catalog: CommandPaletteTests.claude, agent: .claude, query: query)
-        let state = PaletteState(sessionId: CommandPaletteTests.id, query: query, rows: rows, selection: selection, returnsToComposer: false)
+    func palette(
+        query: String, selection: Int = 0, catalog: SessionCatalog = CommandPaletteTests.claude
+    ) -> some View {
+        let index = CommandPalette.index(catalog: catalog, agent: .claude)
+        var state = PaletteState(sessionId: CommandPaletteTests.id, index: index, returnTo: .none).querying(query)
+        state.selection = selection
         return Canvas(alignment: .top) { CommandPaletteView(state: state, actions: PaletteActions(model: model)) }
+    }
+
+    /// A long summary gives way to the badge, which keeps its whole text; past the limit
+    /// the list says how many more match.
+    @Test func longRowsAndMore() {
+        let long = CommandPaletteTests.command(
+            "config", String(repeating: "Opens the settings screen of the agent with every option ", count: 3), changes: true)
+        let many = [long] + (0..<70).map { CommandPaletteTests.command("cmd\($0)", "Command number \($0)") }
+        assertAppearances(
+            of: palette(query: "", catalog: CommandPaletteTests.catalog(many)), size: Self.size, named: "palette-long-and-more")
     }
 
     @Test func paletteWithSections() {
@@ -29,9 +42,13 @@ struct CommandPaletteSnapshotTests {
     @Test func argumentSheet() {
         let request = CommandArgumentRequest(
             sessionId: CommandPaletteTests.id, name: .review, text: "-main", review: .baseBranch,
-            error: AppModel.argumentError(.review, review: .baseBranch), returnsToComposer: false)
+            error: AppModel.argumentError(.review, review: .baseBranch), draft: nil, returnTo: .none)
         let view = Canvas(alignment: .top) { CommandArgumentSheet(request: request, actions: ArgumentActions(model: model)) }
         assertAppearances(of: view, size: CGSize(width: 720, height: 300), named: "command-argument-review")
+        let uncommitted = CommandArgumentRequest(
+            sessionId: CommandPaletteTests.id, name: .review, draft: nil, returnTo: .none)
+        let keys = Canvas(alignment: .top) { CommandArgumentSheet(request: uncommitted, actions: ArgumentActions(model: model)) }
+        assertAppearances(of: keys, size: CGSize(width: 720, height: 240), named: "command-argument-uncommitted")
     }
 
     func output(_ name: SessionCommand.Name, _ output: CommandOutput, canConfirm: Bool = false) -> some View {

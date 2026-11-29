@@ -129,6 +129,32 @@ struct SlashSuggestionsTests {
         #expect(SlashSuggestions().items(for: "plain", agent: .claude, catalog: catalog).isEmpty)
     }
 
+    /// The limit applies to commands: agents that rank higher never crowd them out, and
+    /// what the limit cuts is counted.
+    @Test func theLimitAppliesAfterAgentsAreLeftOut() {
+        let catalog = CommandPaletteTests.catalog(
+            (0..<9).map { CommandPaletteTests.command("xa\($0)") }, agents: (0..<8).map { "a\($0)" })
+        let index = CommandPalette.index(catalog: catalog, agent: .claude)
+        let listing = SlashSuggestions().listing(for: "/a", index: index)
+        #expect(listing.rows.count == SlashCommands.limit)
+        #expect(listing.rows.allSatisfy { $0.title.hasPrefix("/") })
+        #expect(listing.hidden == 3)
+        #expect(SlashSuggestions(dismissed: "/a").listing(for: "/a", index: index) == .none)
+    }
+
+    @MainActor
+    @Test func theListingIsRankedOncePerChange() {
+        let memo = SuggestionMemo()
+        let index = CommandPalette.index(catalog: CommandPaletteTests.claude, agent: .claude)
+        let first = memo.listing(SlashSuggestions(), text: "/co", index: index)
+        #expect(memo.listing(SlashSuggestions(), text: "/co", index: index) == first)
+        let con = memo.listing(SlashSuggestions(), text: "/con", index: index).rows.map(\.title)
+        #expect(con == ["/context", "/config", "/compact"])
+        let rebuilt = CommandPalette.index(catalog: CommandPaletteTests.catalog([]), agent: .claude)
+        #expect(memo.listing(SlashSuggestions(), text: "/con", index: rebuilt) == .none)
+        #expect(memo.listing(SlashSuggestions(dismissed: "/con"), text: "/con", index: index) == .none)
+    }
+
     @Test func otherKeysAndAClosedListAreNotHandled() {
         #expect(SlashSuggestions().handle(.previous, text: "/co", items: items) == nil)
         #expect(SlashSuggestions().handle(.newline, text: "/co", items: items) == nil)
@@ -150,5 +176,12 @@ struct EditorCommandTests {
         #expect(EditorCommand(#selector(NSResponder.cancelOperation(_:)), shift: false, option: false) == .cancel)
         #expect(EditorCommand(#selector(NSResponder.complete(_:)), shift: false, option: false) == .cancel)
         #expect(EditorCommand(#selector(NSResponder.moveLeft(_:)), shift: false, option: false) == nil)
+    }
+}
+
+extension SlashSuggestions {
+    /// The listing over the rows built from `catalog` (or the fallback list), for tests.
+    func items(for text: String, agent: AgentKind, catalog: SessionCatalog? = nil) -> [PaletteRow] {
+        items(for: text, index: CommandPalette.index(catalog: catalog, agent: agent))
     }
 }

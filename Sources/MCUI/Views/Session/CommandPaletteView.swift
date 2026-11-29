@@ -2,102 +2,11 @@ import AppKit
 import MCProtocol
 import SwiftUI
 
-/// What a `PaletteField` does with its keys and text.
-struct PaletteFieldActions {
-    var onChange: (String) -> Void
-    /// Return.
-    var onSubmit: () -> Void
-    /// Escape.
-    var onCancel: () -> Void
-    /// ↑ (-1) and ↓ (+1); nil leaves them to the field.
-    var onMove: ((Int) -> Void)?
-}
-
-/// The palette's and the argument sheet's one-line field. It takes the keyboard as soon as it
-/// is in a window, so keys typed while the palette appears land in it.
-struct PaletteField: NSViewRepresentable {
-    let text: String
-    let placeholder: String
-    let actions: PaletteFieldActions
-
-    func makeCoordinator() -> PaletteFieldCoordinator {
-        PaletteFieldCoordinator(actions: actions)
-    }
-
-    func makeNSView(context: Context) -> NSTextField {
-        context.coordinator.field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        context.coordinator.actions = actions
-        context.coordinator.sync(text: text, placeholder: placeholder)
-    }
-}
-
-@MainActor
-final class PaletteFieldCoordinator: NSObject, NSTextFieldDelegate {
-    var actions: PaletteFieldActions
-    let field = KeyboardTakingField(string: "")
-
-    init(actions: PaletteFieldActions) {
-        self.actions = actions
-        super.init()
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: 15)
-        field.usesSingleLineMode = true
-        field.lineBreakMode = .byTruncatingTail
-        field.cell?.isScrollable = true
-        field.delegate = self
-    }
-
-    func sync(text: String, placeholder: String) {
-        if field.stringValue != text {
-            field.stringValue = text
-        }
-        field.placeholderString = placeholder
-    }
-
-    func controlTextDidChange(_ notification: Notification) {
-        actions.onChange(field.stringValue)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        perform(selector)
-    }
-
-    /// Return submits, Escape cancels, ↑/↓ move when the owner takes them.
-    func perform(_ selector: Selector) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)): actions.onSubmit()
-        case #selector(NSResponder.cancelOperation(_:)): actions.onCancel()
-        case #selector(NSResponder.moveUp(_:)): return move(-1)
-        case #selector(NSResponder.moveDown(_:)): return move(1)
-        default: return false
-        }
-        return true
-    }
-
-    private func move(_ offset: Int) -> Bool {
-        guard let onMove = actions.onMove else { return false }
-        onMove(offset)
-        return true
-    }
-}
-
-/// A text field that takes the keyboard when it enters a window.
-final class KeyboardTakingField: NSTextField {
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
-    }
-}
-
 /// The command palette (⌘K) over the open session: a field, then the session's commands in
-/// sections (Octopod, Commands, Skills, Agents). ↑/↓ move, Return chooses, Escape closes.
-/// Each row says what it does; a row that changes the user's settings says so, and one
-/// that needs a terminal is marked.
+/// sections (Octopod, Commands, Skills, Agents). ↑/↓ move, Return chooses, Escape, a click
+/// outside or the field losing the keyboard closes it; Tab stays in it. Each row says what
+/// it does; a row that changes the user's settings says so, and one that needs a terminal
+/// is marked. When more rows match than are shown, the list says how many.
 struct CommandPaletteView: View {
     let state: PaletteState
     let actions: PaletteActions
@@ -113,12 +22,20 @@ struct CommandPaletteView: View {
                     text: state.query, placeholder: "Run a command, or find one",
                     actions: PaletteFieldActions(
                         onChange: actions.setQuery, onSubmit: actions.chooseHighlighted, onCancel: actions.close,
-                        onMove: actions.move))
+                        onMove: actions.move, onEnd: actions.close))
                     .frame(height: 22)
             }
             .padding(Metrics.md)
             Divider()
             list
+            if state.hidden > 0 {
+                Text(verbatim: Self.moreText(state.hidden))
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Metrics.md)
+                    .padding(.bottom, Metrics.sm)
+            }
         }
         .frame(width: Self.width)
         .flatLayer(
@@ -160,6 +77,10 @@ struct CommandPaletteView: View {
     /// The row's section differs from the row above it.
     static func startsSection(at index: Int, in rows: [PaletteRow]) -> Bool {
         index == 0 || rows[index - 1].section != rows[index].section
+    }
+
+    static func moreText(_ hidden: Int) -> String {
+        "\(hidden) more. Keep typing to narrow the list."
     }
 }
 
@@ -207,15 +128,20 @@ struct PaletteRowView: View {
                 Text(verbatim: row.title)
                     .font(Typography.mono.weight(.semibold))
                     .foregroundStyle(isHighlighted ? Palette.accent : Palette.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize()
                 Text(verbatim: row.summary)
                     .font(Typography.secondary)
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let badge = Self.badge(for: row) {
+                    // The badge keeps its whole text; the summary gives way.
                     Text(verbatim: badge.text)
                         .font(Typography.small)
                         .foregroundStyle(badge.isCaution ? Palette.warning : Palette.textTertiary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, Metrics.sm + 2)
@@ -250,66 +176,36 @@ struct PaletteRowView: View {
     }
 }
 
-/// The small sheet of a row that needs an argument (review target, a folder, a goal).
-/// Return runs it when the text passes (`CommandArgument`); otherwise it says why.
-struct CommandArgumentSheet: View {
-    let request: CommandArgumentRequest
-    let actions: ArgumentActions
+/// Behind the palette or the argument sheet, over the whole session: a click on it closes
+/// them. It stays (clear) through their exit, swallowing the rest of a double-click.
+struct CommandBackdropView: View {
+    let backdrop: CommandBackdrop
+    let onTap: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.md) {
-            Text(verbatim: CommandArgument.title(for: request.name)).font(Typography.title)
-            if request.name == .review {
-                Picker("Review", selection: Binding(get: { request.review }, set: actions.choose)) {
-                    ForEach(CommandArgument.ReviewChoice.allCases, id: \.self) { choice in
-                        Text(verbatim: choice.label).tag(choice)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            let prompt = CommandArgument.prompt(for: request.name, review: request.review)
-            if !prompt.isEmpty {
-                PaletteField(
-                    text: request.text, placeholder: prompt,
-                    actions: PaletteFieldActions(
-                        onChange: actions.setText, onSubmit: actions.submit, onCancel: actions.cancel, onMove: nil))
-                    .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
-                    .padding(Metrics.sm)
-                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
-            }
-            if let error = request.error {
-                Text(verbatim: error).font(Typography.secondary).foregroundStyle(Palette.danger)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", action: actions.cancel).buttonStyle(PillStyle(kind: .quiet))
-                    .keyboardShortcut(.cancelAction)
-                Button("Run", action: actions.submit).buttonStyle(PillStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(Metrics.lg)
-        .frame(width: 440)
-        .flatLayer(
-            RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous),
-            fill: Palette.surface, stroke: Palette.strokeStrong, floating: true)
-        .accessibilityElement(children: .contain)
+        Rectangle()
+            .fill(Color.black.opacity(backdrop.lingering ? 0.001 : 0.12))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: tap)
+            .accessibilityHidden(true)
+    }
+
+    /// A click while lingering lands nowhere.
+    func tap() {
+        guard !backdrop.lingering else { return }
+        onTap()
     }
 }
 
-/// What the argument sheet's keys and buttons do.
-struct ArgumentActions {
-    var setText: (String) -> Void
-    var choose: @MainActor @Sendable (CommandArgument.ReviewChoice) -> Void
-    var submit: () -> Void
-    var cancel: () -> Void
+/// The palette's and the sheet's motion (spec §8a.5): a short spring with a slight scale,
+/// or under Reduce Motion a fade of 0.1 s.
+enum CommandMotion {
+    static func animation(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.1) : Motion.quick
+    }
 
     @MainActor
-    init(model: AppModel) {
-        setText = model.setArgumentText
-        choose = { model.chooseReviewTarget($0) }
-        submit = model.submitArgument
-        cancel = model.cancelArgument
+    static func transition(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.98, anchor: .top).combined(with: .opacity)
     }
 }

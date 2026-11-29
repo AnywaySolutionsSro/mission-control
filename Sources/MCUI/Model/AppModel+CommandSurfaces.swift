@@ -1,20 +1,33 @@
 import Foundation
 import MCProtocol
 
+/// The argument sheet of a palette row that needs one (`CommandArgument`).
+public struct CommandArgumentRequest: Equatable, Sendable {
+    public let sessionId: String
+    public let name: SessionCommand.Name
+    public internal(set) var text = ""
+    public internal(set) var review: CommandArgument.ReviewChoice = .uncommitted
+    /// Why the last Return did not run, or why the typed argument did not pass.
+    public internal(set) var error: String?
+    /// The composer draft that opened the sheet (`/add-dir …`), cleared when the sheet runs.
+    public let draft: String?
+    public let returnTo: FocusReturn
+}
+
 /// The palette's other surfaces: rows that open something Octopod already has (the model
-/// and effort menus, modes, rename, resume, end), the argument sheet, and the answers
-/// (`commandOutput`) with the rewind confirmation.
+/// and effort menus, modes, rename, resume, end), and the argument sheet.
 extension AppModel {
     // MARK: Surfaces
 
     /// A row naming one of Octopod's own surfaces, for the shown session. With an argument
     /// (`/model opus`) it applies at once when the argument names a choice the session
-    /// offers; otherwise the surface opens.
+    /// offers and can take now; otherwise the surface opens. False (with a reason) when it
+    /// did nothing, so a typed command keeps its draft.
     func show(_ surface: AgentCommandInfo.Surface, argument: String?, sessionId: String) -> Bool {
         guard let session = selectedSession, session.id == sessionId else { return false }
         switch surface {
-        case .model: chooseModel(argument, session: session)
-        case .effort: chooseEffort(argument, session: session)
+        case .model: return chooseModel(argument, session: session)
+        case .effort: return chooseEffort(argument, session: session)
         case .mode: chooseMode(argument, sessionId: sessionId)
         case .plan: setMode(.plan, sessionId: sessionId)
         case .rename: rename(sessionId: sessionId, to: argument)
@@ -28,24 +41,39 @@ extension AppModel {
         return true
     }
 
-    private func chooseModel(_ argument: String?, session: SessionRowModel) {
-        let models = menuChoices(for: session).lifecycle.models
-        guard let argument, let model = models.first(where: {
+    private func chooseModel(_ argument: String?, session: SessionRowModel) -> Bool {
+        let lifecycle = menuChoices(for: session).lifecycle
+        guard let argument, let model = lifecycle.models.first(where: {
             $0.id == argument || $0.label.caseInsensitiveCompare(argument) == .orderedSame
         }) else {
             composerMenu = .model
-            return
+            return true
         }
+        guard canChangeModel(lifecycle) else { return false }
         chooseSessionModel(model.id)
+        return true
     }
 
-    private func chooseEffort(_ argument: String?, session: SessionRowModel) {
-        let efforts = menuChoices(for: session).lifecycle.efforts
-        guard let argument, let effort = efforts.first(where: { $0.caseInsensitiveCompare(argument) == .orderedSame }) else {
+    private func chooseEffort(_ argument: String?, session: SessionRowModel) -> Bool {
+        let lifecycle = menuChoices(for: session).lifecycle
+        guard let argument, let effort = lifecycle.efforts.first(where: { $0.caseInsensitiveCompare(argument) == .orderedSame })
+        else {
             composerMenu = .effort
-            return
+            return true
         }
+        guard canChangeModel(lifecycle) else { return false }
         chooseSessionEffort(effort)
+        return true
+    }
+
+    /// The model menu's own rule (a live link, a settled session, no change in flight),
+    /// said out loud for a typed `/model x`.
+    private func canChangeModel(_ lifecycle: SessionLifecycleModel) -> Bool {
+        guard connection == .connected, lifecycle.isSettled, !lifecycle.isSwitching, !lifecycle.isBusy else {
+            showToast(.info, "The model can change once this turn ends.")
+            return false
+        }
+        return true
     }
 
     /// `/mode plan` switches to a mode the catalog offers ("Allow everything" still asks);
@@ -68,11 +96,20 @@ extension AppModel {
 
     // MARK: Argument sheet
 
-    func askArgument(_ name: SessionCommand.Name, sessionId: String) {
-        let returns = isComposerFocused
-        commandArgument = CommandArgumentRequest(sessionId: sessionId, name: name, returnsToComposer: returns)
+    /// Opens the sheet for `name`. A typed argument is put in its field (a review's target
+    /// chosen from it) with the reason it did not pass.
+    func askArgument(
+        _ name: SessionCommand.Name, sessionId: String, prefill: String? = nil, draft: String? = nil, refs: KnownRefs = .none
+    ) {
+        let returnTo: FocusReturn = isComposerFocused || draft != nil ? .composer : .none
+        let review: CommandArgument.ReviewChoice = prefill == nil ? .uncommitted : CommandArgument.reviewChoice(for: prefill, refs: refs)
+        let text = prefill.map { String($0.prefix(CommandArgument.maxBytes + 1)) } ?? ""
+        let error = prefill == nil ? nil : Self.argumentError(name, review: review)
+        commandArgument = CommandArgumentRequest(
+            sessionId: sessionId, name: name, text: text, review: review, error: error, draft: draft, returnTo: returnTo)
         isComposerFocused = false
         editingFields.insert(.commandArgument)
+        raiseBackdrop(for: sessionId)
     }
 
     public func setArgumentText(_ text: String) {
@@ -90,6 +127,18 @@ extension AppModel {
         commandArgument = request
     }
 
+    /// ←/→ in the review sheet: the previous or next target, wrapping.
+    public func moveReviewTarget(by offset: Int) {
+        guard let request = commandArgument, request.name == .review else { return }
+        chooseReviewTarget(request.review.moved(by: offset))
+    }
+
+    /// ⌘1…⌘4 in the review sheet.
+    public func chooseReviewTarget(at position: Int) {
+        guard commandArgument?.name == .review, let choice = CommandArgument.ReviewChoice.at(position: position) else { return }
+        chooseReviewTarget(choice)
+    }
+
     /// Return in the sheet: runs the command when the text passes, else says why and stays.
     public func submitArgument() {
         guard var request = commandArgument else { return }
@@ -99,10 +148,13 @@ extension AppModel {
             return
         }
         guard runSessionCommand(command, sessionId: request.sessionId) else { return }
+        if let draft = request.draft, composerDrafts[request.sessionId] == draft {
+            composerDrafts[request.sessionId] = nil
+        }
         closeArgument(request)
     }
 
-    /// Escape or Cancel.
+    /// Escape, Cancel or a click outside.
     public func cancelArgument() {
         guard let request = commandArgument else { return }
         closeArgument(request)
@@ -111,9 +163,8 @@ extension AppModel {
     private func closeArgument(_ request: CommandArgumentRequest) {
         commandArgument = nil
         editingFields.remove(.commandArgument)
-        if request.returnsToComposer {
-            focusComposer()
-        }
+        lowerBackdrop()
+        returnFocus(request.returnTo)
     }
 
     static func argumentError(_ name: SessionCommand.Name, review: CommandArgument.ReviewChoice) -> String {
@@ -122,39 +173,5 @@ extension AppModel {
         case (.review, .baseBranch), (.review, .commit): "Enter one name, not starting with “-”."
         default: "Enter one line of text."
         }
-    }
-
-    // MARK: Answers
-
-    /// A command's answer for a session this client knows; outputs of sessions that went
-    /// go with them.
-    func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
-        let live = Set(sessions.map(\.id))
-        guard live.contains(sessionId) else { return }
-        var outputs = commandOutputs.filter { live.contains($0.key) }
-        outputs[sessionId] = ShownCommandOutput(command: command, output: output)
-        commandOutputs = outputs
-        rewindPreviews = rewindPreviews.filter { live.contains($0.key) }
-    }
-
-    public func dismissCommandOutput(sessionId: String) {
-        commandOutputs[sessionId] = nil
-    }
-
-    /// The preview's "Rewind files": offered only while the shown answer is the preview of
-    /// the dry run this client sent.
-    public func canConfirmRewind(sessionId: String) -> Bool {
-        guard rewindPreviews[sessionId] != nil, let shown = commandOutputs[sessionId], shown.command == .rewindFiles,
-              case .rewindPreview = shown.content else { return false }
-        return true
-    }
-
-    /// Sends the rewind the preview showed, without `dryRun`. Checked again here; kept on
-    /// screen when it could not be sent.
-    public func confirmRewind(sessionId: String) {
-        guard canConfirmRewind(sessionId: sessionId), let itemId = rewindPreviews[sessionId],
-              runSessionCommand(.rewindFiles(itemId: itemId, dryRun: false), sessionId: sessionId) else { return }
-        rewindPreviews[sessionId] = nil
-        commandOutputs[sessionId] = nil
     }
 }

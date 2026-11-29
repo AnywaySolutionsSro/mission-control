@@ -4,7 +4,8 @@ import SwiftUI
 
 /// A command's answer above the composer (`ShownCommandOutput`): text, a table, the MCP
 /// servers, a rewind preview with its confirm button, or a link. A link is plain text with
-/// Copy and Open; it is never opened by itself, and Open is offered only for `http(s)`.
+/// Copy (⌘⇧C) and Open (⌘⇧O); it is never opened by itself, and Open is offered only for
+/// `http(s)`. Escape closes the card (`AppModel.cancel`), as does ×.
 struct CommandOutputView: View {
     let output: ShownCommandOutput
     var canConfirmRewind = false
@@ -25,6 +26,7 @@ struct CommandOutputView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.textTertiary)
                 .accessibilityLabel("Close")
+                .help("Close (Escape)")
             }
             content
         }
@@ -81,8 +83,12 @@ struct CommandOutputView: View {
             Text(verbatim: text).font(Typography.mono).lineLimit(2).textSelection(.enabled)
             Spacer(minLength: Metrics.sm)
             Button("Copy", action: copy).buttonStyle(PillStyle(kind: .outline))
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .help("Copy the link (⌘⇧C)")
             if url != nil {
                 Button("Open", action: open).buttonStyle(PillStyle(kind: .outline))
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .help("Open in the browser (⌘⇧O)")
             }
         }
     }

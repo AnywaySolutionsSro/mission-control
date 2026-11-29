@@ -17,6 +17,18 @@ public enum CommandArgument {
             case .custom: "Instructions"
             }
         }
+
+        /// The next choice `offset` steps along (←/→), wrapping.
+        public func moved(by offset: Int) -> ReviewChoice {
+            let all = Self.allCases
+            let index = all.firstIndex(of: self)!
+            return all[((index + offset % all.count) + all.count) % all.count]
+        }
+
+        /// The choice at ⌘1…⌘4; nil past the end.
+        public static func at(position: Int) -> ReviewChoice? {
+            allCases.indices.contains(position - 1) ? allCases[position - 1] : nil
+        }
     }
 
     /// The longest argument, in UTF-8 bytes.
@@ -27,17 +39,29 @@ public enum CommandArgument {
     ///   characters (except the emoji joiner);
     /// - a folder is an absolute path without a `..` component;
     /// - a branch or commit is one word that does not start with `-`;
-    /// - only a review of uncommitted changes takes no text.
+    /// - only a review of uncommitted changes, and a compact, take no text.
     public static func command(_ name: SessionCommand.Name, text: String, review: ReviewChoice = .custom) -> SessionCommand? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if name == .review, review == .uncommitted { return .review(.uncommitted) }
+        if name == .compact, value.isEmpty { return .compact(instructions: nil) }
         guard isPlainLine(value) else { return nil }
         switch name {
         case .review: return reviewTarget(review, value).map { .review($0) }
         case .addDirectory: return isFolder(value) ? .addDirectory(path: value) : nil
         case .goal: return .goal(value)
+        case .compact: return .compact(instructions: value)
         default: return nil
         }
+    }
+
+    /// What a typed `/review x` reviews: a branch when `x` is the session's branch or its
+    /// upstream, a commit when it starts one of its recent commits (4 hex digits at least),
+    /// else instructions.
+    static func reviewChoice(for argument: String?, refs: KnownRefs) -> ReviewChoice {
+        guard let argument else { return .custom }
+        if refs.branches.contains(argument) { return .baseBranch }
+        let isHex = argument.count >= 4 && argument.allSatisfy(\.isHexDigit)
+        return isHex && refs.commits.contains { $0.hasPrefix(argument) || argument.hasPrefix($0) } ? .commit : .custom
     }
 
     public static func title(for name: SessionCommand.Name) -> String {
@@ -45,6 +69,7 @@ public enum CommandArgument {
         case .review: "Review"
         case .addDirectory: "Add a folder"
         case .goal: "Set the goal"
+        case .compact: "Compact the conversation"
         default: "Command"
         }
     }
@@ -57,6 +82,7 @@ public enum CommandArgument {
         case (.review, .commit): "Commit"
         case (.review, _): "What to look at"
         case (.addDirectory, _): "Absolute path of the folder"
+        case (.compact, _): "What to keep (optional)"
         default: "The goal"
         }
     }

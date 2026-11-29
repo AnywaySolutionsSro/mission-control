@@ -70,10 +70,12 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | Typing | Find a command |
 | ↑ ↓ | Move through the list |
-| Return | Run the highlighted command |
-| Escape | Close the palette; the composer gets the keyboard back if it had it |
+| Return | Run the highlighted command (right after ⌘K, type or move first) |
+| Escape, or a click outside | Close the palette; the keyboard goes back where it was |
 
-In a command's details sheet, Return runs it and Escape cancels.
+In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.
+
+On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O opens it.
 
 ## New session panel
 

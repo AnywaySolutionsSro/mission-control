@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// The session view's composer: a flat floating layer with a multi-line editor, a row of
 /// chips (agent, model, permission mode, context used) and the Send pill. Typing `/` lists
-/// the session's commands above it, from its catalog (↑/↓ move, Tab or Return accept,
+/// the session's commands above it, ranked over its prebuilt rows (↑/↓ move, Tab or Return accept,
 /// Escape closes); accepting one only fills the editor with `/name `, caret at the end.
 /// Return sends whether or not the agent works; ⇧⇥ moves to the next permission mode.
 ///
@@ -36,12 +36,14 @@ struct Composer: View {
     var onCycleMode: (() -> Void)?
     /// "Allow everything?" waiting for the user's yes, above the chips.
     var bypassConfirmation: BypassConfirmation?
-    /// The session's catalog: the `/` list's commands (nil: the agent's fallback list).
-    var catalog: SessionCatalog?
+    /// The session's prebuilt command rows (`AppModel.paletteIndex`); nil: the agent's
+    /// fallback list.
+    var commandIndex: PaletteIndex?
     /// Raised by the model when it fills the draft (a palette pick): caret to the end.
     var caretRequest = 0
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
+    @State var memo = SuggestionMemo()
     /// Raised by an accepted completion: caret to the end.
     @State var acceptedCount = 0
     @State var isPickingFiles = false
@@ -59,12 +61,19 @@ struct Composer: View {
         return isEnabled && canSend && !isSending && (hasText || !attachments.isEmpty) && attachmentsReady
     }
 
+    /// The `/` list for the text, ranked once per change of text, list state or rows.
+    var listing: RankedRows {
+        guard isEnabled else { return .none }
+        return memo.listing(suggestions, text: text, index: commandIndex ?? CommandPalette.fallbackIndex(agent))
+    }
+
     var visibleSuggestions: [PaletteRow] {
-        isEnabled ? suggestions.items(for: text, agent: agent, catalog: catalog) : []
+        listing.rows
     }
 
     var body: some View {
-        let items = visibleSuggestions
+        let listed = listing
+        let items = listed.rows
         VStack(alignment: .leading, spacing: Metrics.md) {
             if !attachments.isEmpty {
                 AttachmentChipRow(attachments: attachments, onRemove: removeAttachment)
@@ -106,7 +115,8 @@ struct Composer: View {
                     .frame(height: 0, alignment: .bottom)
             } else if !items.isEmpty {
                 SlashSuggestionList(
-                    items: items, highlighted: suggestions.highlighted(in: items, text: text), onAccept: accept)
+                    items: items, highlighted: suggestions.highlighted(in: items, text: text), hidden: listed.hidden,
+                    onAccept: accept)
                     .padding(.bottom, Metrics.sm)
                     // A zero-height frame on the composer's top edge, bottom-aligned: the list grows upward.
                     .frame(height: 0, alignment: .bottom)
@@ -297,12 +307,21 @@ struct SendPill: View {
 struct SlashSuggestionList: View {
     let items: [PaletteRow]
     let highlighted: Int
+    /// Matches past the list's limit.
+    var hidden = 0
     let onAccept: (PaletteRow) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, command in
                 SlashSuggestionRow(command: command, isHighlighted: index == highlighted, onAccept: onAccept)
+            }
+            if hidden > 0 {
+                Text(verbatim: "\(hidden) more. Keep typing, or ⌘K for all commands.")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .padding(.horizontal, Metrics.sm + 2)
+                    .padding(.vertical, Metrics.xxs)
             }
         }
         .padding(Metrics.xs + 2)

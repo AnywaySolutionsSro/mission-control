@@ -350,16 +350,46 @@ struct CommandModelTests {
         model.confirmRewind(sessionId: Self.id)
         #expect(sent.all.isEmpty)
         model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
-        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
-        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: .done))
-        #expect(!model.canConfirmRewind(sessionId: Self.id))
         model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        #expect(model.commandOutputs[Self.id]?.rewindItem == "item-1")
         #expect(model.canConfirmRewind(sessionId: Self.id))
         model.confirmRewind(sessionId: Self.id)
         #expect(commands.last == .rewindFiles(itemId: "item-1", dryRun: false))
         #expect(model.commandOutputs[Self.id] == nil)
         #expect(!model.canConfirmRewind(sessionId: Self.id))
+    }
+
+    /// Any other answer, a dismissed card, or a newer dry run for another item ends what a
+    /// shown preview may confirm.
+    @Test func aRewindIsConfirmedOnlyForTheItemItsPreviewShows() {
+        let model = makeModel()
+        let preview = CommandOutput.rewindPreview(files: ["a.swift"], added: 3, removed: 1)
+        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
+        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        #expect(!model.canConfirmRewind(sessionId: Self.id))
+        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        model.dismissCommandOutput(sessionId: Self.id)
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        #expect(!model.canConfirmRewind(sessionId: Self.id))
+        model.runSessionCommand(.rewindFiles(itemId: "item-1", dryRun: true), sessionId: Self.id)
+        model.apply(.commandOutput(sessionId: Self.id, command: .rewindFiles, output: preview))
+        model.runSessionCommand(.rewindFiles(itemId: "item-2", dryRun: true), sessionId: Self.id)
+        #expect(!model.canConfirmRewind(sessionId: Self.id))
+        model.confirmRewind(sessionId: Self.id)
+        #expect(!commands.contains(.rewindFiles(itemId: "item-1", dryRun: false)))
+        #expect(!commands.contains(.rewindFiles(itemId: "item-2", dryRun: false)))
+    }
+
+    @Test func eachAnswerIsANewCardWithItsOwnId() {
+        let model = makeModel()
+        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        let first = model.commandOutputs[Self.id]?.id
+        model.apply(.commandOutput(sessionId: Self.id, command: .context, output: .done))
+        let second = model.commandOutputs[Self.id]?.id
+        #expect(first != nil && second != nil && first != second)
+        #expect(model.commandOutputs[Self.id] == model.commandOutputs[Self.id])
     }
 
     @Test func aRewindThatCouldNotGoStaysOnScreen() {
@@ -432,6 +462,11 @@ struct ShownCommandOutputTests {
     @Test func onlyACleanHttpLinkCanBeOpened() {
         #expect(content(.openURL("https://example.com/x")) == .link(text: "https://example.com/x", url: URL(string: "https://example.com/x")))
         #expect(content(.openURL("HTTP://example.com")) == .link(text: "HTTP://example.com", url: URL(string: "HTTP://example.com")))
+        // A user name before the host can make one site read as another.
+        for userinfo in ["https://bank.example@evil.example/x", "https://user:pass@example.com/"] {
+            guard case .link(_, let url) = content(.openURL(userinfo)) else { Issue.record("not a link"); continue }
+            #expect(url == nil, "\(userinfo)")
+        }
         for bad in ["javascript:alert(1)", "file:///etc/passwd", "http://", "https://exa mple.com", "ssh://example.com", ""] {
             guard case .link(_, let url) = content(.openURL(bad)) else { Issue.record("not a link"); continue }
             #expect(url == nil, "\(bad)")
@@ -441,6 +476,13 @@ struct ShownCommandOutputTests {
         let long = "https://example.com/" + String(repeating: "a", count: L.url)
         guard case .link(_, let url) = content(.openURL(long)) else { return }
         #expect(url == nil)
+    }
+
+    @Test func onlyARewindPreviewCarriesTheItem() {
+        let preview = CommandOutput.rewindPreview(files: [], added: 0, removed: 0)
+        #expect(ShownCommandOutput(id: 1, command: .rewindFiles, output: preview, rewindItem: "i").rewindItem == "i")
+        #expect(ShownCommandOutput(id: 2, command: .rewindFiles, output: .done, rewindItem: "i").rewindItem == nil)
+        #expect(ShownCommandOutput(id: 3, command: .context, output: preview, rewindItem: "i").rewindItem == nil)
     }
 
     @Test func eachCommandHasATitle() {

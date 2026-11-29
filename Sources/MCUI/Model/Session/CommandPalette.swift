@@ -27,13 +27,31 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
     var insertion: String { title + " " }
 }
 
-/// The palette's rows, a pure function of the session's catalog and the query: typing in
+/// What a typed `/review x` can be matched against: the session's branch and upstream, and
+/// its recent commits (`AppModel.knownRefs`).
+public struct KnownRefs: Equatable, Sendable {
+    public var branches: Set<String> = []
+    public var commits: [String] = []
+
+    public static let none = KnownRefs()
+
+    public init(branches: Set<String> = [], commits: [String] = []) {
+        self.branches = branches
+        self.commits = commits
+    }
+}
+
+/// The palette's rows: built once per catalog (`index`), then ranked per keystroke. Typing in
 /// the palette or after `/` never asks the host anything (spec §8a.1). Without a catalog
 /// (a session the host drives through its terminal) the agents' static lists stand in.
 ///
-/// The catalog is the agent's text. A command or agent whose name is empty, too long, or
-/// not plain ASCII (letters, digits, `-`, `_`, `:` and `.`, not first `-` or `.`) is left
-/// out, because its name goes back into the composer; repeats keep the first.
+/// The catalog is the agent's text:
+/// - a command or agent whose name is empty, too long, or not plain ASCII (letters, digits,
+///   `-`, `_`, `:` and `.`, not first `-` or `.`) is left out, because its name goes back
+///   into the composer;
+/// - names are compared without case. Where two collide, a native or UI route beats text,
+///   then an Octopod or built-in source beats a custom one or a skill, then catalog order;
+///   a kept command's aliases also take their names, so nothing can pose as `/context`.
 public enum CommandPalette {
     public enum Section {
         public static let octopod = "Octopod"
@@ -45,32 +63,41 @@ public enum CommandPalette {
     /// What a terminal row says when the catalog gives no reason.
     static let defaultTerminalReason = "Only the agent's own terminal can do this."
 
+    /// Counts sanitized strings while set, for the budget test.
+    @TaskLocal static var probe: SanitizeProbe?
+
     public static func rows(catalog: SessionCatalog?, agent: AgentKind, query: String, limit: Int = 50) -> [PaletteRow] {
-        let all = catalog.map { catalogRows($0, agent: agent) } ?? fallbackRows(agent)
-        return ranked(all, query: normalized(query), limit: limit)
+        index(catalog: catalog, agent: agent).ranked(query: query, limit: limit).rows
+    }
+
+    /// The session's rows, sanitized, in section order: the work done once per catalog.
+    public static func index(catalog: SessionCatalog?, agent: AgentKind) -> PaletteIndex {
+        guard let catalog else { return fallbackIndex(agent) }
+        return PaletteIndex(rows: catalogRows(catalog, agent: agent))
     }
 
     /// What Return does to a typed `/name args`: nil sends the text as typed (an unknown
-    /// name, or one the agent runs itself). A command Octopod handles never reaches the
-    /// agent as text; one it has nothing for reads `.show(.unknown, …)` and is refused.
-    public static func resolve(typed text: String, catalog: SessionCatalog?) -> PaletteRow.Action? {
+    /// name, or one the agent runs itself). An exact name wins over an alias. A command
+    /// Octopod handles never reaches the agent as text; one it has nothing for reads
+    /// `.show(.unknown, …)` and is refused.
+    public static func resolve(typed text: String, catalog: SessionCatalog?, refs: KnownRefs = .none) -> PaletteRow.Action? {
         guard let catalog, let (name, argument) = parse(text) else { return nil }
-        guard let command = catalog.commands.prefix(SessionCatalogStore.Limits.commands).first(where: {
-            $0.name == name || $0.aliases.contains(name)
-        }), isSafeName(command.name), command.route != .passthrough else { return nil }
-        return action(for: command.route, name: command.name, argument: argument) ?? .show(.unknown, argument: nil)
+        let commands = effective(catalog.commands)
+        let folded = name.lowercased()
+        guard let command = commands.first(where: { $0.name.lowercased() == folded })
+            ?? commands.first(where: { $0.aliases.contains { $0.lowercased() == folded } }),
+            command.route != .passthrough else { return nil }
+        return action(for: command.route, name: command.name, argument: argument, refs: refs)
+            ?? .show(.unknown, argument: nil)
     }
 
     // MARK: Rows
 
     static func catalogRows(_ catalog: SessionCatalog, agent: AgentKind) -> [PaletteRow] {
-        var seen: Set<String> = []
-        let commands = catalog.commands.prefix(SessionCatalogStore.Limits.commands).compactMap { command in
-            isSafeName(command.name) && seen.insert(command.name).inserted ? row(for: command, agent: agent) : nil
-        }
+        let commands = effective(catalog.commands).compactMap { row(for: $0, agent: agent) }
         var seenAgents: Set<String> = []
         let agents = catalog.agents.prefix(SessionCatalogStore.Limits.agents).compactMap { name in
-            isSafeName(name) && seenAgents.insert(name).inserted ? agentRow(name) : nil
+            isSafeName(name) && seenAgents.insert(name.lowercased()).inserted ? agentRow(name) : nil
         }
         // A stable sort by section keeps each section in the catalog's order.
         let sorted = commands.enumerated().sorted {
@@ -79,11 +106,37 @@ public enum CommandPalette {
         return sorted.map(\.element) + agents
     }
 
+    /// The commands that are listed and typed: safe names, one per name (case folded), the
+    /// strongest of a collision kept, in catalog order. At most `Limits.commands` are read.
+    static func effective(_ all: [AgentCommandInfo]) -> [AgentCommandInfo] {
+        let commands = Array(all.prefix(SessionCatalogStore.Limits.commands))
+        let strongestFirst = commands.indices.filter { isSafeName(commands[$0].name) }
+            .sorted { (strength(commands[$0]), $0) < (strength(commands[$1]), $1) }
+        var taken: Set<String> = []
+        var kept: [Int] = []
+        for index in strongestFirst where !taken.contains(commands[index].name.lowercased()) {
+            kept.append(index)
+            taken.insert(commands[index].name.lowercased())
+            taken.formUnion(commands[index].aliases.map { $0.lowercased() })
+        }
+        return kept.sorted().map { commands[$0] }
+    }
+
+    /// Lower is stronger: Octopod's own handling first, then the agent's built-ins.
+    static func strength(_ command: AgentCommandInfo) -> Int {
+        let route = switch command.route {
+        case .native, .ui: 0
+        case .passthrough, .terminal: 2
+        }
+        let source = command.source == .octopod || command.source == .builtin ? 0 : 1
+        return route + source
+    }
+
     static func row(for command: AgentCommandInfo, agent: AgentKind) -> PaletteRow? {
-        guard let action = action(for: command.route, name: command.name, argument: nil) else { return nil }
+        guard let action = action(for: command.route, name: command.name, argument: nil, refs: .none) else { return nil }
         return PaletteRow(
             id: "command:" + command.name, title: "/" + command.name,
-            summary: CardText.plain(command.summary, maxLength: SessionCatalogStore.Text.summary),
+            summary: plain(command.summary, SessionCatalogStore.Text.summary),
             section: section(for: command), action: action,
             caution: command.changesUserConfig ? caution(for: agent) : nil)
     }
@@ -92,6 +145,19 @@ public enum CommandPalette {
         PaletteRow(
             id: "agent:" + name, title: "@" + name, summary: "Mention this agent", section: Section.agents,
             action: .insert("@" + name + " "), caution: nil)
+    }
+
+    static let claudeFallback = PaletteIndex(rows: fallbackRows(.claude))
+    static let codexFallback = PaletteIndex(rows: fallbackRows(.codex))
+    static let noFallback = PaletteIndex(rows: [])
+
+    /// The static list's rows, built once.
+    static func fallbackIndex(_ agent: AgentKind) -> PaletteIndex {
+        switch agent {
+        case .claude: claudeFallback
+        case .codex: codexFallback
+        case .unknown: noFallback
+        }
     }
 
     static func fallbackRows(_ agent: AgentKind) -> [PaletteRow] {
@@ -122,49 +188,43 @@ public enum CommandPalette {
         }
     }
 
-    // MARK: Ranking
-
     /// Without a leading `/`, spaces or capitals.
     static func normalized(_ query: String) -> String {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
     }
 
-    /// `SlashCommands.rank` over the rows: exact name, prefix, contains, then summary;
-    /// ties keep section and catalog order.
-    static func ranked(_ rows: [PaletteRow], query: String, limit: Int) -> [PaletteRow] {
-        let count = max(limit, 0)
-        guard !query.isEmpty else { return Array(rows.prefix(count)) }
-        let matches = rows.enumerated().compactMap { index, row in
-            SlashCommands.rank(name: String(row.title.dropFirst()), summary: row.summary, query: query)
-                .map { (rank: $0, index: index, row: row) }
-        }
-        return matches.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.prefix(count).map(\.row)
+    /// The one way catalog text is sanitized here (counted by `probe`).
+    static func plain(_ text: String, _ limit: Int) -> String {
+        probe?.record()
+        return CardText.plain(text, maxLength: limit)
     }
 
     // MARK: Actions
 
-    static func action(for route: AgentCommandInfo.Route, name: String, argument: String?) -> PaletteRow.Action? {
+    static func action(
+        for route: AgentCommandInfo.Route, name: String, argument: String?, refs: KnownRefs
+    ) -> PaletteRow.Action? {
         switch route {
         case .passthrough:
             return .insert("/" + name + " ")
         case .terminal(let reason):
-            let shown = CardText.plain(reason, maxLength: SessionCatalogStore.Text.summary)
+            let shown = plain(reason, SessionCatalogStore.Text.summary)
             return .openTerminal(reason: shown.isEmpty ? defaultTerminalReason : shown)
         case .ui(let surface):
             return surface == .unknown ? nil : .show(surface, argument: argument)
         case .native(let native):
-            return nativeAction(native, argument: argument)
+            return nativeAction(native, argument: argument, refs: refs)
         }
     }
 
     /// A native command's row: a panel, a command run at once, or the argument sheet. A
-    /// typed argument runs only when it passes the sheet's checks (`CommandArgument`).
-    /// Nil for commands that act on one message or task (their menus offer them).
-    static func nativeAction(_ name: SessionCommand.Name, argument: String?) -> PaletteRow.Action? {
+    /// typed argument runs only when it passes the sheet's checks (`CommandArgument`);
+    /// otherwise the sheet opens with it. Nil for commands that act on one message or task
+    /// (their menus offer them).
+    static func nativeAction(_ name: SessionCommand.Name, argument: String?, refs: KnownRefs = .none) -> PaletteRow.Action? {
         if let panel = panel(for: name) { return .openPanel(panel) }
         switch name {
-        case .compact: return .run(.compact(instructions: argument))
         case .newConversation: return .run(.newConversation)
         case .fork: return .run(.fork(itemId: nil))
         case .reloadPlugins: return .run(.reloadPlugins)
@@ -172,8 +232,9 @@ public enum CommandPalette {
         case .export: return .run(.export)
         case .queueList: return .run(.queueList)
         case .cleanBackground: return .run(.cleanBackground)
-        case .review, .addDirectory, .goal:
-            let review = CommandArgument.ReviewChoice.custom
+        case .compact where argument == nil: return .run(.compact(instructions: nil))
+        case .compact, .review, .addDirectory, .goal:
+            let review = CommandArgument.reviewChoice(for: argument, refs: refs)
             return argument.flatMap { CommandArgument.command(name, text: $0, review: review) }.map { .run($0) }
                 ?? .needsArgument(name)
         default: return nil

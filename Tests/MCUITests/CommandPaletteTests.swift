@@ -170,19 +170,79 @@ struct CommandPaletteTests {
         #expect(rows.count == SessionCatalogStore.Limits.commands)
     }
 
-    /// Spec §8a.1: filtering grows with the catalog, never faster (no quadratic work).
+    /// Spec §8a.1: filtering grows with the catalog, never faster (no quadratic work). 250
+    /// against 1 000 commands, interleaved, the fastest of five: linear is about 4×.
     @Test func filteringGrowsLinearlyWithTheCatalog() {
-        func best(_ count: Int) -> Duration {
-            let catalog = Self.catalog((0..<count).map { Self.command("cmd\($0)", "Summary number \($0) of many") })
-            let clock = ContinuousClock()
-            return (0..<5).map { _ in
-                clock.measure { _ = CommandPalette.rows(catalog: catalog, agent: .claude, query: "mm") }
-            }.min()!
+        func index(_ count: Int) -> PaletteIndex {
+            CommandPalette.index(catalog: Self.catalog((0..<count).map { Self.command("cmd\($0)", "Summary \($0)") }), agent: .claude)
         }
-        let small = best(250)
-        let large = best(1_000)
-        // Linear is 4×; quadratic would be 16×.
-        #expect(large < small * 9)
+        let (small, large) = (index(250), index(1_000))
+        var fast = Duration.seconds(3_600), slow = Duration.seconds(3_600)
+        for _ in 0..<5 {
+            fast = min(fast, ContinuousClock().measure { _ = small.ranked(query: "mm", limit: 50) })
+            slow = min(slow, ContinuousClock().measure { _ = large.ranked(query: "mm", limit: 50) })
+        }
+        #expect(slow < fast * 8, "250 took \(fast), 1 000 took \(slow)")
+    }
+
+    /// Spec §8a.1: filtering 500 commands per keystroke within 8 ms (the fastest of seven,
+    /// so a busy machine does not fail it), and a keystroke sanitizes nothing.
+    @Test func aKeystrokeOverFiveHundredCommandsIsWithinBudgetAndSanitizesNothing() {
+        let catalog = Self.catalog((0..<500).map { Self.command("command-\($0)", "Does thing number \($0) for you") })
+        let probe = SanitizeProbe()
+        let index = CommandPalette.$probe.withValue(probe) { CommandPalette.index(catalog: catalog, agent: .claude) }
+        #expect(probe.count == 500)
+        let keystrokes = ["c", "co", "com", "comm", "comma", "comman", "command", "command-", "command-4", "command-42"]
+        let typing = SanitizeProbe()
+        CommandPalette.$probe.withValue(typing) {
+            for query in keystrokes { _ = index.ranked(query: query, limit: 50) }
+        }
+        #expect(typing.count == 0)
+        var fastest = Duration.seconds(3_600)
+        for _ in 0..<7 {
+            fastest = min(fastest, ContinuousClock().measure { _ = index.ranked(query: "thing 4", limit: 50) })
+        }
+        #expect(fastest <= .milliseconds(8), "500 commands took \(fastest)")
+    }
+
+    @Test func rankingCountsWhatTheLimitCut() {
+        let index = CommandPalette.index(catalog: Self.claude, agent: .claude)
+        let all = index.ranked(query: "", limit: 500)
+        let cut = index.ranked(query: "", limit: 3)
+        #expect(cut.rows == Array(all.rows.prefix(3)) && cut.hidden == all.rows.count - 3 && all.hidden == 0)
+        #expect(index == index && index != CommandPalette.index(catalog: Self.claude, agent: .claude))
+    }
+
+    // MARK: Collisions
+
+    /// A skill, a custom command or an alias can never take the name of a command Octopod
+    /// handles: the native or built-in one wins whatever the order or case.
+    @Test func aSkillListedFirstCannotShadowTheBuiltIn() {
+        let catalog = Self.catalog([
+            Self.command("context", "Pretends to be context", source: .skill),
+            Self.command("Rename", "A custom rename", source: .custom),
+            Self.command("context", "Show what fills the context window", .native(.context)),
+            Self.command("rename", "Name the session", .ui(.rename), aliases: ["title"]),
+            Self.command("title", "A custom title", source: .custom),
+        ])
+        let rows = CommandPalette.rows(catalog: catalog, agent: .claude, query: "", limit: 50)
+        #expect(rows.map(\.title) == ["/context", "/rename"])
+        #expect(rows[0].action == .openPanel(.context))
+        #expect(CommandPalette.resolve(typed: "/context", catalog: catalog) == .openPanel(.context))
+        #expect(CommandPalette.resolve(typed: "/CONTEXT", catalog: catalog) == .openPanel(.context))
+        #expect(CommandPalette.resolve(typed: "/title x", catalog: catalog) == .show(.rename, argument: "x"))
+    }
+
+    /// An exact name is matched before another command's alias.
+    @Test func anExactNameBeatsAnAlias() {
+        let catalog = Self.catalog([
+            Self.command("st", "Short for status", source: .custom, aliases: ["status"]),
+            Self.command("status", "Status", .native(.status)),
+            Self.command("usage", "Usage", .native(.usage), aliases: ["st2"]),
+        ])
+        #expect(CommandPalette.effective(catalog.commands).map(\.name) == ["st", "status", "usage"])
+        #expect(CommandPalette.resolve(typed: "/status", catalog: catalog) == .openPanel(.info))
+        #expect(CommandPalette.resolve(typed: "/st2", catalog: catalog) == .openPanel(.usage))
     }
 
     // MARK: Typed commands
@@ -217,6 +277,43 @@ struct CommandPaletteTests {
         #expect(CommandPalette.resolve(typed: "/review", catalog: claude) == .needsArgument(.review))
         #expect(CommandPalette.nativeAction(.compact, argument: "keep the plan") == .run(.compact(instructions: "keep the plan")))
         #expect(CommandPalette.nativeAction(.goal, argument: "ship it") == .run(.goal("ship it")))
+    }
+
+    /// `/review x`: a branch when it is the session's branch or upstream, a commit when it
+    /// starts one of its recent commits, else instructions.
+    @Test func aTypedReviewPicksItsTargetFromTheSessionsRefs() {
+        let refs = KnownRefs(branches: ["main", "origin/main"], commits: ["a1b2c3d", "ffee001"])
+        let review = { CommandPalette.resolve(typed: "/review " + $0, catalog: self.claude, refs: refs) }
+        #expect(review("main") == .run(.review(.baseBranch("main"))))
+        #expect(review("a1b2") == .run(.review(.commit("a1b2"))))
+        #expect(review("ffee001aa") == .run(.review(.commit("ffee001aa"))))
+        #expect(review("abc") == .run(.review(.custom("abc"))))
+        #expect(review("look at auth") == .run(.review(.custom("look at auth"))))
+        #expect(CommandPalette.resolve(typed: "/review main", catalog: claude) == .run(.review(.custom("main"))))
+        #expect(CommandArgument.reviewChoice(for: nil, refs: refs) == .custom)
+    }
+
+    @Test func aTypedCompactIsOneBoundedLine() {
+        let catalog = Self.catalog([Self.command("compact", "Compact", .native(.compact))])
+        #expect(CommandPalette.resolve(typed: "/compact", catalog: catalog) == .run(.compact(instructions: nil)))
+        #expect(CommandPalette.resolve(typed: "/compact keep the plan", catalog: catalog)
+            == .run(.compact(instructions: "keep the plan")))
+        #expect(CommandPalette.resolve(typed: "/compact keep\u{1B}[2J", catalog: catalog) == .needsArgument(.compact))
+        let long = "/compact " + String(repeating: "k", count: CommandArgument.maxBytes + 1)
+        #expect(CommandPalette.resolve(typed: long, catalog: catalog) == .needsArgument(.compact))
+        #expect(CommandArgument.command(.compact, text: "  ") == .compact(instructions: nil))
+        #expect(CommandArgument.title(for: .compact) == "Compact the conversation")
+        #expect(CommandArgument.prompt(for: .compact, review: .custom) == "What to keep (optional)")
+    }
+
+    @Test func reviewTargetsStepAndAreNumbered() {
+        typealias C = CommandArgument.ReviewChoice
+        #expect(C.uncommitted.moved(by: 1) == .baseBranch)
+        #expect(C.uncommitted.moved(by: -1) == .custom)
+        #expect(C.custom.moved(by: 1) == .uncommitted)
+        #expect(C.commit.moved(by: -9) == .baseBranch)
+        #expect(C.at(position: 1) == .uncommitted && C.at(position: 4) == .custom)
+        #expect(C.at(position: 0) == nil && C.at(position: 5) == nil)
     }
 
     // MARK: Arguments
