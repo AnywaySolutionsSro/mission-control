@@ -25,8 +25,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // A new group holds nothing until its task fills it; the v1 groups hold the v1 tools.
-        let filled: Set<String> = ["review"]
+        // The v1 groups hold the v1 tools. A new group holds nothing until its task fills it.
+        let filled: Set<String> = ["git", "review"]
         for group in SupervisorTools.groups.dropFirst(4) {
             #expect((group.tools.isEmpty && group.guidance.isEmpty) != filled.contains(group.name), "\(group.name)")
         }
@@ -54,8 +54,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + ReviewReadTools.group.tools.map(\.name))
-        for tool in ReviewReadTools.group.tools {
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name))
+        for tool in GitReadTools.all + ReviewReadTools.group.tools {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
         if case .external? = SupervisorTools.registry.tool(named: ProjectReadTools.gitStatus)?.cost {} else {
@@ -65,11 +65,11 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func thePromptPartsAreTheOfferedToolsAndTheirGroupsGuidance() {
         let summary = SupervisorTools.registry.promptParts(in: fullContext(.summary))
-        #expect(summary.tools == ["read_file", "list_dir", "search"])
-        #expect(summary.guidance == [ProjectReadTools.group.guidance])
+        #expect(summary.tools == ["read_file", "list_dir", "search", "git_log"])
+        #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance) + [ReviewReadTools.group.guidance])
+        #expect(chat.guidance == SupervisorTools.groups.prefix(5).map(\.guidance) + [ReviewReadTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

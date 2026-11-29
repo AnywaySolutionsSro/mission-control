@@ -29,6 +29,11 @@ extension HostEngine {
         return await timeline.excerpts(of: session, limit: Self.supervisorTimelineMessages)
     }
 
+    /// The worktree of a session that has one; nil for any other id.
+    public func supervisorSessionDirectory(sessionId: String) -> String? {
+        git.worktreePath(of: sessionId)
+    }
+
     /// The session's messages as the supervisor's own wiring reads them; none without one.
     public func supervisorReads(sessionId: String) async -> [String] {
         await supervisor?.app.sessionTimeline(sessionId) ?? []
@@ -38,7 +43,7 @@ extension HostEngine {
 extension SupervisorAppAccess {
     /// Reads through the engine `engine()` gives, which may be gone (then: nothing).
     public static func reading(_ engine: @escaping @Sendable () -> HostEngine?) -> SupervisorAppAccess {
-        SupervisorAppAccess(
+        var access = SupervisorAppAccess(
             usage: { await engine()?.supervisorUsage() },
             git: { await engine()?.supervisorGit(projectPath: $0) },
             artifacts: { await engine()?.supervisorArtifacts(sessionId: $0) },
@@ -48,5 +53,7 @@ extension SupervisorAppAccess {
             changes: { await engine()?.supervisorChanges(sessionId: $0, base: $1) },
             fileDiff: { await engine()?.supervisorFileDiff(sessionId: $0, path: $1, base: $2) },
             artifactText: { await engine()?.supervisorArtifactText(sessionId: $0, relativePath: $1, maxBytes: $2) })
+        access.sessionDirectory = { await engine()?.supervisorSessionDirectory(sessionId: $0) }
+        return access
     }
 }
