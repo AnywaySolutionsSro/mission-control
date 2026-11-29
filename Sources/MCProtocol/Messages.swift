@@ -336,6 +336,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Opens Software Update on the Studio; nothing is installed. From a laptop it needs a
     /// presence proof.
     case openSoftwareUpdate(proof: PresenceProof? = nil)
+    /// Applies the config change of the doctor's message `messageId` (`ThreadAction.configChange`)
+    /// as the host stored it. From a laptop it needs a presence proof. A host that predates it
+    /// answers with an error.
+    case applyConfigChange(messageId: UUID, proof: PresenceProof? = nil)
+    /// Restores the backup of an applied config change, where the file is still as the change
+    /// wrote it. From a laptop it needs a presence proof.
+    case undoConfigChange(messageId: UUID, proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -430,6 +437,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
+    /// What became of the config change of message `messageId`: after an apply or an undo,
+    /// and with the global thread for every change applied before.
+    case configChangeState(messageId: UUID, state: ConfigChangeState)
     /// The whole suggestions feed (urgent first, at most 50, `more` counts the rest) and the
     /// mutes, on `openSuggestions` and whenever either changes.
     case suggestions(items: [Suggestion], more: Int, mutes: [SuggestionMute])

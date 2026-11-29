@@ -214,7 +214,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)).
+- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing by itself. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)), and it can propose a fix to a settings file, which is written only when you click (see [Applying a fix and undoing it](#applying-a-fix-and-undoing-it)).
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -277,6 +277,45 @@ The hook is your own code, and it may do anything you can do: read and write you
 
 ![Hook test cards](../../Tests/MCUITests/__Snapshots__/HookTestCardTests/theCardShowsCommandSourceWholeSampleFolderTimeoutAndTheNotASandboxLine.hook-test-cards-light.png)
 
+#### Applying a fix and undoing it
+
+When the doctor knows the fix, it can propose it as a **Proposed change** card in the panel. Nothing is written until you click **Apply change**.
+
+It can change only these files:
+
+- `~/.claude/settings.json` and `~/.codex/config.toml`;
+- in the project you are on: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `AGENTS.md` and `CLAUDE.md`.
+
+What it may change in them:
+
+- In Claude Code settings: hooks, enabled plugins, and which of the project's MCP servers are on or off. Never permissions, the model, environment values or `apiKeyHelper`.
+- In `.mcp.json`: the MCP servers, but never a server's environment values or headers.
+- In `~/.codex/config.toml`: the `[features]` switches and whether an MCP server is enabled. Nothing else.
+- `AGENTS.md` and `CLAUDE.md`: any text without a secret in it.
+
+For anything else, such as a permission rule, the doctor describes the fix and you make it yourself.
+
+The card shows:
+
+- each file with what happens to it ("2 lines changed", "new file · 41 lines");
+- the whole change as a diff: lines starting with `-` are removed, lines starting with `+` are added. The lines around a change show setting names, with values as `‹redacted›`, so no secret of the file is shown;
+- where the backup goes: "Backup: config-backups/… in Octopod's data folder (kept 30 days)";
+- "Sessions pick this up when they next start." Sessions that run now keep what they loaded;
+- **Changes instructions every agent reads** when it changes `AGENTS.md` or `CLAUDE.md`: every agent working in the project follows those files;
+- **Shared with the project's repository** when it changes a file the project usually commits (`.claude/settings.json`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`): the change can reach everyone who uses the repository.
+
+**Apply change** stays disabled until you open the whole diff with **Show all**. From a MacBook the card says "from a laptop: needs your presence", and the click asks for Touch ID.
+
+When you click it, the Studio checks the change again. If a file changed after the card was drawn, nothing is written and you see "The file changed; ask again." Otherwise the Studio backs up every file, then writes them all, checking each once more just before (an agent may have rewritten it). If one cannot be written, every file is put back.
+
+After it is applied the card shows **Applied** and **Undo**. Undo puts every file back as it was, and removes a file the change created, but only while every file is still exactly as the change left it. If you or an agent edited one since, nothing is undone; the message names the file and where the backup is, so you can restore it by hand. After an undo the card shows **Undone**.
+
+A change more than 30 days old shows **Too old to apply or undo**: its backup is gone. Ask the doctor again.
+
+From a MacBook, Touch ID confirms that exact change: a confirmation for one change never fits another.
+
+Backups are in the `config-backups` folder of Octopod's data folder on the Studio (`~/Library/Application Support/Octopod`), one folder per change, removed after 30 days.
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -291,7 +330,7 @@ What it can look at today:
 | **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 

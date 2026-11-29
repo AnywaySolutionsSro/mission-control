@@ -11,8 +11,8 @@ import Testing
     /// The live session reads it shares with chat (S16), offered before its own.
     static let sessionReads = [SessionReadTools.sessionState, SessionReadTools.sessionActivity, SessionReadTools.agentStatus]
     static let doctorTools = ["agent_setup", "agent_config", "list_hooks", "read_hook_script", "mcp_config", "check_agent_config"]
-    /// The doctor group's tools, then its one proposal (S17).
-    static let doctorOffered = doctorTools + [DoctorProposalTools.proposeHookTest]
+    /// The doctor group's tools, then its two proposals (S17, S18).
+    static let doctorOffered = doctorTools + [DoctorProposalTools.proposeHookTest, DoctorProposalTools.proposeConfigChange]
 
     static func doctorTask(_ project: TempProject) -> SupervisorTask {
         SupervisorTask(kind: .doctor, system: "s", user: "u", files: ProjectFiles(root: project.root), fence: fence)
@@ -45,14 +45,14 @@ import Testing
         #expect(doctor == [SupervisorTools.readFile, SupervisorTools.listDirectory, SupervisorTools.search,
                            AppReadTools.listProjects, AppReadTools.listSessions] + Self.sessionReads + Self.doctorOffered)
         #expect(SupervisorTools.registry.offered(in: fullContext(.doctor)).filter { !$0.isReadOnly }.map(\.name)
-            == [DoctorProposalTools.proposeHookTest])
+            == [DoctorProposalTools.proposeHookTest, DoctorProposalTools.proposeConfigChange])
         // Without a project the files go too.
         let bare = SupervisorTools.registry.offered(in: ToolContext(kind: .doctor, allowsPanelProposals: true)).map(\.name)
         #expect(bare == [AppReadTools.listProjects, AppReadTools.listSessions] + Self.sessionReads + Self.doctorOffered)
-        // The doctor's read group holds its six tools, its proposal group the hook test.
+        // The doctor's read group holds its six tools, its proposal group the hook test and the config change.
         #expect(DoctorReadTools.group.name == "doctor" && DoctorReadTools.group.tools.map(\.name) == Self.doctorTools)
         #expect(DoctorProposalTools.group.name == "doctorProposal"
-            && DoctorProposalTools.group.tools.map(\.name) == [DoctorProposalTools.proposeHookTest])
+            && DoctorProposalTools.group.tools.map(\.name) == [DoctorProposalTools.proposeHookTest, DoctorProposalTools.proposeConfigChange])
         // Chat keeps its own tools.
         #expect(Self.offered(.chat).contains(AppReadTools.listDecisions))
         #expect(!Self.offered(.chat).isEmpty && Self.offered(.summary).contains(GitReadTools.log))

@@ -25,7 +25,7 @@ agent's line. The only thing it looks at is whether a line starts with a given p
 | `Sources/MCHost/Broker/AgentBroker.swift` | `AgentBroker`, `BrokerPeer`, `BrokerRefusal`, `BrokerStatus` |
 | `Sources/MCHost/Broker/AgentBroker+Host.swift` | `AgentBroker.attach`, `handle`, `detach`; `BrokerInput` |
 | `Sources/MCHost/Broker/BrokerServer.swift` | `BrokerServer`, `BrokerChannel`, `BrokerSocket`, `BrokerSocketError` |
-| `Sources/MCHost/Broker/BrokerPower.swift` | `BrokerPower`, `BrokerClock` |
+| `Sources/MCHost/Broker/BrokerPower.swift` | `BrokerPower`, `BrokerClock` (`live` is a `SuspendingClock`: the time the Mac sleeps does not count) |
 | `Sources/MCHost/Broker/BrokerLog.swift` | `BrokerLog` |
 | `Sources/octopod-agentd/main.swift` | the executable: ignores `SIGPIPE`, calls `BrokerMain.run` |
 | `Sources/MCHost/Broker/Client/BrokerTransport.swift` | `BrokerTransport`, its `Mode` and `Limits` |
