@@ -93,6 +93,8 @@ extension SupervisorAppAccess {
         access.housekeepingReport = { await engine()?.lastReport() }
         access.heavyWork = { await engine()?.supervisorHeavyWork() ?? false }
         access.agents = { await engine()?.supervisorAgents() ?? [] }
+        access.sessionState = { await engine()?.supervisorSessionState(sessionId: $0) }
+        access.sessionActivity = { await engine()?.supervisorSessionActivity(sessionId: $0, limit: $1) ?? [] }
         return access
     }
 }

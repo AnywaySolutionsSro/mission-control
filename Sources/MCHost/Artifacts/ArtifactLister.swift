@@ -23,6 +23,8 @@ struct ArtifactLister: Sendable {
     static let itemOverheadBytes = 256
 
     let runner: any ProcessRunning
+    /// The host's git (`GitTools`), which `runner` runs.
+    let tools: GitTools
     let home: String
     let maxBytes: Int64
 
@@ -93,7 +95,7 @@ struct ArtifactLister: Sendable {
 
     /// Empty when the project is not a git repository or git fails.
     private func changedInGit(_ project: String) async -> [String] {
-        let git = HardenedGit(runner: runner, git: GitTools.located.git)
+        let git = HardenedGit(runner: runner, tools: tools)
         guard let result = try? await git.run(Self.changedCommand, in: project), result.status == 0 else { return [] }
         return Self.parseNulSeparated(result.stdout)
     }

@@ -159,9 +159,15 @@ struct AppModelTests {
         #expect(model.selection.decisionId == Fixtures.id(3))
     }
 
-    @Test func staleSelectionFallsBackToFirstCard() {
+    /// A selected id that no listed card has is never swapped for another card: the keys act
+    /// on nothing until a card is picked (S11 review). `j` / `k` pick from the ends again.
+    @Test func staleSelectionActsOnNoCardUntilOneIsPicked() {
         let model = makeModel()
         model.select(decision: UUID())
+        #expect(model.selectedCard == nil && model.decidableCard == nil)
+        model.moveSelection(by: 1)
+        #expect(model.selectedCard?.id == Fixtures.id(1))
+        model.selection.decisionId = nil
         #expect(model.selectedCard?.id == Fixtures.id(1))
     }
 

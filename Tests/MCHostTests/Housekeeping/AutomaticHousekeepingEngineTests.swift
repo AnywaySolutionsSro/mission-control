@@ -7,7 +7,7 @@ import Testing
 
 /// A git writer that refuses `git worktree remove` and runs everything else.
 struct RefusingRemovals: ProcessRunning {
-    let real = SystemProcessRunner()
+    let real = RealGitRunner()
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
         if args.contains("remove") { return ProcessResult(status: 1, stdout: Data(), stderr: Data("fatal: no".utf8)) }
@@ -34,8 +34,10 @@ final class HousekeepingRig: @unchecked Sendable {
     init(refusingGit: Bool = false) async throws {
         let logs = logs
         h = try EngineHarness(log: logs.append, git: { root in
+            // Real git on the rig's repository, through the one seam that may start it.
             GitService(
-                hostRoot: root, tools: GitTools(git: GitFixture.git, gh: nil), writer: refusingGit ? RefusingRemovals() : nil)
+                hostRoot: root, tools: RealGitRunner.tools, reader: RealGitRunner(),
+                writer: refusingGit ? RefusingRemovals() : RealGitRunner())
         })
         tool = try GitFixture(withGh: false)
         try tool.run(["init", "-q", "-b", "main", h.projectPath])
@@ -167,6 +169,7 @@ extension StreamRecorder {
         // The registry forgets the worktree git removed, and only that one.
         #expect(await r.h.engine.git.registry.all.map(\.sessionId).sorted() == ["ended-b", "open-c"])
         let cleanups = await r.h.engine.cleanups()
+        try #require(cleanups.count == 4)
         #expect(cleanups.map(\.outcome) == [.removedByGit, .deleted, .trashed, .trashed])
         #expect(cleanups.map(\.cleanupClass) == ["appWorktree", "appBuildFolder", "scratchpad", "buildFolder"])
         #expect(cleanups.map(\.path) == [appWorktree, appBuild, r.scratchpad, r.userBuild])
