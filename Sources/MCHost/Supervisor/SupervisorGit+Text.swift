@@ -7,7 +7,7 @@ extension SupervisorGit {
     static let cutMark = "\n(cut)"
     private static let unit: Character = "\u{1f}"
     private static let record: Character = "\u{1e}"
-    private static let newline = UInt8(ascii: "\n")
+    static let newline = UInt8(ascii: "\n")
 
     /// `text` in at most `maxBytes` UTF-8 bytes, ending in "(cut)" when something was left out.
     static func cut(_ text: String, maxBytes: Int, alreadyCut: Bool = false) -> String {
@@ -19,14 +19,14 @@ extension SupervisorGit {
         SupervisorText.line(String(text), maxBytes: maxBytes)
     }
 
-    private static func fields(_ line: Substring, _ count: Int) -> [Substring]? {
+    static func fields(_ line: Substring, _ count: Int) -> [Substring]? {
         let fields = line.split(separator: unit, maxSplits: count - 1, omittingEmptySubsequences: false)
         return fields.count == count ? fields : nil
     }
 
     /// The non-empty lines of `raw`, split at every LF byte (a CR before it stays in the line,
     /// where a Character split would take CR LF for one character and miss the break).
-    private static func lines(_ raw: String) -> [Substring] {
+    static func lines(_ raw: String) -> [Substring] {
         raw.utf8.split(separator: newline).map { Substring($0) }
     }
 
@@ -73,22 +73,43 @@ extension SupervisorGit {
 
     // MARK: - One file's patch
 
-    /// The patch in `raw`, when it is of `path` and of nothing else. Git printed `raw` for a
-    /// pathspec, and a pathspec that names a folder matches every file under it: so the
-    /// output must hold exactly one `diff --…` header, byte for byte one of those git writes
-    /// for `path`. Anything else is refused without showing a line of it.
-    static func patch(_ raw: String, of path: String) throws(Failure) -> String {
-        let marker = Array("diff --".utf8)
-        let headers = raw.utf8.split(separator: newline, omittingEmptySubsequences: false).filter { $0.starts(with: marker) }
-        guard let header = headers.first else { return "(no changes to that path)" }
-        guard headers.count == 1, patchHeaders(path).contains(where: { header.elementsEqual($0.utf8) }) else {
-            throw .unavailable(notOneFile)
-        }
+    /// `note`, then the patch in `raw`, when it is of `path` and of nothing else. Git printed
+    /// `raw` for a pathspec, and a pathspec that names a folder matches every file under it:
+    /// so every `diff --…` header line in the output must be, byte for byte, one and the same
+    /// line git writes for `path`. (A change of type, file to symlink, prints the header
+    /// twice.) Anything else is refused without showing a line of it.
+    static func patch(_ raw: String, of path: String, note: String = "") throws(Failure) -> String {
+        let bytes = Array(raw.utf8)
+        let headers = headerLines(bytes)
+        guard let first = headers.first else { return note + "(no changes to that path)" }
+        let header = bytes[first]
+        guard headers.allSatisfy({ bytes[$0].elementsEqual(header) }), patchHeaders(path).contains(where: { header.elementsEqual($0.utf8) })
+        else { throw .unavailable(notOneFile) }
         // Clean no more than could be shown; a scalar split by this cut is far past the output's end.
-        let body = raw.utf8[header.startIndex...]
+        let body = bytes[first.lowerBound...]
         let window = body.prefix(maxPatchBytes * 4)
-        let text = SupervisorText.clean(String(decoding: window, as: UTF8.self), maxBytes: Int.max)
+        let text = note + SupervisorText.clean(String(decoding: window, as: UTF8.self), maxBytes: Int.max)
         return cut(text, maxBytes: maxPatchBytes, alreadyCut: window.count < body.count)
+    }
+
+    /// Where each line that starts with `diff --` lies, found in one pass over the bytes. A
+    /// line starts after an LF byte only.
+    static func headerLines(_ bytes: [UInt8]) -> [Range<Int>] {
+        let marker = Array("diff --".utf8)
+        var found: [Range<Int>] = []
+        var index = 0
+        var atLineStart = true
+        while index < bytes.count {
+            if atLineStart, bytes[index...].starts(with: marker) {
+                let end = bytes[index...].firstIndex(of: newline) ?? bytes.count
+                found.append(index..<end)
+                index = end
+            } else {
+                index += 1
+            }
+            atLineStart = index > 0 && bytes[index - 1] == newline
+        }
+        return found
     }
 
     /// Every header line git writes for a patch of exactly `path`: with the `a/` and `b/`
@@ -133,6 +154,34 @@ extension SupervisorGit {
         return id
     }
 
+    // MARK: - The shape of a commit
+
+    static let indexSubject = "index on "
+    static let untrackedSubject = "untracked files on "
+
+    struct Shape {
+        let id: String
+        let parents: [String]
+        let subject: Substring
+
+        /// The staged or the untracked part of a stash, as `git stash` writes them.
+        var isStashPart: Bool {
+            (parents.count == 1 && subject.hasPrefix(SupervisorGit.indexSubject))
+                || (parents.isEmpty && subject.hasPrefix(SupervisorGit.untrackedSubject))
+        }
+    }
+
+    /// The commit of `shapeFormat`; anything else git printed (no commit, an id that is not
+    /// one) is unreadable, so a commit whose shape is unknown is never read.
+    static func shape(_ raw: String) throws(Failure) -> Shape {
+        guard let first = lines(raw).first, let fields = fields(first, 3), let id = objectId(String(fields[0])) else {
+            throw .unavailable(unreadable)
+        }
+        let parents = fields[1].split(separator: " ").map(String.init)
+        guard parents.allSatisfy({ objectId($0) != nil }) else { throw .unavailable(unreadable) }
+        return Shape(id: id, parents: parents, subject: fields[2])
+    }
+
     // MARK: - Branches and worktrees
 
     static func branchesText(_ raw: String) -> String {
@@ -149,11 +198,13 @@ extension SupervisorGit {
         return lines.isEmpty ? "(no branches)" : (lines + more(branches.count, maxBranches)).joined(separator: "\n")
     }
 
+    /// `owners` maps a session's working directory to its name. A path git printed is only
+    /// compared and shown, never opened.
     static func worktreesText(_ raw: String, home: String, owners: [String: String]) -> String {
-        let trees = lines(raw).compactMap { fields($0, 3) }.filter { !$0[2].isEmpty }
+        let trees = raw.split(separator: "\u{0}").compactMap { fields($0.drop(while: \.isNewline), 3) }.filter { !$0[2].isEmpty }
         let lines = trees.prefix(maxWorktrees).map { tree in
             let path = String(tree[2])
-            let owner = owners[URL(fileURLWithPath: path).lastPathComponent].map { ["session " + line($0)] } ?? []
+            let owner = owners[path].map { ["session " + line($0)] } ?? []
             return ([line(tilde(path, home: home), 400), line(tree[0]), line(tree[1], 64)] + owner).joined(separator: " · ")
         }
         return lines.isEmpty

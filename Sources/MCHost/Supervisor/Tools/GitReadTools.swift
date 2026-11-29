@@ -11,6 +11,8 @@ enum GitReadTools {
     static let diff = "git_diff"
     static let branches = "git_branches"
     static let worktrees = "git_worktrees"
+    /// Sessions asked for their working directory by one `git_worktrees` call.
+    static let maxSessions = 512
     static let noGit = ToolRefusal("refused: no project with git is attached, so nothing can be read")
 
     static let group = SupervisorToolGroup(
@@ -18,7 +20,7 @@ enum GitReadTools {
         guidance: "Use \(log), \(show), \(diff), \(branches) and \(worktrees) for committed history. Uncommitted work is not "
             + "shown. File content is shown one path at a time.")
 
-    private static let path = SupervisorTool.string("One file, relative to the project root")
+    private static let path = SupervisorTool.string("One file, relative to the project root. A name listed in quotes cannot be passed")
     private static let everyKind = Set(SupervisorRunKind.allCases)
 
     static let all: [SupervisorTool] = [
@@ -54,7 +56,11 @@ enum GitReadTools {
         tool(
             worktrees, "Worktrees with a branch checked out: path, branch, head and the session working there.", kinds: [.chat]
         ) { _, git, context in
-            let owners = Dictionary(context.sessions.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+            var owners: [String: String] = [:]
+            for session in context.sessions.prefix(maxSessions) {
+                guard let directory = await context.app.sessionDirectory(session.id), owners[directory] == nil else { continue }
+                owners[directory] = session.displayName
+            }
             return await git.worktrees(home: context.home, owners: owners)
         },
     ]

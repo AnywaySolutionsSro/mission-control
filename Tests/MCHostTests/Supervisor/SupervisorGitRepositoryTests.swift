@@ -85,11 +85,23 @@ import Testing
         #expect(await repo.git.show(commit: "feat~2", path: "config/id_rsa") == .failure(.sensitivePath))
         // The folder's pathspec matches the key under it: git prints that patch, and it is not shown.
         #expect(await repo.git.show(commit: "feat~2", path: "config") == .failure(.unavailable(SupervisorGit.notOneFile)))
-        #expect(await repo.git.show(commit: "feat~2", path: "config/") == .failure(.unavailable(SupervisorGit.notOneFile)))
-        #expect(await repo.git.show(commit: "feat~2", path: ".") == .failure(.unavailable(SupervisorGit.notOneFile)))
-        #expect(await repo.git.diff(base: "main~1", path: ".") == .failure(.unavailable(SupervisorGit.notOneFile)))
+        #expect(await repo.git.show(commit: "feat~2", path: "src") == .failure(.unavailable(SupervisorGit.notOneFile)))
+        #expect(await repo.git.show(commit: "feat~2", path: "config/") == .failure(.badPath))
+        #expect(await repo.git.show(commit: "feat~2", path: ".") == .failure(.badPath))
         #expect(try (await repo.git.show(commit: "feat", path: "b.txt")).get() == "(no changes to that path)")
         #expect(try (await repo.git.show(commit: "feat", path: "missing.txt")).get() == "(no changes to that path)")
+    }
+
+    @Test func aFileThatBecomesASymlinkIsStillOneFile() async throws {
+        let repo = try await Repo()
+        defer { repo.project.cleanup() }
+        let other = repo.project.base.appendingPathComponent(Self.session)
+        try FileManager.default.removeItem(at: other.appendingPathComponent("b.txt"))
+        try FileManager.default.createSymbolicLink(atPath: other.appendingPathComponent("b.txt").path, withDestinationPath: "a.txt")
+        try await Hostile.git(other, Hostile.commit + ["-a", "-m", "b becomes a link"])
+        let text = try (await repo.git.show(commit: "main", path: "b.txt")).get()
+        #expect(text.components(separatedBy: "diff --git a/b.txt b/b.txt\n").count == 3)
+        #expect(text.contains("deleted file mode 100644") && text.contains("new file mode 120000") && text.contains("+a.txt"))
     }
 
     @Test func aPatchIsCutAtItsLimitAndSaysSo() async throws {
@@ -97,7 +109,7 @@ import Testing
         defer { repo.project.cleanup() }
         for text in [try (await repo.git.show(commit: "feat", path: "big.txt")).get(),
                      try (await repo.git.diff(base: "main", path: "big.txt")).get()] {
-            #expect(text.utf8.count <= SupervisorGit.maxPatchBytes + 80)
+            #expect(text.utf8.count <= SupervisorGit.maxPatchBytes)
             #expect(text.hasSuffix("(cut)"))
             #expect(text.contains("+a long line of the big file"))
         }
@@ -150,7 +162,7 @@ import Testing
         #expect(branches.allSatisfy { $0.contains(" · no upstream · ") })
         #expect(branches.contains { $0.hasSuffix(" · main moves") } && branches.contains { $0.hasSuffix(" · feat work") })
         let home = repo.project.base.path
-        let trees = try (await repo.git.worktrees(home: home, owners: [Self.session: "Fix login"])).get()
+        let trees = try (await repo.git.worktrees(home: home, owners: [home + "/" + Self.session: "Fix login", Self.session: "by name"])).get()
         let feat = String(try await repo.sha("feat")).prefix(7)
         let main = String(try await repo.sha("main")).prefix(7)
         #expect(trees == "~/demo · feat · \(feat)\n~/\(Self.session) · main · \(main) · session Fix login")
@@ -199,9 +211,51 @@ import Testing
             for (index, result) in results.enumerated() {
                 let text = (try? result.get()) ?? ""
                 #expect(!text.contains("SECRET") && !text.contains("brand new") && !text.contains("MARK"), "\(name) \(index): \(text.prefix(200))")
-                if index < 4 { #expect(result == .failure(.unavailable(SupervisorGitRequest.failed.reason)), "\(name) \(index)") }
+                if index < 4, case .success = result { Issue.record("\(name) \(index) was read") }
             }
         }
+    }
+
+    /// Two real stashes (one with untracked files and its own message), reached by every
+    /// name, by id, by the ids of their parts, and through a branch and a tag made of them.
+    @Test func aStashIsNeverShownByAnyNameIdOrPart() async throws {
+        let repo = try await Repo()
+        defer { repo.project.cleanup() }
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        try await Hostile.git(repo.root, identity + ["stash", "push", "-q"])
+        try repo.project.write("a.txt", "SECOND-STASH-MARK\n")
+        try repo.project.write("untracked2.txt", "UNTRACKED-MARK\n")
+        try await Hostile.git(repo.root, identity + ["stash", "push", "-q", "-u", "-m", "my own words"])
+        let newest = try await repo.sha("refs/stash")
+        let older = try await repo.sha("stash@{1}")
+        let parts = [try await repo.sha("refs/stash^2"), try await repo.sha("refs/stash^3"), try await repo.sha("stash@{1}^2")]
+        try await Hostile.git(repo.root, ["branch", "sneaky", newest])
+        try await Hostile.git(repo.root, ["tag", "sneaktag", older])
+        try await Hostile.git(repo.root, ["tag", "parttag", parts[1]])
+        // The plants are real: plain git shows what the stashes hold.
+        #expect(Hostile.text(try await Hostile.git(repo.root, ["diff", older + "^1", older])).contains("UNCOMMITTED-MARK"))
+        #expect(Hostile.text(try await Hostile.git(repo.root, ["show", parts[1]])).contains("UNTRACKED-MARK"))
+        let marks = Self.uncommitted + ["SECOND-STASH-MARK", "untracked2.txt"]
+        let git = repo.git
+        for name in ["stash", "refs/stash", "stash~0", "STASH", newest, older, "sneaky", "sneaky~0", "sneaktag", "parttag"] + parts {
+            #expect(await git.show(commit: name, path: nil) == .failure(.stash), "\(name)")
+            #expect(await git.show(commit: name, path: "a.txt") == .failure(.stash), "\(name)")
+            #expect(await git.show(commit: name, path: "untracked2.txt") == .failure(.stash), "\(name)")
+            #expect(await git.log(ref: name, since: nil, path: nil, limit: nil, skip: nil) == .failure(.stash), "\(name)")
+            #expect(await git.log(ref: name, since: nil, path: "a.txt", limit: nil, skip: nil) == .failure(.stash), "\(name)")
+            let others = [
+                await git.diff(base: name, path: nil), await git.diff(base: name, path: "a.txt"),
+                await git.diff(base: name, path: "staged.txt"), await git.log(ref: nil, since: name, path: nil, limit: nil, skip: nil),
+            ]
+            for result in others {
+                let text = (try? result.get()) ?? ""
+                for mark in marks { #expect(!text.contains(mark), "\(name): \(mark) in \(text.prefix(200))") }
+            }
+        }
+        // The commit under the stash is ordinary, and the lists never hold a stash.
+        #expect(try (await git.show(commit: "sneaky~1", path: nil)).get().contains("feat work"))
+        let branches = try (await git.branches()).get()
+        #expect(branches.contains("sneaky") && !marks.contains(where: branches.contains))
     }
 
     @Test func aFolderThatIsNoRepositoryIsUnavailable() async throws {

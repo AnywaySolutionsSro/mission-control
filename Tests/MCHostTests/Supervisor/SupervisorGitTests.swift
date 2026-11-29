@@ -4,20 +4,36 @@ import Synchronization
 import Testing
 @testable import MCHost
 
-/// A git facade that records the requests it is given and answers with canned text.
+/// A git facade that records the requests it is given and answers with canned text. A
+/// request for a commit's shape is answered by `shape` (an ordinary commit, `tip`, unless
+/// a test gives its own).
 final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
+    static let tip = String(repeating: "d", count: 40)
+    static let ordinary: @Sendable (String) -> Result<String, ToolRefusal> = { _ in .success("\(tip)\u{1f}\u{1f}an ordinary commit\n") }
+
     private let seen = Mutex<[SupervisorGitRequest]>([])
+    private let shape: @Sendable (String) -> Result<String, ToolRefusal>
     private let respond: @Sendable (SupervisorGitRequest) -> Result<String, ToolRefusal>
 
-    init(respond: @escaping @Sendable (SupervisorGitRequest) -> Result<String, ToolRefusal> = { _ in .success("") }) {
+    init(
+        respond: @escaping @Sendable (SupervisorGitRequest) -> Result<String, ToolRefusal> = { _ in .success("") },
+        shape: @escaping @Sendable (String) -> Result<String, ToolRefusal> = RecordingSupervisorGit.ordinary
+    ) {
+        self.shape = shape
         self.respond = respond
     }
 
+    static func isShape(_ request: SupervisorGitRequest) -> Bool {
+        request.options.contains(.format(SupervisorGit.shapeFormat))
+    }
+
     var requests: [SupervisorGitRequest] { seen.withLock { $0 } }
+    /// The requests other than those for a commit's shape.
+    var reads: [SupervisorGitRequest] { requests.filter { !Self.isShape($0) } }
 
     func read(_ request: SupervisorGitRequest, in repo: URL) async -> Result<String, ToolRefusal> {
         seen.withLock { $0.append(request) }
-        return respond(request)
+        return Self.isShape(request) ? shape(request.revisions[0]) : respond(request)
     }
 }
 
@@ -30,6 +46,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
     static let shaA = String(repeating: "a", count: 40)
     static let shaB = String(repeating: "b", count: 40)
     static let shaC = String(repeating: "c", count: 40)
+    static let tip = RecordingSupervisorGit.tip
 
     static func make(_ respond: @escaping @Sendable (Request) -> Result<String, ToolRefusal> = { _ in .success("") })
         -> (git: SupervisorGit, facade: RecordingSupervisorGit) {
@@ -70,9 +87,11 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
             options: [.format("%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:short)%1f%(committerdate:unix)%1f%(subject)")],
             revisions: ["refs/heads"]))
         #expect(SupervisorGit.worktreesRequest == Request(
-            subcommand: .forEachRef, options: [.format("%(refname:short)%1f%(objectname:short)%1f%(worktreepath)")],
+            subcommand: .forEachRef, options: [.format("%(refname:short)%1f%(objectname:short)%1f%(worktreepath)%00")],
             revisions: ["refs/heads"]))
-        for request in [SupervisorGit.diffRequest(from: "main", path: "a.txt"), SupervisorGit.mergeBaseRequest(base: "main"),
+        #expect(SupervisorGit.shapeRequest("main")
+            == Request(subcommand: .log, options: [.noColor, .maxCount(1), .format("%H%x1f%P%x1f%s")], revisions: ["main"]))
+        for request in [SupervisorGit.shapeRequest("main"), SupervisorGit.diffRequest(from: "main", path: "a.txt"), SupervisorGit.mergeBaseRequest(base: "main"),
                         SupervisorGit.branchesRequest, SupervisorGit.worktreesRequest] {
             #expect(request.arguments != nil)
         }
@@ -86,9 +105,10 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         _ = await git.log(ref: nil, since: nil, path: nil, limit: Int.min, skip: Int.min)
         _ = await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil)
         _ = await git.log(ref: nil, since: nil, path: nil, limit: 7, skip: 3)
-        let counts = facade.requests.map { request in request.options.compactMap { if case .maxCount(let count) = $0 { count } else { nil } } }
+        let counts = facade.reads.map { request in request.options.compactMap { if case .maxCount(let count) = $0 { count } else { nil } } }
         #expect(counts == [[1_050], [20], [1_050], [20], [20], [10]])
-        #expect(facade.requests.allSatisfy { $0.revisions == ["HEAD"] })
+        #expect(facade.reads.allSatisfy { $0.revisions == [Self.tip] })
+        #expect(facade.requests.filter(RecordingSupervisorGit.isShape).allSatisfy { $0 == SupervisorGit.shapeRequest("HEAD") })
     }
 
     // MARK: - Refused before git
@@ -113,7 +133,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         #expect(await git.log(ref: nil, since: nil, path: ".env", limit: nil, skip: nil) == .failure(.sensitivePath))
         let escaping = [
             "", "../x", "a/../../x", "/etc/passwd", "~/x", "-x", "--output=x", ":(glob)**", ":/", "a\nb", "a\u{0}b", "a\u{1b}b",
-            "*", "*.txt", "a?", "[a]", "a\\b", String(repeating: "a", count: 1_025),
+            "*", "*.txt", "a?", "[a]", "a\\b", String(repeating: "a", count: 1_025), ".", "./a.txt", "a/./b", "a//b", "a/", "config/",
         ]
         for bad in escaping {
             #expect(await git.show(commit: "HEAD", path: bad) == .failure(.badPath), "\(bad.debugDescription)")
@@ -135,6 +155,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         #expect(SupervisorGit.Failure.badPath.message == "refused: not a path of one file in the project")
         #expect(SupervisorGit.Failure.sensitivePath.message == "refused: the path may hold secrets")
         #expect(SupervisorGit.Failure.uncommitted.message == "refused: uncommitted work is not readable; name a base branch, tag or commit")
+        #expect(SupervisorGit.Failure.stash.message == "refused: a stash holds uncommitted work, which is not readable")
         #expect(SupervisorGit.Failure.unavailable("refused: x").message == "refused: x")
     }
 
@@ -218,8 +239,9 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         #expect(text.contains("m…\n(cut)\n"))
         let many = "\(Self.shaA)\(unit)2026-11-29\(unit)Ann\(unit)m\u{1e}\n" + files
         let listed = try (await Self.make { _ in .success(many) }.git.show(commit: "HEAD", path: nil)).get()
-        #expect(listed.contains("f199.txt | +1 -0\n") && !listed.contains("f200.txt"))
-        #expect(listed.hasSuffix("300 files changed (100 not listed)"))
+        #expect(SupervisorGit.maxStatFiles == 100)
+        #expect(listed.contains("f99.txt | +1 -0\n") && !listed.contains("f100.txt"))
+        #expect(listed.hasSuffix("300 files changed (200 not listed)"))
     }
 
     @Test func aCommitGitPrintsInAnotherShapeIsUnavailable() async {
@@ -273,6 +295,113 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
             let (git, _) = Self.make { _ in .success(raw) }
             #expect(await git.show(commit: "HEAD", path: "config") == .failure(.unavailable(SupervisorGit.notOneFile)), "\(raw.debugDescription)")
         }
+    }
+
+    /// A change of type (a file becomes a symlink) is a deletion and a creation of the same path.
+    @Test func theSameHeaderTwiceIsOneFile() async throws {
+        let twice = "diff --git a/link b/link\ndeleted file mode 100644\n-text\ndiff --git a/link b/link\nnew file mode 120000\n+target\n"
+        let (git, _) = Self.make { _ in .success("abc1234\n\n" + twice) }
+        #expect(try (await git.show(commit: "HEAD", path: "link")).get() == twice)
+        let mixed = twice + "diff --git a/link b/link2\n+SECRET=1\n"
+        #expect(await Self.make { _ in .success(mixed) }.git.show(commit: "HEAD", path: "link") == .failure(.unavailable(SupervisorGit.notOneFile)))
+    }
+
+    @Test func headersAreFoundOnlyAtTheStartOfALine() {
+        func found(_ text: String) -> [String] {
+            let bytes = Array(text.utf8)
+            return SupervisorGit.headerLines(bytes).map { String(decoding: bytes[$0], as: UTF8.self) }
+        }
+        #expect(found("") == [] && found("\n\n") == [] && found(" diff --git x\n+diff --git y\nxdiff --") == [])
+        #expect(found("diff --git a b") == ["diff --git a b"])
+        #expect(found("diff --a\ndiff --b\n\ndiff --c\r\ndiff --d") == ["diff --a", "diff --b", "diff --c\r", "diff --d"])
+        #expect(found("x\rdiff --git a b\n") == [])
+    }
+
+    @Test func aDiffsPatchIsCutWithItsNoteInsideTheLimit() async throws {
+        let body = "@@ -1 +1 @@\n" + String(repeating: "+" + String(repeating: "x", count: 60) + "\n", count: 1_000)
+        let (git, _) = Self.diffing(fork: Self.shaA, diff: Self.patch("a.txt", body))
+        let text = try (await git.diff(base: "main", path: "a.txt")).get()
+        #expect(text.utf8.count <= SupervisorGit.maxPatchBytes && text.utf8.count > SupervisorGit.maxPatchBytes - 16)
+        #expect(text.hasPrefix("changes on HEAD since it left main") && text.hasSuffix("(cut)"))
+        let (none, _) = Self.diffing(fork: Self.shaA, diff: "")
+        #expect(try (await none.diff(base: "main", path: "a.txt")).get().hasSuffix(")\n(no changes to that path)"))
+    }
+
+    // MARK: - Stashes
+
+    @Test func theStashIsRefusedByNameBeforeGit() async {
+        let (git, facade) = Self.make()
+        for name in ["stash", "refs/stash", "stash~0", "stash~1", "refs/stash~12", "STASH", "Refs/Stash", "refs/STASH~2"] {
+            #expect(await git.show(commit: name, path: nil) == .failure(.stash), "\(name)")
+            #expect(await git.show(commit: name, path: "a.txt") == .failure(.stash), "\(name)")
+            #expect(await git.log(ref: name, since: nil, path: nil, limit: nil, skip: nil) == .failure(.stash), "\(name)")
+            #expect(await git.log(ref: nil, since: name, path: nil, limit: nil, skip: nil) == .failure(.stash), "\(name)")
+            #expect(await git.diff(base: name, path: nil) == .failure(.stash), "\(name)")
+        }
+        #expect(facade.requests.isEmpty)
+        // Other names that merely hold the word are ordinary.
+        #expect(await git.log(ref: "stash-work", since: nil, path: nil, limit: nil, skip: nil) == .success("(no commits)"))
+        #expect(await git.log(ref: "refs/heads/stash", since: nil, path: nil, limit: nil, skip: nil) == .success("(no commits)"))
+    }
+
+    /// Shapes by the revision asked: `HEAD` and each parent id.
+    static func shaped(_ shapes: [String: String]) -> (git: SupervisorGit, facade: RecordingSupervisorGit) {
+        let facade = RecordingSupervisorGit(shape: { revision in shapes[revision].map { .success($0) } ?? .failure(SupervisorGitRequest.failed) })
+        return (SupervisorGit(git: facade, root: root), facade)
+    }
+
+    @Test func aCommitShapedLikeAStashOrOneOfItsPartsIsNeverRead() async {
+        let unit = Self.unit
+        let (a, b, c, tip) = (Self.shaA, Self.shaB, Self.shaC, Self.tip)
+        let stashes: [[String: String]] = [
+            ["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)WIP on main: abc subject", b: "\(b)\(unit)\(a)\(unit)index on main: abc subject"],
+            ["HEAD": "\(tip)\(unit)\(a) \(b) \(c)\(unit)On main: my own words", b: "\(b)\(unit)\(a)\(unit)index on main: abc subject"],
+            ["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)renamed", b: "\(b)\(unit)\(unit)index on (no branch): x"],
+            ["HEAD": "\(b)\(unit)\(a)\(unit)index on main: abc subject"],
+            ["HEAD": "\(c)\(unit)\(unit)untracked files on main: abc subject"],
+        ]
+        for shapes in stashes {
+            let (git, facade) = Self.shaped(shapes)
+            #expect(await git.show(commit: "HEAD", path: nil) == .failure(.stash))
+            #expect(await git.show(commit: "HEAD", path: "a.txt") == .failure(.stash))
+            #expect(await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil) == .failure(.stash))
+            #expect(facade.reads.isEmpty)
+        }
+    }
+
+    @Test func ordinaryCommitsAreReadByTheIdThatWasChecked() async {
+        let unit = Self.unit
+        let (a, b, c, tip) = (Self.shaA, Self.shaB, Self.shaC, Self.tip)
+        let ordinary: [[String: String]] = [
+            ["HEAD": "\(tip)\(unit)\(a)\(unit)WIP on the parser"],
+            ["HEAD": "\(tip)\(unit)\(unit)index on users added"],                           // a root commit
+            ["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)untracked files on disk are listed", b: "\(b)\(unit)\(unit)plain"],  // two parents
+            ["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)Merge branch 'x'", b: "\(b)\(unit)\(a)\(unit)the index on main"],
+            ["HEAD": "\(tip)\(unit)\(a) \(b) \(c) \(a)\(unit)an octopus"],                  // four parents: no stash
+        ]
+        for shapes in ordinary {
+            let (git, facade) = Self.shaped(shapes)
+            #expect(await git.show(commit: "HEAD", path: "a.txt") == .success("(no changes to that path)"))
+            #expect(facade.reads == [SupervisorGit.showRequest(commit: tip, path: "a.txt")])
+        }
+    }
+
+    @Test func aCommitWhoseShapeCannotBeReadIsNotRead() async {
+        let unit = Self.unit
+        let (a, b, tip) = (Self.shaA, Self.shaB, Self.tip)
+        let unreadable: [[String: String]] = [
+            ["HEAD": ""], ["HEAD": "\n"], ["HEAD": "not an id\(unit)\(unit)subject"], ["HEAD": "\(tip)\(unit)subject"],
+            ["HEAD": "\(tip)\(unit)not-a-parent\(unit)subject"], ["HEAD": "\(tip.uppercased())\(unit)\(unit)subject"],
+            ["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)merge", b: "garbage"],
+        ]
+        for shapes in unreadable {
+            let (git, facade) = Self.shaped(shapes)
+            #expect(await git.show(commit: "HEAD", path: nil) == .failure(.unavailable(SupervisorGit.unreadable)), "\(shapes)")
+            #expect(facade.reads.isEmpty)
+        }
+        let (git, facade) = Self.shaped(["HEAD": "\(tip)\(unit)\(a) \(b)\(unit)merge"])
+        #expect(await git.show(commit: "HEAD", path: nil) == .failure(.unavailable(SupervisorGitRequest.failed.reason)))
+        #expect(facade.reads.isEmpty)
     }
 
     @Test func everyHeaderGitWritesForTheAskedFileIsAccepted() async throws {
@@ -365,19 +494,22 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
             "evil\(unit)3333333\(unit)/tmp/\u{202e}x\u{1b}[31m\(unit)tail",
             "nowhere\(unit)4444444\(unit)",
             "broken",
-        ].joined(separator: "\n")
+            "lines\(unit)5555555\(unit)/tmp/two\nfake\(unit)6666666\(unit)/Users/someone/Library/wt/SESSION-1",
+        ].joined(separator: "\u{0}\n") + "\u{0}\n"
         let (git, _) = Self.make { _ in .success(raw) }
-        let text = try (await git.worktrees(home: "/Users/someone", owners: ["SESSION-1": "Fix \u{202e}login"])).get()
+        let owners = ["/Users/someone/Library/wt/SESSION-1": "Fix \u{202e}login", "SESSION-1": "by name", "/Users/someone/Library/wt": "parent"]
+        let text = try (await git.worktrees(home: "/Users/someone", owners: owners)).get()
         #expect(text == """
             ~/code/demo · main · abc1234
             ~/Library/wt/SESSION-1 · feat · def5678 · session Fix login
             ~ · home · 1111111
             /Users/someoneelse/x · near · 2222222
             /tmp/x[31mtail · evil · 3333333
+            /tmp/two fake6666666/Users/someone/Library/wt/SESSION-1 · lines · 5555555
             """)
         #expect(try (await git.worktrees(home: "")).get().hasPrefix("/Users/someone/code/demo · main"))
         #expect(try (await Self.make().git.worktrees(home: "/Users/someone")).get() == "(no worktree has a branch checked out)")
-        let many = (0..<50).map { "b\($0)\(unit)abc\(unit)/w/\($0)" }.joined(separator: "\n")
+        let many = (0..<50).map { "b\($0)\(unit)abc\(unit)/w/\($0)" }.joined(separator: "\u{0}\n")
         let capped = try (await Self.make { _ in .success(many) }.git.worktrees(home: "")).get().split(separator: "\n")
         #expect(capped.count == SupervisorGit.maxWorktrees + 1)
         #expect(capped.last == "(10 more not listed)")

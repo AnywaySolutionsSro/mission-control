@@ -77,10 +77,12 @@ import Testing
         _ = await Self.call("git_show", .object(["commit": .string("v1.0")]), context)
         _ = await Self.call("git_branches", .object([:]), context)
         _ = await Self.call("git_worktrees", .object([:]), context)
-        #expect(facade.requests == [
-            SupervisorGit.logRequest(ref: "main", since: "v1", path: "Sources/A.swift", limit: 7, skip: 2),
-            SupervisorGit.logRequest(ref: "HEAD", since: nil, path: nil, limit: 20, skip: 0),
-            SupervisorGit.showRequest(commit: "HEAD~2", path: "a.txt"), SupervisorGit.showRequest(commit: "v1.0", path: nil),
+        let tip = RecordingSupervisorGit.tip
+        #expect(facade.requests.filter(RecordingSupervisorGit.isShape).map(\.revisions) == [["main"], ["HEAD"], ["HEAD~2"], ["v1.0"]])
+        #expect(facade.reads == [
+            SupervisorGit.logRequest(ref: tip, since: "v1", path: "Sources/A.swift", limit: 7, skip: 2),
+            SupervisorGit.logRequest(ref: tip, since: nil, path: nil, limit: 20, skip: 0),
+            SupervisorGit.showRequest(commit: tip, path: "a.txt"), SupervisorGit.showRequest(commit: tip, path: nil),
             SupervisorGit.branchesRequest, SupervisorGit.worktreesRequest,
         ])
     }
@@ -105,6 +107,9 @@ import Testing
             ("git_show", .object(["commit": .string("HEAD"), "path": .string("config/id_rsa")]), "refused: the path may hold secrets"),
             ("git_diff", .object([:]), "refused: uncommitted work is not readable; name a base branch, tag or commit"),
             ("git_diff", .object(["base": .string(":0:a.txt")]), "refused: not a branch, tag or commit name"),
+            ("git_show", .object(["commit": .string("stash")]), "refused: a stash holds uncommitted work, which is not readable"),
+            ("git_log", .object(["ref": .string("refs/stash~1")]), "refused: a stash holds uncommitted work, which is not readable"),
+            ("git_show", .object(["commit": .string("HEAD"), "path": .string("src/")]), "refused: not a path of one file in the project"),
             ("git_log", .object(["ref": .number(3)]), "unknown tool or missing arguments"),
             ("git_log", .object(["limit": .string("9")]), "unknown tool or missing arguments"),
             ("git_show", .object(["commit": .array([.string("HEAD")])]), "unknown tool or missing arguments"),
@@ -149,10 +154,29 @@ import Testing
         #expect(prefix.starts(with: [GitHardening.env.path]) && GitHardening.options.allSatisfy(prefix.contains))
     }
 
-    @Test func aWorktreeIsMatchedToTheSessionItsFolderNames() async {
-        let facade = RecordingSupervisorGit { _ in .success("feat\u{1f}abc1234\u{1f}/Users/someone/wt/S-1\nmain\u{1f}def5678\u{1f}/Users/someone/demo\n") }
-        let session = SessionInfo(id: "S-1", name: "fix-login", projectPath: "/p", status: .working, lastActivity: Date(), task: nil)
-        let outcome = await Self.call("git_worktrees", .object([:]), Self.context(facade, sessions: [session, session]))
-        #expect(outcome == .text("~/wt/S-1 · feat · abc1234 · session \(session.displayName)\n~/demo · main · def5678"))
+    @Test func aWorktreeIsMatchedToTheSessionThatWorksThere() async {
+        let raw = "feat\u{1f}abc1234\u{1f}/Users/someone/wt/S-1\u{0}\nmain\u{1f}def5678\u{1f}/Users/someone/demo\u{0}\n"
+            + "fake\u{1f}0000000\u{1f}/tmp/elsewhere/S-1\u{0}\n"
+        let facade = RecordingSupervisorGit(respond: { _ in .success(raw) })
+        func session(_ id: String, _ name: String) -> SessionInfo {
+            SessionInfo(id: id, name: name, projectPath: "/p", status: .working, lastActivity: Date(), task: nil)
+        }
+        let sessions = [session("S-1", "fix-login"), session("S-2", "second-in-the-same-place"), session("S-3", "no-worktree")]
+        var context = Self.context(facade, sessions: sessions)
+        context.app.sessionDirectory = { id in id == "S-3" ? nil : "/Users/someone/wt/S-1" }
+        let outcome = await Self.call("git_worktrees", .object([:]), context)
+        // A folder that only carries the session's id in its name is not that session's.
+        #expect(outcome == .text(
+            "~/wt/S-1 · feat · abc1234 · session \(sessions[0].displayName)\n~/demo · main · def5678\n/tmp/elsewhere/S-1 · fake · 0000000"))
+        // Without the engine's word, no session is named.
+        #expect(await Self.call("git_worktrees", .object([:]), Self.context(facade, sessions: sessions))
+            == .text("~/wt/S-1 · feat · abc1234\n~/demo · main · def5678\n/tmp/elsewhere/S-1 · fake · 0000000"))
+    }
+
+    @Test func thePathArgumentSaysQuotedNamesCannotBePassed() {
+        for name in ["git_log", "git_show", "git_diff"] {
+            let description = Self.registry.tool(named: name)?.inputSchema["properties"]?["path"]?["description"]?.stringValue
+            #expect(description?.contains("in quotes cannot be passed") == true)
+        }
     }
 }

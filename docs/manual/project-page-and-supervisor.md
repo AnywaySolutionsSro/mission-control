@@ -150,7 +150,7 @@ In a project, the supervisor can read what is committed:
 
 It sees file content one file at a time: the changes one commit or one branch made to that file. For a whole commit or a whole branch it sees file names and line counts only.
 
-It does not see work you have not committed, staged or untracked files included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
+It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
 
 One answer reads git at most 24 times.
 
