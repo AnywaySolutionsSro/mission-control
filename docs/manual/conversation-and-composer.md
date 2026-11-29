@@ -24,7 +24,7 @@ When the host can't read this agent's conversation, the view says "Conversation 
 Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or press ⌘L to jump to it.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
-- Until the conversation shows your message, it stays dimmed under the conversation, with one line saying what became of it:
+- Your message appears in the conversation the moment you press Return. Until the host confirms it, it is dimmed, with one line saying what became of it. When the host confirms it, it turns into a normal message in the same place:
 
 | The line says | What it means | What you can do |
 |---|---|---|
@@ -35,6 +35,13 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 | Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
+
+### Earlier prompts and drafts
+
+- **↑** with the cursor on the composer's first line shows the prompt you sent before, in this session. Press it again for older ones. The session's earlier messages from the conversation are there too.
+- **↓** with the cursor on the last line goes back toward newer prompts. Past the newest, what you were typing before you pressed ↑ comes back.
+- While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
+- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back.
 
 **Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 

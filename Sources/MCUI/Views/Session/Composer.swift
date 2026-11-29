@@ -11,6 +11,23 @@ import UniformTypeIdentifiers
 ///
 /// The view owns no session state: the draft, focus and sending come in as bindings and
 /// values, and Send calls `onSend` (the model sends the draft and clears it).
+/// What the composer keeps of a session's draft beyond its text: the caret or selection it
+/// restores when it appears and reports as it moves, and ↑ / ↓ through the prompt history.
+struct DraftKeeping {
+    let selection: Range<Int>
+    let selectionMoved: (Range<Int>) -> Void
+    let recall: (PromptRecall) -> Bool
+
+    /// `sessionId`'s draft in `model`. The selection is read without observing: typing must
+    /// not draw the session view again.
+    @MainActor
+    init(model: AppModel, sessionId: String) {
+        selection = model.storedSelection(for: sessionId)
+        selectionMoved = { model.setDraftSelection($0, for: sessionId) }
+        recall = { model.recallPrompt($0, in: sessionId) }
+    }
+}
+
 struct Composer: View {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -44,6 +61,9 @@ struct Composer: View {
     var caretRequest = 0
     /// The `@` picker and the draft's mentions; nil: no mentions.
     var mentions: MentionActions?
+    /// The draft's caret and selection, and the prompt history (`ComposerEditor`); nil:
+    /// neither is kept.
+    var draftKeeping: DraftKeeping?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var memo = SuggestionMemo()
@@ -142,7 +162,8 @@ struct Composer: View {
             // falls back to a line break.
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
             caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
-            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges)
+            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges, selection: draftKeeping?.selection,
+            onSelection: draftKeeping?.selectionMoved, onRecall: isEnabled ? draftKeeping?.recall : nil)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)

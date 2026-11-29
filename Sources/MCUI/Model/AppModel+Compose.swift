@@ -26,32 +26,35 @@ public struct PendingChip: Equatable, Identifiable, Sendable {
 }
 
 /// The composer always sends (spec §8): Return hands the message to the host at once,
-/// whether or not the agent works, and nothing waits for an answer. A message sent into a
-/// running turn shows as a pending chip under the conversation until the conversation
-/// shows it; the host's `inputState` says whether the agent took it into the current step
-/// or an interrupt dropped it (then "Send again"). There is no local queue: the only
-/// holding back is the offline queue while the link comes back (`AppModel+Offline`).
+/// whether or not the agent works, and nothing waits for an answer. The message is drawn at
+/// once as an echo row in the watched conversation (`OptimisticEcho`, spec §8a.1), with its
+/// pending chip, until the conversation shows the host's item for it: the host's item with
+/// the same id takes the row over in place. The host's `inputState` says whether the agent
+/// took it into the current step or an interrupt dropped it (then "Send again"). There is
+/// no local queue: the only holding back is the offline queue while the link comes back
+/// (`AppModel+Offline`).
 extension AppModel {
     /// A chip without an answer says "Sending…" after this long (spec §8a.1).
-    public static let sendingAfter: TimeInterval = 2
+    public static let sendingAfter = OptimisticEcho.unconfirmedAfter
     /// After this long without an answer it may never have arrived: "Send again".
     public static let unconfirmedAfter: TimeInterval = 30
 
-    /// Sends the selected session's draft and clears it; while the link is coming back it
-    /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
-    /// the session is gone, or the host is unreachable for good.
+    /// Sends the selected session's draft, records it in the session's prompt history and
+    /// clears the draft; while the link is coming back it is queued and sent on reconnect
+    /// (`sendText`). Refused (draft kept) when it is blank, the session is gone, or the host
+    /// is unreachable for good.
     public func sendComposer() {
         guard canWriteToSession, let id = selection.sessionId,
               sessions.contains(where: { $0.id == id }) else { return }
         guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
-        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = composerDraft(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // A command Octopod handles itself (`/context`, `/model opus`) is not sent as text.
         guard !runTypedCommand(text, sessionId: id) else { return }
         // Refused (a full offline queue): the draft and its mentions stay.
         guard sendText(sessionId: id, text: text, mentions: draftMentions(for: id)) else { return }
-        composerDrafts[id] = nil
-        composerMentions[id] = nil
+        recordPrompt(text, in: id)
+        clearDraft(for: id)
         conversationJumpedToLatest()
     }
 
@@ -109,11 +112,21 @@ extension AppModel {
     }
 
     /// Sends `text` and its mentions (none: `nil` on the wire) to the session now and shows
-    /// its chip: one message in the outbox, nothing awaited.
+    /// its echo and chip: one message in the outbox, nothing awaited.
     func deliver(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) {
         let input = SentInput(id: clientId, text: text, sentAt: clock(), mentions: mentions)
         sentInputs = sentInputs.adding(input, to: sessionId)
+        syncEchoes(in: sessionId)
         onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions))
+    }
+
+    /// The watched conversation of `sessionId` (if it is held) shows one echo per pending
+    /// message, and no other.
+    func syncEchoes(in sessionId: String) {
+        guard let store = timelines[sessionId] else { return }
+        store.setEchoes(sentInputs.pending(for: sessionId).map {
+            OptimisticEcho.item(clientId: $0.id, text: $0.text, at: $0.sentAt)
+        })
     }
 
     /// "Take back" on a message the agent holds for its next step: the host is asked to
@@ -137,6 +150,7 @@ extension AppModel {
         if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id, mentions: input.mentions) {
             sentInputs = before
         }
+        syncEchoes(in: sessionId)
     }
 
     // MARK: Host answers
@@ -154,6 +168,7 @@ extension AppModel {
             return
         }
         sentInputs = sentInputs.removing(clientId, from: sessionId)
+        syncEchoes(in: sessionId)
         let draft = composerDraft(for: sessionId)
         setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
         // Its mentions come back with it.
@@ -181,6 +196,7 @@ extension AppModel {
         if next != sentInputs {
             sentInputs = next
         }
+        syncEchoes(in: sessionId)
     }
 
     /// After the sessions change: chips of sessions that ended (gone or done) go, and a
@@ -194,5 +210,6 @@ extension AppModel {
         if next != sentInputs {
             sentInputs = next
         }
+        timelines.keys.forEach(syncEchoes(in:))
     }
 }

@@ -25,6 +25,10 @@ import Observation
 /// - `lastId`, the watch cursor, is never a plan: plan ids are fixed (`plan`), so after a
 ///   `/clear` the new conversation's plan would match it and skip the reset (R2 M-1).
 /// - An ended conversation shows its still-running calls as stopped (R2 M-6).
+/// - Echoes (`setEchoes`) are the client's own user rows, drawn before the host has the
+///   message (spec §8a.1). The host's item with the same id takes the row over in place; an
+///   echo is never the watch cursor, survives a reset the host did not send it in, and is
+///   removed when the client no longer wants it (`rowIdentityChanges` counts those).
 @MainActor
 @Observable
 public final class TimelineStore {
@@ -62,6 +66,10 @@ public final class TimelineStore {
     /// The ids of the rows built anew (not taken from the cache) since the last update
     /// began: spec §8a.2's "one delta invalidates exactly one row", observable in tests.
     @ObservationIgnored public private(set) var lastBuiltRowIds: [String] = []
+    /// Echo rows removed from the conversation (the host named the message its own way, or
+    /// it was taken back): each moved the rows below it. The host's item replacing an echo
+    /// in place counts nothing.
+    @ObservationIgnored public private(set) var rowIdentityChanges = 0
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
@@ -150,6 +158,8 @@ public final class TimelineStore {
     /// Ids of rows trimmed away, newest last, at most `Limits.items`.
     @ObservationIgnored private var trimmedOrder: [String] = []
     @ObservationIgnored private var trimmed: Set<String> = []
+    /// Rows held that are echoes, not the host's items.
+    @ObservationIgnored private var echoIds: Set<String> = []
 
     public init(sessionId: String) {
         self.sessionId = sessionId
@@ -158,7 +168,13 @@ public final class TimelineStore {
     // MARK: Inputs
 
     /// Replaces everything held (the first answer to a watch, or a rewritten transcript).
+    /// Echoes the items do not name are kept, after them.
     public func replaceAll(_ items: [TimelineItem]) {
+        let echoes = flatten().compactMap { piece -> Message? in
+            guard case .message(let message) = piece, echoIds.contains(message.id) else { return nil }
+            return message
+        }
+        echoIds = []
         slots = []
         locations = [:]
         anchors = [:]
@@ -171,14 +187,22 @@ public final class TimelineStore {
         now = NowModel(plan: nil)
         lastId = nil
         windowSize = Limits.window
-        merge(items)
+        merge(items, echoes: echoes)
     }
 
     /// Appends new items and replaces those already held, in order.
     public func merge(_ items: [TimelineItem]) {
+        merge(items, echoes: [])
+    }
+
+    private func merge(_ items: [TimelineItem], echoes: [Message]) {
         var appended = 0
         for item in items where ingest(item) {
             appended += 1
+        }
+        for echo in echoes where isFree(echo.id) {
+            place(.message(echo))
+            echoIds.insert(echo.id)
         }
         trimIfNeeded()
         lastBatchCount = appended
@@ -187,6 +211,34 @@ public final class TimelineStore {
             state = .ready
         }
         publish()
+    }
+
+    /// Shows exactly `items` as echoes (user messages only): those not held yet go at the end,
+    /// echoes no longer listed are removed. An id the host already sent is never an echo.
+    public func setEchoes(_ items: [TimelineItem]) {
+        let wanted = items.compactMap { item -> Message? in
+            guard case .userMessage(let text) = item.kind else { return nil }
+            return Message(id: item.id, at: item.at, isUser: true, text: TimelineText.bounded(text, Limits.userText))
+        }
+        let wantedIds = Set(wanted.map(\.id))
+        let unwanted = echoIds.subtracting(wantedIds)
+        let added = wanted.filter { isFree($0.id) }
+        guard !unwanted.isEmpty || !added.isEmpty else { return }
+        if !unwanted.isEmpty {
+            echoIds.subtract(unwanted)
+            rowIdentityChanges += unwanted.count
+            rebuild(flatten().filter { !unwanted.contains($0.id) })
+        }
+        for echo in added {
+            place(.message(echo))
+            echoIds.insert(echo.id)
+        }
+        publish()
+    }
+
+    /// The row `id` is an echo the host has not confirmed.
+    public func isLocal(_ id: String) -> Bool {
+        echoIds.contains(id)
     }
 
     /// Grows the window by `Limits.window` rows, while any are hidden.
@@ -259,6 +311,10 @@ public final class TimelineStore {
             if !patch(id, with: piece) {
                 rebuild(flatten().map { $0.id == id ? piece : $0 })
             }
+            // The host's own item for an echo: new from the host, so the cursor moves to it.
+            if echoIds.remove(id) != nil {
+                lastId = id
+            }
             return false
         }
         place(piece)
@@ -329,6 +385,11 @@ public final class TimelineStore {
             callCache[calls[anchor.index].itemId] = nil
         }
         return anchor
+    }
+
+    /// No row, plan or unknown record holds `id`, and it was never trimmed away.
+    private func isFree(_ id: String) -> Bool {
+        locations[id] == nil && !others.contains(id) && !trimmed.contains(id)
     }
 
     /// The last row is a question's own strip.
@@ -406,7 +467,9 @@ public final class TimelineStore {
         let overflow = rowItems - Limits.trimmedItems
         guard overflow > 0 else { return }
         let pieces = flatten()
-        remember(trimmed: pieces.prefix(overflow).map(\.id))
+        let gone = pieces.prefix(overflow).map(\.id)
+        remember(trimmed: gone)
+        echoIds.subtract(gone)
         rebuild(Array(pieces.dropFirst(overflow)))
     }
 

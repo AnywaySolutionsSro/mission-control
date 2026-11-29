@@ -20,7 +20,9 @@ struct ConversationList: View {
     /// The turn cursor's row (`j`/`k`): marked with an accent hairline and scrolled to the
     /// centre; nil follows the tail again.
     var cursorId: String?
-    /// Messages sent but not yet in the conversation, drawn below its rows.
+    /// Messages sent but not yet confirmed. A message whose echo is among the rows is drawn
+    /// there, dimmed with its chip, until the host's item takes the row over (same id, so
+    /// the row stays in place); one without a row is drawn below the rows.
     var pending: [PendingChip] = []
     /// A pending message's "Take back" and "Send again"; nil hides them (read-only).
     var pendingActions: PendingInputActions?
@@ -46,7 +48,7 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
-                ForEach(pending) { chip in
+                ForEach(Self.unechoed(pending, rows: rows)) { chip in
                     PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
                 }
             }
@@ -80,10 +82,33 @@ struct ConversationList: View {
             userRowActions: userRowActions)
     }
 
+    /// The row as drawn: an echo still pending is drawn as its pending bubble.
+    @ViewBuilder func content(_ row: TimelineRow) -> some View {
+        if let chip = Self.echoChip(of: row, in: pending) {
+            PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
+        } else {
+            self.row(row)
+        }
+    }
+
+    /// The pending chip whose echo `row` is.
+    static func echoChip(of row: TimelineRow, in pending: [PendingChip]) -> PendingChip? {
+        guard case .user(let id, _, _) = row, !pending.isEmpty else { return nil }
+        return pending.first { $0.input.itemId == id }
+    }
+
+    /// The chips with no echo among `rows` (their conversation is not held, or has not
+    /// drawn them yet).
+    static func unechoed(_ pending: [PendingChip], rows: [TimelineRow]) -> [PendingChip] {
+        guard !pending.isEmpty else { return [] }
+        let ids = Set(rows.map(\.id))
+        return pending.filter { !ids.contains($0.input.itemId) }
+    }
+
     /// The row, with the turn cursor's accent hairline on its leading edge.
     func markedRow(_ row: TimelineRow) -> some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            self.row(row)
+            content(row)
             if let rewind, rewind.request.itemId == row.id {
                 RewindConfirmBar(request: rewind.request, onConfirm: rewind.confirm, onCancel: rewind.cancel)
             }

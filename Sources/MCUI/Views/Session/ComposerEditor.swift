@@ -42,6 +42,41 @@ final class ComposerTextView: NSTextView {
     /// Whether the editor should have the keyboard: taken as soon as the view is in a
     /// window (the first update runs before it is).
     var wantsKeyboard = false
+    /// The width the whole text was last wrapped at by `fittingHeight`; any change of the
+    /// view's width forgets it.
+    fileprivate var wrappedWidth: CGFloat?
+    /// Times `fittingHeight` re-wrapped the whole text: once per new width, never per key.
+    private(set) var rewrapCount = 0
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width {
+            wrappedWidth = nil
+        }
+        super.setFrameSize(newSize)
+    }
+
+    /// Whether the caret is on the first and on the last line as laid out (a wrapped line
+    /// counts as a line); nil while text is selected or an input method composes.
+    func caretEdges() -> (first: Bool, last: Bool)? {
+        let selected = selectedRange()
+        guard selected.length == 0, !hasMarkedText() else { return nil }
+        let length = (string as NSString).length
+        guard length > 0 else { return (true, true) }
+        let layout = layoutManager!
+        layout.ensureLayout(for: textContainer!)
+        let caret = lineTop(at: selected.location, in: layout, length: length)
+        return (caret <= lineTop(at: 0, in: layout, length: length), caret >= lineTop(at: length, in: layout, length: length))
+    }
+
+    /// The top of the line the caret at `index` sits on; past a final line break, the empty
+    /// line after it.
+    private func lineTop(at index: Int, in layout: NSLayoutManager, length: Int) -> CGFloat {
+        if index >= length, !layout.extraLineFragmentRect.isEmpty {
+            return layout.extraLineFragmentRect.minY
+        }
+        let glyph = layout.glyphIndexForCharacter(at: min(index, length - 1))
+        return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+    }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -161,7 +196,7 @@ final class ComposerTextView: NSTextView {
 
     /// Gives `textView` exactly `width` (the text wraps at its own width: a stale, narrower one
     /// wrapped early while the editor grew late) and returns the height it then needs.
-    static func fit(_ textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
+    static func fit(_ textView: ComposerTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
         textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
         // SwiftUI may measure at a width it does not place the editor at (beside a list, it
         // probes wider ones): the scroll view puts the text back to its own width on layout.
@@ -169,13 +204,20 @@ final class ComposerTextView: NSTextView {
         return fittingHeight(of: textView, width: width, lines: lines)
     }
 
-    /// The height `textView` needs at `width`, between `lines` lines of its font.
-    static func fittingHeight(of textView: NSTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
+    /// The height `textView` needs at `width`, between `lines` lines of its font. Typing
+    /// costs only what changed: the whole text is wrapped again only at a new width.
+    static func fittingHeight(of textView: ComposerTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
         let layout = textView.layoutManager!
         let container = textView.textContainer!
-        container.containerSize = CGSize(width: max(width, 1), height: .greatestFiniteMagnitude)
+        let width = max(width, 1)
+        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
         // A new width does not re-wrap text already laid out: measure the text as it wraps now.
-        layout.invalidateLayout(forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length), actualCharacterRange: nil)
+        // An edit re-lays out its own range by itself.
+        if textView.wrappedWidth != width {
+            textView.wrappedWidth = width
+            textView.rewrapCount += 1
+            layout.invalidateLayout(forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length), actualCharacterRange: nil)
+        }
         layout.ensureLayout(for: container)
         let line = layout.defaultLineHeight(for: textView.font!)
         let used = layout.usedRect(for: container).height
@@ -257,6 +299,12 @@ extension EditorCommandHandling {
 /// `onCaret` hears the text and the caret (UTF-16) whenever the user moves the caret or
 /// types; the caret is nil while text is selected or an input method composes. `chips` are
 /// the UTF-16 ranges drawn as mention chips (tinted, the text unchanged).
+///
+/// `selection` is the draft's caret or selection, restored once when the editor appears
+/// (switching back to a session); `onSelection` hears every later change of it, the
+/// editor's own placements included. ↑ on the first line and ↓ on the last (as laid out,
+/// with no selection) go to `onRecall` when no list took them; it returns false when there
+/// is no prompt that way, and the key then moves the caret as usual.
 struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -269,6 +317,9 @@ struct ComposerEditor: NSViewRepresentable {
     var onPasteboard: ((NSPasteboard) -> Bool)?
     var onCaret: ((String, Int?) -> Void)?
     var chips: [NSRange] = []
+    var selection: Range<Int>?
+    var onSelection: ((Range<Int>) -> Void)?
+    var onRecall: ((PromptRecall) -> Bool)?
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -339,6 +390,10 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         caretRequest = parent.caretRequest
         super.init()
         textView.string = parent.text
+        if let selection = parent.selection {
+            let range = Draft.clamped(selection, length: (parent.text as NSString).length)
+            textView.setSelectedRange(NSRange(location: range.lowerBound, length: range.count))
+        }
         textView.delegate = self
         textView.setAccessibilityLabel("Message")
         // Weak: the text view can outlive its coordinator, and report focus as it goes.
@@ -380,10 +435,12 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         textView.setSelectedRange(NSRange(location: min(max(offset ?? length, 0), length), length: 0))
     }
 
-    /// The user moved the caret or typed: the parent hears the text and where the caret is.
+    /// The caret or selection moved: the parent keeps it. When the user moved it or typed,
+    /// the parent also hears the text and where the caret is.
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isPlacing, !isUpdating, let onCaret = parent.onCaret else { return }
         let selected = textView.selectedRange()
+        parent.onSelection?(selected.location..<(selected.location + selected.length))
+        guard !isPlacing, !isUpdating, let onCaret = parent.onCaret else { return }
         onCaret(textView.string, selected.length == 0 && !textView.hasMarkedText() ? selected.location : nil)
     }
 
@@ -414,10 +471,19 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
             textView.window?.selectNextKeyView(nil)
         case .previous:
             textView.window?.selectPreviousKeyView(nil)
-        case .up, .down, .newline:
+        case .up, .down:
+            return recall(command == .up ? .previous : .next)
+        case .newline:
             return false
         }
         return true
+    }
+
+    /// ↑ on the first line or ↓ on the last: the previous or next prompt, when there is one.
+    func recall(_ step: PromptRecall) -> Bool {
+        guard let onRecall = parent.onRecall, let edges = textView.caretEdges(),
+              step == .previous ? edges.first : edges.last else { return false }
+        return onRecall(step)
     }
 }
 
