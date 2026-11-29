@@ -352,11 +352,13 @@ extension JSONValue {
     static let housekeepingReads = ["disk_overview", "disk_usage", "ai_leftovers"]
     /// A session's changes, diff and artifacts (the pull request needs a project).
     static let sessionWorkReads = ["session_changes", "session_diff", "read_artifact"]
+    static let crossProjectReads = ["search_projects", "read_project_file"]
     /// The supervisor's reads of its own records; `list_ideas` only when the run has a project.
     static let selfReads = ["read_decision", "read_summary", "supervisor_budget"]
     static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget"]
-    /// The supervisor panel without a project: the app, the disk, the clean-up proposal and its own records.
-    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + sessionWorkReads + selfReads
+    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
+    /// its own records.
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfReads
 }
 
 /// The registry as the older tests call it: the tools of a run that has a project, and one

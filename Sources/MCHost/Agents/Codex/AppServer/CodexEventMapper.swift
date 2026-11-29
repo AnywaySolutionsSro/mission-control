@@ -99,7 +99,7 @@ struct CodexEventMapper: Sendable {
             events.append(.turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)))
         }
         let tail = CodexShown.tail(exit.stderrTail, maxBytes: Self.maxStderrBytes)
-        return events + [.exited(AgentExit(status: exit.status, signal: exit.signal, reason: exit.reason, stderrTail: tail))]
+        return events + [.exited(AgentExit(status: exit.status, signal: exit.signal, reason: exit.reason, stderrTail: tail, lost: exit.lost))]
     }
 
     /// The result of `thread/start` or `thread/resume`: `ready` and `metrics`. Nothing when

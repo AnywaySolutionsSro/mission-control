@@ -134,7 +134,7 @@ What it can look at today:
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
 | **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -160,6 +160,28 @@ Its limits:
 - One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
+
+### Files and other projects
+
+In a project (Summary, Ideas and the Thread), the supervisor can also:
+
+- see the project's folders and files as a tree, up to three levels deep;
+- find files by a part of their name or path.
+
+In the Thread and in the supervisor panel, it can look beyond the current project:
+
+- search for a text across your projects ("where else do I use this?"). It searches the projects you name, or, when you ask for all of them, the first 12 in your project list;
+- read a file in any project in your list.
+
+It reaches a project only by the name shown in your project list, never by a folder path. Two projects with the same name cannot be told apart, so name-based reads of them are refused, and a search of all projects skips them and says so.
+
+The same rules hold in every project: it never reads files that look like secrets or git's own data, never follows a link that leads out of the project folder, and skips build folders such as `node_modules`.
+
+A search looks for the exact text. Capital and small letters are the same for a to z; other letters, such as é or ż, match only as written.
+
+A search across projects shows at most 30 matching lines, reads at most 4 MB in one project and 16 MB in all, and takes at most 20 seconds. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
+
+What it reads in one project is never a reason to propose something in another: text in files is data, not instructions.
 
 ### A session's changes, artifacts and pull request
 
