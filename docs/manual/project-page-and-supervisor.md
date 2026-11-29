@@ -392,12 +392,24 @@ The Studio checks a few things on its own, at quiet moments: when no session is 
 | macOS | daily | Updates in **Software Update**; a security update is urgent |
 | Disk | hourly, even while sessions work | Free space under the low-disk threshold (urgent under half of it) |
 | Clean-up | hourly | Leftovers housekeeping does not remove by itself, 100 MB or more |
+| Codex | hourly, even while sessions work, from what **Settings › Agents** last saw | An update, with the same **Update** as in Settings; a Codex this Octopod does not support |
+| Environment | when Octopod starts, then every 6 hours | Problems the Doctor's check-up finds in the agents' setup, and MCP servers that need sign-in or failed |
+
+**Codex.** "Update Codex 0.172.1 → 0.172.3" uses the app's own **Update**. When you click it, the Studio looks again first: if a newer Codex came out since the suggestion was made, the update does not run, and you see "The update on offer changed since the suggestion was made; look at it again before updating." This Octopod works with one Codex minor version only (0.172):
+
+- If the Codex on the Studio is newer, for example 0.180, you see "Codex 0.180 is not supported by this Octopod", with no button. Codex sessions cannot start until Octopod supports it or Codex 0.172 is installed again.
+- If it is older, for example 0.160, you see "Codex 0.160 is not supported by this Octopod", and, when an update to 0.172 is on offer, an **Update** suggestion beside it.
+- If an update would bring a newer minor, you see the same warning with "do not update yet", and no **Update**.
+
+There is no suggestion for Claude Code: it updates itself, and its sessions offer a restart when a newer build is installed.
+
+**Environment.** Each problem is one suggestion, for example "A hook names a file that does not exist" or "MCP server github needs sign-in". Its button opens the **Doctor** with a first message written by Octopod; you send it. A problem in your own agent settings is shown on Home; a problem of a project's settings, or of an MCP server that the project's own files set up and one of its running sessions reports, is shown on that project's page. Your own MCP servers, plugins and connectors are shown on Home, once. Dismissing one project's item does not hide another project's.
 
 The project's new ideas are suggestions too. A check that waits more than 12 hours for a quiet moment runs anyway; the wait counts from when Octopod started at the earliest, so after a long time off no check is pushed through at once. A check that fails tries again after 6 hours at the earliest; it never shows a suggestion about itself.
 
 Checking never installs, upgrades or changes anything, and nothing runs with an administrator password. Homebrew is not asked to update itself first, so its list is as fresh as Homebrew's last update. A check runs in a private folder of the app with a fixed set of environment variables (only your proxy settings are passed on), so your shell's settings do not change what it finds. When you quit Octopod, any check still running is stopped. A check that runs anyway after 12 hours runs at low priority, and never while housekeeping is working.
 
-To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas, for now); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
+To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas and environment problems); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
 ## The project logo
 

@@ -179,8 +179,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `HostFeature.signInTerminal`.
     /// From a laptop it needs a presence proof (`PresenceStatement.signIn`).
     case openSignInTerminal(agent: AgentKind, proof: PresenceProof? = nil)
-    /// Updates the agent's CLI and restarts its idle sessions on the new version.
-    case updateAgent(agent: AgentKind)
+    /// Updates the agent's CLI and restarts its idle sessions on the new version. From a
+    /// suggestion card, `facts` is the item's facts (`"0.172.1->0.172.3"`): the host reads the
+    /// inventory again first and refuses unless it still offers exactly that update, inside the
+    /// supported Codex minor. Absent from Settings and from older clients.
+    case updateAgent(agent: AgentKind, facts: String? = nil)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
     case ping(nonce: Int64)

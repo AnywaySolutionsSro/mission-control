@@ -332,4 +332,29 @@ import Testing
             == [.error(SupervisorService.updatesUnavailable)])
         #expect(await h.service.handleSuggestions(.listProjects, client: nil) == [.error("not a suggestions message")])
     }
+
+    /// G8's items act through their own buttons (`updateAgent`, the Doctor): `runSuggestedUpdate`
+    /// with their exact facts never runs anything for them, even with the checks in the service.
+    @Test func agentAndEnvironmentItemsAreNeverRunAsAnUpdate() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        let agents = [AgentCliCheckTests.status(.codex, "0.160.4", latest: "0.172.3", update: true)]
+        let environment = EnvironmentCheck.facts(
+            AgentSetupReport(lines: [], problems: [.init(code: AgentSetupCheck.hookFileMissing, text: "codex hook 0 (Stop) names ~/x")]),
+            mcp: [McpServerInfo(name: "github", state: .needsAuth, toolCount: nil)], projectPath: h.project.info.path)
+        let facts = AgentCliCheck.facts(agents, supportedCodexMinor: AgentCliCheckTests.minor) + environment
+        let store = SuggestionStore(store: h.store)
+        for kind in [Suggestion.Kind.agentUpdate, .agentUnsupported, .environment] {
+            try store.replace(kind: kind, with: facts.filter { $0.kind == kind }, now: h.clock.now)
+        }
+        let runner = UpdateScriptRunner(fixture: "brew-outdated")
+        let service = service(h, runner: runner, checks: [BrewCheck(), AgentCliInitiative(agents: { agents }),
+                                                         EnvironmentInitiative(sources: .none, agents: { agents }, sessionState: { _ in nil })])
+        #expect(facts.count == 4)
+        for fact in facts {
+            let reply = await service.handle(.runSuggestedUpdate(id: fact.id, facts: fact.facts), client: nil)
+            #expect(reply == [.updateProgress(id: fact.id, state: .refused(UpdateRunner.Refusal.notRunnable), logTail: "")], "\(fact.id)")
+        }
+        #expect(runner.calls.isEmpty)
+    }
 }

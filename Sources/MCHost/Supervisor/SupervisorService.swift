@@ -73,7 +73,8 @@ public actor SupervisorService {
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
     /// With `initiativeFolder` the service runs its initiative checks there (the app's own
     /// host); without it, none run and the feed only reads the store. `home` is the user's
-    /// home folder for the run's tools; it has no default that looks one up. `git` is the
+    /// home folder for the run's tools and the environment check; it has no default that
+    /// looks one up. `git` is the
     /// host's git (`GitTools`), which `runner` runs; it has no default either.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
@@ -91,7 +92,10 @@ public actor SupervisorService {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
             git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
-            initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
+            initiative: initiativeFolder.flatMap {
+                InitiativeSetup.standard(
+                    app: app, folder: $0, sources: .stored(home: home, projects: projects, store: store), log: log)
+            })
     }
 
     init(

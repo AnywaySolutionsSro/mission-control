@@ -246,7 +246,7 @@ import Testing
         defer { h.cleanup() }
         let folder = h.project.root.appendingPathComponent("initiative")
         let setup = try #require(InitiativeSetup.standard(app: SupervisorAppAccess(), folder: folder, log: { _ in }))
-        #expect(setup.checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
+        #expect(setup.checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup", "agents", "environment"])
         var info = stat()
         #expect(lstat(folder.path, &info) == 0 && info.st_mode & 0o777 == 0o700)
         let file = h.project.root.appendingPathComponent("a-file")
