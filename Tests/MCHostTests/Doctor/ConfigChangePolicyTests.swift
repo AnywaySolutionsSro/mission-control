@@ -232,6 +232,7 @@ import Testing
 
     @Test func inCodexConfigOnlyFeaturesAndServerSwitchesChange() throws {
         try DoctorHome.with { home in
+            try home.write(".codex/config.toml", try #require(F.read(home.home.appendingPathComponent(".codex/config.toml"))).replacingOccurrences(of: "this line is not toml FAKEJUNK\n", with: ""))
             let toml = { (old: String, new: String) throws in try build(home, target: "codex-config", edits: [F.edit(old, new)]) }
             let plan = try home.build(F.request(F.file("codex-config", edits: [
                 F.edit("after = 1\n", "after = 1\n\n[features]\ncodex_hooks = true  # for the adapter\n"),
@@ -244,7 +245,7 @@ import Testing
             #expect(throws: Refusal.protectedKey("mcp_servers.search.args")) { try toml("  \"FAKEARGVALUE\",\n", "  \"other\",\n") }
             #expect(throws: Refusal.protectedKey("mcp_servers.remote")) { try toml("[mcp_servers.remote]", "[mcp_servers.remote2]") }
             #expect(throws: Refusal.protectedKey("providers.x.api_key")) { try toml("sk-FAKE0123456789abcdef", "sk-FAKE0000000000000000") }
-            #expect(throws: Refusal.invalid(["line 37 cannot be read as a table, a key or a comment"])) { try toml("FAKEJUNK", "JUNK") }
+            #expect(throws: Refusal.invalid(["line 37 is not a table, a key or a comment"])) { try toml("after = 1\n", "after = 1\njunk\n") }
             // A line inside a value of several lines belongs to the key that opened it.
             #expect(throws: Refusal.protectedKey("notes.banner")) { try toml("first FAKEMULTILINE line", "first line") }
             let many = (0..<210).map { "# note \($0)\n" }.joined()
@@ -291,7 +292,7 @@ import Testing
                 try toml("\"on-request\"", "\"never\"")
             }
             // A header inserted above root keys re-parents them under [features].
-            try write("sandbox_mode = \"read-only\"\napproval_policy = \"on-request\"\n\n[features]\nx = true\n")
+            try write("sandbox_mode = \"read-only\"\napproval_policy = \"on-request\"\n")
             #expect(throws: Refusal.protectedKey("sandbox_mode")) { try toml("sandbox_mode", "[features]\nsandbox_mode") }
             // A header removed re-parents the features' keys under the table before it.
             try write("[mcp_servers.s]\ncommand = \"c\"\n\n[features]\nx = true\n")
@@ -300,8 +301,26 @@ import Testing
         }
     }
 
+    /// Re-review: a file with a line the scanner cannot read is not changed, and a result
+    /// that says one key twice, or sets the features twice, is refused.
+    @Test func anUnreadableFileOrATwiceSaidKeyIsRefused() throws {
+        try DoctorHome.with { home in
+            let write = { (text: String) throws in try home.write(".codex/config.toml", text) }
+            let toml = { (old: String, new: String) throws in try build(home, target: "codex-config", edits: [F.edit(old, new)]) }
+            let unreadable = Refusal.invalid(["the file has a line that cannot be read as a table, a key or a comment"])
+            #expect(throws: unreadable) { try home.build(F.request(F.file("codex-config", edits: [F.edit("after = 1\n", "after = 1\n\n[features]\nx = true\n")]))) }
+            let twice = Refusal.invalid(["a key or the features are set twice"])
+            try write("[features]\nx = true\n")
+            #expect(throws: twice) { try toml("x = true\n", "x = true\nx = false\n") }
+            #expect(throws: twice) { try toml("x = true\n", "x = true\n\n[features]\ny = true\n") }
+            try write("features = { x = true }\n\n[mcp_servers.s]\ncommand = \"c\"\n")
+            #expect(throws: twice) { try toml("command = \"c\"\n", "command = \"c\"\n\n[features]\ny = true\n") }
+        }
+    }
+
     @Test func theCodexConfigsUnchangedLinesShowNoValue() throws {
         try DoctorHome.with { home in
+            try home.write(".codex/config.toml", try #require(F.read(home.home.appendingPathComponent(".codex/config.toml"))).replacingOccurrences(of: "this line is not toml FAKEJUNK\n", with: ""))
             let plan = try home.build(F.request(F.file("codex-config", edits: [
                 F.edit("SEARCH_API_KEY = \"FAKEENVVALUE\"\n", "SEARCH_API_KEY = \"FAKEENVVALUE\"\n\n[features]\nx = true\n"),
             ])))

@@ -21,12 +21,39 @@ enum ConfigChangeToml {
     static func check(old: String, new: String) throws(ConfigChangePolicy.Refusal) {
         let before = TomlLines(old), after = TomlLines(new)
         guard before.endsClosed, after.endsClosed else { throw .invalid(["the file ends inside a value, or is too long to read"]) }
+        guard !hasUnknownLine(before.scan) else { throw .invalid(["the file has a line that cannot be read as a table, a key or a comment"]) }
+        guard !saysTwice(after.scan) else { throw .invalid(["a key or the features are set twice"]) }
         let (deleted, inserted) = UnifiedDiff.changed(old: old, new: new)
         guard deleted.count + inserted.count <= maxLines else { throw .tooLarge }
         try checkLines(before, deleted)
         try checkLines(after, inserted)
         try checkOtherKeys(before.scan, after.scan)
         try checkServerSwitches(before.scan, after.scan)
+    }
+
+    private static func hasUnknownLine(_ scan: TomlScan) -> Bool {
+        scan.items.contains { if case .unknown = $0 { true } else { false } }
+    }
+
+    /// A key path said twice, a second `[features]` header, or that header beside a
+    /// `features` key or a dotted `features.*` key written outside it.
+    static func saysTwice(_ scan: TomlScan) -> Bool {
+        var paths = Set<[String]>()
+        var headers = 0
+        var outside = false
+        for item in scan.items {
+            switch item {
+            case .table(let path, _):
+                headers += path == ["features"] ? 1 : 0
+            case .pair(let table, let key, _):
+                let path = (table ?? ["?"]) + key
+                outside = outside || (table != ["features"] && path.first == "features")
+                if !paths.insert(path).inserted { return true }
+            case .unknown:
+                break
+            }
+        }
+        return headers > 1 || (headers == 1 && outside)
     }
 
     static func hasShape(_ line: String) -> Bool {
@@ -38,8 +65,8 @@ enum ConfigChangeToml {
             let kind = file.kind(index)
             if kind.isEditable, hasShape(file.lines[index]) { continue }
             if kind.isEditable { throw .invalid(["line \(index + 1): a feature or a server switch is set to true or false only"]) }
-            guard let path = kind.path else { throw .invalid(["line \(index + 1) cannot be read as a table, a key or a comment"]) }
-            throw .protectedKey(path.joined(separator: "."))
+            // An unreadable line is refused before (the file's, here; the result's, by its check).
+            throw .protectedKey((kind.path ?? ["?"]).joined(separator: "."))
         }
     }
 

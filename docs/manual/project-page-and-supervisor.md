@@ -267,7 +267,7 @@ What it may change in them:
 
 - In Claude Code settings: only which of the project's MCP servers are on or off, and only to turn a server off (remove it from the enabled list, or add it to the disabled list).
 - In `.mcp.json`: only removing a whole server that has no environment values or headers.
-- In `~/.codex/config.toml`: the `[features]` switches (`true` or `false`), and turning an MCP server off (`enabled = false`). Nothing else, and nothing in a file the Studio cannot read to its end.
+- In `~/.codex/config.toml`: the `[features]` switches (`true` or `false`), and turning an MCP server off (`enabled = false`). Nothing else, nothing in a file with a line the Studio cannot read, and never the same setting twice.
 - `AGENTS.md` and `CLAUDE.md`: any text without a secret in it.
 
 It never adds or changes anything that runs on your Mac: hooks, plugins, an MCP server's command, arguments or address, or a new server. It never changes permissions, the model, environment values or `apiKeyHelper`. For such a fix the doctor tells you what to change, and you change it yourself.
