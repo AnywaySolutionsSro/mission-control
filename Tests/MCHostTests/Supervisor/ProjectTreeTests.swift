@@ -11,12 +11,14 @@ struct NavProject {
 
     init(
         name: String = "demo", mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
-        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath
+        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath,
+        descriptorFlags: @escaping @Sendable (Int32) -> UInt32? = ProjectFiles.mountFlags(ofDescriptor:)
     ) throws {
         project = try TempProject(name: name)
         try FileManager.default.removeItem(at: project.root.appendingPathComponent("README.md"))
         try FileManager.default.removeItem(at: project.root.appendingPathComponent("src"))
-        files = try #require(ProjectFiles(root: project.root, mountFlags: mountFlags, resolveLinks: resolveLinks))
+        files = try #require(ProjectFiles(
+            root: project.root, mountFlags: mountFlags, resolveLinks: resolveLinks, descriptorFlags: descriptorFlags))
     }
 
     var root: String { project.root.path }
@@ -61,7 +63,7 @@ struct NavProject {
         #expect(try nav.files.tree("a/c", depth: 1).get() == "d.txt")
         #expect(try nav.files.tree(nav.root + "/a", depth: 1).get() == "b.txt\nc/ (1)")
         try FileManager.default.createDirectory(atPath: nav.root + "/a/c/none", withIntermediateDirectories: true)
-        #expect(try nav.files.tree("a/c/none", depth: 1).get() == "(empty)")
+        #expect(try nav.files.tree("a/c/none", depth: 1).get() == ProjectFiles.emptyTree)
         #expect(try nav.files.tree("a/c", depth: 1).get() == "d.txt\nnone/ (0)")
     }
 
@@ -81,7 +83,7 @@ struct NavProject {
         #expect(lines.count == ProjectFiles.maxTreeEntries + 1)
         #expect(lines.first == "f000")
         #expect(lines[399] == "f399")
-        #expect(lines.last == "… 23 more")
+        #expect(lines.last == "# … 23 more")
     }
 
     @Test func entriesPastTheCapAreCountedInOpenedFoldersToo() throws {
@@ -100,7 +102,7 @@ struct NavProject {
         #expect(lines[0] == "x/")
         #expect(lines[301] == "y/")
         #expect(lines[399] == "  f097")
-        #expect(lines.last == "… 103 more")
+        #expect(lines.last == "# … 103 more")
     }
 
     @Test func aTreeOutsideTheRootIsRefused() throws {
@@ -132,9 +134,15 @@ struct NavProject {
         try nav.write("\u{1B}[31mred")
         try nav.write("\u{01}\u{02}")
         try nav.write("tab\there")
+        // A file named like a note of the tool is shown as a path, so it cannot pass for one.
+        try nav.write("# … 99 more")
+        try nav.write("\u{200B}#hidden-start")
         let tree = try nav.files.tree(".", depth: 1).get()
-        #expect(Set(tree.split(separator: "\n").map(String.init)) == ["evil name: x.txt", "txt.exe", "ab", "[31mred", "?", "tab here"])
-        #expect(tree.split(separator: "\n").count == 6)
+        #expect(Set(tree.split(separator: "\n").map(String.init))
+            == ["evil name: x.txt", "txt.exe", "ab", "[31mred", "?", "tab here", "./# … 99 more", "./#hidden-start"])
+        #expect(tree.split(separator: "\n").count == 8)
+        #expect(try nav.files.findFiles("99", in: nil).get() == "./# … 99 more")
+        #expect(ProjectFiles.treeMore(99) == "# … 99 more" && ProjectFiles.treeStopped.hasPrefix("# "))
         #expect(!SupervisorText.hasHiddenScalars(tree))
         // A name is cut to 200 bytes, and the cut is marked.
         try nav.write("long/" + String(repeating: "é", count: 120))
@@ -155,7 +163,7 @@ struct NavProject {
         #expect(try nav.files.tree(".", depth: 1).get() == "a.txt\nlocked/ (0)")
         #expect(nav.files.tree("locked", depth: 1) == .failure(.notADirectory))
         #expect(nav.files.tree("pipe", depth: 1) == .failure(.notADirectory))
-        #expect(try nav.files.findFiles("i", in: nil).get() == "(no files found)")
+        #expect(try nav.files.findFiles("i", in: nil).get() == ProjectFiles.noFilesFound)
         #expect(nav.files.search("x", in: nil, maxBytes: 1 << 20, maxMatches: 50).matches == ["a.txt:1: x"])
         #expect(nav.files.search("x", in: "pipe", maxBytes: 1 << 20, maxMatches: 50) == SearchResult([], 0, false))
     }
@@ -180,15 +188,41 @@ struct NavProject {
         #expect(big.hasSuffix("…"))
     }
 
-    @Test func aFolderOnAnotherMachineIsNotOpened() throws {
-        let nav = try NavProject(mountFlags: { $0.hasSuffix("/remote") ? 0 : UInt32(MNT_LOCAL) })
+    @Test func aFolderOnAnotherMachineIsNotReadAndTheOutputSaysSo() throws {
+        // The volume is asked of the open folder itself (`fstatfs`), never of a path.
+        let nav = try NavProject(descriptorFlags: { descriptor in
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            _ = fcntl(descriptor, F_GETPATH, &buffer)
+            return String(cString: buffer).hasSuffix("/remote") ? 0 : UInt32(MNT_LOCAL)
+        })
         defer { nav.cleanup() }
         try nav.write("local/needle.txt", "needle\n")
         try nav.write("remote/needle.txt", "needle\n")
-        #expect(try nav.files.tree(".", depth: 2).get() == "local/\n  needle.txt")
-        #expect(try nav.files.findFiles("needle", in: nil).get() == "local/needle.txt")
-        #expect(nav.files.search("needle", in: nil, maxBytes: 1 << 20, maxMatches: 50).matches == ["local/needle.txt:1: needle"])
+        #expect(try nav.files.tree(".", depth: 2).get() == "local/\n  needle.txt\nremote/\n" + ProjectFiles.treeStopped)
+        #expect(try nav.files.tree(".", depth: 1).get() == "local/ (1)\nremote/ (0+)\n" + ProjectFiles.treeStopped)
+        #expect(try nav.files.findFiles("needle", in: nil).get() == "local/needle.txt\n" + ProjectFiles.findStopped)
+        #expect(nav.files.search("needle", in: nil, maxBytes: 1 << 20, maxMatches: 50) == SearchResult(["local/needle.txt:1: needle"], 7, true))
         #expect(nav.files.tree("remote", depth: 1) == .failure(.network))
+        #expect(nav.files.findFiles("needle", in: "remote") == .failure(.network))
+        #expect(nav.files.search("needle", in: "remote/needle.txt", maxBytes: 1 << 20, maxMatches: 50) == SearchResult(["remote/needle.txt:1: needle"], 7, false))
+        // The real answer for a temporary folder: local. A closed descriptor cannot be asked.
+        let root = nav.files.openBelowRoot(nav.root)
+        #expect(withExtendedLifetime(root) { PathGuard.isLocal(flags: ProjectFiles.mountFlags(ofDescriptor: root.descriptor)) })
+        #expect(ProjectFiles.mountFlags(ofDescriptor: -1) == nil)
+    }
+
+    /// A folder that may be passed through but not listed (mode 0311) still leads to what is inside.
+    @Test func aFolderThatCanOnlyBePassedThroughStillLeadsInside() throws {
+        let nav = try NavProject()
+        defer { nav.cleanup() }
+        try nav.write("pass/in/x.txt", "inside\n")
+        chmod(nav.root + "/pass", 0o311)
+        defer { chmod(nav.root + "/pass", 0o700) }
+        #expect(try nav.files.readFile("pass/in/x.txt", offset: nil, limit: nil).get() == "     1\tinside\n     2\t")
+        #expect(try nav.files.tree("pass/in", depth: 1).get() == "x.txt")
+        #expect(try nav.files.findFiles("x", in: "pass/in").get() == "pass/in/x.txt")
+        #expect(nav.files.tree("pass", depth: 1) == .failure(.notADirectory))
+        #expect(try nav.files.tree(".", depth: 2).get() == "pass/")
     }
 
     /// The path is checked, then a link is put in its place: what `realpath` said no longer holds.
@@ -208,7 +242,7 @@ struct NavProject {
         #expect(nav.files.tree(path, depth: 2) == .failure(.outside))
         swap.restore(nav.root + "/sub", holding: "inner/login.txt")
         swap.arm(replacing: nav.root + "/sub", with: outside)
-        #expect(try nav.files.findFiles("login", in: path).get() == "(no files found)")
+        #expect(try nav.files.findFiles("login", in: path).get() == ProjectFiles.noFilesFound)
         swap.restore(nav.root + "/sub", holding: "inner/login.txt")
         swap.arm(replacing: nav.root + "/sub", with: outside)
         #expect(nav.files.search("needle", in: path, maxBytes: 1 << 20, maxMatches: 50) == SearchResult([], 0, false))

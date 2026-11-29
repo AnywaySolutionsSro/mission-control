@@ -48,18 +48,22 @@ struct ProjectFiles: Sendable {
     let maxSearchBytes: Int
     /// `realpath`; tests stand in for a path that is swapped while it is being checked.
     let resolveLinks: @Sendable (String) -> String?
+    /// The mount flags of an open file's volume (`fstatfs`), asked of each folder a walk opens.
+    let descriptorFlags: @Sendable (Int32) -> UInt32?
 
     /// `nil` when the root cannot be resolved.
     init?(
         root: URL, mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
         maxSearchBytes: Int = ProjectFiles.maxSearchBytes,
-        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath
+        resolveLinks: @escaping @Sendable (String) -> String? = ProjectFiles.realPath,
+        descriptorFlags: @escaping @Sendable (Int32) -> UInt32? = ProjectFiles.mountFlags(ofDescriptor:)
     ) {
         guard let resolved = Self.realPath(root.path) else { return nil }
         self.root = resolved
         self.mountFlags = mountFlags
         self.maxSearchBytes = maxSearchBytes
         self.resolveLinks = resolveLinks
+        self.descriptorFlags = descriptorFlags
     }
 
     // MARK: - Tools
@@ -114,8 +118,9 @@ struct ProjectFiles: Sendable {
         return .success(SupervisorText.clean(lines.isEmpty ? "(empty)" : lines.joined(separator: "\n"), maxBytes: Self.maxReadBytes))
     }
 
-    /// Lines holding `pattern` (literal text, case-insensitive) under `path`, as
-    /// `file:line: text`. Never a regular expression, so no pattern can make it slow. At
+    /// Lines holding `pattern` (literal text; ASCII letters in either case) under `path`, as
+    /// `file:line: text`. Never a regular expression, and matched in linear time
+    /// (`LiteralMatcher`), so no pattern can make it slow. At
     /// most `maxMatches` lines, and `maxSearchBytes` read (`ProjectFiles+Tree.swift`).
     func search(_ pattern: String, in path: String?) -> Result<String, Failure> {
         if let invalid = Self.invalidPattern(pattern) { return .failure(invalid) }

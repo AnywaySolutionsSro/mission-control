@@ -63,7 +63,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func thePromptPartsAreTheOfferedToolsAndTheirGroupsGuidance() {
         let summary = SupervisorTools.registry.promptParts(in: fullContext(.summary))
         #expect(summary.tools == ["read_file", "list_dir", "search", "git_log", "project_tree", "find_files"])
-        #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance, ProjectNavTools.group.guidance])
+        // A summary has the tree and the file search, not the tools the navigation guidance is about.
+        #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance))

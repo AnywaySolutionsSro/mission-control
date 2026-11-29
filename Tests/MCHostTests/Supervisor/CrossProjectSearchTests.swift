@@ -79,7 +79,9 @@ struct NavFleet {
         // A project named twice is searched once.
         #expect(try self.lines(CrossProjectSearch.run("token", names: ["alpha", "Alpha"], context: context))
             == ["alpha: Sources/A.swift:3: let token = load()"])
-        #expect(try self.lines(CrossProjectSearch.run("token", names: [], context: context)).count == 31)
+        // No names is not "all": nothing is searched by default.
+        #expect(CrossProjectSearch.run("token", names: [], context: context) == .failure(ToolRefusal(CrossProjectSearch.noProjects)))
+        #expect(CrossProjectSearch.noProjects == "refused: name the projects to search, or pass all: true")
         #expect(CrossProjectSearch.run("zzz", names: nil, context: context) == .success("(no matches in 2 projects)"))
     }
 
@@ -108,6 +110,38 @@ struct NavFleet {
         ])
         #expect(CrossProjectSearch.run("zzz", names: ["alpha"], context: fleet.context, perProject: 1_000, total: 1_500)
             == .success("(no matches in 1 project)\n" + CrossProjectSearch.stopped("alpha")))
+    }
+
+    @Test func aProjectWhoseFolderHasGoneIsSaidNotCounted() throws {
+        let fleet = try NavFleet(["alpha", "beta"])
+        defer { fleet.cleanup() }
+        try fleet["beta"].write("b.txt", "needle\n")
+        // Found by name, then its folder disappears before the search reaches it.
+        let alpha = fleet["alpha"]
+        let infos = fleet.infos
+        var context = NavFleet.context(infos)
+        context.project = { name in name == "alpha" ? .found(alpha.project.info, alpha.files) : ProjectLookup.match(name, in: infos) }
+        try FileManager.default.removeItem(atPath: alpha.root)
+        #expect(CrossProjectSearch.run("needle", names: nil, context: context)
+            == .success("beta: b.txt:1: needle\n(alpha: not searched: not found)"))
+        #expect(CrossProjectSearch.run("needle", names: ["alpha"], context: context)
+            == .success("(no matches in 0 projects)\n(alpha: not searched: not found)"))
+    }
+
+    @Test func noProjectIsStartedOnceTheTimeIsUp() throws {
+        let fleet = try NavFleet(["alpha", "beta"])
+        defer { fleet.cleanup() }
+        try fleet["alpha"].write("a.txt", "needle\n")
+        try fleet["beta"].write("b.txt", "needle\n")
+        #expect(CrossProjectSearch.run("needle", names: nil, context: fleet.context, overdue: { true })
+            == .success("(no matches in 0 projects)\n" + CrossProjectSearch.allStopped))
+        // Asked before alpha, before its one file, then before beta.
+        var asked = 0
+        let found = CrossProjectSearch.run("needle", names: nil, context: fleet.context) {
+            asked += 1
+            return asked > 2
+        }
+        #expect(found == .success("alpha: a.txt:1: needle\n" + CrossProjectSearch.allStopped))
     }
 
     @Test func atMostTwelveProjectsAreSearched() throws {

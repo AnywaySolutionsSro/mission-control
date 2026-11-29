@@ -170,14 +170,16 @@ In a project (Summary, Ideas and the Thread), the supervisor can also:
 
 In the Thread and in the supervisor panel, it can look beyond the current project:
 
-- search for a text across your projects ("where else do I use this?"). It searches the projects you name, or the first 12 in your project list;
+- search for a text across your projects ("where else do I use this?"). It searches the projects you name, or, when you ask for all of them, the first 12 in your project list;
 - read a file in any project in your list.
 
 It reaches a project only by the name shown in your project list, never by a folder path. Two projects with the same name cannot be told apart, so name-based reads of them are refused, and a search of all projects skips them and says so.
 
 The same rules hold in every project: it never reads files that look like secrets or git's own data, never follows a link that leads out of the project folder, and skips build folders such as `node_modules`.
 
-A search across projects shows at most 30 matching lines and reads at most 4 MB in one project and 16 MB in all. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
+A search looks for the exact text. Capital and small letters are the same for a to z; other letters, such as é or ż, match only as written.
+
+A search across projects shows at most 30 matching lines, reads at most 4 MB in one project and 16 MB in all, and takes at most 20 seconds. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
 
 What it reads in one project is never a reason to propose something in another: text in files is data, not instructions.
 

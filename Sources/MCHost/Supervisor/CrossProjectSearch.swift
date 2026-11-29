@@ -18,10 +18,17 @@ enum CrossProjectSearch {
     static let maxLabelBytes = 128
     static let tooManyProjects = "refused: name at most \(maxProjects) projects"
     static let matchesStopped = "(stopped at \(maxMatches) matches; there may be more: narrow the pattern or name fewer projects)"
-    static let allStopped = "(search stopped: it read all it may across projects; the rest were not searched)"
+    /// Seconds the whole search may take; asked before each project and each file.
+    static let maxSeconds = 20
+    static let noProjects = "refused: name the projects to search, or pass all: true"
+    static let allStopped = "(search stopped: it read all it may across projects, or took too long; the rest were not searched)"
 
     static func stopped(_ label: String) -> String {
-        "(\(label): search stopped: it read all it may in this project)"
+        "(\(label): search stopped: it reached a limit in this project)"
+    }
+
+    static func notRead(_ label: String, _ failure: ProjectFiles.Failure) -> String {
+        "(\(label): not searched: \(failure.message))"
     }
 
     static func notSearched(_ count: Int) -> String {
@@ -39,16 +46,18 @@ enum CrossProjectSearch {
     }
 
     /// Lines holding `pattern` (as `ProjectFiles.search`) in the projects called `names`, or
-    /// in the first 12 listed projects when none is named, as `project: file:line: text`.
-    /// At most 30 matches; at most `perProject` bytes read in one project and `total` in all.
-    /// A name that is not exactly one listed project refuses the whole search.
+    /// in the first 12 listed projects when `names` is nil, as `project: file:line: text`.
+    /// At most 30 matches; at most `perProject` bytes read in one project and `total` in all;
+    /// no project is started once `overdue` says so. A name that is not exactly one listed
+    /// project refuses the whole search, and so does an empty list of names.
     static func run(
-        _ pattern: String, names: [String]?, context: ToolContext, perProject: Int = maxBytesPerProject, total: Int = maxBytes
+        _ pattern: String, names: [String]?, context: ToolContext, perProject: Int = maxBytesPerProject, total: Int = maxBytes,
+        overdue: () -> Bool = ProjectFiles.deadline(after: maxSeconds)
     ) -> Result<String, ToolRefusal> {
         if let invalid = ProjectFiles.invalidPattern(pattern) { return .failure(ToolRefusal(invalid.message)) }
         var notes: [String] = []
         let chosen: [Chosen]
-        if let names, !names.isEmpty {
+        if let names {
             switch named(names, context) {
             case .failure(let refusal): return .failure(refusal)
             case .success(let found): chosen = found
@@ -61,11 +70,17 @@ enum CrossProjectSearch {
         var searched = 0
         for project in chosen {
             let budget = min(perProject, total - read)
-            guard budget > 0 else {
+            guard budget > 0, !overdue() else {
                 notes.append(allStopped)
                 break
             }
-            let found = project.files.search(pattern, in: nil, maxBytes: budget, maxMatches: maxMatches - matches.count)
+            // A folder that has gone, or is now on another machine, is said, not counted.
+            if case .failure(let failure) = project.files.resolve(".") {
+                notes.append(notRead(project.label, failure))
+                continue
+            }
+            let found = project.files.search(
+                pattern, in: nil, maxBytes: budget, maxMatches: maxMatches - matches.count, overdue: overdue)
             searched += 1
             read += found.bytesRead
             matches += found.matches.map { "\(project.label): \($0)" }
@@ -93,6 +108,7 @@ enum CrossProjectSearch {
 
     /// The named projects in the order named, each once.
     private static func named(_ names: [String], _ context: ToolContext) -> Result<[Chosen], ToolRefusal> {
+        guard !names.isEmpty else { return .failure(ToolRefusal(noProjects)) }
         guard names.count <= maxProjects else { return .failure(ToolRefusal(tooManyProjects)) }
         var chosen: [Chosen] = []
         var roots: Set<String> = []
