@@ -26,11 +26,15 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Answers `ClientMessage.openSignInTerminal` with `ServerMessage.signInTerminal`: Claude
     /// signs in in a terminal window on the Studio that the client shows.
     case signInTerminal
+    /// Runs a supervisor's session control itself when a client sends
+    /// `ClientMessage.recordProposalControl`, once per card across clients. A client then sends
+    /// only that; with an older host it sends the control's own request.
+    case runsProposedControls
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
-        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal,
+        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.
