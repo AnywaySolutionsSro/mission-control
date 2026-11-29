@@ -120,7 +120,12 @@ public final class AppModel {
     public internal(set) var isSessionListShown = true
     /// The composer has the keyboard: the window's shortcut focus steps aside, as for the
     /// live terminal. Set by the composer itself, and by `focusComposer()`.
-    public internal(set) var isComposerFocused = false
+    public internal(set) var isComposerFocused = false {
+        didSet {
+            // Typing in the composer withdraws a card's request for the keyboard.
+            if isComposerFocused { cardFocusRequest = nil }
+        }
+    }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
     /// of the shown session.
     public internal(set) var turnCursorId: String?
@@ -513,8 +518,11 @@ public final class AppModel {
     }
 
     /// Hides a card the user just decided until the host confirms the verdict.
-    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?) {
-        inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
+    /// `resendable` is false for a verdict that carried more than a verdict and a message (a
+    /// scope, a form's values, a mode switch, a presence proof, a question's answers) or sits
+    /// on a plan or a form: such a verdict is never re-sent after a lost link (`retryLostVerdicts`).
+    func removeOptimistically(_ record: DecisionRecord, verdict: Verdict, message: String?, resendable: Bool) {
+        inFlight[record.id] = InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable)
         pending.removeAll { $0.id == record.id }
         rebuild(userInitiated: true)
     }
@@ -550,16 +558,20 @@ public final class AppModel {
     }
 
     /// A snapshot that still lists a decision whose verdict is in flight means the verdict
-    /// may have been lost with the old connection. It is re-sent once (deciding is idempotent
-    /// on the host); if the next snapshot still lists it, the card comes back with a toast.
+    /// may have been lost with the old connection. A plain verdict (`resendable`) on a record
+    /// the snapshot lists unchanged, which `admitted` still accepts, is re-sent once (deciding
+    /// is idempotent on the host). Anything else, or a second loss, is never sent again: the
+    /// card comes back (with its form draft) and a toast asks the user to decide again.
     private func retryLostVerdicts(_ newPending: [DecisionRecord]) {
         for record in newPending {
             guard let entry = inFlight[record.id] else { continue }
-            if entry.resent {
+            let unchanged = entry.record == record
+            if entry.resent || !entry.resendable || !unchanged
+                || Self.admitted(.empty, for: record, verdict: entry.verdict) == nil {
                 inFlight[record.id] = nil
                 showToast(.error, Self.lostMessage(record))
             } else {
-                inFlight[record.id] = InFlightVerdict(verdict: entry.verdict, message: entry.message, resent: true)
+                inFlight[record.id] = entry.resending()
                 onSend(.decide(id: record.id, verdict: entry.verdict, message: entry.message))
             }
         }
@@ -615,9 +627,16 @@ public final class AppModel {
     }
 }
 
-/// A verdict sent to the host and not yet confirmed.
+/// A verdict sent to the host and not yet confirmed, with the record it was given on.
 struct InFlightVerdict: Equatable {
+    let record: DecisionRecord
     let verdict: Verdict
     let message: String?
+    /// A plain verdict that may be re-sent as it is (see `removeOptimistically`).
+    let resendable: Bool
     var resent = false
+
+    func resending() -> InFlightVerdict {
+        InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable, resent: true)
+    }
 }

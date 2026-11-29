@@ -210,7 +210,10 @@ struct FormCardTests {
         #expect(sent.all == [.decide(
             id: Fixtures.id(1), verdict: .allow, message: nil,
             form: ["region": .string("us-east-1"), "replicas": .number(2)])])
-        #expect(model.formDrafts[Fixtures.id(1)] == nil)
+        // Kept while the verdict is on its way (a lost one brings the card back as it was).
+        #expect(model.formDrafts[Fixtures.id(1)] != nil)
+        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(ApprovalCardFixtures.form(1, ApprovalCardFixtures.richPrompt), .allowed))))
+        #expect(model.formDrafts.isEmpty)
     }
 
     @Test func aDraftIsForgottenWhenItsFormLeavesAndUnknownIdsAreIgnored() {
@@ -282,10 +285,50 @@ struct FormCardTests {
         #expect(form.setting("café", choice: 0).answers == ["café": .string("🚀 ship")])
     }
 
+    @Test func aDraftIsDroppedWhenTheAgentChangesTheForm() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        model.updateForm(id: Fixtures.id(1)) { $0.setting("name", text: "x").setting("ok", flag: true) }
+        let changed = FormPrompt(message: "Now something else", fields: [
+            FormField(key: "name", label: "Team name", kind: .text, required: true),
+        ], url: nil)
+        model.apply(.event(seq: 2, .decisionCreated(ApprovalCardFixtures.form(1, changed))))
+        #expect(model.formDrafts.isEmpty)
+        #expect(model.formCard(for: Fixtures.id(1))?.text("name") == "")
+        model.submitForm(id: Fixtures.id(1))
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func textTheCardWouldCutMakesTheFormDeclineOnly() {
+        let field = FormField(key: "a", label: "A", kind: .boolean, required: false)
+        let prompts = [
+            FormPrompt(message: String(repeating: "m", count: FormCardModel.Limits.message + 1), fields: [field], url: nil),
+            FormPrompt(message: "", fields: [field], url: "https://example.com/" + String(repeating: "u", count: FormCardModel.Limits.url)),
+            FormPrompt(message: "", fields: [FormField(
+                key: "a", label: String(repeating: "l", count: FormCardModel.Limits.label + 1), kind: .boolean, required: false)],
+                url: nil),
+            FormPrompt(message: "", fields: [FormField(
+                key: "c", label: "C", kind: .choice([String(repeating: "c", count: FormCardModel.Limits.label + 1)]),
+                required: false)], url: nil),
+        ]
+        for prompt in prompts {
+            #expect(!FormCardModel(prompt).isComplete)
+            #expect(FormCardModel(prompt).answers == nil)
+            #expect(!FormCardModel.validates(["a": .bool(true)], against: prompt))
+        }
+        let edge = FormPrompt(
+            message: String(repeating: "m", count: FormCardModel.Limits.message), fields: [field],
+            url: String(repeating: "u", count: FormCardModel.Limits.url))
+        #expect(FormCardModel(edge).isComplete)
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, prompts[0])], sent: sent)
+        #expect(!model.canApprove(id: Fixtures.id(1)))
+    }
+
     @Test func numbersArePlainDecimalsOnly() {
         #expect(FormCardModel.number("-12") == -12)
         #expect(FormCardModel.number("3.5") == 3.5)
-        for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", "", "-", "١٢", String(repeating: "9", count: 65)] {
+        #expect(FormCardModel.number("9007199254740992") == 9_007_199_254_740_992)
+        for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", "", "-", "١٢", String(repeating: "9", count: 65),
+                     "9007199254740993", "-9999999999999999"] {
             #expect(FormCardModel.number(text) == nil)
         }
     }
@@ -298,6 +341,12 @@ struct FormCardTests {
             return
         }
         #expect(choices.map(\.label) == ["main · 1", "main · 2", "dev"])
+        // A real label that reads like a generated one is never repeated.
+        let tricky = FormPrompt(message: "", fields: [FormField(
+            key: "b", label: "B", kind: .choice(["main", "main · 1", "ma\u{200B}in"]), required: true)], url: nil)
+        guard case .choice(let labelled) = FormCardModel(tricky).fields[0].kind else { return }
+        #expect(labelled.map(\.label) == ["main · 2", "main · 1", "main · 3"])
+        #expect(Set(labelled.map(\.label)).count == 3)
         #expect(choices.map(\.value) == ["main", "ma\u{200B}in", "dev"])
     }
 

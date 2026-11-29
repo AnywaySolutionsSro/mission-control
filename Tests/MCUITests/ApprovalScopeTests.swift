@@ -153,6 +153,100 @@ struct ApprovalScopeTests {
         #expect(ScopeControl.offlineNote.contains("for this session"))
     }
 
+    // MARK: A lost verdict
+
+    /// Sends a verdict, loses the link, and brings back a snapshot listing `pending`.
+    func lose(_ model: AppModel, pending: [DecisionRecord]) {
+        model.apply(.reconnecting(attempt: 1))
+        model.apply(.connected)
+        model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: pending)))
+    }
+
+    @Test func aLostFormIsNeverResentAndComesBackFilledIn() {
+        let record = ApprovalCardFixtures.form(1)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.updateForm(id: record.id) { $0.setting("name", text: "x") }
+        model.submitForm(id: record.id)
+        #expect(sent.all.count == 1)
+        lose(model, pending: [record])
+        #expect(sent.all.count == 1)
+        #expect(model.toast?.message.contains("couldn’t send") == true)
+        #expect(model.pending.map(\.id) == [record.id])
+        #expect(model.formCard(for: record.id)?.text("name") == "x")
+    }
+
+    @Test func aLostSessionScopeIsNeverResentWithout() {
+        let record = ApprovalCardFixtures.scoped(1)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.approveForSession(id: record.id)
+        lose(model, pending: [record])
+        #expect(sent.all == [.decide(id: record.id, verdict: .allow, message: nil, scope: .session)])
+        #expect(model.pending.map(\.id) == [record.id])
+    }
+
+    @Test func aLostModeSwitchIsNeverResentWithout() {
+        let record = ApprovalCardFixtures.plan(1)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.notePlanShown(id: record.id)
+        model.approvePlan(id: record.id, acceptingEdits: true)
+        lose(model, pending: [record])
+        #expect(sent.all.count == 1)
+        #expect(model.pending.map(\.id) == [record.id])
+    }
+
+    @Test func aLostPlainVerdictIsResentOnlyForTheSameRecord() {
+        let record = ApprovalCardFixtures.scoped(1, offers: false)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.decide(id: record.id, verdict: .allow)
+        lose(model, pending: [record])
+        #expect(sent.all == Array(repeating: .decide(id: record.id, verdict: .allow, message: nil), count: 2))
+
+        let other = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: ls", detail: "ls", age: 5)
+        let changed = Fixtures.decision(2, session: ApprovalCardFixtures.session, headline: "Bash: rm", detail: "rm -rf ~", age: 5)
+        let second = SentMessages()
+        let model2 = ApprovalCardFixtures.model([other], sent: second)
+        model2.decide(id: other.id, verdict: .allow)
+        lose(model2, pending: [changed])
+        #expect(second.all.count == 1)
+        #expect(model2.pending.map(\.id) == [other.id])
+        #expect(model2.toast?.message.contains("couldn’t send") == true)
+    }
+
+    @Test func aLostAnswerToAQuestionIsNeverResentAsAVerdict() {
+        let record = QuestionUIFixtures.record(1, QuestionUIFixtures.restore)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.pick(option: 0, section: 0, in: record.id)
+        lose(model, pending: [record])
+        #expect(sent.all.count == 1)
+        #expect(model.pending.map(\.id) == [record.id])
+    }
+
+    @Test func aRefusedSendKeepsTheReplyAndTheSelection() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        model.beginReply()
+        model.replyDraft = "half typed"
+        model.apply(.reconnecting(attempt: 1))
+        model.approveForSession(id: Fixtures.id(1))
+        #expect(model.replyDraft == "half typed")
+        #expect(model.isReplying)
+        #expect(model.selection.decisionId == Fixtures.id(1))
+    }
+
+    @Test func aCardsFocusRequestIsWithdrawnWhenTheUserMovesOrTypes() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        model.focusCard(id: Fixtures.id(1))
+        model.setEditing(.search, true)
+        #expect(model.cardFocusRequest == nil)
+        model.setEditing(.search, false)
+        model.focusCard(id: Fixtures.id(1))
+        model.show(.inbox)
+        #expect(model.cardFocusRequest == nil)
+        model.show(.sessions)
+        model.focusCard(id: Fixtures.id(1))
+        model.isComposerFocused = true
+        #expect(model.cardFocusRequest == nil)
+    }
+
     // MARK: Authentication
 
     @Test func aSignedApprovalKeepsItsScope() async {

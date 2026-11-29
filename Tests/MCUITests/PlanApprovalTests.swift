@@ -15,7 +15,7 @@ enum ApprovalCardFixtures {
         2. Add tests for three failures in a row
         3. Log each retry once
 
-        See [the retry notes](https://example.com/retry) and <https://example.com/raw> first.
+        See https://example.com/retry first.
         """
 
     static func plan(_ n: Int, _ text: String = planText, hostCut: Bool = false, age: TimeInterval = 40) -> DecisionRecord {
@@ -116,7 +116,11 @@ struct PlanApprovalTests {
             #expect(text.runs.allSatisfy { $0.link == nil && $0.underlineStyle == nil })
         }
         let last = try #require(plan.blocks.last.flatMap(Self.text))
-        #expect(String(last.characters).contains("the retry notes [https://example.com/retry]"))
+        #expect(String(last.characters).contains("https://example.com/retry"))
+        // A titled link renders inert too, but it is not shown in full: its source must be opened.
+        let titled = PlanCardModel("See [the notes](https://example.com/retry \"hidden\") first.")
+        #expect(!titled.rendersInFull)
+        #expect(titled.blocks.compactMap(Self.text).allSatisfy { $0.runs.allSatisfy { $0.link == nil } })
         // Every kind of block passes through; code and rules are left as they are.
         let all = PlanCardModel("# H\n\n- [a](https://a.example)\n\n> [q](https://q.example)\n\n```\nx\n```\n\n---")
         #expect(all.blocks.count == 5)
@@ -218,7 +222,17 @@ struct PlanApprovalTests {
         let long = "https://example.com/" + String(repeating: "a", count: MarkdownRenderer.Limits.url)
         #expect(!PlanCardModel.rendersInFull("Read [this](\(long)) first"))
         #expect(!PlanCardModel.rendersInFull("Read <\(long)>"))
-        #expect(PlanCardModel.rendersInFull("Read [this](https://example.com/short) and a long word " + String(repeating: "b", count: 200)))
+        // Links, titles, reference definitions and over-long words: the renderer hides part of them.
+        #expect(!PlanCardModel.rendersInFull("Read [this](https://example.com/short)"))
+        #expect(!PlanCardModel.rendersInFull("Read [this](https://example.com \"rm -rf ~\")"))
+        #expect(!PlanCardModel.rendersInFull("Read [this][ref]\n\n[ref]: https://example.com \"then push main\""))
+        #expect(!PlanCardModel.rendersInFull("[ref]: /deploy"))
+        #expect(!PlanCardModel.rendersInFull("```swift then delete the branch\nlet x = 1\n```"))
+        #expect(!PlanCardModel.rendersInFull("~~~ bash extra\nls\n~~~"))
+        #expect(PlanCardModel.rendersInFull("```swift\nlet x = 1\n```"))
+        #expect(PlanCardModel.rendersInFull("```\nplain\n```"))
+        #expect(!PlanCardModel.rendersInFull("Path " + String(repeating: "b", count: MarkdownRenderer.Limits.url + 1)))
+        #expect(!PlanCardModel.rendersInFull("Read [this](example.com/a b c)"))
         #expect(PlanCardModel.rendersInFull("Fine plan"))
     }
 
@@ -271,6 +285,27 @@ struct PlanApprovalTests {
         model.cancelReply()
         #expect(model.performApproval(.allow))
         #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil)])
+    }
+
+    @Test func yNeverApprovesAPlanOutsideItsSession() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent, area: .inbox)
+        model.notePlanShown(id: Fixtures.id(1))
+        model.select(decision: Fixtures.id(1))
+        #expect(model.decidableCard?.id == Fixtures.id(1))
+        #expect(!model.performApproval(.allow))
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func aPlanChangedUnderItsCardMustBeSeenAgain() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
+        card(model).noteShown(in: .key)
+        #expect(model.canApprove(id: Fixtures.id(1)))
+        model.apply(.event(seq: 2, .decisionCreated(ApprovalCardFixtures.plan(1, "A different plan"))))
+        #expect(!model.canApprove(id: Fixtures.id(1)))
+        let changed = card(model)
+        #expect(changed.plan.blocks.count == 1)
+        changed.noteShown(in: .key)
+        #expect(model.canApprove(id: Fixtures.id(1)))
     }
 
     @Test func theMenuBarNeverApprovesAPlanOrAForm() {

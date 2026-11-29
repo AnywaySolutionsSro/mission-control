@@ -243,12 +243,14 @@ clicked. The URL text stays visible.
 Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`):
 
 - `rendersInFull`: at most 16 KiB, 200 lines, 2 000 characters per line, no hidden characters,
-  and nothing the renderer draws with less than it holds: no `|` anywhere (it reads tables
-  without outer pipes too, and cuts cells), no image, no link or URL longer than
-  `MarkdownRenderer.Limits.url` (`PlanCardModel.isLossy`).
+  and no line the renderer draws with less than it holds (`PlanCardModel.isLossy`): any line
+  with `](`, `]:`, `][`, `![` or `|` (links and their titles, reference definitions, images,
+  tables, which it reads without outer pipes too), a code fence whose info string is more than
+  one language word, or a word longer than `MarkdownRenderer.Limits.url` (120).
 - The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window
-  (`controlActiveState == .key`, checked on appear and on every change). Mounting the card in
-  a background window marks nothing.
+  (`controlActiveState == .key`, checked on appear, on every change of it, and whenever the
+  plan itself changes). Mounting the card in a background window marks nothing. A record that
+  changes drops the mark (`rebuild` keeps `openedDetails` only for unchanged records).
 - Otherwise the card offers **Open full plan** (the source, revealed line by line), and opening
   it marks it seen.
 - A plan the host cut (`detailTruncated`), or whose source is cut even in the opened well
@@ -263,8 +265,15 @@ which opens `ReplyField` and sends `decide(.deny, message: note)`.
 
 `FormCardModel` (`Sources/MCUI/Model/Questions/FormCardModel.swift`) is a value. Labels and
 choices are sanitized for display, but keys and choice values are kept exactly as the server
-sent them. A form is complete (`isComplete`) only when it has at most 24 fields, no duplicate
-keys, and between 1 and 24 choices per choice field. Otherwise it can only be declined.
+sent them. A form is complete (`isComplete`, `FormCardModel.fits`) only when the card shows all
+of it uncut:
+
+- at most 24 fields, with distinct keys of 1–128 UTF-8 bytes;
+- between 1 and 24 choices per choice field, each value at most 1 KiB;
+- no text the card would cut: the message at most 600 characters, the URL 240, each field
+  label and each choice 120.
+
+Otherwise it can only be declined.
 
 A field of a kind this version does not know (`FormField.Kind.unknown`) is shown as
 unsupported and never filled in or sent. If it is required (`FormPrompt.canBeAccepted` is
@@ -273,13 +282,15 @@ any values, and the card's chip explains why (`FormCard.declineOnlyReason`). An 
 left out of the answers.
 
 `answers` is `nil` while a required field is empty or a number is not a plain decimal
-(`FormCardModel.number`: digits, an optional leading `-` and fraction; no hex, exponent, `inf`
-or `+`). A switch always has a value, and an empty optional field is left out. Choices whose
-labels clean up to the same text get their position appended ("main · 2").
+(`FormCardModel.number`: digits, an optional leading `-` and fraction, within ±2^53; no hex,
+exponent, `inf` or `+`). A switch always has a value, and an empty optional field is left out.
+Choices whose labels clean up to the same text are numbered ("main · 2"), with numbers chosen so
+that no two labels on the card are ever the same.
 
 What the user enters is kept in the model per decision (`AppModel.formDrafts`, through
-`updateForm(id:_:)`), so a rebuilt card keeps it; drafts of decisions that left are dropped in
-`rebuild`. `submitForm(id:)` sends `decide(.allow, form: answers)`. Form fields report editing
+`updateForm(id:_:)`), so a rebuilt card keeps it. A draft remembers the `FormPrompt` it was made
+for and is used only while the record carries that same prompt; `rebuild` keeps a draft only
+for such a form, or while its verdict is in flight (`keptFormDrafts`). `submitForm(id:)` sends `decide(.allow, form: answers)`. Form fields report editing
 as `TextInput.formField`. Fields are laid out by position, so a decline-only form that repeats
 a key still draws.
 
@@ -305,6 +316,16 @@ connection instead of promising to send it later.
 
 `decide` sets `inFlight` and removes the card in the same call that sends the message.
 `isResolving(_:)` reads it. A `decisionResolved` that still says pending brings the card back.
+A verdict refused there (one that cannot wait for the link) leaves the reply draft and the
+selection as they were.
+
+`InFlightVerdict` keeps the record the verdict was given on and whether it is `resendable`: a
+plain verdict with no scope, form values, mode switch or presence proof, on a record that is
+not a plan or a form, and not a question's answers. When a snapshot after a lost link still
+lists the decision, `retryLostVerdicts` re-sends it once only if it is resendable, the record
+is unchanged and `admitted` still accepts it. Otherwise it is never sent again: the card comes
+back, with its form draft, and the toast "couldn't send — try again" asks the user to decide
+again.
 
 ### Keys
 
@@ -317,13 +338,15 @@ decision keys target:
 - `a` allows for the session only where that is offered. Elsewhere it does nothing, and it never
   falls back to a plain allow.
 - On a plan or a form, `a` only focuses the card. On a form, `y` does too.
+- `y` approves a plan only in the Sessions area, on the card that shows it, once it was seen.
 - Today's `a` key (`KeyIntent.approve`) also only focuses a plan or a form.
 
 The key router (task U6) binds `y`, `n` and `a` to `performApproval`.
 
 `focusCard(id:)` selects the decision and, only when no text input has the keyboard
 (`isTextInputFocused`: the composer, any field, the supervisor panel), sets the one-shot
-`cardFocusRequest`. The form card consumes it (`takeCardFocus(id:)`, which refuses again if the
+`cardFocusRequest`. Changing area, session or project, a text input gaining focus, or the
+composer taking the keyboard withdraws it. The form card consumes it (`takeCardFocus(id:)`, which refuses again if the
 user started typing since) and moves the keyboard to its first typed field (`firstTypedKey`). A
 card never takes the keyboard because the selection moved onto it. The Submit pill shows "↩" only
 while a form field has the keyboard, which is when Return submits.

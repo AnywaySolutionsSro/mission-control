@@ -154,8 +154,13 @@ works. **Decline** answers no. Number fields take plain decimals such as `3` or 
 If the server wants you to open a page, the card shows its address. Octopod never opens it for
 you: copy it into your browser if you trust it.
 
-A form too large to show in full can only be declined. So can a form with a required field
-Octopod can't show yet: the card marks the field and explains why there is no Submit.
+A form Octopod can't show in full can only be declined: too many fields, a very long message,
+address, label or choice, or a field name or choice the card can't send back as is. So can a
+form with a required field Octopod can't show yet. The card explains why there is no Submit.
+
+If an answer of yours may not have reached the Studio (the link dropped while sending), a plan
+approval, a form, an **Approve for this session** or a question's answer is never sent again
+on its own: the card comes back, with what you typed, and a message asks you to decide again.
 
 ### This time, or for this session
 
@@ -170,9 +175,11 @@ buttons:
 
 ### Keys
 
-The plan and form cards are never approved by a single key. Pressing `a` moves you to the card
-instead; a form's first field takes the keyboard, unless you are typing in the composer or
-another field. A card never takes the keyboard on its own while you type. The `y`, `n` and `a` keys for focused cards come with the keyboard update.
+`a` never approves a plan or a form: it moves you to the card instead, and a form's first field
+takes the keyboard unless you are typing in the composer or another field. A card never takes
+the keyboard on its own while you type. With the keyboard update, `y` approves a plan you are
+looking at in its session, once it has been shown in full; it never submits a form. The `y`,
+`n` and `a` keys for focused cards come with that update.
 
 ### Secret answers
 

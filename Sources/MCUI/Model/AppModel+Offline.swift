@@ -109,7 +109,8 @@ extension AppModel {
         queue = OfflineQueue()
         for item in items {
             if case .decide(let record, let verdict, let message) = item.kind {
-                inFlight[record.id] = InFlightVerdict(verdict: verdict, message: message)
+                inFlight[record.id] = InFlightVerdict(
+                    record: record, verdict: verdict, message: message, resendable: record.plan == nil && record.form == nil)
             }
             onSend(item.message)
             if case .sendText(let sessionId, let text) = item.kind {

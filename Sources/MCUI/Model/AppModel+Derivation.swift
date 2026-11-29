@@ -26,7 +26,7 @@ extension AppModel {
             pending.contains { $0.id == id && previousRecords[id] == $0 }
         }
         questionDrafts = questionDrafts.filter { sanitized[$0.key] != nil }
-        formDrafts = formDrafts.filter { sanitized[$0.key]?.record.form != nil }
+        formDrafts = keptFormDrafts()
         rebuildDecided()
         // A removed session stays selected while its ended conversation is shown.
         if let id = selection.sessionId, rowsById[id] == nil, endedSessions[id] == nil {

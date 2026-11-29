@@ -53,6 +53,8 @@ struct PlanApprovalCard: View {
         .accessibilityActions { accessibilityActions }
         .onAppear(perform: noteShownIfVisible)
         .onChange(of: activeState, noteShownIfVisible)
+        // A plan the agent changed under the card is seen afresh (the model forgot the old one).
+        .onChange(of: plan, noteShownIfVisible)
     }
 
     static func accessibilityLabel(for card: DecisionCardModel) -> String {

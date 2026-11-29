@@ -7,8 +7,9 @@ import MCProtocol
 /// source revealed line by line for the opened well.
 ///
 /// Approve needs the user to have seen all of it. `rendersInFull` says when the rendered
-/// plan is the whole plan: small enough that the renderer cuts nothing, no `|` (tables cut
-/// their cells), no images, no link longer than the renderer shows, no hidden characters.
+/// plan is the whole plan: small enough that the renderer cuts nothing, no hidden characters,
+/// and none of the Markdown it draws with less than the source holds (`isLossy`): links,
+/// reference definitions, images, tables, fence info beyond one language word, over-long words.
 /// Any other plan offers "Open full plan" first, and a plan whose source is cut even there
 /// is never approved (`sourceFits`).
 public struct PlanCardModel: Equatable, Sendable {
@@ -37,14 +38,21 @@ public struct PlanCardModel: Equatable, Sendable {
         return fits && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
     }
 
-    /// A line the renderer may draw with less than it holds: any `|` (the renderer reads a
-    /// table without outer pipes too, and cuts its cells), an image (drawn as its alt text),
-    /// or a link or URL longer than the renderer shows (`MarkdownRenderer.Limits.url`).
+    /// Markdown that the renderer draws with less than the source holds: links and their
+    /// titles or destinations (`](`), reference definitions (`]:`, `][`), images (`![`) and
+    /// tables (any `|`: the renderer reads them without outer pipes too, and cuts cells).
+    static let lossyMarks = ["](", "]:", "][", "![", "|"]
+
+    /// A line the renderer may draw with less than it holds: one of `lossyMarks`, a code
+    /// fence whose info string is more than one language word (only the word is drawn), or a
+    /// word longer than the renderer shows of a URL (`MarkdownRenderer.Limits.url`).
     static func isLossy(_ line: Substring) -> Bool {
-        guard !line.contains("|"), !line.contains("![") else { return true }
-        return line.split(whereSeparator: \.isWhitespace).contains { word in
-            word.count > MarkdownRenderer.Limits.url && word.contains(":")
+        guard !lossyMarks.contains(where: { line.contains($0) }) else { return true }
+        if MarkdownLine.fence(line) != nil {
+            let info = MarkdownLine.trimmed(line.drop { $0 == " " || $0 == "`" || $0 == "~" })
+            guard info.isEmpty || MarkdownLine.language(info) == info else { return true }
         }
+        return line.split(whereSeparator: \.isWhitespace).contains { $0.count > MarkdownRenderer.Limits.url }
     }
 
     /// True when the opened well shows the whole source: otherwise the plan is deny-only.

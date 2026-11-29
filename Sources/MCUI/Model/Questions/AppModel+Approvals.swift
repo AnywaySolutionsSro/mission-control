@@ -29,7 +29,7 @@ public enum ApprovalIntent: Equatable, Sendable, CaseIterable {
     }
 }
 
-/// Plans, forms and scoped approvals. Every verdict still goes through `decide`, which
+/// Plans, forms and scoped approvals. Each of their verdicts goes through `decide`, which
 /// re-checks what each one carries against its record (`admitted(_:for:verdict:)`).
 extension AppModel {
     /// The modes a plan may be approved into. Never `bypass`: a plan approval only ever
@@ -63,7 +63,17 @@ extension AppModel {
     /// `nil` when it is not a form. Kept per decision, so a rebuild of the card keeps it.
     public func formCard(for id: UUID) -> FormCardModel? {
         guard let prompt = sanitized[id]?.record.form else { return nil }
-        return formDrafts[id] ?? FormCardModel(prompt)
+        guard let draft = formDrafts[id], draft.prompt == prompt else { return FormCardModel(prompt) }
+        return draft
+    }
+
+    /// Drafts of forms still on screen with the same prompt, or whose verdict is in flight
+    /// (a lost one brings the card back as the user left it). A draft for a form the agent
+    /// changed is dropped: its values answered other questions.
+    func keptFormDrafts() -> [UUID: FormCardModel] {
+        formDrafts.filter { id, draft in
+            inFlight[id] != nil || sanitized[id]?.record.form == draft.prompt
+        }
     }
 
     /// Changes what the user entered on a pending form card.
@@ -142,7 +152,8 @@ extension AppModel {
     // MARK: Keys
 
     /// `y`, `n` or `a` on the card the decision keys act on. A plan or a form is focused, never
-    /// approved, by `a`; a form by `y` too (it needs its values). `a` where the session scope is
+    /// approved, by `a`; a form by `y` too (it needs its values). `y` approves a plan only in
+    /// the Sessions area, on the card that shows it, once it was seen in full. `a` where the session scope is
     /// not offered does nothing: it never falls back to a plain allow. False when the key
     /// did nothing.
     public func performApproval(_ intent: ApprovalIntent) -> Bool {
@@ -152,6 +163,9 @@ extension AppModel {
             beginReply()
         case .allow where sanitized[card.id]?.record.form != nil, .allowForSession where requiresTheCard(card.id):
             focusCard(id: card.id)
+        case .allow where requiresTheCard(card.id) && selection.area != .sessions:
+            // A plan is approved by `y` only on its card in the session, where it is shown.
+            return false
         case .allow:
             guard canApprove(id: card.id) else { return false }
             decide(id: card.id, verdict: .allow)

@@ -94,10 +94,18 @@ extension AppModel {
         send(record, verdict: verdict, message: message, extras: extras, proof: proof)
     }
 
-    /// The last step of `decide`: the card resolves in the same update that sends it.
+    /// The last step of `decide`: the card resolves in the same update that sends it. A
+    /// verdict refused here (one that cannot wait for the link) changes nothing: the reply
+    /// draft and the selection stay as they were.
     private func send(
         _ record: DecisionRecord, verdict: Verdict, message: String?, extras: DecisionExtras, proof: PresenceProof?
     ) {
+        let onItsCard = record.plan != nil || record.form != nil
+        // The queue keeps plain verdicts only: a scope, a form, a mode switch or a plan's
+        // approval waits for the link rather than being sent later, or without them.
+        if isQueueing, !extras.isEmpty || (verdict == .allow && onItsCard) {
+            return showToast(.error, Self.reconnectToApproveMessage)
+        }
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // A reply in progress belongs to the selected card: deciding another card (from a
         // notification or the menu bar) leaves it, its draft and the selection alone.
@@ -107,16 +115,9 @@ extension AppModel {
             replyDraft = ""
         }
         let text = trimmed.isEmpty ? nil : trimmed
-        guard !isQueueing else {
-            // The queue keeps plain verdicts only: a scope, a form, a mode switch or a plan's
-            // approval waits for the link rather than being sent later, or without them.
-            guard extras.isEmpty, verdict == .deny || !requiresTheCard(record.id) else {
-                return showToast(.error, Self.reconnectToApproveMessage)
-            }
-            enqueueVerdict(record, verdict: verdict, message: text)
-            return
-        }
-        removeOptimistically(record, verdict: verdict, message: text)
+        guard !isQueueing else { return enqueueVerdict(record, verdict: verdict, message: text) }
+        let resendable = extras.isEmpty && proof == nil && !onItsCard
+        removeOptimistically(record, verdict: verdict, message: text, resendable: resendable)
         onSend(.decide(
             id: record.id, verdict: verdict, message: text, proof: proof, scope: extras.scope, form: extras.form,
             switchMode: extras.switchMode))
@@ -175,6 +176,8 @@ extension AppModel {
     /// Called by each text field as it gains or loses focus.
     public func setEditing(_ input: TextInput, _ isEditing: Bool) {
         if isEditing {
+            // Typing anywhere withdraws a card's request for the keyboard.
+            cardFocusRequest = nil
             editingFields.insert(input)
         } else {
             editingFields.remove(input)

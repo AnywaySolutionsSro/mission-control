@@ -53,6 +53,8 @@ public struct FormCardModel: Equatable, Sendable {
         case choice(Int)
     }
 
+    /// The server's form this card was made from: a draft is used only with the same one.
+    public let prompt: FormPrompt
     public let message: String
     /// The page the server asks the user to open, sanitized: shown, never opened by Octopod.
     public let url: String?
@@ -66,6 +68,7 @@ public struct FormCardModel: Equatable, Sendable {
     public let values: [String: Value]
 
     public init(_ prompt: FormPrompt) {
+        self.prompt = prompt
         message = CardText.plain(prompt.message, maxLength: Limits.message)
         let url = prompt.url.map { CardText.plain($0, maxLength: Limits.url) }
         self.url = url?.isEmpty == false ? url : nil
@@ -76,6 +79,7 @@ public struct FormCardModel: Equatable, Sendable {
     }
 
     private init(_ base: FormCardModel, values: [String: Value]) {
+        prompt = base.prompt
         message = base.message
         url = base.url
         fields = base.fields
@@ -98,27 +102,35 @@ public struct FormCardModel: Equatable, Sendable {
                      kind: kind, required: field.required)
     }
 
-    /// The choices, labelled for display. Two values that clean up to the same label are
-    /// told apart by their position ("main · 2"), so the user never picks blind.
+    /// The choices, labelled for display. Values that clean up to the same label are told
+    /// apart by a number ("main · 2"), picked so that no two labels are ever the same, even
+    /// when another choice already reads "main · 2": the user never picks blind.
     static func choices(_ options: ArraySlice<String>) -> [Choice] {
         let labels = options.map { CardText.plain($0, maxLength: Limits.label) }
         let counts = Dictionary(labels.map { ($0, 1) }, uniquingKeysWith: +)
-        return zip(options, labels).enumerated().map { index, pair in
-            let (value, label) = pair
-            let shared = counts[label, default: 0] > 1
-            return Choice(value: value, label: shared ? "\(label) · \(index + 1)" : label)
+        var taken = Set(labels)
+        return zip(options, labels).map { value, label in
+            guard counts[label, default: 0] > 1 else { return Choice(value: value, label: label) }
+            var number = 1
+            while taken.contains("\(label) · \(number)") { number += 1 }
+            let unique = "\(label) · \(number)"
+            taken.insert(unique)
+            return Choice(value: value, label: unique)
         }
     }
 
+    /// Whether the card shows every part of the form uncut: at most `Limits.fields` fields
+    /// with distinct keys of 1–`Limits.key` bytes, and no message, URL, label or choice longer
+    /// than the card draws. Otherwise the form can only be declined.
     static func fits(_ prompt: FormPrompt) -> Bool {
-        guard prompt.fields.count <= Limits.fields, Set(prompt.fields.map(\.key)).count == prompt.fields.count else {
-            return false
-        }
+        guard prompt.fields.count <= Limits.fields, Set(prompt.fields.map(\.key)).count == prompt.fields.count,
+              prompt.message.count <= Limits.message, (prompt.url?.count ?? 0) <= Limits.url
+        else { return false }
         return prompt.fields.allSatisfy { field in
-            guard (1...Limits.key).contains(field.key.utf8.count) else { return false }
+            guard (1...Limits.key).contains(field.key.utf8.count), field.label.count <= Limits.label else { return false }
             guard case .choice(let options) = field.kind else { return true }
             return !options.isEmpty && options.count <= Limits.choices
-                && options.allSatisfy { $0.utf8.count <= Limits.choiceValue }
+                && options.allSatisfy { $0.utf8.count <= Limits.choiceValue && $0.count <= Limits.label }
         }
     }
 
@@ -211,11 +223,17 @@ public struct FormCardModel: Equatable, Sendable {
     /// Digits with an optional leading `-` and fraction, built once.
     nonisolated(unsafe) private static let decimal = /-?[0-9]+(\.[0-9]+)?/
 
-    /// A plain decimal (`-12`, `3.5`) as a finite number; nothing else: no hex, exponent,
-    /// `inf`, `nan`, sign `+` or spaces.
+    /// 2^53: past it a JSON number no longer holds every integer exactly.
+    static let exactIntegers: Double = 9_007_199_254_740_992
+
+    /// A plain decimal (`-12`, `3.5`) as a finite number within ±2^53; nothing else: no hex,
+    /// exponent, `inf`, `nan`, sign `+` or spaces.
     static func number(_ text: String) -> Double? {
-        guard text.utf8.count <= 64, (try? decimal.wholeMatch(in: text)) != nil, let number = Double(text), number.isFinite
+        guard text.utf8.count <= 64, (try? decimal.wholeMatch(in: text)) != nil, let number = Double(text),
+              number.isFinite, abs(number) <= Self.exactIntegers
         else { return nil }
+        // Doubles round 2^53 + 1 down to 2^53: a whole number is checked as an integer.
+        if !text.contains("."), Int64(text).map({ $0.magnitude > UInt64(Self.exactIntegers) }) ?? true { return nil }
         return number
     }
 

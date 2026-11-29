@@ -79,7 +79,8 @@ extension AppModel {
     private func finish(_ record: DecisionRecord, verdict: Verdict, sending message: ClientMessage) {
         questionDrafts[record.id] = nil
         editingFields.remove(.questionOther)
-        removeOptimistically(record, verdict: verdict, message: nil)
+        // Answers are not kept: a lost one is never re-sent as a bare verdict.
+        removeOptimistically(record, verdict: verdict, message: nil, resendable: false)
         onSend(message)
     }
 

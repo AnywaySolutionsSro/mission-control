@@ -106,7 +106,8 @@ struct OfflineModelTests {
             .decide(id: Fixtures.id(2), verdict: .deny, message: "not now"),
         ])
         #expect(model.queuedActions.isEmpty)
-        #expect(model.inFlight[Fixtures.id(1)] == InFlightVerdict(verdict: .allow, message: nil))
+        #expect(model.inFlight[Fixtures.id(1)] == InFlightVerdict(
+            record: Fixtures.decisions[0], verdict: .allow, message: nil, resendable: true))
         #expect(!model.pending.contains { $0.id == Fixtures.id(1) })
     }
 
