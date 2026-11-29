@@ -274,15 +274,26 @@ public struct TmuxController: Sendable {
 
     /// Session names on this server. A server that is not running has no sessions.
     public func list() async throws -> [String] {
-        let result = try await runner.run(tmux, ["-L", server, "list-sessions", "-F", "#{session_name}"], stdin: nil)
+        try await listing(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").map(String.init)
+    }
+
+    /// Every pane of every session on this server (`TmuxPane`). A server that is not running
+    /// has none.
+    public func panes() async throws -> [TmuxPane] {
+        TmuxPane.parse(try await listing(["list-panes", "-a", "-F", TmuxPane.format]))
+    }
+
+    /// What a listing printed; empty when no server runs.
+    private func listing(_ args: [String]) async throws -> String {
+        let result = try await runner.run(tmux, ["-L", server] + args, stdin: nil)
         guard result.status == 0 else {
             let message = String(decoding: result.stderr, as: UTF8.self)
             if message.contains("no server running") || message.contains("error connecting to") {
-                return []
+                return ""
             }
             throw TmuxError.commandFailed(status: result.status, stderr: message)
         }
-        return try Self.decode(result.stdout).split(separator: "\n").map(String.init)
+        return try Self.decode(result.stdout)
     }
 
     /// The last `lines` of the pane. `joined` undoes the terminal's line wrapping (`-J`).

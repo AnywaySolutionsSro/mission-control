@@ -89,6 +89,8 @@ public enum AgentFailure: Error, Equatable, Sendable {
         case .launchFailed: "The agent could not be started."
         case .handshakeFailed: "The agent did not complete its handshake."
         case .timedOut: "The agent did not answer in time."
+        case .refused(let code) where code.hasPrefix(HostEngine.lingeringCodePrefix):
+            HostEngine.lingeringText(String(code.dropFirst(HostEngine.lingeringCodePrefix.count)))
         case .refused: "The agent refused the request."
         case .unsupported: "This agent cannot do that."
         case .apiKeyInUse: "This session would bill an API key, so it was stopped."

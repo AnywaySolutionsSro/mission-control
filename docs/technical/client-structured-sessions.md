@@ -913,6 +913,22 @@ its target moves, so a second change redirects the first instead of restarting i
 are `focusable(false)`, so a banner never takes the keyboard. A banner is a row above the
 list; the list's scroll position and follow state do not change.
 
+### Lingering sessions
+
+`LingeringBanner` (`Views/Health/LingeringBanner.swift`) sits under the recovery banner at the
+top of the window (`RootView`), in every area. It shows `AppModel.lingering`
+(`LingeringStore`, `Model/AppModel+Lingering.swift`): the host's last
+`lingeringSessions` list, cleared at every snapshot (the host sends it again after its
+snapshot when it is not empty). The title is `AppModel.lingeringTitle(terminals:agents:)`,
+"N terminal sessions from before the update are still running" when there are terminal rows.
+At most four rows, then "and N more".
+
+- A row's **End** (`endLingering`) sends `endLingeringSessions(ids: [id])` once; **End All**
+  (`endAllLingering`, shown with two or more rows) sends every row not already being ended.
+  A row of a kind this client does not know is shown and never ended.
+- An End's id stays in `LingeringStore.ending`, and its button disabled, until the host's next
+  list (its reply carries one). Nothing is sent while the link is down.
+
 ## Panels
 
 `SessionPanel` (`Model/Session/SessionPanel.swift`): `mcp`, `context`, `usage`, `rules`,

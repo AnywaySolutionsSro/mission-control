@@ -251,3 +251,17 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
     #expect(await controller.scrubPrefix(env: ["PATH": "/login/bin:/usr/bin"]) == ["/usr/bin/env", "PATH=/login/bin:/usr/bin"])
     #expect(await controller.scrubPrefix(env: [:]).isEmpty)
 }
+
+@Test func panesListsEveryPaneOfTheServer() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("demo-1\t5001\t0\t/tmp\tclaude --resume x\nbad line\n")])
+    let panes = try await makeController(runner).panes()
+    #expect(panes == [TmuxPane(session: "demo-1", pid: 5_001, dead: false, path: "/tmp", command: "claude --resume x")])
+    #expect(runner.calls.map(\.args) == [["-L", "mission-control", "list-panes", "-a", "-F", TmuxPane.format]])
+}
+
+@Test func panesWithoutServerAreNoneAndAFailureThrows() async throws {
+    let none = FakeProcessRunner(results: [FakeProcessRunner.failure(1, "no server running on /private/tmp/tmux-501/x")])
+    #expect(try await makeController(none).panes().isEmpty)
+    let failing = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
+    await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) { try await makeController(failing).panes() }
+}

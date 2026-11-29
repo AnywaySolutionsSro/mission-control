@@ -147,3 +147,19 @@ Sessions that were running when the Studio restarted or crashed are offered back
 Press **Resume** on a row, or **Resume All**. This needs a live connection. With **Resume interrupted sessions automatically** on, this happens by itself.
 
 ![The recovery banner](../../Tests/MCUITests/__Snapshots__/RecoveryUITests/windowWithTheBanner.recovery-window-light.png)
+
+## Terminal sessions from before the update
+
+Before structured sessions, Octopod ran each session's agent in a terminal on the Studio. After the update, Octopod no longer knows those sessions, but their terminals may still run. When it starts, Octopod looks for them and shows a banner at the top of the window: **1 terminal session from before the update is still running**, or **N terminal sessions from before the update are still running**.
+
+Each row shows the agent, the terminal's name and the folder it runs in. While one runs, its conversation can't be resumed in Octopod: a resume says "This conversation is still open in the terminal session <name> from before the update. End it first."
+
+- **End** on a row stops that terminal and its agent. Octopod first checks that it is still the same terminal and the same process it listed; if not, it says "the terminal session changed, so nothing was ended" and shows the list as it is now.
+- **End All** ends every row.
+- The conversation stays on disk. After an End, resume it from **Session › Resume a Conversation…**.
+- Nothing is ended without your click. A terminal that ends by itself leaves the list within a few seconds.
+- The buttons need a live connection.
+
+The same banner lists a Codex session whose agent Octopod cannot take over: its agent was started with write access in a folder that Codex no longer trusts. The row says "Codex no longer trusts this folder, so Octopod cannot take its agent over". **End** stops that agent and keeps the session; its next message starts a new agent, which follows the folder's trust as Codex records it now. If there are no terminal rows, the banner reads **1 agent Octopod cannot take over is still running**.
+
+![The banner](../../Tests/MCUITests/__Snapshots__/LingeringUITests/bannerWithMoreRowsThanItShows.lingering-banner-light.png)

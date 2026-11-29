@@ -1570,6 +1570,7 @@ push API.
 | `HostEngine+DriveEvents.swift` | `handle(_:from:)`: what each `AgentEvent` changes |
 | `HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
 | `TerminalHandoff.swift`, `HostEngine+Handoff.swift`, `HostEngine+HandoffSignIn.swift`, `HandoffState.swift` | The terminal hand-off ([below](#terminal-hand-off)) |
+| `LingeringTerminals.swift`, `HostEngine+Lingering.swift`, `Sources/MCHost/Sessions/TmuxPane.swift` | Agents that run without the engine: old terminal sessions and agents it cannot take over ([below](#lingering-sessions)) |
 | `OrphanReaper.swift` | Killing the agents a dead host left behind ([resilience.md](resilience.md#orphaned-agents)) |
 | `Sources/MCHost/Drive/AgentRuntime+Live.swift` | `AgentRuntime.live` and `AgentRuntime.unavailable` |
 
@@ -1586,7 +1587,7 @@ push API.
 1. A launch that is already under way for the session is awaited (`DriveState.starting`). There is one spawn, however many callers.
 2. `admit` refuses the launch: while the host quits; for a session that is being ended (`DriveState.ending`); for one whose `drive` is `terminal`, or whose stored drive, read at that moment, is `terminal`, or that has a hand-off under way (`refuseWhileInTerminal`; tmux is never asked); for one whose broker was lost; and for one in a crash loop.
 3. **One writer.** If an earlier agent of the session was stopped and its pump has not handled its last event yet (`DriveState.draining`), the launch waits for that pump.
-4. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it.
+4. `launchConversation` picks the conversation. A stored `conversation_id` is resumed (`.resume`); without one a new conversation gets the session's id (`.new`). A stored id must be a UUID, must be the oldest session's with that id, and no live session may hold it. A launch (not an attach) on a conversation a terminal session from before the update holds is refused with `lingeringRefusal(<window>)` ([below](#lingering-sessions)).
 5. `launchSpec` builds the `AgentLaunchSpec`: the agent's executable from `HostConfig` (for Codex also the one the agent inventory found), the folder from the session's `LaunchRecord` (its worktree when it has one), its mode, model and effort, the app's environment through `AgentEnvironment.scrubbed` with the login shell's `PATH`, and `gitRoot`.
 6. The runtime makes the driver, and `start()` runs its handshake.
 7. `greeting` reads the driver's events up to its `ready`, which both drivers emit before `start()` returns. The conversation it reports must be a UUID that no other session holds, stored or live. This runs before the pump exists, so a refused agent never changes the session. A driver that ends without `ready` is refused.
@@ -1603,7 +1604,7 @@ Any failure after step 6 stops the driver before `ensureRunning` throws. That dr
 
 ### Conversations
 
-- A conversation is bound to its live session when the driver is registered. `conversationIsFree` is the one check: no other stored session and no other live session holds it, compared without case. A store that cannot answer says "held".
+- A conversation is bound to its live session when the driver is registered. `conversationIsFree` is the one check: no other stored session, no other live session and no terminal session from before the update (`lingeringHolder`) holds it, compared without case. A store that cannot answer says "held".
 - A live agent that later reports another conversation (`ready` again) goes through `bindConversation`. A refused one is stopped (`dropAgent`); the session becomes `errored`, with a notice.
 - The conversation is stored once the agent has taken a message for it: when the first prompt's `send` is accepted, and at `turnStarted` (`keepConversation`). Before that the agent may have nothing on disk, so a later launch starts a new conversation instead of resuming one that does not exist.
 - The Resume list (`resumeConversation`, `Sources/MCHost/Lifecycle/HostEngine+Relaunch.swift`) stores a new session bound to the chosen conversation and calls `ensureRunning`, which resumes it. No tmux session and no settings file are made. A failure rolls the session back.
@@ -1735,8 +1736,31 @@ Only the hand-off needs tmux. When tmux cannot run, open and return are refused 
 
 Not done here: a Codex fork that is still loaded read-only in the process that made it is not unloaded before the fork's own session opens in a terminal. `CodexMethod` has no unload request.
 
+### Lingering sessions
+
+Two kinds of agent can run on the Studio without the engine driving them. `HostEngine+Lingering.swift` lists both, refuses to start a second agent on what they hold, and ends one only when the user clicks End. Its state is `LingeringState` (`HostEngine.lingering`).
+
+**Terminal sessions from before the update.** A build from before structured sessions ran each session's TUI in a window of the app's tmux server. Migration 18 reset the sessions table, so the store no longer knows those windows, and their TUIs may still run.
+
+- `listLingeringTerminals` runs at `start(after:)`, right after `reattachSessions`. It asks tmux for every pane (`TmuxController.panes`: `list-panes -a -F` with `TmuxPane.format`) and reads them with `TmuxPane.parse`: at most 256 panes; a line longer than 16 KiB, a session name `TmuxController.validate` refuses, a pid that is not above 1, or another shape is skipped.
+- `LingeringTerminals.find` keeps, per tmux session, the first live pane whose start command runs `claude` or `codex` (by the program's file name, after `/usr/bin/env`, its `-u NAME` and `NAME=value`). The kernel must give its pid a start time (`OrphanReaper.Probe.startTime`). Left out: dead panes, names longer than 64 bytes, the stored sessions' windows (I4's hand-offs, and the windows the reconcile tick closes) and the sign-in windows `login-claude` and `login-codex`.
+- The conversation is read from the command line: Claude's `--resume`, `-r` or `--session-id` (also with `=`), before `--`; Codex's `resume <id>` or `resume -- <id>` as its first words. It must be a UUID; it is kept lowercase. A Codex TUI on a new thread names none.
+- `conversationIsFree` treats a conversation one of them names as held, and `spawn` refuses a launch that would resume it (an attach to an agent that already runs under its broker goes ahead). A launch is refused with `AgentFailure.refused("conversation in old terminal <name>")`, whose `message` is "This conversation is still open in the terminal session <name> from before the update. End it first." The Resume list answers the same text. The name passed `TmuxController.validate`, so it is only letters, digits, `_` and `-`.
+- A listing that fails keeps the last list and sets `LingeringState.unlisted`. The reconcile tick (`refreshLingering`) lists again while anything is listed or the last listing failed, so a TUI that ended by itself leaves the list. With nothing listed the tick asks tmux nothing more.
+
+**Agents that cannot be taken over** (from the I6 review). A Codex broker whose thread was loaded writable in a folder that Codex no longer trusts refuses every attach: the driver's `threadLoaded` fails with `handshakeFailed(CodexSession.unexpectedSandbox)` (or `refused(CodexSession.untrustedFolder)` for bypass), and the driver lets go of the process (`refuseStart`, detach). `spawn` calls `noteRefusedAttach` when a driver's `start()` fails on an attach: a Codex session with one of those two codes (`untakeableCodes`) is listed. A later attach that goes through, and `forgetDrive`, take it off the list.
+
+**The list.** `lingeringList()` is the terminals, then the listed sessions that are still stored, as `LingeringSession` (at most 64). `publishLingering` sends `ServerMessage.lingeringSessions` to every client when the list changes; `subscribe` sends it to a new client after its snapshot when it is not empty.
+
+**End** (`ClientMessage.endLingeringSessions(ids:)`, on the slow lane). 1 to 64 ids, each at most 160 bytes, each handled once, one at a time; an id already being ended is skipped.
+
+- `terminal:<name>`: tmux is asked for its panes again. Only while a live pane of that session has the listed pid, still runs the listed agent, and the kernel gives that pid the listed start time, `TerminalHandoff.close(window:processes:)` runs with that one process: `kill-session -t =<name>`, wait until tmux no longer lists it, then until the process is gone; a process that outlives its window gets `SIGKILL` to its group only if it is still that process and leads its group. Nothing else is signalled.
+- `agent:<session id>`: the session must still be listed and stored and have no driver (one that has a driver is taken off the list). `stopColdAgent` attaches to its broker for a moment and stops the agent; it counts only with `exited` and no broker failure. The session stays; its next start launches its own agent.
+- The reply is `lingeringSessions` with the list after a fresh listing, then the first refusal, if any: "unknown terminal session", "the terminal session changed, so nothing was ended", "the terminal session did not end", "the agent could not be stopped", "tmux failed", "session is busy" or "invalid message". Each has a code in `HostErrorCode.fixedTexts`.
+
 ### Tests
 
+- `Tests/MCHostTests/Engine/LingeringTerminalsTests.swift`: the pane listing and command lines, with hostile input. `LingeringEngineTests.swift`: listing at start, the launch and resume refusals, End and End all with identity checks, the tick, over `HandoffTmux` and `FakeProcesses`. `LingeringAgentTests.swift`: the Codex agent that cannot be taken over, over `DurableRig`'s fake brokers.
 - `Tests/MCHostTests/Engine/TerminalHandoffTests.swift`: the commands, the window, closing and the processes, over a fake tmux (`HandoffTmux`) and a process table (`FakeProcesses`).
 - `Tests/MCHostTests/Engine/HandoffEngineTests.swift` (open, proof of exit), `HandoffReturnTests.swift` (return, the tick, the launch guard), `HandoffSignInTests.swift` and `HandoffPaneTests.swift` (the old engine's handlers), with `HandoffAgent` drivers from `Tests/MCHostTests/Support/HandoffHarness.swift`. No tmux, agent or terminal app runs.
 - `Tests/MCHostTests/Engine/DriveStartTests.swift`, `DriveEventTests.swift`, `DriveExitTests.swift`: starting, the pump, exits, ending and quitting.

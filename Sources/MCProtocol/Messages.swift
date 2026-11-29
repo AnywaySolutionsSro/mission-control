@@ -300,6 +300,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case returnFromTerminal(sessionId: String, proof: PresenceProof? = nil)
     /// Takes back a message the agent has not taken yet (`InputState.queued`).
     case cancelInput(sessionId: String, clientId: UUID)
+    /// Ends the lingering sessions with these `LingeringSession.id`s: the user's click on End
+    /// or End all. The host looks each up again and ends only what is still the same
+    /// process; answered with `lingeringSessions` to every client, or an error that says why
+    /// one was not ended. Sent only to a host that listed them.
+    case endLingeringSessions(ids: [String])
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -394,6 +399,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
+    /// The agents that still run on the Studio and that Octopod does not drive
+    /// (`LingeringSession`): to a client after its snapshot when there are any, and to every
+    /// client when the list changes. An empty list means there are none.
+    case lingeringSessions([LingeringSession])
 }
 
 // MARK: - HostEvent coding

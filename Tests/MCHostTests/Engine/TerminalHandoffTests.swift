@@ -18,6 +18,11 @@ final class HandoffTmux: Sendable {
         var windows: Set<String> = []
         var commands: [[String]] = []
         var panes: [String: [Int32]] = [:]
+        /// What `list-panes -a` prints for a window, after its name (`TmuxPane.format`):
+        /// listed while the window is there.
+        var listed: [String: [String]] = [:]
+        /// How often `list-panes -a` was asked.
+        var paneListings = 0
         /// Calls that answer with a failure, by their first argument.
         var failing: Set<String> = []
         /// `kill-session` answers 0 and the window stays.
@@ -86,6 +91,11 @@ final class HandoffTmux: Sendable {
                 }
                 if !state.killLeavesWindow { state.windows.remove(name) }
                 state.onKill?()
+            case "list-panes" where args.contains("-a"):
+                state.paneListings += 1
+                let lines = state.listed.sorted { $0.key < $1.key }.filter { state.windows.contains($0.key) }
+                    .flatMap { name, panes in panes.map { name + "\t" + $0 } }
+                return ProcessResult(status: 0, stdout: Data(lines.joined(separator: "\n").utf8), stderr: Data())
             case "list-panes":
                 let name = String((args.dropLast(2).last ?? "").dropFirst())
                 let pids = state.panes[name, default: []].map(String.init).joined(separator: "\n")

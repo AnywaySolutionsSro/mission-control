@@ -145,7 +145,7 @@ struct TerminalHandoff: Sendable {
         try await close(window: session.name, processes: known)
     }
 
-    private func close(window name: String, processes known: [ProcessIdentity]) async throws(HandoffFailure) {
+    func close(window name: String, processes known: [ProcessIdentity]) async throws(HandoffFailure) {
         let processes = known.isEmpty ? await self.processes(ofWindow: name) : known
         // A window that is gone already makes this fail: tmux's list decides, not this.
         _ = try? await tmux.kill(name: name)

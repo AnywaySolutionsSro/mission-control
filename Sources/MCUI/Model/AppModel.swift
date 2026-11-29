@@ -99,6 +99,9 @@ public final class AppModel {
     public let supervisorPanel = SupervisorPanelStore()
     /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
     public let housekeeping = HousekeepingStore()
+    /// Agents that run on the Studio without Octopod, and the Ends sent for them
+    /// (`AppModel+Lingering`).
+    public internal(set) var lingering = LingeringStore()
     /// The Studio's project sources and Settings' add flow (`AppModel+ProjectSources`).
     public let projectSources = ProjectSourcesModel()
     /// The projects' logos, fetched once per hash (see `AppModel+Logos`).
@@ -519,6 +522,8 @@ public final class AppModel {
             applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
+        case .lingeringSessions(let list):
+            applyLingering(list)
         }
     }
 
@@ -537,6 +542,8 @@ public final class AppModel {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
             linkReset()
+            // The host lists them again after its snapshot when there are any.
+            lingering = LingeringStore()
             let listed = Set(newSessions.map(\.id))
             noteGone(sessions.map(\.id).filter { !listed.contains($0) })
             listed.forEach(noteBack)

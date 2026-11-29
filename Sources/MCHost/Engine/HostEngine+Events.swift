@@ -18,6 +18,8 @@ extension HostEngine {
                 continuation.yield(.event(seq: lastSeq, .usage(usage)))
             }
             for message in lifecycleGreeting() { continuation.yield(message) }
+            // Agents that run without the host: shown until each is ended (`HostEngine+Lingering`).
+            if !lingering.shown.isEmpty { continuation.yield(.lingeringSessions(lingering.shown)) }
             let id = UUID()
             subscribers[id] = continuation
             if remote { remoteSubscribers.insert(id) }

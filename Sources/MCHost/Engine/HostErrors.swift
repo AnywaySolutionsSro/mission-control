@@ -115,6 +115,10 @@ extension HostErrorCode {
         HostEngine.onceOnlyNotice: .unsupported,
         HostEngine.noTerminalSignIn: .invalid,
         "tmux failed": .failed,
+        HostEngine.lingeringUnknown: .unknownItem,
+        HostEngine.lingeringChanged: .failed,
+        HostEngine.lingeringNotEnded: .failed,
+        HostEngine.lingeringNotStopped: .failed,
         "could not resume the conversation": .failed,
     ]
 
@@ -123,5 +127,7 @@ extension HostErrorCode {
         ("supervisor: ", .failed),
         ("could not start session", .failed),
         ("logo: ", .failed),
+        // A conversation a terminal session from before the update holds (`lingeringText`).
+        (HostEngine.lingeringTextPrefix, .busy),
     ]
 }

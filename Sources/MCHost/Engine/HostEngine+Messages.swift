@@ -113,6 +113,8 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
+        case .endLingeringSessions(let ids):
+            return await endLingeringSessions(ids)
         }
     }
 

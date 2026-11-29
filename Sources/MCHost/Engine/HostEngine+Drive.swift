@@ -159,6 +159,11 @@ extension HostEngine {
         }
         if let removal = drive.folderRemovals.removeValue(forKey: session.id) { await removal.value }
         let conversation = try launchConversation(of: session)
+        // A new agent never resumes what an old terminal runs; one that already runs under
+        // its broker is attached, and the terminal stays listed for the user to end.
+        if use == .launch, case .resume(let id) = conversation, let terminal = lingeringHolder(of: id) {
+            throw Self.lingeringRefusal(terminal)
+        }
         let spec = try await launchSpec(for: session, conversation: conversation)
         let box = TransportBox()
         guard let driver = runtime.makeSession(spec, transportMaker(for: session, use: use, box: box)) else {
@@ -169,11 +174,12 @@ extension HostEngine {
             try await driver.start()
         } catch {
             endGate(of: session.id)
+            if use == .attach { noteRefusedAttach(session, error) }
             return try await startFailed(error, session: session, use: use, transport: box.transport)
         }
         var exited = false
         do throws(AgentFailure) {
-            let greeting = try await greeting(of: driver, for: session.id, exited: &exited)
+            let greeting = try await greeting(of: driver, for: session.id, use: use, exited: &exited)
             try await recordProcess(of: session.id, transport: box.transport)
             if use == .attach {
                 await holdHistory(of: session, from: driver, conversation: conversation, transport: box.transport)
@@ -185,6 +191,7 @@ extension HostEngine {
             guard isKnown(session.id) else { throw .refused(Self.sessionEndedCode) }
             try admit(session)
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
+            forgetLingering(session.id)
             if drive.gate.expect(session.id, events: replayed) { await settleRestore(of: session.id) }
         } catch {
             endGate(of: session.id)
@@ -232,8 +239,10 @@ extension HostEngine {
     /// returns. The conversation it reports must be a conversation id that no other
     /// session holds, stored or live: the check runs before the pump exists, so a refused
     /// agent never changes the session. A driver that ends without `ready` is refused too.
+    /// An old terminal on the conversation refuses a launch, not an attach: that agent runs
+    /// already, and the terminal stays listed.
     private func greeting(
-        of driver: any AgentSession, for sessionId: String, exited: inout Bool
+        of driver: any AgentSession, for sessionId: String, use: BrokerRuntime.Use, exited: inout Bool
     ) async throws(AgentFailure) -> (events: [AgentEvent], conversation: String) {
         var events: [AgentEvent] = []
         for await event in driver.events {
@@ -242,7 +251,9 @@ extension HostEngine {
             if case .exited = event { exited = true }
             guard case .ready(let ready) = event else { continue }
             guard Self.isConversationId(ready.conversationId) else { throw .refused(Self.conversationIdCode) }
-            guard conversationIsFree(ready.conversationId, for: sessionId) else { throw .refused(Self.conversationInUseCode) }
+            guard conversationIsFree(ready.conversationId, for: sessionId, countingTerminals: use == .launch) else {
+                throw .refused(Self.conversationInUseCode)
+            }
             return (events, ready.conversationId)
         }
         throw .handshakeFailed(Self.noReadyStep)
@@ -415,9 +426,11 @@ extension HostEngine {
         LaunchRecord.isSafeId(id) && UUID(uuidString: id) != nil
     }
 
-    /// No other session holds `conversation`: neither a stored one nor a live one. A store
-    /// that cannot answer says "held".
-    func conversationIsFree(_ conversation: String, for sessionId: String) -> Bool {
+    /// No other session holds `conversation`: neither a stored one, nor a live one, nor
+    /// (unless `countingTerminals` is false) a terminal session from before the update
+    /// (`lingeringHolder`). A store that cannot answer says "held".
+    func conversationIsFree(_ conversation: String, for sessionId: String, countingTerminals: Bool = true) -> Bool {
+        guard !countingTerminals || lingeringHolder(of: conversation) == nil else { return false }
         do {
             if let owner = try store.session(conversationId: conversation), owner != sessionId { return false }
         } catch {
@@ -511,6 +524,7 @@ extension HostEngine {
         drive.looked.remove(sessionId)
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
+        forgetLingering(sessionId)
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)

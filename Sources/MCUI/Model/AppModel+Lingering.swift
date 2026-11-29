@@ -1,0 +1,56 @@
+import MCProtocol
+
+/// What the host last listed of the agents that run on the Studio without Octopod
+/// (`LingeringSession`), and the Ends this window sent and has no answer to yet.
+public struct LingeringStore: Equatable, Sendable {
+    public internal(set) var sessions: [LingeringSession] = []
+    /// Ids whose End was sent: their buttons wait for the host's next list.
+    public internal(set) var ending: Set<String> = []
+
+    /// Terminal sessions from before the update.
+    public var terminals: [LingeringSession] { sessions.filter { $0.kind == .terminal } }
+    /// Agents Octopod cannot take over.
+    public var agents: [LingeringSession] { sessions.filter { $0.kind == .agent } }
+    /// What End all ends: every item of a kind this client knows.
+    public var endable: [LingeringSession] { sessions.filter { $0.kind != .unknown } }
+}
+
+/// Agents that run on the Studio without Octopod: the banner's list, End and End all. An
+/// End is only ever a click: nothing here ends anything on its own, and the host checks
+/// each item again before it ends it.
+extension AppModel {
+    func applyLingering(_ list: [LingeringSession]) {
+        lingering = LingeringStore(sessions: LingeringSession.bounded(list), ending: [])
+    }
+
+    /// Whether End may be pressed for `item` now.
+    public func canEndLingering(_ item: LingeringSession) -> Bool {
+        connection == .connected && item.kind != .unknown && !lingering.ending.contains(item.id)
+    }
+
+    /// A row's End.
+    public func endLingering(_ item: LingeringSession) {
+        guard canEndLingering(item), lingering.sessions.contains(item) else { return }
+        lingering.ending.insert(item.id)
+        onSend(.endLingeringSessions(ids: [item.id]))
+    }
+
+    /// The banner's End all: every item not already being ended.
+    public func endAllLingering() {
+        let items = lingering.endable.filter(canEndLingering)
+        guard !items.isEmpty else { return }
+        lingering.ending.formUnion(items.map(\.id))
+        onSend(.endLingeringSessions(ids: items.map(\.id)))
+    }
+
+    /// The banner's title: "N terminal sessions from before the update are still running",
+    /// and the agents Octopod cannot take over.
+    public static func lingeringTitle(terminals: Int, agents: Int) -> String {
+        switch (terminals, agents) {
+        case (0, 1): "1 agent Octopod cannot take over is still running"
+        case (0, _): "\(agents) agents Octopod cannot take over are still running"
+        case (1, _): "1 terminal session from before the update is still running"
+        default: "\(terminals) terminal sessions from before the update are still running"
+        }
+    }
+}

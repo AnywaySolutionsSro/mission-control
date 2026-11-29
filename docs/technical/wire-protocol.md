@@ -335,6 +335,7 @@ An older or newer peer:
 | `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
 | `returnFromTerminal(sessionId:proof:)` | End the terminal hand-off |
 | `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
+| `endLingeringSessions(ids:)` | End the listed agents that run without Octopod (the banner's End and End all); sent only to a host that listed them |
 
 | `ServerMessage` | Meaning |
 |---|---|
@@ -342,6 +343,7 @@ An older or newer peer:
 | `fileMatches(sessionId:requestId:items:)` | The answer to `searchFiles` |
 | `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
 | `inputState(sessionId:clientId:state:)` | What became of a sent message |
+| `lingeringSessions([LingeringSession])` | The agents that run on the Studio without Octopod (`Sources/MCProtocol/LingeringSessions.swift`): terminal sessions from before the update, and agents the host cannot take over. Sent after the snapshot when not empty, and to every client when it changes. Ids are at most 160 bytes, names and folders are cleaned by `TextSanitizer`, a conversation id that is not a UUID is dropped, and a kind a client does not know decodes as `unknown` (shown, never ended). At most 64 |
 
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
 tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and

@@ -97,7 +97,9 @@ extension HostEngine {
         guard lifecycle.conversations.contains(agent: request.agent, projectPath: project.path, id: conversation) else {
             return [.error("unknown conversation")]
         }
-        // One session per conversation: neither a stored session nor a live agent holds it.
+        // One session per conversation: neither a stored session, nor a live agent, nor a
+        // terminal session from before the update holds it.
+        if let terminal = lingeringHolder(of: conversation) { return [.error(Self.lingeringText(terminal))] }
         guard conversationIsFree(conversation, for: ""), ((try? session(conversation)) ?? nil) == nil else {
             return [.error("conversation already open")]
         }
