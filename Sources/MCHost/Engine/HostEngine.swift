@@ -159,6 +159,8 @@ public actor HostEngine {
     public func reconfigure(_ edited: HostConfig, notifier: NtfyNotifier?) async {
         let sourcesChanged = edited.projectSources != config.projectSources
         config.setProjectSources(edited.projectSources)
+        // A file from before explicit projects (a migration whose write failed) migrates again.
+        config.explicitProjects = edited.explicitProjects
         config.ntfy = edited.ntfy
         config.supervisor = edited.supervisor
         config.housekeeping = edited.housekeeping
@@ -172,9 +174,11 @@ public actor HostEngine {
         broadcast(.supervisorBudget(await supervisor.budgetSnapshot()))
     }
 
-    /// Applies project sources already written to the config file (`HostEngine+ProjectSources`).
+    /// Applies project sources already written to the config file, or migrated
+    /// (`HostEngine+ProjectSources`, `HostEngine+ProjectMigration`): explicit projects from now on.
     func useProjectSources(_ sources: [ProjectSource]) {
         config.setProjectSources(sources)
+        config.explicitProjects = true
     }
 
     /// The projects under the configured roots (`nil` when they cannot be scanned): the
