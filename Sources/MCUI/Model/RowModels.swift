@@ -112,9 +112,6 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
     public let modelName: String?
     /// How much of the context window is used (0…1); nil until reported.
     public let contextUsed: Double?
-    /// The host cannot drive what the session shows (an unknown dialog, or Codex before its
-    /// first hook): the user has to answer it in the terminal.
-    public let needsTerminal: Bool
     /// What the session runs in the background (Claude), sanitized; empty when none.
     public let backgroundTasks: [BackgroundTaskRow]
 
@@ -134,7 +131,6 @@ public struct SessionRowModel: Identifiable, Equatable, Sendable {
         permissionMode = session.permissionMode
         modelName = Self.modelName(session.model)
         contextUsed = Self.contextUsed(percent: session.contextUsedPercent)
-        needsTerminal = session.needsTerminal == true
         backgroundTasks = (session.backgroundTasks ?? []).map(BackgroundTaskRow.init)
     }
 
