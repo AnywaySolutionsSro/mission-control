@@ -80,7 +80,8 @@ final class LogCollector: Sendable {
         #expect(runner.calls.map(\.args) == [["outdated", "--json=v2"], ["upgrade", "--formula", "ripgrep"]])
         #expect(runner.calls.map(\.executable) == [Self.brew, Self.brew])
         #expect(state == .succeeded)
-        #expect(log.all == ["$ brew upgrade --formula ripgrep", "$ brew upgrade --formula ripgrep\n==> Upgrading ripgrep"])
+        #expect(log.all.first == "$ brew upgrade --formula ripgrep")
+        #expect(log.all.last == "$ brew upgrade --formula ripgrep\n==> Upgrading ripgrep")
     }
 
     @Test func eachManagerRunsItsOwnPinnedCommand() async throws {
@@ -174,8 +175,57 @@ final class LogCollector: Sendable {
         #expect(!tail.contains("\u{1B}") && !tail.contains("\u{202E}") && !tail.contains("\r"))
         // The oldest lines, the command among them, are the ones left out.
         #expect(!tail.contains("$ brew") && !tail.hasPrefix("line 0 "))
-        #expect(UpdateRunner.logTail(["a", "b"]) == "a\nb")
-        #expect(UpdateRunner.lines(Data(String(repeating: "y", count: 5_000).utf8)) == [String(repeating: "y", count: 1_999) + "…"])
+        #expect(LiveLog.tail(["a", "b"]) == "a\nb")
+        #expect(LiveLog.clean(String(repeating: "y", count: 5_000)) == String(repeating: "y", count: 1_999) + "…")
+    }
+
+    @Test func theLogIsLiveMergedInOrderAndHidesTokens() async throws {
+        let ripgrep = try await Self.item(BrewCheck(), fixture: "brew-outdated", subject: "ripgrep")
+        let chunks: [(OutputPipe, String)] = [
+            (.stdout, "==> Down"), (.stdout, "loading\n"), (.stderr, "Warning: token npm_abcdefghijklmnopqrstuvwxyz1234\n"),
+            (.stdout, "==> Pouring\r50%\r100%"), (.stderr, "half a line"),
+        ]
+        let runner = StreamingUpdateRunner(fixture: "brew-outdated", chunks: chunks)
+        let log = LogCollector()
+        var updates = Self.updates(runner)
+        updates.logInterval = .zero
+        #expect(await updates.run(ripgrep, recheck: BrewCheck(), onLog: log.onLog) == .succeeded)
+        let command = "$ brew upgrade --formula ripgrep"
+        #expect(log.all.first == command)
+        // Each chunk sends the tail; a line counts once it ends (or the command does).
+        #expect(log.all.contains(command + "\n==> Downloading"))
+        #expect(log.all.last == [command, "==> Downloading", "Warning: token ‹redacted›", "==> Pouring", "50%", "100%", "half a line"]
+            .joined(separator: "\n"))
+        #expect(!log.all.joined().contains("npm_abcdef"))
+        // With the app's interval, chunks that come together send one tail, then the last.
+        let slow = StreamingUpdateRunner(fixture: "brew-outdated", chunks: chunks)
+        let throttled = LogCollector()
+        #expect(await Self.updates(slow).run(ripgrep, recheck: BrewCheck(), onLog: throttled.onLog) == .succeeded)
+        #expect(throttled.all.count == 3)
+        #expect(throttled.all.last == log.all.last)
+    }
+
+    @Test func theFolderIsEmptiedBeforeEachUpdate() async throws {
+        let ripgrep = try await Self.item(BrewCheck(), fixture: "brew-outdated", subject: "ripgrep")
+        let emptied = SupervisorLogs.Box(0)
+        var updates = Self.updates(UpdateScriptRunner(fixture: "brew-outdated"))
+        updates.prepareFolder = { emptied.withLock { $0 += 1 } }
+        #expect(await updates.run(ripgrep, recheck: BrewCheck(), onLog: { _ in }) == .succeeded)
+        #expect(emptied.withLock { $0 } == 1)
+        let runner = UpdateScriptRunner(fixture: "brew-outdated")
+        var refusing = Self.updates(runner)
+        refusing.prepareFolder = { throw CocoaError(.fileWriteNoPermission) }
+        #expect(await refusing.run(ripgrep, recheck: BrewCheck(), onLog: { _ in }) == .refused("the updates' folder cannot be used"))
+        #expect(runner.calls.map(\.args) == [BrewCheck.arguments])
+        // The app's updates empty the checks' folder (marker kept).
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("g6-update-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try CheckEnvironment.prepare(folder)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("setup.py"))
+        let checks = CheckProcessRunner(
+            directory: folder, environment: [:], timeout: .seconds(60), outputLimit: 1, groups: ProcessGroups())
+        try UpdateRunner.standard(checks: checks, tools: InitiativeFixtures.homebrew).prepareFolder()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [CheckEnvironment.marker])
     }
 
     @Test func aTimeoutKillsTheGroupAndFails() async throws {
@@ -272,5 +322,27 @@ final class LogCollector: Sendable {
         #expect((recording.id, recording.kinds, recording.interval) == ("brew", [.brewFormula, .brewCask], 60))
         #expect(await recording.run(CheckRunner(""), tools: InitiativeFixtures.none) == .notInstalled)
         #expect(recording.result == .notInstalled)
+    }
+}
+
+/// A streaming runner: the re-check gets the fixture, the update hands `chunks` over one by
+/// one, then exits 0.
+final class StreamingUpdateRunner: StreamingProcessRunning, Sendable {
+    private let check: Data
+    private let chunks: [(OutputPipe, String)]
+
+    init(fixture: String, chunks: [(OutputPipe, String)]) {
+        check = InitiativeFixtures.data(fixture)
+        self.chunks = chunks
+    }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        try await run(executable, args, stdin: stdin, onOutput: nil)
+    }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?, onOutput: OutputHandler?) async throws -> ProcessResult {
+        guard !UpdateScriptRunner.checkArguments.contains(args) else { return ProcessResult(status: 0, stdout: check, stderr: Data()) }
+        for (pipe, text) in chunks { onOutput?(pipe, Data(text.utf8)) }
+        return ProcessResult(status: 0, stdout: Data(), stderr: Data())
     }
 }

@@ -53,6 +53,18 @@ import Testing
         #expect(text(directory.stdout) == real + "\n")
     }
 
+    @Test func outputIsHandedOverAsItArrivesInOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chunks = SupervisorLogs.Box<[String]>([])
+        let result = try await runner().run(
+            URL(fileURLWithPath: "/bin/sh"), ["-c", "echo one; sleep 0.3; echo two >&2; sleep 0.3; echo three"], stdin: nil
+        ) { pipe, data in
+            chunks.withLock { $0.append("\(pipe == .stdout ? "out" : "err"):\(String(decoding: data, as: UTF8.self))") }
+        }
+        #expect(chunks.withLock { $0 } == ["out:one\n", "err:two\n", "out:three\n"])
+        #expect(text(result.stdout) == "one\nthree\n" && text(result.stderr) == "two\n")
+    }
+
     @Test func aTimeoutEndsTheWholeGroup() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         await #expect(throws: ProcessRunnerError.timedOut) {

@@ -16,7 +16,7 @@ import Testing
         let listed = [h.project.info]
         return SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
-            timeline: { _ in [] }, app: SupervisorAppAccess(), runner: h.git, http: h.http, clock: { clock.now },
+            timeline: { _ in [] }, app: SupervisorAppAccess(), runner: h.git, git: .fake, http: h.http, clock: { clock.now },
             calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } },
             initiative: InitiativeSetup(
                 checks: checks, runner: runner, tools: InitiativeFixtures.homebrew,
@@ -43,6 +43,7 @@ import Testing
     }
 
     /// Same age: by id.
+    static let terraform = "1.9.5->1.10.0"
     static let all = ["brewCask:docker", "brewFormula:hashicorp/tap/terraform", "brewFormula:ripgrep"]
 
     @Test func aLaptopNeedsPresenceToRunAnUpdateOrOpenSoftwareUpdate() async throws {
@@ -52,22 +53,22 @@ import Testing
         let client = ClientOutbox()
         client.setPresence(.remote(key: laptop.raw))
         let missing = [ServerMessage.error(PresenceGate.Refusal.missing.message)]
-        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep"), client: client) == missing)
+        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), client: client) == missing)
         #expect(await h.engine.handle(.openSoftwareUpdate(), client: client) == missing)
         // A proof for another item, or for the other action, does not fit.
-        let other = try laptop.proof(.runUpdate(suggestionId: "brewFormula:jq"), at: h.clock.now)
-        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", proof: other), client: client).first?.errorText
+        let other = try laptop.proof(.runUpdate(suggestionId: "brewFormula:jq", facts: "14.1.0->14.1.1"), at: h.clock.now)
+        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1", proof: other), client: client).first?.errorText
             != "supervisor not available")
         let pane = try laptop.proof(.openSoftwareUpdate, at: h.clock.now)
-        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", proof: pane), client: client).first?.errorText
+        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1", proof: pane), client: client).first?.errorText
             != "supervisor not available")
         // With the right proof the request reaches the supervisor (none in this engine).
-        let proof = try laptop.proof(.runUpdate(suggestionId: "brewFormula:ripgrep"), at: h.clock.now)
+        let proof = try laptop.proof(.runUpdate(suggestionId: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), at: h.clock.now)
         let unavailable = [ServerMessage.error("supervisor not available")]
-        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", proof: proof), client: client) == unavailable)
+        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1", proof: proof), client: client) == unavailable)
         #expect(await h.engine.handle(.openSoftwareUpdate(proof: pane), client: client) == unavailable)
         // On the Studio itself, and for the feed's other actions, no proof is asked.
-        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep")) == unavailable)
+        #expect(await h.engine.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1")) == unavailable)
         for message: ClientMessage in [.openSuggestions, .closeSuggestions, .dismissSuggestion(id: "x"), .snoozeSuggestion(id: "x", days: 1),
                                        .muteSuggestions(kind: .pipUser, subject: nil, muted: true)] {
             #expect(await h.engine.handle(message, client: client) == unavailable)
@@ -121,8 +122,9 @@ import Testing
         let service = service(h)
         let unknown = [ServerMessage.error("unknown suggestion")]
         #expect(await service.handle(.dismissSuggestion(id: "brewFormula:nothing"), client: nil) == unknown)
-        #expect(await service.handle(.dismissSuggestion(id: String(repeating: "a", count: 600)), client: nil) == unknown)
-        #expect(await service.handle(.snoozeSuggestion(id: String(repeating: "a", count: 600), days: 1), client: nil) == unknown)
+        let tooLong = [ServerMessage.error("suggestion id too long")]
+        #expect(await service.handle(.dismissSuggestion(id: String(repeating: "a", count: 600)), client: nil) == tooLong)
+        #expect(await service.handle(.snoozeSuggestion(id: String(repeating: "a", count: 600), days: 1), client: nil) == tooLong)
         #expect(await service.handle(.snoozeSuggestion(id: "npmGlobal:nothing", days: 7), client: nil) == unknown)
         #expect(await service.handle(.dismissSuggestion(id: "idea:\(UUID().uuidString)"), client: nil) == unknown)
         #expect(await service.handle(.snoozeSuggestion(id: "idea:\(UUID().uuidString)", days: 1), client: nil) == unknown)
@@ -195,17 +197,57 @@ import Testing
         defer { requester.stop(); watcher.stop() }
         _ = await service.handle(.openSuggestions, client: watcher.outbox)
         _ = await service.handle(.openSuggestions, client: requester.outbox)
-        let reply = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep"), client: requester.outbox)
+        let reply = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), client: requester.outbox)
         #expect(reply == [.updateProgress(id: "brewFormula:ripgrep", state: .running, logTail: "")])
         await service.waitForUpdate()
         #expect(runner.calls.map(\.args) == [["outdated", "--json=v2"], ["upgrade", "--formula", "ripgrep"]])
         for client in [requester, watcher] {
-            #expect(await client.waitFor { Self.progress($0) == [.running, .running, .succeeded] })
+            #expect(await client.waitFor { Self.progress($0).last == .succeeded && Self.progress($0).dropLast().allSatisfy { $0 == .running } })
             #expect(await client.waitFor { Self.feed($0)?.ids == ["brewCask:docker", "brewFormula:hashicorp/tap/terraform"] })
         }
         #expect(requester.messages.contains(.updateProgress(
             id: "brewFormula:ripgrep", state: .succeeded, logTail: "$ brew upgrade --formula ripgrep\n==> Upgrading ripgrep")))
         #expect(await service.updating == nil)
+    }
+
+    @Test func aTickBetweenDrawingAndClickingRefusesTheRun() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        try await stockFeed(h)
+        let drawn = "14.1.0->14.1.1"
+        // A check stores newer versions after the card was drawn; the re-check agrees with it.
+        let newer = #"{"formulae":[{"name":"ripgrep","installed_versions":["14.1.0"],"current_version":"14.1.2"}],"casks":[]}"#
+        let runner = UpdateScriptRunner(check: .output(status: 0, stdout: Data(newer.utf8)))
+        let service = service(h, runner: runner)
+        let result = await BrewCheck().run(runner, tools: InitiativeFixtures.homebrew)
+        guard case .facts(let facts, _) = result else { throw CancellationError() }
+        try SuggestionStore(store: h.store).replace(kind: .brewFormula, with: facts, now: h.clock.now)
+        let before = runner.calls.count
+        #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: drawn), client: nil)
+            == [.updateProgress(id: "brewFormula:ripgrep", state: .refused("the versions changed; the list was refreshed"), logTail: "")])
+        #expect(runner.calls.count == before)
+        // The card redrawn with the new versions runs.
+        #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.2"), client: nil)
+            == [.updateProgress(id: "brewFormula:ripgrep", state: .running, logTail: "")])
+        await service.waitForUpdate()
+        #expect(runner.calls.last?.args == ["upgrade", "--formula", "ripgrep"])
+    }
+
+    @Test func mutesStopAtTwoHundredSoEveryOneCanBeListed() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        let service = service(h)
+        for index in 0..<200 {
+            #expect(await service.handle(.muteSuggestions(kind: .npmGlobal, subject: "package-\(index)", muted: true), client: nil) == [])
+        }
+        #expect(await service.handle(.muteSuggestions(kind: .npmGlobal, subject: "one-more", muted: true), client: nil)
+            == [.error("unmute something first")])
+        // Muting one already muted is no new mute; unmuting makes room.
+        #expect(await service.handle(.muteSuggestions(kind: .npmGlobal, subject: "package-0", muted: true), client: nil) == [])
+        #expect(await service.handle(.muteSuggestions(kind: .npmGlobal, subject: "package-0", muted: false), client: nil) == [])
+        #expect(await service.handle(.muteSuggestions(kind: .npmGlobal, subject: "one-more", muted: true), client: nil) == [])
+        guard case .suggestions(_, _, let mutes) = await service.homeFeed() else { throw CancellationError() }
+        #expect(mutes.count == 200 && mutes.contains(SuggestionMute(kind: .npmGlobal, subject: "one-more")))
     }
 
     @Test func aChangedOrUnrunnableItemIsRefusedAndTheListRefreshed() async throws {
@@ -216,15 +258,15 @@ import Testing
         let newer = #"{"formulae":[{"name":"ripgrep","installed_versions":["14.1.0"],"current_version":"14.1.2"}],"casks":[]}"#
         let runner = UpdateScriptRunner(check: .output(status: 0, stdout: Data(newer.utf8)))
         let service = service(h, runner: runner)
-        _ = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep"), client: nil)
+        _ = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), client: nil)
         await service.waitForUpdate()
         #expect(runner.calls.count == 1)
         let items = await service.suggestions(projectPath: nil).items
         #expect(items.map(\.id) == ["brewFormula:ripgrep"] && items.first?.facts == "14.1.0->14.1.2")
-        func refused(_ id: String) async -> [ServerMessage] { await service.handle(.runSuggestedUpdate(id: id), client: nil) }
+        func refused(_ id: String, facts: String = "1->2") async -> [ServerMessage] { await service.handle(.runSuggestedUpdate(id: id, facts: facts), client: nil) }
         #expect(await refused("brewFormula:nothing") == [.updateProgress(id: "brewFormula:nothing", state: .refused("no such suggestion"), logTail: "")])
         let long = String(repeating: "a", count: 600)
-        #expect(await refused(long) == [.updateProgress(id: long, state: .refused("no such suggestion"), logTail: "")])
+        #expect(await refused(long) == [.error("suggestion id too long")])
         let disk = SuggestionFact(kind: .diskPressure, subject: "home", projectPath: nil, title: "", detail: "", urgency: .soon, facts: "low",
                                   action: .reviewCleanup)
         let pip = SuggestionFact(kind: .pipUser, subject: "requests", projectPath: nil, title: "", detail: "", urgency: .info,
@@ -244,26 +286,27 @@ import Testing
         let gate = CheckGate()
         let runner = UpdateScriptRunner(check: .output(status: 0, stdout: InitiativeFixtures.data("brew-outdated")), gate: gate)
         let service = service(h, runner: runner)
-        _ = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep"), client: nil)
-        let busy = ServerMessage.updateProgress(id: "brewFormula:hashicorp/tap/terraform", state: .refused("another update is running"), logTail: "")
-        #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform"), client: nil) == [busy])
+        _ = await service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), client: nil)
+        // An error, not a refusal: the running row keeps its state.
+        let busy = ServerMessage.error("another update is running")
+        #expect(await service.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform", facts: Self.terraform), client: nil) == [busy])
         gate.release()
         await service.waitForUpdate()
         // A failed update keeps the item (the re-check still reports it).
         let failing = UpdateScriptRunner(fixture: "brew-outdated", update: .output(status: 1, stdout: Data("Error: no bottle".utf8)))
         let second = self.service(h, runner: failing)
-        _ = await second.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform"), client: nil)
+        _ = await second.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform", facts: Self.terraform), client: nil)
         await second.waitForUpdate()
         #expect(await second.suggestions(projectPath: nil).items.map(\.id).contains("brewFormula:hashicorp/tap/terraform"))
         // Homebrew uninstalled since: the re-check finds nothing to run and the items go.
         let gone = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, timeline: { _ in [] },
-            runner: h.git, http: h.http, clock: { Date(timeIntervalSince1970: 1_800_000_000) }, calendar: TestCalendar.utc, log: { _ in },
+            runner: h.git, git: .fake, http: h.http, clock: { Date(timeIntervalSince1970: 1_800_000_000) }, calendar: TestCalendar.utc, log: { _ in },
             initiative: InitiativeSetup(
                 checks: [BrewCheck()], runner: CheckRunner(""), tools: InitiativeFixtures.none,
                 sleep: { try? await Task.sleep(for: .seconds(3600)) }))
-        _ = await gone.handle(.runSuggestedUpdate(id: "brewCask:docker"), client: nil)
-        _ = await gone.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform"), client: nil)
+        _ = await gone.handle(.runSuggestedUpdate(id: "brewCask:docker", facts: "4.30.0->4.31.0"), client: nil)
+        _ = await gone.handle(.runSuggestedUpdate(id: "brewFormula:hashicorp/tap/terraform", facts: Self.terraform), client: nil)
         await gone.waitForUpdate()
         #expect(await gone.suggestions(projectPath: nil).items.isEmpty)
     }
@@ -274,7 +317,7 @@ import Testing
         try await stockFeed(h)
         let runner = CheckRunner("")
         let service = service(h, runner: runner)
-        #expect(await service.handle(.runSuggestedUpdate(id: "brewCask:docker"), client: nil)
+        #expect(await service.handle(.runSuggestedUpdate(id: "brewCask:docker", facts: "4.30.0->4.31.0"), client: nil)
             == [.updateProgress(id: "brewCask:docker", state: .refused("a cask is updated by hand: copy its command"), logTail: "")])
         #expect(await service.handle(.openSoftwareUpdate(), client: nil) == [])
         #expect(runner.calls == [CheckRunner.Call(executable: "/usr/bin/open", args: [UpdateRunner.softwareUpdateURL])])
@@ -282,8 +325,8 @@ import Testing
         #expect(await failing.handle(.openSoftwareUpdate(), client: nil) == [.error("Software Update could not be opened")])
         // A host without checks (no folder for them) runs nothing.
         #expect(await h.service.handle(.openSoftwareUpdate(), client: nil) == [.error(SupervisorService.updatesUnavailable)])
-        #expect(await h.service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep"), client: nil)
+        #expect(await h.service.handle(.runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"), client: nil)
             == [.error(SupervisorService.updatesUnavailable)])
-        #expect(await h.service.handleSuggestions(.listProjects, client: nil) == [])
+        #expect(await h.service.handleSuggestions(.listProjects, client: nil) == [.error("not a suggestions message")])
     }
 }

@@ -36,6 +36,7 @@ struct UpdateRunner: Sendable {
         static let notInstalled = "the package manager is no longer installed; the list was refreshed"
         static let unsafe = "Octopod does not update this package"
         static let commandChanged = "the command changed; the list was refreshed"
+        static let folder = "the updates' folder cannot be used"
 
         static func checkFailed(_ reason: String) -> String { "the versions could not be checked again: \(reason)" }
     }
@@ -45,6 +46,11 @@ struct UpdateRunner: Sendable {
     /// Runs the check again and opens Software Update (the checks' limits).
     let checkRunner: any ProcessRunning
     let tools: ToolLocator
+    /// Empties the working folder before each update (the checks' folder), so nothing a
+    /// previous run left there (a `setup.py`, a `.npmrc`) is in reach. Tests: nothing.
+    var prepareFolder: @Sendable () throws -> Void = {}
+    /// The live log goes out at most this often (`LiveLog`).
+    var logInterval: Duration = .milliseconds(250)
     /// Shared by every copy: one update at a time.
     let gate = UpdateGate()
 
@@ -55,12 +61,17 @@ struct UpdateRunner: Sendable {
         let update = CheckProcessRunner(
             directory: checks.directory, environment: checks.environment, timeout: timeout, outputLimit: outputLimit,
             groups: checks.groups)
-        return UpdateRunner(runner: update, checkRunner: runner, tools: tools)
+        var updates = UpdateRunner(runner: update, checkRunner: runner, tools: tools)
+        let folder = checks.directory
+        updates.prepareFolder = { try CheckEnvironment.prepare(folder) }
+        return updates
     }
 
     /// Re-checks `suggestion` with `recheck` (its kind's check) and, when its facts and its
     /// command are still those the user saw, runs that one command. `onLog` gets the whole log
-    /// so far each time it changes: first the command, then its sanitized output.
+    /// so far: first the command, then, at most every `logInterval` while it runs and once at
+    /// the end, its output (`LiveLog`: stdout and stderr in the order read, each line cleaned
+    /// and with tokens hidden).
     func run(
         _ suggestion: Suggestion, recheck: any InitiativeCheck, onLog: @escaping @Sendable (String) -> Void
     ) async -> UpdateState {
@@ -75,10 +86,15 @@ struct UpdateRunner: Sendable {
         case .success(let built): command = built
         case .failure(let refusal): return .refused(refusal.text)
         }
-        let shown = "$ " + Self.shown(command)
-        onLog(shown)
-        let (state, output) = await execute(command)
-        onLog(Self.logTail([shown] + output))
+        do {
+            try prepareFolder()
+        } catch {
+            return .refused(Refusal.folder)
+        }
+        let log = LiveLog(command: "$ " + Self.shown(command), interval: logInterval, onLog: onLog)
+        onLog(log.tail)
+        let state = await execute(command, log: log)
+        onLog(log.tail)
         return state
     }
 
@@ -103,18 +119,31 @@ struct UpdateRunner: Sendable {
         return .success(command)
     }
 
-    /// Runs `command` and says how it ended, with the lines of its log.
-    private func execute(_ command: [String]) async -> (UpdateState, [String]) {
+    /// Runs `command`, its output into `log`, and says how it ended. A runner that cannot
+    /// stream (tests' fakes) gives its output at the end: stdout, then stderr.
+    private func execute(_ command: [String], log: LiveLog) async -> UpdateState {
+        let executable = URL(fileURLWithPath: command[0])
+        let args = Array(command.dropFirst())
         do {
-            let result = try await runner.run(URL(fileURLWithPath: command[0]), Array(command.dropFirst()), stdin: nil)
-            let lines = Self.lines(result.stdout) + Self.lines(result.stderr)
-            return (result.status == 0 ? .succeeded : .failed(status: result.status), lines)
+            let result: ProcessResult
+            if let streaming = runner as? any StreamingProcessRunning {
+                result = try await streaming.run(executable, args, stdin: nil) { pipe, data in log.append(data, from: pipe) }
+            } else {
+                result = try await runner.run(executable, args, stdin: nil)
+                log.append(result.stdout, from: .stdout)
+                log.append(result.stderr, from: .stderr)
+            }
+            log.finish()
+            return result.status == 0 ? .succeeded : .failed(status: result.status)
         } catch ProcessRunnerError.timedOut {
-            return (.failed(status: Self.timedOutStatus), ["The update took longer than 15 minutes and was stopped."])
+            log.finish(note: "The update took longer than 15 minutes and was stopped.")
+            return .failed(status: Self.timedOutStatus)
         } catch ProcessRunnerError.outputTooLarge {
-            return (.failed(status: Self.notFinishedStatus), ["The update printed more than 16 MiB and was stopped."])
+            log.finish(note: "The update printed more than 16 MiB and was stopped.")
+            return .failed(status: Self.notFinishedStatus)
         } catch {
-            return (.failed(status: Self.notFinishedStatus), ["The update could not run to its end."])
+            log.finish(note: "The update could not run to its end.")
+            return .failed(status: Self.notFinishedStatus)
         }
     }
 
@@ -136,30 +165,6 @@ struct UpdateRunner: Sendable {
     /// A command as the card shows it: the program's name, then its arguments.
     static func shown(_ command: [String]) -> String {
         ([URL(fileURLWithPath: command[0]).lastPathComponent] + command.dropFirst()).joined(separator: " ")
-    }
-
-    /// The last `maxLogBytes * 4` bytes of `data` as clean lines: escape sequences, control,
-    /// bidi and hidden characters removed, one line per line (a carriage return ends one too).
-    static func lines(_ data: Data) -> [String] {
-        let text = String(decoding: data.suffix(maxLogBytes * 4), as: UTF8.self)
-        return text.split(whereSeparator: \.isNewline)
-            .map { TextSanitizer.plain(String($0), maxLength: maxLineCharacters) }
-            .filter { !$0.isEmpty }
-    }
-
-    /// A clean line longer than this is cut, with "…".
-    static let maxLineCharacters = 2_000
-
-    /// The last whole lines of `lines` that fit in `maxLogBytes`, joined by newlines.
-    static func logTail(_ lines: [String]) -> String {
-        var kept: [String] = []
-        var bytes = 0
-        for line in lines.reversed() {
-            bytes += line.utf8.count + 1
-            guard bytes <= maxLogBytes + 1 else { break }
-            kept.append(line)
-        }
-        return kept.reversed().joined(separator: "\n")
     }
 }
 
@@ -185,14 +190,6 @@ final class UpdateGate: Sendable {
     }
 
     func leave() { running.withLock { $0 = false } }
-}
-
-/// The latest log of an update, for the message that says how it ended.
-final class UpdateLog: Sendable {
-    private let text = Mutex("")
-
-    var value: String { text.withLock { $0 } }
-    func set(_ log: String) { text.withLock { $0 = log } }
 }
 
 /// The host's own table of update commands (spec §17.1): which tool, which arguments, from

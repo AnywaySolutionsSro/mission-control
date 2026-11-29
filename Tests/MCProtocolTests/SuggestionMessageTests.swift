@@ -17,7 +17,8 @@ import Testing
             .openSuggestions, .closeSuggestions, .dismissSuggestion(id: "brewFormula:ripgrep"),
             .snoozeSuggestion(id: "npmGlobal:typescript", days: 7), .muteSuggestions(kind: .pipUser, subject: nil, muted: true),
             .muteSuggestions(kind: .idea, subject: "/Users/me/code/app", muted: false),
-            .runSuggestedUpdate(id: "brewFormula:ripgrep"), .runSuggestedUpdate(id: "brewFormula:ripgrep", proof: proof),
+            .runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1"),
+            .runSuggestedUpdate(id: "brewFormula:ripgrep", facts: "14.1.0->14.1.1", proof: proof),
             .openSoftwareUpdate(), .openSoftwareUpdate(proof: proof),
         ]
         for message in messages {
@@ -42,14 +43,16 @@ import Testing
         #expect(try JSONDecoder().decode(SuggestionMute.self, from: Data(json.utf8)) == SuggestionMute(kind: .unknown, subject: "ripgrep"))
     }
 
-    @Test func aProofForOneUpdateNeverFitsAnotherOrSoftwareUpdate() {
+    @Test func aProofForOneUpdateOrVersionNeverFitsAnotherOrSoftwareUpdate() {
         let at = Date(timeIntervalSince1970: 1_800_000_000.7)
-        let ripgrep = PresenceStatement.runUpdate(suggestionId: "brewFormula:ripgrep").message(signedAt: at)
-        let jq = PresenceStatement.runUpdate(suggestionId: "brewFormula:jq").message(signedAt: at)
+        let ripgrep = PresenceStatement.runUpdate(suggestionId: "brewFormula:ripgrep", facts: "14.1.0->14.1.1").message(signedAt: at)
+        let newer = PresenceStatement.runUpdate(suggestionId: "brewFormula:ripgrep", facts: "14.1.0->14.1.2").message(signedAt: at)
+        let jq = PresenceStatement.runUpdate(suggestionId: "brewFormula:jq", facts: "14.1.0->14.1.1").message(signedAt: at)
         let pane = PresenceStatement.openSoftwareUpdate.message(signedAt: at)
-        #expect(Set([ripgrep, jq, pane]).count == 3)
+        #expect(Set([ripgrep, newer, jq, pane]).count == 4)
         #expect(String(decoding: pane, as: UTF8.self) == "mc-presence-1|software-update|1800000000")
         let hash = PresenceStatement.hash("brewFormula:ripgrep")
-        #expect(String(decoding: ripgrep, as: UTF8.self) == "mc-presence-1|update|\(hash)|1800000000")
+        let facts = PresenceStatement.hash("14.1.0->14.1.1")
+        #expect(String(decoding: ripgrep, as: UTF8.self) == "mc-presence-1|update|\(hash)|\(facts)|1800000000")
     }
 }

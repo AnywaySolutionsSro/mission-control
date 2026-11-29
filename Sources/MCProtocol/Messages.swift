@@ -305,9 +305,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// false undoes it.
     case muteSuggestions(kind: Suggestion.Kind, subject: String?, muted: Bool)
     /// Runs the one fixed update of an outdated-package item, after the host checked its
-    /// versions again (answered and followed by `updateProgress`). From a laptop it needs a
-    /// presence proof.
-    case runSuggestedUpdate(id: String, proof: PresenceProof? = nil)
+    /// versions again (answered and followed by `updateProgress`). `facts` are the item's
+    /// facts as the card showed them: nothing runs unless they are still the stored and the
+    /// freshly checked ones. From a laptop it needs a presence proof over the id and facts.
+    case runSuggestedUpdate(id: String, facts: String, proof: PresenceProof? = nil)
     /// Opens Software Update on the Studio; nothing is installed. From a laptop it needs a
     /// presence proof.
     case openSoftwareUpdate(proof: PresenceProof? = nil)

@@ -44,8 +44,8 @@ extension HostEngine {
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }
-        case .runSuggestedUpdate(let id, let proof):
-            return (.runUpdate(suggestionId: id), proof)
+        case .runSuggestedUpdate(let id, let facts, let proof):
+            return (.runUpdate(suggestionId: id, facts: facts), proof)
         case .openSoftwareUpdate(let proof):
             return (.openSoftwareUpdate, proof)
         default:

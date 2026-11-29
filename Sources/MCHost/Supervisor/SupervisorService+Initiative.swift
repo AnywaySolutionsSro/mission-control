@@ -171,7 +171,10 @@ extension SupervisorService {
     static let maxSuggestionIdBytes = 512
     /// A longer mute subject is refused; at most `maxMutesSent` mutes go to a client.
     static let maxMuteSubjectBytes = 512
+    /// At most this many mutes exist, so Settings can always list them all.
     static let maxMutesSent = 200
+    static let tooManyMutes = "unmute something first"
+    static let idTooLong = "suggestion id too long"
 
     func handleSuggestions(_ message: ClientMessage, client: ClientOutbox?) async -> [ServerMessage] {
         switch message {
@@ -182,20 +185,24 @@ extension SupervisorService {
             sentHome = feed
             return [feed]
         case .dismissSuggestion(let id):
+            guard id.utf8.count <= Self.maxSuggestionIdBytes else { return [.error(Self.idTooLong)] }
             return changeFeed { try dismissSuggestion(id) }
         case .snoozeSuggestion(let id, let days):
+            guard id.utf8.count <= Self.maxSuggestionIdBytes else { return [.error(Self.idTooLong)] }
             guard days == 1 || days == 7 else { return [.error(Self.snoozeRefusal)] }
             return changeFeed { try snoozeSuggestion(id, days: days) }
         case .muteSuggestions(let kind, let subject, let muted):
             return changeFeed { try mute(kind: kind, subject: subject, muted: muted) }
-        case .runSuggestedUpdate(let id, _):
-            return startUpdate(id, client: client)
+        case .runSuggestedUpdate(let id, let facts, _):
+            return startUpdate(id, facts: facts, client: client)
         case .openSoftwareUpdate:
             guard let updates else { return [.error(Self.updatesUnavailable)] }
             return await updates.openSoftwareUpdate() ? [] : [.error("Software Update could not be opened")]
-        default:
+        case .closeSuggestions:
             subscribers[Self.suggestionsKey]?[client?.id ?? UUID()] = nil
             return []
+        default:
+            return [.error("not a suggestions message")]
         }
     }
 
@@ -247,7 +254,6 @@ extension SupervisorService {
     }
 
     private func dismissSuggestion(_ id: String) throws -> String? {
-        guard id.utf8.count <= Self.maxSuggestionIdBytes else { return Self.unknownSuggestion }
         if let idea = ideaId(id) {
             guard try ledger.idea(id: idea) != nil else { return Self.unknownSuggestion }
             if case .error(let reason)? = dismiss(idea, reason: nil).first { return reason }
@@ -257,7 +263,6 @@ extension SupervisorService {
     }
 
     private func snoozeSuggestion(_ id: String, days: Int) throws -> String? {
-        guard id.utf8.count <= Self.maxSuggestionIdBytes else { return Self.unknownSuggestion }
         let until = clock().addingTimeInterval(TimeInterval(days) * 86_400)
         if let ideaId = ideaId(id) {
             guard let idea = try ledger.idea(id: ideaId), idea.status == .new else { return Self.unknownSuggestion }
@@ -296,7 +301,14 @@ extension SupervisorService {
             else { return "invalid subject" }
         }
         let feed = SuggestionStore(store: sessions)
-        try muted ? feed.mute(kind: kind, subject: subject) : feed.unmute(kind: kind, subject: subject)
+        guard muted else {
+            try feed.unmute(kind: kind, subject: subject)
+            return nil
+        }
+        let existing = try feed.rawMutes()
+        let isNew = !existing.contains { $0.kind == kind.rawValue && $0.subject == subject }
+        if isNew, existing.count >= Self.maxMutesSent { return Self.tooManyMutes }
+        try feed.mute(kind: kind, subject: subject)
         return nil
     }
 
@@ -304,16 +316,19 @@ extension SupervisorService {
 
     /// Starts the update of item `id` (spec §17.4) and answers `running`; its progress and
     /// its end go to the requesting client and to every client showing the feed. Refused,
-    /// with nothing run, when another update runs, the item is unknown or not a package
-    /// update. The stored item gives only its kind, subject, facts and the command its card
-    /// showed: `UpdateRunner` builds the command itself and runs it only when it matches.
-    func startUpdate(_ id: String, client: ClientOutbox?) -> [ServerMessage] {
+    /// with nothing run, when the item is unknown, not a package update, or its stored facts
+    /// are not `facts`, those its card showed. Another update in flight, an over-long id or
+    /// an unreadable store are errors, so the running row keeps its state. The stored item
+    /// gives only its kind, subject, facts and the command its card showed: `UpdateRunner`
+    /// builds the command itself and runs it only when it matches.
+    func startUpdate(_ id: String, facts: String, client: ClientOutbox?) -> [ServerMessage] {
         guard let updates else { return [.error(Self.updatesUnavailable)] }
         func refused(_ reason: String) -> [ServerMessage] { [.updateProgress(id: id, state: .refused(reason), logTail: "")] }
-        guard updating == nil, !updates.gate.isRunning else { return refused(UpdateRunner.Refusal.busy) }
+        guard id.utf8.count <= Self.maxSuggestionIdBytes else { return [.error(Self.idTooLong)] }
+        guard updating == nil, !updates.gate.isRunning else { return [.error(UpdateRunner.Refusal.busy)] }
         let item: Suggestion?
         do {
-            item = id.utf8.count <= Self.maxSuggestionIdBytes ? try storedItem(id) : nil
+            item = try storedItem(id)
         } catch {
             log("supervisor: cannot read the suggestion to update: \(error)")
             return [.error(HostErrorText.storeFailure)]
@@ -323,6 +338,8 @@ extension SupervisorService {
         guard let check = updateChecks.first(where: { $0.kinds.contains(item.kind) }) else {
             return refused(UpdateRunner.Refusal.notRunnable)
         }
+        // A check changed the item after the card was drawn: the user saw other versions.
+        guard item.facts == facts else { return refused(UpdateRunner.Refusal.changed) }
         updating = id
         let recheck = RecordingCheck(check)
         let recipients = Array(subscribers[Self.suggestionsKey]?.values ?? [:].values).filter { $0.id != client?.id }
