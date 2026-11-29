@@ -180,7 +180,7 @@ At most 8 run at once. A forward waits up to 15 s to become ready.
 
 **With the app's key required but not set up,** nothing is forwarded.
 
-In every case the local end is a port that is free on both 127.0.0.1 and ::1 (`PortSelector`, `LoopbackPortProbe`). A forward ends when it is stopped, when its session or port goes away, when ssh exits, or on quit.
+In every case the local end is a port that is free on both 127.0.0.1 and ::1 (`PortSelector`, `LoopbackPortProbe`). For a relay forward, the bind decides: `RelayPortForwarder.open` passes over a port that the probe found free but that cannot be bound. A process being started holds a copy of every open socket for a moment. A forward that must keep its port number (`exactLocalPort`) is refused with `noFreePort` instead. A forward ends when it is stopped, when its session or port goes away, when ssh exits, or on quit.
 
 ### Orphaned forwards
 

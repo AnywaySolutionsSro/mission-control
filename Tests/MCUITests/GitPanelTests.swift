@@ -120,6 +120,16 @@ struct GitPanelTests {
         #expect(sent.all.allSatisfy { $0 == .gitStatus(target: GitFixtures.project) })
     }
 
+    /// A view's refresh task can outlive the app model (a window closing as its model
+    /// goes): the Git panel then asks nothing, and nothing crashes.
+    @Test func aRefreshAfterTheModelIsGoneSendsNothing() {
+        var model: AppModel? = makeModel()
+        let git = model!.git
+        model = nil
+        git.refresh(GitFixtures.project)
+        #expect(sent.all.isEmpty)
+    }
+
     @Test func sheetsOpenAndClose() {
         let git = GitPanelModel()
         git.showProject("/p")
