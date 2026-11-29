@@ -153,7 +153,7 @@ The definitions offered to one run may total at most `SupervisorTools.definition
 | Git processes (`subprocesses`) | 24 | 24 | 24 |
 | GitHub-backed reads (`external`) | 2 | 2 | 2 |
 
-A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` and `pull_request` cost `.external`, and share the run's two reads. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
 
 1. refuses a tool that is unknown or not offered to the run;
 2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
@@ -266,7 +266,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 | `list_artifacts` | The files a session produced |
 | `read_session_timeline` | The latest messages of a session's conversation |
 
-`HostEngine+SupervisorTools.swift` serves these reads.
+`HostEngine+SupervisorTools.swift` serves these reads. The paths `list_artifacts` prints are what `read_artifact` takes.
 
 ### Housekeeping tools
 
@@ -308,9 +308,56 @@ The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No M
 
 `Tools/ProjectNavTools.swift`, group `projects`. No tools in this group yet.
 
-### Review read tools
+### Sessions' work
 
-`Tools/ReviewReadTools.swift`, group `review`. No tools in this group yet.
+`Tools/ReviewReadTools.swift`, group `review`. Chat runs only (the Thread and the supervisor panel). The group's guidance tells the model that a session's changes may live in its own worktree, which `read_file` cannot see.
+
+| Tool | Needs a project | Cost | Input | Does |
+|---|---|---|---|---|
+| `session_changes` | no | none | `sessionId`, `base?` | Lists the files a session changed: status letter, path, lines added and removed |
+| `session_diff` | no | none | `sessionId`, `path`, `base?` | One changed file's hunks as unified text |
+| `read_artifact` | no | none | `sessionId`, `path` | The text of one artifact the session produced |
+| `pull_request` | yes | external | none | The pull request of the project's branch and its CI checks |
+
+The tools run no git and no `gh` of their own. They read through three more closures of `SupervisorAppAccess` (`changes`, `fileDiff`, `artifactText`) and the existing `git` closure. `Sources/MCHost/Engine/HostEngine+SupervisorReads.swift` serves the three new ones from the services the app's Review and Artifacts panels use, so the supervisor sees no more than the user sees there.
+
+**These reads look at the working tree.** The supervisor's own git facade never shows working-tree or index content. The review does, because uncommitted work is what it exists to show: `ChangeReview` (`Sources/MCHost/Review/ChangeReview.swift`) runs `git diff` against the base and `git ls-files --others`, and reads untracked files through `ReviewFileReader`. Every one of those git calls starts with `GitHardening.options`, with no pager, no external diff, no textconv and literal pathspecs. The artifact listing (`Sources/MCHost/Artifacts/ArtifactLister.swift`) runs `git ls-files` through `GitHardening.arguments`.
+
+Input rules, checked before the engine is asked:
+
+- `sessionId` must be the id of a session in the run's `ToolContext.sessions`. Anything else is "refused: no session of this app has that id". A session the host stopped running since reads the same.
+- `base` is `sessionStart` (the default, also for an absent or null value), `head` or `upstream`, spelled exactly. Anything else is refused (`ReviewReadTools.unknownBase`). The wire's lenient decoding of `ReviewBase`, where an unknown value reads as `head`, is not used.
+- `path` is 1 to 1 024 bytes on one line with no hidden characters (`ReviewReadTools.path`). A listing prints paths cleaned, so a path that holds control or format characters cannot be asked for.
+
+`session_changes` (`ReviewReadTools.describe(_: ChangeList)`):
+
+- `HostEngine.supervisorChanges` sends `listChanges` to `handleReview`. A review error ("not a git repository", "the session's start commit is unknown", "the branch has no upstream") becomes the refusal "the changes cannot be read: …".
+- The first line counts the files and names the base, for example `2 files changed since the session started (base 1a2b3c4)`. Each file is one line: `M a.swift +3 −1`, `R old → new +0 −0`, `? untracked.txt`, `A b.png (binary)`, with `(too large)` where the review says so.
+- At most 200 files (`maxFiles`) and 12 KiB (`maxChangesBytes`); one path is cut to 400 bytes. A last line `… N more` counts the files left out, including those the review itself cut.
+
+`session_diff` (`ReviewReadTools.describe(_: FileDiff)`):
+
+- `HostEngine.supervisorFileDiff` sends `fileDiff` to `handleReview`. The review only serves a file its change list holds, and refuses an invalid path, a sensitive name (`SensitiveNames`, either name of a rename) and a path outside the session's directory.
+- The review's refusal passes through as "refused: …". A binary file is "binary file, not shown"; an oversized diff is "the diff is too large to show". No hunks reads as "(no differences)".
+- Otherwise the hunks are unified text: the `@@` header, then each line with a space, `+`, `-` or `\` in front. A line break inside one line becomes a space, so a line cannot start another line. The text is cleaned with `SupervisorText.clean` and cut at 24 KiB (`maxDiffBytes`).
+
+`read_artifact`:
+
+- `HostEngine.supervisorArtifactText(sessionId:relativePath:maxBytes:)` answers nil, and the tool refuses with one fixed sentence (`ReviewReadTools.notAnArtifact`), unless all of these hold:
+  - the path is at most 1 024 bytes and no component looks like a secret (`SensitiveNames.isSensitive(path:)`). This is checked before the service is asked;
+  - the path is exactly the `relativePath` of an item in the session's artifact listing, taken fresh for this call. A path is never opened directly: the read names the listed item's id;
+  - the item's kind is `markdown`, `text` or `html` (`HostEngine.supervisorTextKinds`). A folder never has one of these kinds;
+  - `ArtifactService.readChunk` serves the file in one chunk of at most `maxBytes` bytes (and at most `ArtifactLimits.maxChunkBytes`) that reaches the end of the file. A larger file, a refusal or a rate limit is no text;
+  - the bytes are valid UTF-8.
+- `ArtifactService` checks the path again with `ArtifactScope` on the read: inside the session's directory by path and identity, no symlink out, no secrets, a regular file. The read uses `ArtifactService.sharedClient`, so it draws on that client's rate limit.
+- The tool asks for at most 16 KiB (`maxArtifactBytes`) and cleans the text with `SupervisorText.clean`.
+
+`pull_request` (`ReviewReadTools.describe(pullRequest:)`):
+
+- It reads `SupervisorAppAccess.git` for the run's project: the same `GitInfo` the Git panel shows, from `HostEngine.supervisorGit`. `GitService` (`Sources/MCHost/Git/GitService.swift`) is the only place that starts `gh` for it; this tool adds no GitHub request, argument or host.
+- It describes the project's own checkout. A session in a worktree has its own branch; its pull request is not read by this tool.
+- Output, at most 6 KiB (`maxPullBytes`): `pull request #12: Fix login`, then `state: open · review: approved · mergeable`, then `checks: 1 passed, 1 failed`, then the names of failed and pending checks. At most 50 names in all (`maxChecks`), failed first; `… N more` counts the rest. Titles and check names are cleaned to one line (`SupervisorText.line`), 200 and 120 bytes.
+- Without a pull request it says "no pull request for this branch", or "GitHub is not available: signedOut" (the `GitHubAccess` value, with the host's reason when there is one). When git itself cannot be read it says "git cannot be read: …".
 
 ### Self read tools
 

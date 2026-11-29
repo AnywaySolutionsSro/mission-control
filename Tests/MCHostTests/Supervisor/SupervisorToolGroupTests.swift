@@ -25,8 +25,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // The new groups hold nothing yet; the v1 groups hold the v1 tools.
-        #expect(SupervisorTools.groups.dropFirst(4).allSatisfy { $0.tools.isEmpty && $0.guidance.isEmpty })
+        // The new groups hold nothing until their task fills them; the v1 groups hold the v1 tools.
+        #expect(SupervisorTools.groups.dropFirst(4).allSatisfy { $0.name == "review" || ($0.tools.isEmpty && $0.guidance.isEmpty) })
         #expect(SupervisorTools.groups.prefix(4).allSatisfy { !$0.tools.isEmpty && !$0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
     }
@@ -51,7 +51,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func gitStatusReachesGitHubAndTheRestCostNothing() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus])
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus, ReviewReadTools.pullRequest])
         if case .external? = SupervisorTools.registry.tool(named: ProjectReadTools.gitStatus)?.cost {} else {
             Issue.record("git_status should cost a GitHub read")
         }
@@ -63,7 +63,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(summary.guidance == [ProjectReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance))
+        #expect(chat.guidance == SupervisorTools.groups.prefix(4).map(\.guidance) + [ReviewReadTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

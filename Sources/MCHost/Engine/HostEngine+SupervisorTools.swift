@@ -44,6 +44,9 @@ extension SupervisorAppAccess {
             artifacts: { await engine()?.supervisorArtifacts(sessionId: $0) },
             sessionTimeline: { await engine()?.supervisorTimeline(sessionId: $0) ?? [] },
             leftovers: { await engine()?.supervisorLeftovers() },
-            diskUsage: { await engine()?.supervisorDiskUsage(path: $0, depth: $1) })
+            diskUsage: { await engine()?.supervisorDiskUsage(path: $0, depth: $1) },
+            changes: { await engine()?.supervisorChanges(sessionId: $0, base: $1) },
+            fileDiff: { await engine()?.supervisorFileDiff(sessionId: $0, path: $1, base: $2) },
+            artifactText: { await engine()?.supervisorArtifactText(sessionId: $0, relativePath: $1, maxBytes: $2) })
     }
 }

@@ -17,6 +17,12 @@ public struct SupervisorAppAccess: Sendable {
     public var leftovers: @Sendable () async -> HousekeepingReport?
     /// Names and sizes under a folder; nil for one housekeeping may not look at.
     public var diskUsage: @Sendable (_ path: String, _ depth: Int) async -> String?
+    /// What a session changed against a base, as the review lists it; nil for a session the host does not run.
+    public var changes: @Sendable (_ sessionId: String, _ base: ReviewBase) async -> ChangeList?
+    /// One changed file's diff, as the review serves it; nil for a session the host does not run.
+    public var fileDiff: @Sendable (_ sessionId: String, _ path: String, _ base: ReviewBase) async -> FileDiff?
+    /// The text of a listed text artifact of at most `maxBytes` bytes; nil for anything else.
+    public var artifactText: @Sendable (_ sessionId: String, _ relativePath: String, _ maxBytes: Int) async -> String?
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },
@@ -24,8 +30,14 @@ public struct SupervisorAppAccess: Sendable {
         artifacts: @escaping @Sendable (_ sessionId: String) async -> [ArtifactInfo]? = { _ in nil },
         sessionTimeline: @escaping @Sendable (_ sessionId: String) async -> [String] = { _ in [] },
         leftovers: @escaping @Sendable () async -> HousekeepingReport? = { nil },
-        diskUsage: @escaping @Sendable (_ path: String, _ depth: Int) async -> String? = { _, _ in nil }
+        diskUsage: @escaping @Sendable (_ path: String, _ depth: Int) async -> String? = { _, _ in nil },
+        changes: @escaping @Sendable (_ sessionId: String, _ base: ReviewBase) async -> ChangeList? = { _, _ in nil },
+        fileDiff: @escaping @Sendable (_ sessionId: String, _ path: String, _ base: ReviewBase) async -> FileDiff? = { _, _, _ in nil },
+        artifactText: @escaping @Sendable (_ sessionId: String, _ relativePath: String, _ maxBytes: Int) async -> String? = { _, _, _ in nil }
     ) {
+        self.changes = changes
+        self.fileDiff = fileDiff
+        self.artifactText = artifactText
         self.leftovers = leftovers
         self.diskUsage = diskUsage
         self.usage = usage
