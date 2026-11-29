@@ -29,7 +29,8 @@ public struct TimelineClient: Sendable {
 /// at most `maxItemsPerMessage` items and `maxMessageBytes` of encoded items (one item of up
 /// to `maxItemBytes` alone), and no more messages than the client has room for. The answer
 /// to a watch (and a reset) is paced the same way: its first message goes at once, the rest
-/// follow one per tick, so a large store never floods a client's buffer (review R2 M-4).
+/// follows on the next ticks within the same byte budget and the client's room, so a large
+/// store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
     public struct Settings: Sendable {
         /// How often a watched transcript is read and pending items are pushed.

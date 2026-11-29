@@ -271,8 +271,8 @@ are kept small where that needs no protocol change.
   client has no room (`TimelineClient.room`).
 - **Logos** are asked for 4 at a time (`ProjectLogos.batch` in
   `Sources/MCUI/Model/Project/ProjectLogos.swift`), never more: each answer lets the next
-  one go. A logo that does not check out, or the host's "the project has no logo" (taken
-  for the oldest fetch out), frees its place too and is asked for again only after the next
+  one go. A logo that does not check out, or the host's "the project has no logo: <path>" (an
+  older host names no path; it is then taken for the oldest fetch out), frees its place too and is asked for again only after the next
   project list. On the host logos go through the bulk lane.
 - **Known exceptions.** A card behind a 512 KiB diff waits about 1.8 s on the degraded link.
   A logo is one line: a PNG of up to 400 KiB (`ProjectLogoLimits.maxPNGBytes`), which is 533 KiB as base64: behind the

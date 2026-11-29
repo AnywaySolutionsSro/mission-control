@@ -61,7 +61,8 @@ public final class ProjectLogos {
     /// lists its projects again or the link is new.
     @ObservationIgnored private(set) var failed: Set<String> = []
     static let batch = 4
-    /// The host's answer to a fetch for a project that has no logo (any more).
+    /// The host's answer to a fetch for a project that has no logo (any more). A current
+    /// host adds ": " and the project's path.
     static let noLogoError = "the project has no logo"
     @ObservationIgnored private var order: [String] = []
 
@@ -116,11 +117,14 @@ public final class ProjectLogos {
         fetchMissing()
     }
 
-    /// The host answered a fetch with "no logo". Errors carry no project, but fetches are
-    /// answered in the order sent, so it is the oldest one out. True when it was one of ours.
+    /// The host answered a fetch with "no logo". A current host names the project, and that
+    /// fetch's place is freed. An older host does not; fetches are answered in the order
+    /// sent, so it is taken for the oldest one out. True when it was one of ours.
     func noteError(_ text: String) -> Bool {
-        guard text == Self.noLogoError, let path = inFlight.first else { return false }
-        inFlight.removeFirst()
+        guard text.hasPrefix(Self.noLogoError) else { return false }
+        let named = text.dropFirst(Self.noLogoError.count + 2)
+        guard let path = text == Self.noLogoError ? inFlight.first : inFlight.first(where: { $0 == named }) else { return false }
+        inFlight.removeAll { $0 == path }
         fail(path)
         fetchMissing()
         return true

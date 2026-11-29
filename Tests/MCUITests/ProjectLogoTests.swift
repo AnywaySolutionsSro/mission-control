@@ -157,9 +157,21 @@ struct ProjectLogoModelTests {
         #expect(sent.all == fetches([0, 1, 2, 3, 4, 5, 0, 1]))
         #expect(model.logos.failed.isEmpty)
 
-        // The same error with no fetch out is an ordinary error.
+        // A current host names the project: that fetch's place is freed, not the oldest.
+        model.apply(.error(ProjectLogos.noLogoError + ": " + logos[1].projectPath))
+        #expect(model.logos.inFlight == [logos[0].projectPath])
+        #expect(model.logos.failed == [logos[1].hash])
+        #expect(model.toast == nil)
+        // Named for a project with no fetch out, it is an ordinary error.
+        model.apply(.error(ProjectLogos.noLogoError + ": /elsewhere"))
+        #expect(model.toast != nil)
+        model.dismissToast()
         model.apply(.projectLogo(logos[0]))
+        model.apply(list)
+
+        // The same error with no fetch out is an ordinary error.
         model.apply(.projectLogo(logos[1]))
+        #expect(model.logos.inFlight.isEmpty)
         model.apply(.error(ProjectLogos.noLogoError))
         #expect(model.toast != nil)
         // A logo for a project that is not listed frees nothing and fails nothing.
