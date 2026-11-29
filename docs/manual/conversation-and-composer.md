@@ -81,6 +81,19 @@ The files are copied to the Studio, into a private folder of the session. Images
 
 Attachments need the connection. Offline: "Not connected. Send again when the Studio is back". If an upload fails, the chip says "Upload failed. Send to try again".
 
+## Mentions: `@`
+
+Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
+
+- **Files** of the session's folder come first, from the agent's own file search. They follow what you type after `@`. While the search runs, the list says **Searching files…**.
+- **Agents** (Claude) or **skills** (Codex) follow the files. They show at once, without waiting for the Studio.
+
+↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`, with a space after it. You can also click a row. Escape closes the list; it opens again when you type. While nothing is listed yet, Tab does nothing and Return sends what you typed.
+
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. Mentions in the composer are tinted. When you send, the message names them for the agent too. If you delete a mention's text, it is no longer named. An image you attach is named as an image.
+
+A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
+
 ## Commands: `/` and the command palette
 
 The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.

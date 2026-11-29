@@ -43,6 +43,7 @@ extension AppModel {
         turnCursorId = nil
         composerMenu = nil
         closeCommandTransients()
+        closeMentionPicker()
         endingSessionId = nil
         terminalAsk = nil
         if renamingSessionId != nil, renamingSessionId != selection.sessionId {

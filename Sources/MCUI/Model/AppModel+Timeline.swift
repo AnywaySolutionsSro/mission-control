@@ -128,6 +128,10 @@ extension AppModel {
         if drafts.count != composerDrafts.count {
             composerDrafts = drafts
         }
+        let mentions = composerMentions.filter { live.contains($0.key) }
+        if mentions.count != composerMentions.count {
+            composerMentions = mentions
+        }
         reconcileSentInputs()
         reconcileModes(live: live)
         reconcileCommands(live: live)

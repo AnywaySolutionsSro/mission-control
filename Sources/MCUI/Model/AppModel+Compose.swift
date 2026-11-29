@@ -48,9 +48,10 @@ extension AppModel {
         guard !text.isEmpty else { return }
         // A command Octopod handles itself (`/context`, `/model opus`) is not sent as text.
         guard !runTypedCommand(text, sessionId: id) else { return }
-        // Refused (a full offline queue): the draft stays.
-        guard sendText(sessionId: id, text: text) else { return }
+        // Refused (a full offline queue): the draft and its mentions stay.
+        guard sendText(sessionId: id, text: text, mentions: draftMentions(for: id)) else { return }
         composerDrafts[id] = nil
+        composerMentions[id] = nil
         conversationJumpedToLatest()
     }
 
@@ -96,22 +97,23 @@ extension AppModel {
     /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
     /// when nothing went: a failed link, a blank text, a gone session, or a full offline queue.
     @discardableResult
-    func submit(_ text: String, to sessionId: String, clientId: UUID) -> Bool {
+    func submit(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) -> Bool {
         guard canWriteToSession, let session = sessions.first(where: { $0.id == sessionId }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         // While the link is coming back, the message waits (`AppModel+Offline`).
         guard !isQueueing else {
-            return enqueueText(session, text: text, clientId: clientId)
+            return enqueueText(session, text: text, clientId: clientId, mentions: mentions)
         }
-        deliver(text, to: sessionId, clientId: clientId)
+        deliver(text, to: sessionId, clientId: clientId, mentions: mentions)
         return true
     }
 
-    /// Sends `text` to the session now and shows its chip: one message in the outbox,
-    /// nothing awaited.
-    func deliver(_ text: String, to sessionId: String, clientId: UUID) {
-        sentInputs = sentInputs.adding(SentInput(id: clientId, text: text, sentAt: clock()), to: sessionId)
-        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId))
+    /// Sends `text` and its mentions (none: `nil` on the wire) to the session now and shows
+    /// its chip: one message in the outbox, nothing awaited.
+    func deliver(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) {
+        let input = SentInput(id: clientId, text: text, sentAt: clock(), mentions: mentions)
+        sentInputs = sentInputs.adding(input, to: sessionId)
+        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions))
     }
 
     /// "Take back" on a message the agent holds for its next step: the host is asked to
@@ -132,7 +134,7 @@ extension AppModel {
         guard canSendAgain(phase) else { return }
         let before = sentInputs
         sentInputs = sentInputs.removing(id, from: sessionId)
-        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id) {
+        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id, mentions: input.mentions) {
             sentInputs = before
         }
     }
@@ -141,7 +143,7 @@ extension AppModel {
 
     /// What became of a sent message. A delivered one keeps its chip, marked, until the
     /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
-    /// that the host dropped comes back into the composer, after what is there.
+    /// that the host dropped comes back into the composer, after what is there, with its mentions.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
         // Only the live link's answers count: one arriving as the link drops is not trusted.
         guard connection == .connected else { return }
@@ -154,6 +156,10 @@ extension AppModel {
         sentInputs = sentInputs.removing(clientId, from: sessionId)
         let draft = composerDraft(for: sessionId)
         setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
+        // Its mentions come back with it.
+        composerMentions[sessionId] = input.mentions.reduce(composerMentions[sessionId] ?? []) {
+            DraftMentions.adding($1, to: $0)
+        }
     }
 
     /// The link dropped or a snapshot replaced what the client knew: answers in flight may

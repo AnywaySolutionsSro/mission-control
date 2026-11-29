@@ -1,7 +1,7 @@
 # Client model for structured sessions
 
 How the macOS client sends messages into a running turn, cycles permission modes, runs
-commands from the palette and the `/` list, and draws what a structured session adds to the
+commands from the palette and the `/` list, mentions files, agents and skills with `@`, and draws what a structured session adds to the
 conversation (notices, nested subagent work). The wire
 types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`.
@@ -15,8 +15,11 @@ types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 - Every sender goes through `submit`: the composer, the Review sheet, attachments.
 - While the link comes back, the message waits in the offline queue
   (`AppModel+Offline.swift`). The `clientId` is minted when the message is queued
-  (`QueuedAction.Kind.sendText(sessionId:text:clientId:)`), so a resend names the same message.
-  Its chip shows once the message is sent.
+  (`QueuedAction.Kind.sendText(sessionId:text:clientId:mentions:)`), so a resend names the same
+  message. Its chip shows once the message is sent.
+- A message's mentions (`[Mention]`, see "Mentions" below) go with it through `submit`,
+  `deliver`, the offline queue and its `SentInput`. "Send again" sends them again, and a
+  taken-back message brings them back into the draft. No mentions go as `mentions: nil`.
 - Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and
   `EditorCommand.sendNow`. Control-Return (`insertLineBreak:`) now reads as `.newline`.
 
@@ -242,6 +245,60 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - A rewind preview never becomes a card.
   - A link is text with Copy (⌘⇧C) and Open (⌘⇧O). It is never opened by itself. Open
     appears only for a clean `http`/`https` URL with a host and no user name or password.
+
+## Mentions: the `@` picker
+
+The composer's `@` picker (spec §8, §8a.3) lists files from the agent's own search, then the
+session's agents (Claude) or skills (Codex).
+
+- **The word.** `MentionQuery.active(in:caret:)` (`Sources/MCUI/Model/Session/MentionQuery.swift`)
+  finds the `@word` at the caret: an `@` at the start of the text or after whitespace, then no
+  whitespace up to the caret. The caret is a UTF-16 offset. The range runs to the end of the
+  word; the query is the text before the caret. A word longer than 256 bytes is not a mention.
+- **Reporting the caret.** `ComposerEditor.onCaret` (`textViewDidChangeSelection`) reports the
+  text and the caret on every move or keystroke. The caret is nil while text is selected or an
+  input method composes. Changes made by `updateNSView` or `place` are not reported.
+  `AppModel.composerCaretMoved(sessionId:text:caret:)` (`Sources/MCUI/Model/AppModel+Mentions.swift`)
+  opens, ranks or closes `AppModel.mentionPicker`.
+- **Rows.** `MentionPicker` (`Model/Session/MentionPicker.swift`) is a value.
+  - `MentionIndex` (`MentionIndex.swift`) holds the agents or skills, built once when the
+    picker opens and again when a `sessionCatalog` arrives. Names must pass
+    `CommandPalette.isSafeName`, once each without case.
+  - `typing(_:newId:)` ranks at once: the last file answer filtered by the query (its letters
+    in order, over UTF-8 folded when the answer came), then the local rows. It returns the
+    `searchFiles(sessionId:query:requestId:)` the query needs, or nil when the query did not change.
+  - `receiving(requestId:items:catalog:)` takes only the latest request's answer. It reads at
+    most 512 items. A highlight the user moved stays on its row.
+  - At most 20 rows; agents and skills keep five places when files would fill the list.
+  - A keystroke folds no string: the budget tests count through `MentionPicker.$probe`
+    (zero per keystroke) and time a keystroke over 512 files, 1 000 skills and a
+    20 000-character draft (≤ 8 ms, the fastest of seven runs).
+- **Host paths are untrusted.** A path that is empty, absolute, starts with `~`, has an empty,
+  `.` or `..` part, holds a NUL or is over 1 024 bytes is not listed (`isContainedPath`). A
+  folder gets one trailing `/`. Rows are drawn through `TextSanitizer.reveal`
+  (`MentionPicker.label(for:)`); a path with hidden characters is listed with them as tokens
+  and fails `isAcceptable`, so a picked path is inserted exactly as listed.
+- **The debounce.** `scheduleMentionSearch` sends the search after `mentionDebounce` (60 ms)
+  of quiet, through `mentionSleep` (tests use a virtual clock). `sendMentionSearch` checks
+  again that the request is still the open picker's latest and the link is connected.
+  `ServerMessage.fileMatches` goes to `applyFileMatches`.
+- **Keys.** `Composer.handleKey` asks `AppModel.mentionKey(_:)` first, which decides on the
+  picker as it is at the moment of the key. ↑/↓ move. Tab accepts, and is kept while nothing is
+  listed, so focus never leaves the composer. Return accepts while rows are listed and
+  otherwise sends. Escape goes through `AppModel.handle`: `cancel()` closes the picker after
+  the palette and its sheet, keeps the composer focused, and keeps it closed until the draft
+  changes (`mentionDismissedText`). A session switch closes it.
+- **Accepting.** `acceptMention(at:)` finds the `@word` again in the live draft (nothing
+  changes if it went), replaces it with `MentionPicker.insertion(for:)` and a space, and adds
+  the mention to `composerMentions` (`DraftMentions.adding`, at most 64). `composerCaret`
+  names the new text and the offset after the space; `ComposerEditor` puts the caret there on
+  the next `caretRequest` (`place(_:at:)`, which ends an input-method composition first).
+- **Chips and sending.** `DraftMentions.ranges(of:in:)` finds each mention's text as a whole
+  word; `MentionChips.draw` tints those ranges with the layout manager's temporary attributes,
+  so the text, the caret and undo are untouched. `sendComposer` sends
+  `draftMentions(for:)`, the mentions whose text is still in the draft. With attachments,
+  `finishAttachmentSend` adds an image mention for each stored image
+  (`DraftMentions.images(from:)`, the host path as the path).
 
 ## Conversation rows
 

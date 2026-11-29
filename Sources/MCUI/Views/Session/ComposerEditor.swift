@@ -251,16 +251,24 @@ extension EditorCommandHandling {
 /// suggestion list) and returns true when it used it.
 ///
 /// A new `caretRequest` shows `text` with the caret at its end (a completion replaced the
-/// word being typed); otherwise text the model adds keeps the caret where it is.
+/// word being typed), or at `caret`'s offset when `caret` names that text (a mention went in
+/// mid-text); otherwise text the model adds keeps the caret where it is.
+///
+/// `onCaret` hears the text and the caret (UTF-16) whenever the user moves the caret or
+/// types; the caret is nil while text is selected or an input method composes. `chips` are
+/// the UTF-16 ranges drawn as mention chips (tinted, the text unchanged).
 struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     var isEnabled = true
     var caretRequest = 0
+    var caret: ComposerCaret?
     let onSubmit: () -> Void
     let onCommand: (EditorCommand) -> Bool
     /// Paste and drop hand the pasteboard here first (attachments); nil keeps plain text.
     var onPasteboard: ((NSPasteboard) -> Bool)?
+    var onCaret: ((String, Int?) -> Void)?
+    var chips: [NSRange] = []
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -276,12 +284,15 @@ struct ComposerEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        coordinator.isUpdating = true
         if coordinator.caretRequest != caretRequest {
             coordinator.caretRequest = caretRequest
-            coordinator.place(text)
+            coordinator.place(text, at: caret?.text == text ? caret?.offset : nil)
         } else {
             coordinator.show(text)
         }
+        coordinator.isUpdating = false
+        coordinator.drawChips(chips)
         coordinator.textView.isEditable = isEnabled
         coordinator.textView.onPasteboard = onPasteboard
         coordinator.applyFocusRequest(isFocused && isEnabled)
@@ -304,6 +315,10 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     var caretRequest: Int
     /// True while `place` changes the text: the change is the model's, not the user's.
     private var isPlacing = false
+    /// True while `updateNSView` shows the model's text: caret moves are not reported back.
+    var isUpdating = false
+    /// The chip ranges drawn now.
+    private(set) var chipRanges: [NSRange] = []
 
     /// The focus the model last asked for. Focus moves only when the model's request changes:
     /// the view's own report of a click reaches the model a moment later, and an update in
@@ -348,9 +363,10 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         parent.text = textView.string
     }
 
-    /// Shows `text` with the caret at its end. An input method's composition still open is
-    /// ended first, so no marked text is left over the word the completion replaced.
-    func place(_ text: String) {
+    /// Shows `text` with the caret at `offset` (UTF-16, clamped), or at its end when nil. An
+    /// input method's composition still open is ended first, so no marked text is left over
+    /// the word the completion replaced.
+    func place(_ text: String, at offset: Int? = nil) {
         isPlacing = true
         defer { isPlacing = false }
         if textView.hasMarkedText() {
@@ -360,7 +376,24 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         if textView.string != text {
             textView.string = text
         }
-        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        let length = (text as NSString).length
+        textView.setSelectedRange(NSRange(location: min(max(offset ?? length, 0), length), length: 0))
+    }
+
+    /// The user moved the caret or typed: the parent hears the text and where the caret is.
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard !isPlacing, !isUpdating, let onCaret = parent.onCaret else { return }
+        let selected = textView.selectedRange()
+        onCaret(textView.string, selected.length == 0 && !textView.hasMarkedText() ? selected.location : nil)
+    }
+
+    /// Tints `ranges` as chips (the layout manager's temporary attributes: the text and its
+    /// undo stay as typed), drawn again on every update while there are any, since editing
+    /// the text moves or clears them. Ranges past the text are left out.
+    func drawChips(_ ranges: [NSRange]) {
+        guard !(ranges.isEmpty && chipRanges.isEmpty), let layout = textView.layoutManager else { return }
+        chipRanges = ranges
+        MentionChips.draw(ranges, in: layout, length: (textView.string as NSString).length)
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {

@@ -1,0 +1,278 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// A debounce sleep on a clock the test moves: each sleeper wakes once the clock passes its
+/// deadline, cancelled or not (a cancelled one then gives up by itself).
+@MainActor
+final class VirtualSleep {
+    private(set) var now: Duration = .zero
+    private var sleepers: [(deadline: Duration, wake: CheckedContinuation<Void, Never>)] = []
+
+    var waiting: Int { sleepers.count }
+
+    func sleep(_ duration: Duration) async {
+        await withCheckedContinuation { sleepers.append((now + duration, $0)) }
+    }
+
+    func advance(_ duration: Duration) {
+        now += duration
+        let due = sleepers.filter { $0.deadline <= now }
+        sleepers.removeAll { $0.deadline <= now }
+        due.forEach { $0.wake.resume() }
+    }
+}
+
+/// The picker in the model: the debounce, answers, keys, accepting and sending (spec §8a).
+@MainActor
+struct MentionModelTests {
+    static let id = CommandPaletteTests.id
+    let sent = SentMessages()
+
+    func makeModel(catalog: SessionCatalog? = MentionPickerTests.claudeCatalog, sleep: VirtualSleep? = nil) -> AppModel {
+        let model = CommandModelTests().makeModel(catalog: catalog)
+        let sent = sent
+        model.onSend = { sent.record($0) }
+        if let sleep {
+            model.mentionSleep = { duration in await sleep.sleep(duration) }
+        }
+        return model
+    }
+
+    var searches: [ClientMessage] {
+        sent.all.filter { if case .searchFiles = $0 { true } else { false } }
+    }
+
+    /// Types `text` into the draft with the caret at its end, as the editor reports it.
+    func type(_ text: String, in model: AppModel, caret: Int? = nil) {
+        model.setComposerDraft(text, for: Self.id)
+        model.composerCaretMoved(sessionId: Self.id, text: text, caret: caret ?? text.utf16.count)
+    }
+
+    func waitForSleepers(_ count: Int, _ sleep: VirtualSleep) async {
+        for _ in 0..<1_000 where sleep.waiting < count {
+            await Task.yield()
+        }
+    }
+
+    // MARK: Budget (spec §8a.1)
+
+    /// Three keystrokes 20 ms apart ask the host once, 60 ms after the last.
+    @Test func typingQuicklySendsOneSearch() async {
+        let sleep = VirtualSleep()
+        let model = makeModel(sleep: sleep)
+        for (step, text) in ["@H", "@Ho", "@Hos"].enumerated() {
+            type(text, in: model)
+            await waitForSleepers(step + 1, sleep)
+            sleep.advance(.milliseconds(20))
+        }
+        #expect(searches.isEmpty)
+        sleep.advance(.milliseconds(39))
+        await Task.yield()
+        #expect(searches.isEmpty)
+        sleep.advance(.milliseconds(1))
+        await model.mentionSearch?.value
+        #expect(searches.count == 1)
+        guard case .searchFiles(let sessionId, let query, let requestId) = searches.first else { return }
+        #expect(sessionId == Self.id && query == "Hos" && requestId == model.mentionPicker?.requestId)
+    }
+
+    /// The agents need no host: they are listed in the same update as the keystroke.
+    @Test func agentsAreListedWithTheKeystroke() {
+        let model = makeModel()
+        type("ask @code", in: model)
+        #expect(model.mentionPicker?.rows.map(\.name) == ["code-reviewer"])
+        #expect(model.isSearchingMentions)
+    }
+
+    /// The real debounce: after 60 ms of quiet the search goes once.
+    @Test func theRealDebounceSendsAfterItsDelay() async {
+        let model = makeModel()
+        type("@Pack", in: model)
+        await model.mentionSearch?.value
+        #expect(searches.count == 1)
+    }
+
+    @Test func noSearchGoesForAClosedPickerOrWhileOffline() {
+        let model = makeModel()
+        type("@Ho", in: model)
+        let search = ClientMessage.searchFiles(sessionId: Self.id, query: "Ho", requestId: model.mentionPicker!.requestId!)
+        model.apply(.reconnecting(attempt: 1))
+        model.sendMentionSearch(search)
+        #expect(!model.isSearchingMentions)
+        model.apply(.connected)
+        model.sendMentionSearch(.searchFiles(sessionId: Self.id, query: "Ho", requestId: UUID()))
+        model.sendMentionSearch(.interrupt(sessionId: Self.id))
+        #expect(searches.isEmpty)
+        model.sendMentionSearch(search)
+        #expect(searches.count == 1)
+        model.closeMentionPicker()
+        model.sendMentionSearch(search)
+        #expect(searches.count == 1)
+        #expect(!model.isSearchingMentions)
+    }
+
+    // MARK: Answers
+
+    @Test func onlyTheLatestAnswerIsTaken() throws {
+        let model = makeModel()
+        type("@Ho", in: model)
+        let old = try #require(model.mentionPicker?.requestId)
+        type("@Hos", in: model)
+        let current = try #require(model.mentionPicker?.requestId)
+        model.apply(.fileMatches(sessionId: Self.id, requestId: old, items: [FileMatch(path: "old.swift", isDirectory: false)]))
+        #expect(model.mentionPicker?.rows.contains { $0.path == "old.swift" } == false)
+        model.apply(.fileMatches(sessionId: "s-other", requestId: current, items: [FileMatch(path: "x.swift", isDirectory: false)]))
+        #expect(model.mentionPicker?.rows.contains { $0.path == "x.swift" } == false)
+        model.apply(.fileMatches(sessionId: Self.id, requestId: current, items: [FileMatch(path: "Hosts.swift", isDirectory: false)]))
+        #expect(model.mentionPicker?.rows.first?.path == "Hosts.swift")
+        model.closeMentionPicker()
+        model.apply(.fileMatches(sessionId: Self.id, requestId: current, items: []))
+        #expect(model.mentionPicker == nil)
+    }
+
+    /// A new catalog lists its agents in the open picker; another session's changes nothing.
+    @Test func aNewCatalogReachesTheOpenPicker() {
+        let model = makeModel()
+        type("@", in: model)
+        model.apply(.sessionCatalog(CommandPaletteTests.catalog([], agents: ["designer"])))
+        #expect(model.mentionPicker?.rows.map(\.name) == ["designer"])
+        let other = SessionCatalog(sessionId: "s-7f3a", commands: [], agents: ["x"], models: [], modes: [], mcp: [])
+        model.apply(.sessionCatalog(other))
+        #expect(model.mentionPicker?.rows.map(\.name) == ["designer"])
+    }
+
+    // MARK: Opening and closing
+
+    @Test func textWithoutAMentionClosesThePicker() {
+        let model = makeModel()
+        type("@co", in: model)
+        #expect(model.mentionPicker != nil)
+        type("@co ", in: model)
+        #expect(model.mentionPicker == nil)
+        type("@co", in: model)
+        model.composerCaretMoved(sessionId: Self.id, text: "@co", caret: nil)
+        #expect(model.mentionPicker == nil)
+        // Another session's composer, or one not shown, opens nothing.
+        model.composerCaretMoved(sessionId: "s-7f3a", text: "@co", caret: 3)
+        #expect(model.mentionPicker == nil)
+    }
+
+    /// Escape goes through the window's key handling: the picker closes first, the composer
+    /// keeps the keyboard, and the picker stays closed until the draft changes.
+    @Test func escapeClosesThePickerAndKeepsTheComposer() {
+        let model = makeModel()
+        model.isComposerFocused = true
+        type("@co", in: model)
+        #expect(model.handle(KeyInput(key: KeyEquivalent.escape.character, modifiers: [])))
+        #expect(model.mentionPicker == nil)
+        #expect(model.isComposerFocused)
+        model.composerCaretMoved(sessionId: Self.id, text: "@co", caret: 2)
+        #expect(model.mentionPicker == nil)
+        type("@cod", in: model)
+        #expect(model.mentionPicker != nil)
+        // From the editor's Escape too.
+        #expect(model.mentionKey(.cancel))
+        #expect(model.mentionPicker == nil)
+        #expect(model.isComposerFocused)
+    }
+
+    /// A session the model doesn't know has no agents or skills to list.
+    @Test func anUnknownSessionListsNothingLocal() {
+        let model = makeModel()
+        #expect(model.agent(of: "s-missing") == .unknown)
+        #expect(model.mentionIndex(for: "s-missing").mentions.isEmpty)
+    }
+
+    @Test func switchingSessionsClosesThePicker() {
+        let model = makeModel()
+        type("@co", in: model)
+        model.selection.sessionId = "s-7f3a"
+        #expect(model.mentionPicker == nil)
+        #expect(!model.mentionKey(.down))
+    }
+
+    // MARK: Keys
+
+    @Test func arrowsMoveAndWrapWhileThereAreRows() {
+        let model = makeModel()
+        type("@", in: model)
+        #expect(model.mentionKey(.down))
+        #expect(model.mentionPicker?.selection == 1)
+        #expect(model.mentionKey(.up))
+        #expect(model.mentionKey(.up))
+        #expect(model.mentionPicker?.selection == 2)
+        #expect(!model.mentionKey(.previous))
+        #expect(!model.mentionKey(.newline))
+        type("@zzz", in: model)
+        #expect(!model.mentionKey(.down))
+    }
+
+    /// With nothing listed yet, Tab stays in the composer and Return sends as typed.
+    @Test func tabWaitsAndReturnSendsWhileNothingIsListed() {
+        let model = makeModel()
+        type("@zzz", in: model)
+        #expect(model.mentionKey(.next))
+        #expect(!model.mentionKey(.submit))
+        #expect(model.composerDraft(for: Self.id) == "@zzz")
+    }
+
+    /// "@", "Host", Tab: one mention in the draft (spec §8a.6, two chords).
+    @Test func mentionByPrefixIsTwoChords() throws {
+        let model = makeModel()
+        type("look at @Host", in: model)
+        let requestId = try #require(model.mentionPicker?.requestId)
+        model.apply(.fileMatches(sessionId: Self.id, requestId: requestId, items: [FileMatch(path: "Sources/MCHost/", isDirectory: true)]))
+        #expect(model.mentionKey(.next))
+        #expect(model.composerDraft(for: Self.id) == "look at @Sources/MCHost/ ")
+        #expect(model.composerMentions[Self.id] == [Mention(kind: .file, name: "MCHost", path: "Sources/MCHost/")])
+        #expect(model.composerCaret == ComposerCaret(text: "look at @Sources/MCHost/ ", offset: 25))
+        #expect(model.mentionPicker == nil)
+    }
+
+    /// Return accepts mid-text: the rest of the word goes, the caret lands after the space,
+    /// and the text after it stays.
+    @Test func returnAcceptsInTheMiddleOfTheText() {
+        let model = makeModel()
+        let before = model.composerCaretRequest
+        type("ask @plaXX to check", in: model, caret: 8)
+        #expect(model.mentionKey(.submit))
+        #expect(model.composerDraft(for: Self.id) == "ask @planner to check")
+        #expect(model.composerCaret?.offset == 13)
+        #expect(model.composerCaretRequest == before &+ 1)
+        #expect(model.isComposerFocused)
+    }
+
+    /// A row whose name has hidden characters is refused with a reason; nothing changes.
+    @Test func aRowWithHiddenCharactersIsRefused() throws {
+        let model = makeModel(catalog: nil)
+        type("@inv", in: model)
+        let requestId = try #require(model.mentionPicker?.requestId)
+        model.apply(.fileMatches(sessionId: Self.id, requestId: requestId, items: [FileMatch(path: "inv\u{202E}gpj.exe", isDirectory: false)]))
+        #expect(model.mentionKey(.submit))
+        #expect(model.composerDraft(for: Self.id) == "@inv")
+        #expect(model.toast?.message == AppModel.hiddenCharactersMessage)
+        #expect(!model.acceptMention(at: 0))
+    }
+
+    /// The word is found again in the draft as it is at the moment of the key: when it went,
+    /// nothing is inserted and the picker closes.
+    @Test func acceptingRechecksTheDraft() {
+        let model = makeModel()
+        type("@pla", in: model)
+        model.setComposerDraft("plain words", for: Self.id)
+        #expect(!model.acceptMention())
+        #expect(model.composerDraft(for: Self.id) == "plain words")
+        #expect(model.mentionPicker == nil)
+        #expect(!model.acceptMention())
+    }
+
+    @Test func aClickedRowIsAccepted() {
+        let model = makeModel()
+        type("@", in: model)
+        #expect(model.acceptMention(at: 2))
+        #expect(model.composerDraft(for: Self.id) == "@planner ")
+    }
+}

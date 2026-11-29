@@ -62,6 +62,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | Shift-Return or Option-Return | New line |
 | Control-Return | New line |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
+| `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |
 | ⌘V | Paste text, or a screenshot as an attachment |
 
 ## Command palette
