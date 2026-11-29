@@ -161,8 +161,11 @@ struct MotionWindowTests {
     // MARK: Reopening a session
 
     /// A session left while reading history opens again at its newest row, following, with
-    /// no stale pill: the fresh list and the follower agree.
-    @Test func reopeningASessionLeftScrolledUpFollowsAtTheBottom() async throws {
+    /// no stale pill: the fresh list and the follower agree. No window: the list is built as
+    /// the session view builds it (`ConversationBody.list`), and its appearance
+    /// (`ConversationList.appeared`) is the event that tells the follower. The list itself
+    /// starts at its newest row by its `defaultScrollAnchor(.bottom, for: .initialOffset)`.
+    @Test func reopeningASessionLeftScrolledUpFollowsAtTheBottom() throws {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
@@ -170,33 +173,21 @@ struct MotionWindowTests {
         model.select(session: "s-9b10")
         model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.short, reset: true))
         let store = try #require(model.timelines["s-9b10"])
-        let window = shownWindow(
-            SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760)
-                .environment(\.terminalLauncher, .inert).environment(\.terminalSurface, .preview))
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(200))
+        let session = try #require(model.selectedSession)
         model.conversationScrolled(distanceFromBottom: 600, byUser: true, in: "s-9b10")
         #expect(store.follower.showsJumpToLatest)
-        let left = try #require(SessionIsolationTests().findAll(ComposerTextView.self, in: window.contentView).first)
         model.select(session: "s-e5d2")
-        window.contentView?.layoutSubtreeIfNeeded()
-        // Past the cross-fade (the leaving view is gone): back within it, the same view comes
-        // back, scrolled as it was.
-        let faded = ContinuousClock.now + .seconds(30)
-        while SessionIsolationTests().findAll(ComposerTextView.self, in: window.contentView).contains(where: { $0 === left }),
-              ContinuousClock.now < faded {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try await Task.sleep(for: .milliseconds(50))
+        // The leaving list may still report as it goes: for its own session, never this one.
+        ConversationBody(model: model, session: session, store: store).scrolled(distanceFromBottom: 600, byUser: false)
         // Still reading while away: nothing moved it.
         #expect(!store.follower.isFollowing)
         model.select(session: "s-9b10")
-        window.contentView?.layoutSubtreeIfNeeded()
-        let deadline = ContinuousClock.now + .seconds(30)
-        while store.follower.showsJumpToLatest, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        let list = ConversationBody(model: model, session: session, store: store).list(store)
+        #expect(list.follow.follower.showsJumpToLatest && list.cursorId == nil)
+        list.appeared()
         #expect(store.follower.isFollowing)
         #expect(!store.follower.showsJumpToLatest)
+        // Following, the list holds on to its bottom as rows grow.
+        #expect(ConversationList.sizeChangeAnchor(isFollowing: store.follower.isFollowing) == .bottom)
     }
 }

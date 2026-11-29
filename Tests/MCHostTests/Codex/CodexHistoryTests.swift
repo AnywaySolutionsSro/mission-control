@@ -136,6 +136,20 @@ import Testing
         _ = await session.stop()
     }
 
+    /// The deadline is checked before each page, on the injected clock: a read whose time is
+    /// gone before its first page asks for none. No request is open then, so the session's
+    /// two reads (the deadline, then the time left) are the only ones the stepping clock sees.
+    @Test func aReadWithNoTimeLeftAsksForNoPage() async throws {
+        let clock = CodexClock()
+        let (session, transport, _, _) = try await CodexHandTransport.started(clock: clock)
+        transport.silence()
+        clock.step(by: 31)
+        await #expect(throws: AgentFailure.timedOut("history")) { _ = try await session.history() }
+        clock.step(by: 0)
+        #expect(!transport.written.contains { $0["method"] == "thread/turns/list" })
+        _ = await session.stop()
+    }
+
     @Test func theProcessEndingEndsTheRead() async throws {
         let harness = try await H.started([], then: [S.expect("thread/turns/list"), .exit(1, stderr: "")])
         await #expect(throws: AgentFailure.notRunning) { _ = try await harness.session.history() }
