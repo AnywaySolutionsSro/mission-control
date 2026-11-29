@@ -223,7 +223,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store and the schedule.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the package checks.
 
 ### Model
 
@@ -273,3 +273,43 @@ The other methods:
 - A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
 - An interval that is not a positive, finite number is dropped.
 - `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.
+
+### Checks
+
+Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the `kinds` it reports and an `interval`, and returns a `CheckResult`:
+
+- `facts(_:skipped:)`: the findings and how many entries failed validation;
+- `notInstalled`: the tool is at none of its candidate paths. The check is skipped silently and nothing is run;
+- `failed(_:)`: a host-written reason to log. It never holds the tool's output.
+
+**The package checks** (`Sources/MCHost/Initiative/Checks/`) run once a day:
+
+| Check | Id | Command it runs | Action on the card |
+|---|---|---|---|
+| `BrewCheck` | `brew` | `brew outdated --json=v2` | formula: `runUpdate` of `<brew> upgrade --formula <name>`; cask: `copyCommand` of `brew upgrade --cask <name>` |
+| `NpmCheck` | `npm` | `npm outdated -g --json` | `runUpdate` of `<npm> install -g <name>@<latest>` |
+| `PnpmCheck` | `pnpm` | `pnpm outdated -g --format json` | `runUpdate` of `<pnpm> add -g <name>@<latest>` |
+| `PipCheck` | `pip` | `python3 -m pip list --user --outdated --format=json` | `runUpdate` of `<python3> -m pip install --user --upgrade <name>==<latest>` |
+
+- **Where the tools come from.** `ToolLocator` (`Sources/MCHost/Initiative/ToolLocator.swift`) takes the first executable of fixed paths: `/opt/homebrew/bin`, then `/usr/local/bin` (and `/usr/bin/python3` for pip). Never `PATH` or a search a repository could influence.
+- **How they run.** `PackageCheckRun` runs the fixed argument array through `ProcessRunning`, with no shell and no stdin. The runner is built with `CheckLimits`: a 60 s timeout and 1 MiB of output.
+- **What fails a run.** Each of these fails the whole run, with nothing suggested:
+  - an unexpected exit status (npm and pnpm exit 1 when something is outdated, so 0 and 1 are accepted there; brew and pip need 0);
+  - a timeout, or more than 1 MiB of output;
+  - text before the JSON (a warning on stdout), or anything that is not JSON of the expected shape;
+  - npm's own error report (`{"error": {…}}`).
+
+  Output that is only whitespace means nothing is outdated.
+- **Validation.** Every name passes `PackageName.parse` and both versions pass `PackageVersion.parse` (`Sources/MCHost/Initiative/PackageIdentifiers.swift`), or the entry is dropped and counted in `skipped`.
+  - A name: `^(@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9+._@-]{0,127}$`. Homebrew names may also have one or two `owner/tap/` segments, each starting with a letter or digit.
+  - A version: `^[0-9A-Za-z][0-9A-Za-z+._~-]{0,63}$`.
+  - Both must be ASCII and at most 256 bytes before any pattern is tried.
+  - A value that passes never starts with `-`, so it cannot be read as an option.
+  - pip names are folded to lower case (ASCII letters only) before validation.
+- **What is left out without counting:**
+  - a package already at its target;
+  - a pinned formula (`brew upgrade` would not touch it);
+  - the agent CLIs: the `codex` and `claude-code` formulae and casks, and `@anthropic-ai/claude-code` and `@openai/codex` on npm and pnpm. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
+- **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
+- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
+- **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.
