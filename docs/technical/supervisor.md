@@ -384,7 +384,7 @@ An argument that is present with the wrong type refuses the call ("unknown tool 
 
 - One entry a line, two spaces of indent a level, `/` after a folder. The start folder itself is not printed.
 - A line the tool adds starts with `# ` (`ProjectFiles.notePrefix`): `# empty`, `# … 23 more`, and the note that the tree is incomplete. An entry whose shown name starts with `#` is printed with `./` before it, so no file can be named like a note. `find_files` follows the same rule.
-- A folder at the last level is not opened for printing; it shows the number of entries it holds, as `name/ (12)`. The number counts what a tree would show.
+- A folder at the last level is not opened for printing; it shows the number of entries it holds, as `name/ (12)`. The number counts what a tree would show. A `+` after the number (`name/ (4+)`) marks only a folder whose own count was cut short or that was not read.
 - At most 400 entries (`maxTreeEntries`). Entries past that are counted and reported as a line `# … 23 more`.
 - At most 16 KiB (`maxTreeBytes`), cut with `…`.
 - A name is one clean line of at most 200 bytes; a name with nothing printable is shown as `?`.
@@ -430,7 +430,7 @@ An argument that is present with the wrong type refuses the call ("unknown tool 
 - Every path and line in the output is one clean line (`SupervisorText.line`): control characters, bidi overrides and zero-width characters are removed, so a file name cannot forge a second line. A cut is marked with `…`.
 - No program is started. The search is done in-process on literal text.
 - Matching is `LiteralMatcher` (`LiteralMatcher.swift`): Knuth-Morris-Pratt over bytes, at most two byte comparisons a byte whatever the pattern. ASCII letters match in either case; every other byte must match exactly, so a non-ASCII letter matches only as written. The pattern is put in composed form (NFC). A file's content is matched as stored; a file's path is composed first, because the file system hands names out decomposed.
-- Lines end at the newline byte, so a file with CR LF line ends has lines. At most 4 KiB of a matching line are decoded before it is cut to 200 bytes.
+- Lines end at the newline byte, so a file with CR LF line ends has lines. `read_file` numbers lines the same way (and drops the CR that ends each), so a search hit's line number is the line `read_file` shows. At most 4 KiB of a matching line are decoded before it is cut to 200 bytes.
 - A search has a deadline, asked before each file: 10 seconds for `search` (`maxSearchSeconds`). When it passes, the search ends with `stopped`.
 
 `ProjectFiles.search(_:in:maxBytes:maxMatches:)` is the bounded search. It returns the match lines, the bytes read and `stopped`: whether a bound other than the match limit ended it or cut a file short (the byte ceiling, 2 000 files, the entries or the depth of the walk, a folder on another volume, or the deadline). `search` then adds "(search stopped: it read all it may; narrow the path)". A path it cannot use finds nothing.

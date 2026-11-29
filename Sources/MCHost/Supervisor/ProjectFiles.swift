@@ -82,9 +82,14 @@ struct ProjectFiles: Sendable {
         guard !data.contains(0) else { return .failure(.binary) }
         let lines = data.split(separator: LiteralMatcher.newline, omittingEmptySubsequences: false)
         let numbered = lines.enumerated().dropFirst(first - 1).prefix(count)
-            .map { String(format: "%6d\t", $0.offset + 1) + String(decoding: $0.element, as: UTF8.self) }
+            .map { String(format: "%6d\t", $0.offset + 1) + String(decoding: Self.withoutReturn($0.element), as: UTF8.self) }
         let text = numbered.isEmpty ? "(no lines at offset \(first); the file has \(lines.count))" : numbered.joined(separator: "\n")
         return .success(SupervisorText.clean(text, maxBytes: Self.maxReadBytes))
+    }
+
+    /// A line without the carriage return that ends it in a CR LF file.
+    private static func withoutReturn(_ line: Data) -> Data {
+        line.last == UInt8(ascii: "\r") ? line.dropLast() : line
     }
 
     /// At most `maxFileBytes` of the regular file at a path `resolve` returned. It is opened
