@@ -196,11 +196,11 @@ public struct AppEnvironment {
 
 extension HostRuntime {
     /// A runtime with the real process runner and ntfy client, whose supervisor reads its
-    /// API key from the Keychain (where Settings stores it).
+    /// API key from the Keychain (where Settings stores it) and runs its initiative checks.
     public static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
         HostRuntime(
             paths: paths, hookBinary: hookBinary, loginItem: loginItem,
-            keys: KeychainAPIKeyStore(backend: SystemKeychain()))
+            keys: KeychainAPIKeyStore(backend: SystemKeychain()), runsInitiative: true)
     }
 }
 
