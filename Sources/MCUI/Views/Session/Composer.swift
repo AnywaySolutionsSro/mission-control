@@ -44,6 +44,9 @@ struct Composer: View {
     var caretRequest = 0
     /// The `@` picker and the draft's mentions; nil: no mentions.
     var mentions: MentionActions?
+    /// A key neither list took, for the key router (`AppModel.composerKey`): Escape, Tab,
+    /// ⇧⇥ and the arrows. Nil: the composer's own handling only.
+    var onKey: ((EditorCommand) -> Bool)?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var memo = SuggestionMemo()
@@ -174,12 +177,13 @@ struct Composer: View {
     }
 
     /// The editor's keys: the `@` picker's, then the suggestion list's while it is open,
-    /// then ⇧⇥ for the mode.
+    /// then the key router's (`onKey`), or ⇧⇥ for the mode without one.
     func handleKey(_ command: EditorCommand) -> Bool {
         if let mentions, mentions.key(command) {
             return true
         }
         guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else {
+            if let onKey, isEnabled { return onKey(command) }
             return cycleMode(on: command)
         }
         suggestions = outcome.state

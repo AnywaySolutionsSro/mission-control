@@ -83,9 +83,9 @@ struct DecisionCard: View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
                 approveOrOpen
-                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: ShortcutCatalog.hint(for: .approvalDeny)) }
                     .buttonStyle(PillStyle(kind: .deny))
-                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: ShortcutCatalog.hint(for: .reply)) }
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
@@ -109,7 +109,7 @@ struct DecisionCard: View {
         } else if model.canApprove(card), model.offersSessionScope(card.id) {
             ScopeControl(approveOnce: approve, approveForSession: approveForSession)
         } else if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: ShortcutCatalog.hint(for: .approvalAllow)) }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }

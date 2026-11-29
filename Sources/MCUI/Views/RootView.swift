@@ -59,6 +59,9 @@ public struct RootView: View {
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
         .overlay { signIn }
+        // The shortcut overlay (`?`, ⌘/), over everything.
+        .overlay { ShortcutOverlayHost(model: model) }
+        .reconcilesFocus(model)
         // While a live terminal or the composer has the keyboard, the root takes no focus: it would take it
         // back, and keys typed into the session would never arrive.
         .focusable(model.rootTakesKeyboard)

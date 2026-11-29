@@ -1,0 +1,197 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+
+/// One row of the shortcut table: a key, what it does, and where it works.
+public struct Shortcut: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let keys: KeyInput
+    public let title: String
+    public let intent: KeyIntent
+    public let scope: Scope
+    /// How many presses in a row: 2 for Esc Esc.
+    public let taps: Int
+
+    public enum Scope: Equatable, Sendable, CaseIterable {
+        case anywhere, session, composer, list, approvalCard, transient
+    }
+
+    public init(_ id: String, _ keys: KeyInput, _ title: String, _ intent: KeyIntent, _ scope: Scope, taps: Int = 1) {
+        self.id = id
+        self.keys = keys
+        self.title = title
+        self.intent = intent
+        self.scope = scope
+        self.taps = taps
+    }
+
+    /// The key as a hint draws it: "⌘K", "Y", "esc esc".
+    public var hint: String {
+        Array(repeating: keys.display, count: taps).joined(separator: " ")
+    }
+}
+
+/// Every shortcut, in one table (spec §8a.3). `KeyRouter` reads it to route a key, and every
+/// hint on a card, a button or the overlay is drawn from it.
+public enum ShortcutCatalog {
+    private static func plain(_ key: Character) -> KeyInput { .character(key) }
+    private static func command(_ key: Character) -> KeyInput { KeyInput(key: key, modifiers: .command) }
+    private static let returnKey = KeyEquivalent.return.character
+    private static let tabKey = KeyEquivalent.tab.character
+
+    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient
+
+    static let anywhere: [Shortcut] = [
+        Shortcut("new-session", command("n"), "New session", .newSession, .anywhere),
+        Shortcut("search", command("f"), "Search", .focusSearch, .anywhere),
+        Shortcut("area-home", command("0"), "Home", .showArea(.home), .anywhere),
+        Shortcut("area-inbox", command("1"), "Inbox", .showArea(.inbox), .anywhere),
+        Shortcut("area-sessions", command("2"), "Sessions", .showArea(.sessions), .anywhere),
+        Shortcut("area-decided", command("3"), "Decided for you", .showArea(.decided), .anywhere),
+        Shortcut("area-dashboard", command("4"), "Dashboard", .showArea(.dashboard), .anywhere),
+        Shortcut("supervisor", command("j"), "Supervisor", .toggleSupervisor, .anywhere),
+        Shortcut("next-session", KeyInput(key: tabKey, modifiers: .control), "Next session", .nextSession, .anywhere),
+        Shortcut(
+            "previous-session", KeyInput(key: tabKey, modifiers: [.control, .shift]), "Previous session",
+            .previousSession, .anywhere),
+        Shortcut("next-session-bracket", command("]"), "Next session", .nextSession, .anywhere),
+        Shortcut("previous-session-bracket", command("["), "Previous session", .previousSession, .anywhere),
+        Shortcut("jump-to-approval", command(returnKey), "Go to what needs you", .jumpToApproval, .anywhere),
+        Shortcut("shortcuts", command("/"), "Keyboard shortcuts", .showShortcuts, .anywhere),
+    ] + (0..<KeyIntent.sessionKeys).map { index in
+        Shortcut(
+            "session-\(index + 1)", KeyInput(key: Character("\(index + 1)"), modifiers: [.option, .command]),
+            "Session \(index + 1)", .session(index), .anywhere)
+    }
+
+    static let session: [Shortcut] = [
+        Shortcut("palette", command("k"), "Command palette", .openPalette, .session),
+        Shortcut("focus-composer", command("l"), "Composer or conversation", .focusComposer, .session),
+        Shortcut("terminal", command("t"), "Open in terminal or return", .toggleTerminal, .session),
+        Shortcut("interrupt", command("."), "Interrupt", .interrupt, .session),
+        Shortcut("end-session", command("e"), "End session (twice)", .endSession, .session),
+        Shortcut(
+            "rename-session", KeyInput(key: "r", modifiers: [.command, .shift]), "Rename session", .renameSession,
+            .session),
+    ]
+
+    static let composer: [Shortcut] = [
+        Shortcut("escape-interrupt", .escape, "Interrupt while the agent works", .interrupt, .composer),
+        Shortcut("rewind", .escape, "Rewind (idle, empty composer)", .openRewind, .composer, taps: 2),
+        Shortcut("cycle-mode", .backtab, "Next permission mode", .cycleMode, .composer),
+        Shortcut("history-previous", .up, "Previous prompt (caret on the first line)", .historyPrevious, .composer),
+        Shortcut("history-next", .down, "Next prompt (caret on the last line)", .historyNext, .composer),
+        Shortcut("accept-completion", .tab, "Accept the highlighted completion", .acceptCompletion, .composer),
+        Shortcut(
+            "accept-completion-right", .right, "Accept the completion (caret at the end)", .acceptCompletion,
+            .composer),
+    ]
+
+    static let list: [Shortcut] = [
+        Shortcut("move-next", plain("j"), "Next", .moveNext, .list),
+        Shortcut("move-next-arrow", .down, "Next", .moveNext, .list),
+        Shortcut("move-previous", plain("k"), "Previous", .movePrevious, .list),
+        Shortcut("move-previous-arrow", .up, "Previous", .movePrevious, .list),
+        Shortcut("open", plain("o"), "Open", .openLiveView, .list),
+        Shortcut("open-return", .return, "Open", .openLiveView, .list),
+        Shortcut("reply", plain("r"), "Reply", .reply, .list),
+        Shortcut("project", plain("p"), "Project page", .openProject, .list),
+        Shortcut("search-slash", plain("/"), "Search", .focusSearch, .list),
+        Shortcut("shortcuts-question", plain("?"), "Keyboard shortcuts", .showShortcuts, .list),
+        Shortcut("shortcuts-question-shift", KeyInput(key: "?", modifiers: .shift), "Keyboard shortcuts", .showShortcuts, .list),
+        Shortcut("leave", .escape, "Close or leave", .cancel, .list),
+    ]
+
+    static let approvalCard: [Shortcut] = [
+        Shortcut("approval-allow", plain("y"), "Allow", .approvalAllow, .approvalCard),
+        Shortcut("approval-deny", plain("n"), "Deny, with a note", .approvalDeny, .approvalCard),
+        Shortcut(
+            "approval-allow-session", plain("a"), "Allow for this session (when offered)", .approvalAllowForSession,
+            .approvalCard),
+    ]
+
+    static let transient: [Shortcut] = [
+        Shortcut("close", .escape, "Close", .cancel, .transient),
+        Shortcut("rewind-earlier", .up, "Rewind: an earlier message", .movePrevious, .transient),
+        Shortcut("rewind-later", .down, "Rewind: a later message", .moveNext, .transient),
+        Shortcut("rewind-confirm", .return, "Rewind: confirm", .confirm, .transient),
+    ]
+
+    /// What typing does in the composer. These are text, not shortcuts: the editor handles
+    /// them, and the overlay lists them beside the composer's keys.
+    public static let typing: [(keys: String, title: String)] = [
+        ("↩", "Send, also while the agent works"),
+        ("⇧↩", "New line"),
+        ("/", "Commands, at the start"),
+        ("@", "Mention a file, an agent or a skill"),
+    ]
+
+    private static let table: [Shortcut.Scope: [KeyInput: KeyIntent]] = {
+        var table: [Shortcut.Scope: [KeyInput: KeyIntent]] = [:]
+        // The first row of a key in a scope is the one a single press means.
+        for shortcut in all where shortcut.taps == 1 && table[shortcut.scope]?[shortcut.keys] == nil {
+            table[shortcut.scope, default: [:]][shortcut.keys] = shortcut.intent
+        }
+        return table
+    }()
+
+    /// What `key` means in the first of `scopes` that has it.
+    static func intent(for key: KeyInput, in scopes: [Shortcut.Scope]) -> KeyIntent? {
+        for scope in scopes {
+            if let intent = table[scope]?[key] { return intent }
+        }
+        return nil
+    }
+
+    /// Pairs of rows that claim the same presses of the same key in one scope.
+    public static var collisions: [[String]] {
+        var seen: [String: String] = [:]
+        var found: [[String]] = []
+        for shortcut in all {
+            let claim = "\(shortcut.scope)|\(shortcut.keys.display)|\(shortcut.taps)"
+            if let other = seen[claim] {
+                found.append([other, shortcut.id])
+            } else {
+                seen[claim] = shortcut.id
+            }
+        }
+        return found
+    }
+
+    /// The scopes whose keys work with focus on `focus`.
+    static func scopes(for focus: FocusTarget, hasSession: Bool) -> [Shortcut.Scope] {
+        var scopes: [Shortcut.Scope] = [.anywhere]
+        if hasSession { scopes.append(.session) }
+        switch focus {
+        case .composer: scopes.append(.composer)
+        case .transient(.completion): scopes += [.composer, .transient]
+        case .transient: scopes.append(.transient)
+        case .approval: scopes += [.approvalCard, .list]
+        // Escape means on the conversation what it means in the composer.
+        case .conversation: scopes += [.composer, .list]
+        case .sidebar: scopes.append(.list)
+        case .terminal: break
+        }
+        return scopes
+    }
+
+    /// Every shortcut that works with focus on `focus`, in the table's order. The session's
+    /// own (`session`, `composer`) only with a session on screen.
+    public static func active(for focus: FocusTarget, session: SessionInfo?) -> [Shortcut] {
+        let scopes = scopes(for: focus, hasSession: session != nil)
+        return all.filter { shortcut in
+            guard scopes.contains(shortcut.scope) else { return false }
+            switch (shortcut.scope, focus) {
+            case (.transient, .transient(.rewind)): return true
+            case (.transient, _): return shortcut.intent == .cancel
+            case (.composer, .conversation): return shortcut.keys == .escape
+            default: return true
+            }
+        }
+    }
+
+    /// The hint of the first key that asks for `intent` ("Y", "⌘↩"), or nil when none does.
+    public static func hint(for intent: KeyIntent) -> String? {
+        all.first { $0.intent == intent }?.hint
+    }
+}

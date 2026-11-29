@@ -269,7 +269,7 @@ struct PlanApprovalTests {
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
         model.notePlanShown(id: Fixtures.id(1))
         #expect(model.selection.decisionId == nil)
-        #expect(model.perform(.approve))
+        #expect(model.perform(.approvalAllow))
         #expect(model.selection.decisionId == Fixtures.id(1))
         #expect(model.performApproval(.allowForSession))
         #expect(sent.all.isEmpty)

@@ -151,7 +151,7 @@ struct SidebarSessionsViewTests {
         let model = S.model()
         let shell = AppShell(environment: rig.environment(), model: model)
         let actions = CommandActions(shell: shell)
-        actions.nextNeedingYou()
+        actions.jumpToApproval()
         #expect(model.isShowingSession)
         let first = model.selection.sessionId
         actions.nextSession()

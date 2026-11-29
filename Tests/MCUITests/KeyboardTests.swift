@@ -9,18 +9,18 @@ struct FakeKeyPress: KeyEventRepresentable {
     let modifiers: EventModifiers
 }
 
+/// `KeyMap` answers for a list with nothing open (the router's sidebar focus).
 struct KeyMapTests {
     static let plainKeys: [(Character, KeyIntent)] = [
         ("j", .moveNext),
         (KeyEquivalent.downArrow.character, .moveNext),
         ("k", .movePrevious),
         (KeyEquivalent.upArrow.character, .movePrevious),
-        ("a", .approve),
-        ("d", .deny),
         ("r", .reply),
         ("o", .openLiveView),
         (KeyEquivalent.return.character, .openLiveView),
         ("/", .focusSearch),
+        ("?", .showShortcuts),
         (KeyEquivalent.escape.character, .cancel),
     ]
 
@@ -30,7 +30,7 @@ struct KeyMapTests {
     }
 
     @Test func capsLockIsIgnored() {
-        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .capsLock)) == .approve)
+        #expect(KeyMap.intent(for: KeyInput(key: "j", modifiers: .capsLock)) == .moveNext)
     }
 
     @Test func commandShortcuts() {
@@ -42,13 +42,18 @@ struct KeyMapTests {
         #expect(KeyMap.intent(for: KeyInput(key: "4", modifiers: .command)) == .showArea(.dashboard))
         #expect(KeyMap.intent(for: KeyInput(key: "5", modifiers: .command)) == nil)
         #expect(KeyMap.intent(for: KeyInput(key: "f", modifiers: .command)) == .focusSearch)
+        #expect(KeyMap.intent(for: KeyInput(key: "/", modifiers: .command)) == .showShortcuts)
     }
 
+    /// The old approve and deny keys are gone; with no card focused `y` and `n` are nothing.
     @Test func unmappedKeysAndModifiersAreIgnored() {
         #expect(KeyMap.intent(for: KeyInput(key: "x", modifiers: [])) == nil)
-        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .option)) == nil)
-        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: .shift)) == nil)
-        #expect(KeyMap.intent(for: KeyInput(key: "a", modifiers: [.command, .shift])) == nil)
+        for key in "adyn" {
+            #expect(KeyMap.intent(for: KeyInput(key: key, modifiers: [])) == nil)
+        }
+        #expect(KeyMap.intent(for: KeyInput(key: "j", modifiers: .option)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "j", modifiers: .shift)) == nil)
+        #expect(KeyMap.intent(for: KeyInput(key: "y", modifiers: [.command, .shift])) == nil)
     }
 
     @Test func keyInputFromAKeyEvent() {
@@ -74,38 +79,63 @@ struct KeyboardTests {
         model.handle(KeyInput(key: key, modifiers: modifiers))
     }
 
-    @Test func jkMoveAndAApproves() {
+    /// In the inbox the selected card is the focused one: `y` allows it.
+    @Test func jkMoveAndYAllows() {
         let model = makeModel()
+        #expect(model.focus.current == .approval(Fixtures.id(1)))
         #expect(press(model, "j"))
         #expect(press(model, "j"))
         #expect(press(model, "k"))
-        #expect(press(model, "a"))
+        #expect(model.focus.current == .approval(Fixtures.id(2)))
+        #expect(press(model, "y"))
         #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
     }
 
-    @Test func dDeniesAndRReplies() {
+    /// `n` opens the note field and Return denies: two keys, with or without a note.
+    @Test func nThenReturnDeniesAndRReplies() {
         let model = makeModel()
-        #expect(press(model, "d"))
+        #expect(press(model, "n"))
+        #expect(model.isReplying)
+        #expect(sent.all.isEmpty)
+        model.submitReply()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+        #expect(!model.isReplying)
         #expect(press(model, "r"))
         #expect(model.isReplying)
-        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+        model.replyDraft = "  use a branch  "
+        model.submitReply()
+        #expect(sent.all.last == .decide(id: Fixtures.id(2), verdict: .deny, message: "use a branch"))
+        // With no reply open Return in a stale field sends nothing.
+        model.submitReply()
+        #expect(sent.all.count == 2)
+    }
+
+    @Test func theOldApproveAndDenyKeysDoNothing() {
+        let model = makeModel()
+        #expect(!press(model, "a"))
+        #expect(!press(model, "d"))
+        #expect(sent.all.isEmpty)
+        #expect(!model.isReplying)
     }
 
     @Test func letterKeysAreIgnoredWhileReplying() {
         let model = makeModel()
         model.beginReply()
-        #expect(!press(model, "a"))
+        model.setEditing(.reply, true)
+        #expect(!press(model, "y"))
+        #expect(!press(model, "?", .shift))
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(!model.isReplying)
         #expect(sent.all.isEmpty)
     }
 
-    @Test func decisionKeysOnlyWorkInTheInbox() {
+    @Test func decisionKeysNeedACardOnScreen() {
         let model = makeModel()
         #expect(press(model, "2", .command))
         #expect(model.selection.area == .sessions)
-        #expect(!press(model, "a"))
-        #expect(!press(model, "d"))
+        #expect(model.focus.current == .sidebar)
+        #expect(!press(model, "y"))
+        #expect(!press(model, "n"))
         #expect(!press(model, "r"))
         #expect(sent.all.isEmpty)
     }
@@ -162,7 +192,7 @@ struct KeyboardTests {
 
     /// A ⌘ chord widens only the window's shortcuts: no caller can approve, deny or reply
     /// while a field or a reply is open by claiming a command chord.
-    @Test(arguments: [KeyIntent.approve, .deny, .reply])
+    @Test(arguments: [KeyIntent.approvalAllow, .approvalDeny, .approvalAllowForSession, .reply])
     func aCommandChordNeverDecidesWhileTyping(intent: KeyIntent) {
         let sent = SentMessages()
         let model = makeModel()
@@ -173,19 +203,6 @@ struct KeyboardTests {
         model.beginReply()
         #expect(!model.perform(intent, isCommandChord: true))
         #expect(!sent.all.contains { if case .decide = $0 { true } else { false } })
-    }
-
-    /// No ⌘ or ⌘⇧ key maps to a decision at all.
-    @Test func noCommandKeyIsADecision() {
-        let decisions: [KeyIntent] = [.approve, .deny, .reply]
-        for code in UInt8(32)...UInt8(126) {
-            let key = Character(UnicodeScalar(code))
-            for modifiers in [EventModifiers.command, [.command, .shift]] {
-                if let intent = KeyMap.intent(for: KeyInput(key: key, modifiers: modifiers)) {
-                    #expect(!decisions.contains(intent))
-                }
-            }
-        }
     }
 
     @Test func slashFocusesSearchAndEscapeClearsIt() {

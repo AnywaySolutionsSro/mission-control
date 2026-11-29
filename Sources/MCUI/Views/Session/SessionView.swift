@@ -5,9 +5,12 @@ import SwiftUI
 /// conversation list, this session's approvals, the composer) or, while the conversation is
 /// handed to a terminal (`SessionInfo.drive`), that terminal and the bar that returns it.
 ///
-/// The conversation is what the keyboard drives by default: the window keeps its shortcut
-/// keys (`j`/`k` turns, `r`/⌘L the composer). The terminal takes the keyboard while shown;
-/// ⌘T hands the conversation back.
+/// The composer has the keyboard when a session opens (`FocusCoordinator`); ⌘L moves it to
+/// the conversation and back (`j`/`k` turns there). The terminal takes the keyboard while
+/// shown; ⌘T hands the conversation back.
+///
+/// VoiceOver reads the regions in `SessionRegion`'s order: header, banners, conversation,
+/// pending approval, composer.
 struct SessionView: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
@@ -28,6 +31,7 @@ struct SessionView: View {
         VStack(spacing: Self.spacing) {
             SessionHeader(model: model, session: session, isEnded: isEnded, isLocal: host == nil)
                 .column()
+                .region(.header)
             // The bar and the composer swap in the same update as the drive.
             if !isEnded, model.isInTerminal(session.id) {
                 terminal.column()
@@ -121,6 +125,7 @@ struct SessionView: View {
                     banners: banners, agent: session.agent, now: model.now,
                     actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp))
                     .column()
+                    .region(.banners)
             }
             // An ended session has no "now" (its last status would mislead); the header says Ended.
             if !isEnded {
@@ -134,11 +139,13 @@ struct SessionView: View {
                     onStopTask: stopTask
                 )
                 .column()
+                .region(.banners)
             }
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, -ConversationList.gutter)
                 .artifactMentions(model.artifacts, sessionId: session.id, isLocal: host == nil)
+                .region(.conversation)
             if !isEnded, !model.signIn.cards(for: session.id).isEmpty {
                 SignInCards(model: model.signIn, sessionId: session.id)
                     .column()
@@ -156,6 +163,7 @@ struct SessionView: View {
             if !model.sessionDecisions(for: session.id).isEmpty {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
+                    .region(.approval)
             }
             if let output = model.commandOutputs[session.id] {
                 CommandOutputView(
@@ -164,6 +172,7 @@ struct SessionView: View {
             }
             composer
                 .column()
+                .region(.composer)
         }
     }
 
@@ -197,9 +206,24 @@ struct SessionView: View {
             bypassConfirmation: bypassConfirmation,
             commandIndex: model.paletteIndex(for: session.id),
             caretRequest: model.composerCaretRequest,
-            mentions: MentionActions(model: model, sessionId: session.id),
+            mentions: mentions,
+            onKey: model.composerKey,
             onSend: model.sendComposer
         )
+    }
+
+    /// The `@` picker's actions; the caret they report is also what the key router reads
+    /// (↑/↓ at an edge, → at the end).
+    var mentions: MentionActions {
+        let (model, id) = (model, session.id)
+        let base = MentionActions(model: model, sessionId: id)
+        return MentionActions(
+            picker: base.picker, isSearching: base.isSearching, mentions: base.mentions, caret: base.caret,
+            caretMoved: { text, caret in
+                model.noteComposerCaret(sessionId: id, text: text, caret: caret)
+                base.caretMoved(text, caret)
+            },
+            key: base.key, accept: base.accept)
     }
 
     /// ⇧⇥ and the mode chip, while the session's catalog has modes to cycle.
@@ -219,7 +243,7 @@ struct SessionView: View {
     /// report from this editor never writes into another session's draft.
     var draft: Binding<String> {
         let (model, id) = (model, session.id)
-        return Binding(get: { model.composerDraft(for: id) }, set: { model.setComposerDraft($0, for: id) })
+        return Binding(get: { model.composerDraft(for: id) }, set: { model.typed($0, in: id) })
     }
 
     /// A paste, drop or pick on this composer attaches to this session, even when it loads
@@ -280,7 +304,22 @@ struct SessionView: View {
     }
 }
 
+/// The session view's regions in VoiceOver's order (spec §8a.4, rule 7): the earlier a
+/// region, the higher its sort priority.
+enum SessionRegion: Int, CaseIterable {
+    case header, banners, conversation, approval, composer
+
+    var sortPriority: Double {
+        Double(Self.allCases.count - rawValue)
+    }
+}
+
 extension View {
+    /// Places this view in VoiceOver's order through the session.
+    func region(_ region: SessionRegion) -> some View {
+        accessibilitySortPriority(region.sortPriority)
+    }
+
     /// Centres this view on the session view's reading column.
     func column() -> some View {
         frame(maxWidth: SessionView.columnWidth)
