@@ -97,6 +97,19 @@ struct ProjectPageActionTests {
 
     // MARK: Editor
 
+    /// The text view outlives its coordinator (the view goes while it resigns the keyboard).
+    @Test func aFocusChangeAfterTheThreadEditorIsGoneIsIgnored() {
+        let (model, page) = opened()
+        weak var gone: ThreadEditorCoordinator?
+        let textView = autoreleasepool {
+            let editor = ThreadEditorCoordinator(model: model, page: page)
+            gone = editor
+            return editor.textView
+        }
+        #expect(gone == nil)
+        textView.onFocusChange?(true)
+    }
+
     @Test func theEditorSendsOnReturnAndBreaksLinesOnShiftReturn() {
         let (model, page) = opened()
         let editor = ThreadEditorCoordinator(model: model, page: page)

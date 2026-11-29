@@ -183,6 +183,36 @@ extension DialogWatcher.Permit {
 
     // MARK: Launch dialogs
 
+    /// A permit that allows answering for its first `allowed` asks, then no more: the
+    /// agent ran (a hook came) while the dialog was being answered.
+    static func withdrawn(after allowed: Int, bypass: Bool = true) -> @Sendable () async -> DialogWatcher.Permit {
+        let asks = Mutex(0)
+        return {
+            let ask = asks.withLock { count in
+                count += 1
+                return count
+            }
+            return DialogWatcher.Permit(launching: ask <= allowed, bypass: bypass)
+        }
+    }
+
+    /// R1 H4-2: the permit is asked again before every key, so the agent running between
+    /// two keys stops the answer there.
+    @Test func aPermitWithdrawnBetweenKeysStopsTheAnswer() async {
+        // Allowed when the dialog was recognised, gone before its only key.
+        let chrome = ScreenRunner([DialogScreens.chrome])
+        #expect(await chrome.watcher().check(name: "s1", permit: Self.withdrawn(after: 1)) == .unrecognised)
+        #expect(chrome.keys.isEmpty)
+        // Down went out, Enter does not.
+        let bypass = ScreenRunner([DialogScreens.bypass(selectingYes: false), DialogScreens.bypass(selectingYes: true)])
+        #expect(await bypass.watcher().check(name: "s1", permit: Self.withdrawn(after: 2)) == .unrecognised)
+        #expect(bypass.keys == ["Down"])
+        // Allowed throughout: answered as before.
+        let allowed = ScreenRunner([DialogScreens.bypass(selectingYes: false), DialogScreens.bypass(selectingYes: true)])
+        #expect(await allowed.watcher().check(name: "s1", permit: Self.withdrawn(after: 3)) == .answered("bypass-permissions"))
+        #expect(allowed.keys == ["Down", "Enter"])
+    }
+
     @Test func theBypassConfirmationIsAcceptedOnlyInABypassSession() async {
         let runner = ScreenRunner([DialogScreens.bypass(selectingYes: false), DialogScreens.bypass(selectingYes: true)])
         #expect(await runner.watcher().check(name: "s1", permit: .bypassLaunch) == .answered("bypass-permissions"))

@@ -59,26 +59,40 @@ public struct DialogWatcher: Sendable {
     }
 
     public func check(name: String, permit: Permit) async -> Outcome {
+        await check(name: name) { permit }
+    }
+
+    /// `permit` is asked once a dialog is on the screen, not when the look begins, and
+    /// again before every key: an agent that ran while the look waited for the keyboard,
+    /// read the pane or pressed a key gets nothing (more) typed into its output.
+    public func check(name: String, permit: @escaping @Sendable () async -> Permit) async -> Outcome {
         let patterns = patterns
+        let stillLaunching: @Sendable () async -> Bool = { await permit().launching }
         do {
             return try await tmux.withKeyboard(name: name) { keyboard in
                 let screen = PaneScreen(try await keyboard.screen())
                 // First of all: text an agent prints while it works is never a dialog.
                 guard !screen.looksBusy else { return .busy }
                 guard let pattern = patterns.first(where: screen.matches) else { return .unrecognised }
+                let permit = await permit()
                 switch pattern.answeredBy {
                 case .user:
                     return .awaitsUser(pattern.id)
                 case .host where permit.launching, .hostInBypassSessions where permit.launching && permit.bypass:
-                    return try await Self.answer(pattern, on: screen, keyboard)
+                    return try await Self.answer(pattern, on: screen, keyboard, while: stillLaunching)
                 case .host, .hostInBypassSessions:
                     return .unrecognised
                 }
             }
+        } catch is Withdrawn {
+            return .unrecognised
         } catch {
             return .failed
         }
     }
+
+    /// The permit was withdrawn during an answer: no further key goes out.
+    private struct Withdrawn: Error {}
 
     /// The user's own answer to the trust dialog, from its card: "Yes, I trust this
     /// folder", or "No, exit". Keys are pressed only if that dialog is what the pane shows
@@ -90,7 +104,8 @@ public struct DialogWatcher: Sendable {
             return try await tmux.withKeyboard(name: name) { keyboard in
                 let screen = PaneScreen(try await keyboard.screen())
                 guard !screen.looksBusy else { return .busy }
-                return try await Self.choose(option, in: pattern, from: screen, keyboard)
+                // The user's click: nothing withdraws it.
+                return try await Self.choose(option, in: pattern, from: screen, GuardedKeyboard(keyboard: keyboard) { true })
             }
         } catch {
             return .failed
@@ -105,8 +120,10 @@ public struct DialogWatcher: Sendable {
     }
 
     private static func answer(
-        _ pattern: DialogPattern, on screen: PaneScreen, _ keyboard: PaneKeyboard
+        _ pattern: DialogPattern, on screen: PaneScreen, _ keyboard: PaneKeyboard,
+        while allowed: @escaping @Sendable () async -> Bool
     ) async throws -> Outcome {
+        let keyboard = GuardedKeyboard(keyboard: keyboard, allowed: allowed)
         switch pattern.action {
         case .press(let keys):
             for key in keys { try await keyboard.press(key) }
@@ -116,8 +133,22 @@ public struct DialogWatcher: Sendable {
         }
     }
 
+    /// Presses a key only while the host may still answer; otherwise throws `Withdrawn`.
+    private struct GuardedKeyboard: Sendable {
+        let keyboard: PaneKeyboard
+        let allowed: @Sendable () async -> Bool
+
+        func press(_ key: TmuxKey) async throws {
+            guard await allowed() else { throw Withdrawn() }
+            try await keyboard.press(key)
+        }
+
+        func pause(_ duration: Duration) async throws { try await keyboard.pause(duration) }
+        func screen() async throws -> String { try await keyboard.screen() }
+    }
+
     private static func choose(
-        _ option: String, in pattern: DialogPattern, from first: PaneScreen, _ keyboard: PaneKeyboard
+        _ option: String, in pattern: DialogPattern, from first: PaneScreen, _ keyboard: GuardedKeyboard
     ) async throws -> Outcome {
         var screen = first
         for move in 0...maxMoves {
